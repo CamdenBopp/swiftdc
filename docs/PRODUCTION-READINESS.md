@@ -95,6 +95,20 @@ the method gets no name and binds no `self`, an override of it is
 labelled only `override`, and a requirement names no witness. Four
 mutations (each guard falling back to `.method`), four killed.
 
+**CHECKED (2026-11-28).** ThreadSanitizer on the pinned stack, optimized
+build: `disasm --structured`, `objc`, `dump`, `xrefs --unreferenced`,
+`interface` and `layout` on six fixtures and libSwiftOperators, 42 runs,
+all exit 0, no race, no misaligned load, each output byte-identical to the
+plain release binary's.
+
+**OPEN (robustness).** An unoptimized ThreadSanitizer build overflows the
+stack in `enrichCallArguments` on three of those inputs (libReconstruction,
+libStructFamily.O, libSwiftOperators), serial or parallel: 53 frames, nine
+levels of `renderValue`, 512 KB. Every frame is swiftdc's. The plain debug
+and both optimized builds pass, so the margin is the instrumented frame
+size, not the depth; how much of a worker's 512 KB a release frame takes
+is unmeasured.
+
 **DEAD END.** lynnswap's MachOObjCSection fork (bounded metadata reads,
 self binds): none of its 49 non-merge commits applies to 0.8.208; it left
 upstream at 0.8.106.
