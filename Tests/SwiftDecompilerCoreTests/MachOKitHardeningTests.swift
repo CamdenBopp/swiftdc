@@ -105,3 +105,46 @@ func swiftdcSurvivesEachOfThoseFilesIfPresent() async throws {
         if let functions { #expect(!functions.isEmpty, "range \(index)") }
     }
 }
+
+/// A dylib command whose name offset points far past the file. MachOKit's
+/// `DylibCommand.dylib(in:)` reads the name with FileIOBinary's
+/// `readString(offset:size:)`, which before swift-fileio-extra 0.4.0 was
+/// `try! readData(…)`: an offset outside the file trapped, and nothing
+/// could catch it. `MachOPreflight.validateDylib` refuses such a file
+/// first; this opens it with MachOKit directly, as code that skips the
+/// preflight would. True behaviour: the name cannot be read, so it is
+/// empty, and the other dylibs keep theirs.
+@Test(.timeLimit(.minutes(1)))
+func aDylibNameOffsetPastTheFileIsReadWithoutATrapIfPresent() throws {
+    guard FileManager.default.fileExists(atPath: opcodeImage) else { return }
+    var data = try Data(contentsOf: URL(fileURLWithPath: opcodeImage))
+    func u32(_ at: Int) -> UInt32 {
+        data.subdata(in: at..<at + 4).withUnsafeBytes { $0.loadUnaligned(as: UInt32.self) }
+    }
+    let commandCount = Int(u32(16))
+    var cursor = 32
+    var nameField: Int?
+    var dylibCount = 0
+    for _ in 0..<commandCount {
+        // LC_LOAD_DYLIB.
+        if u32(cursor) == 0xc {
+            if nameField == nil { nameField = cursor + 8 }
+            dylibCount += 1
+        }
+        cursor += Int(u32(cursor + 4))
+    }
+    let field = try #require(nameField, "no LC_LOAD_DYLIB in \(opcodeImage)")
+    let pastTheFile = UInt32(0x7fff_0000)
+    try #require(Int(pastTheFile) > data.count)
+    withUnsafeBytes(of: pastTheFile.littleEndian) { data.replaceSubrange(field..<field + 4, with: $0) }
+    let url = FileManager.default.temporaryDirectory
+        .appendingPathComponent("swiftdc-hardening-dylib-\(UUID().uuidString).dylib")
+    try data.write(to: url)
+    defer { try? FileManager.default.removeItem(at: url) }
+
+    let file = try MachOFile(url: url)
+    let names = file.dependencies.map(\.dylib.name)
+    #expect(names.count == dylibCount)
+    #expect(names.first == "", "read \(names.first ?? "nothing") from an offset past the file")
+    #expect(names.dropFirst().allSatisfy { !$0.isEmpty })
+}

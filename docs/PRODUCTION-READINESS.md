@@ -61,6 +61,26 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-11-28: the file I/O forks move to current upstream
+
+**CHANGED (robustness).** swift-fileio moves from 0.14.0 to 0.16.1
+(a6ca6a86, branch `swiftdc-interim/0.16.1-unaligned-loads`) and
+swift-fileio-extra from 0.2.2 to 0.4.0 (6ef740ea,
+`swiftdc-interim/0.4.0-unaligned-loads`), each with our unaligned-load
+commit on top. Upstream still reads aligned, so neither fork can retire;
+swift-binary-parse-support has no release past 0.3.0. 0.4.0's
+`readString(offset:size:)` stops at the end of its range and returns nil
+where 0.2.2 was `try! readData(…)`: a dylib command whose name offset lies
+past the file killed any reader that skipped `MachOPreflight`
+(`FileIOBinary/_FileIOProtocol+.swift:242`, `offsetOutOfBounds`). 0.16.1
+throws on a size that does not fit Int.
+
+Against the c2aecd5 release binary: full enforcing suite 2,304 passed;
+`Tools/blast-radius.sh --real --perf`, 0 lines changed in 3,532 renders,
+instructions -0.05%, footprint +0.11%.
+`aDylibNameOffsetPastTheFileIsReadWithoutATrapIfPresent` opens such a file
+with MachOKit directly; on the old pins it dies on the `try!`.
+
 ## 2026-11-27: the Swift and ObjC metadata forks move to the current upstream stack
 
 **CHANGED (completeness).** MachOSwiftSection moves from 0.24.0 to 0.26.0,

@@ -1,5 +1,5 @@
 {
-  "originHash" : "c760a60b789d6c17359a79642338f3d6505de44c56cc7505453844e8599b4afb",
+  "originHash" : "0e0ec384f60fa19595d3167ed5892320a63871e9f871dfdefebae2ad9dc5b56b",
   "pins" : [
     {
       "identity" : "associatedobject",
@@ -217,7 +217,7 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/CamdenBopp/swift-fileio.git",
       "state" : {
-        "revision" : "46d4e36993d7e696658f3d919fc2b56b95e30b78"
+        "revision" : "a6ca6a863421bf4c418ccb794819a631bd0610ec"
       }
     },
     {
@@ -225,7 +225,7 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/CamdenBopp/swift-fileio-extra.git",
       "state" : {
-        "revision" : "17dfa37434f184dcb446e2a5eed8a169a8a915fd"
+        "revision" : "6ef740eac03748b6de54736e36ac71d7ffacf273"
       }
     },
     {

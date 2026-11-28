@@ -158,10 +158,14 @@ let package = Package(
             url: "https://github.com/CamdenBopp/MachOObjCSection.git",
             revision: "16c406835873b9348a030c9570b021ec6a4b5b21"
         ),
-        // INTERIM FORKS of p-x9's binary-parsing and file packages, branch
-        // swiftdc-interim/unaligned-loads on the versions MachOKit and
-        // MachOSwiftSection resolve (0.3.0, 0.14.0, 0.2.2): their reads of file
-        // bytes use loadUnaligned. With aligned `load(as:)` a ThreadSanitizer
+        // INTERIM FORKS of p-x9's binary-parsing and file packages: their reads
+        // of file bytes use loadUnaligned. swift-binary-parse-support is 0.3.0,
+        // branch swiftdc-interim/unaligned-loads; swift-fileio is 0.16.1 and
+        // swift-fileio-extra 0.4.0, branches
+        // swiftdc-interim/0.16.1-unaligned-loads and
+        // swiftdc-interim/0.4.0-unaligned-loads. 0.4.0's sized string read
+        // stops at the end of its range and returns nil where 0.2.2 was a
+        // `try!`; 0.16.1 throws on a size that does not fit Int. With aligned `load(as:)` a ThreadSanitizer
         // build trapped on its first read of any input. Declared here so these
         // identities resolve to the forks; return each to upstream when the
         // change ships there. The three Mach-O forks above carry the same change.
@@ -171,11 +175,11 @@ let package = Package(
         ),
         .package(
             url: "https://github.com/CamdenBopp/swift-fileio.git",
-            revision: "46d4e36993d7e696658f3d919fc2b56b95e30b78"
+            revision: "a6ca6a863421bf4c418ccb794819a631bd0610ec"
         ),
         .package(
             url: "https://github.com/CamdenBopp/swift-fileio-extra.git",
-            revision: "17dfa37434f184dcb446e2a5eed8a169a8a915fd"
+            revision: "6ef740eac03748b6de54736e36ac71d7ffacf273"
         ),
         .package(
             url: "https://github.com/MxIris-Reverse-Engineering/swift-objc-dump",
