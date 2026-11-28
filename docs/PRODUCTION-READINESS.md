@@ -87,9 +87,13 @@ specialization's argument types run together, `[Swift.IntSwift.Int]`,
 where 0.7.2 printed `[Swift.Int, Swift.Int]`: the 24 lines above. It is
 what `xcrun swift-demangle` prints and upstream matches it on purpose.
 
-**OPEN.** A method or requirement descriptor whose flags spell no known
-kind is now skipped by MetadataSymbolizer and SelfTypeIndex. No fixture
-has one, so no test holds those three guards.
+**FIXED (tests, 2026-11-28).** A method or requirement descriptor whose
+flags spell no known kind is skipped by MetadataSymbolizer and
+SelfTypeIndex, and no fixture has one. `UnknownDescriptorKindTests` sets
+the four kind bits to 15 in a copy of `libAsyncMethods.opt.stripped.dylib`:
+the method gets no name and binds no `self`, an override of it is
+labelled only `override`, and a requirement names no witness. Four
+mutations (each guard falling back to `.method`), four killed.
 
 **DEAD END.** lynnswap's MachOObjCSection fork (bounded metadata reads,
 self binds): none of its 49 non-merge commits applies to 0.8.208; it left
