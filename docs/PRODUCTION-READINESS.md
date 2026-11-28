@@ -106,8 +106,11 @@ stack in `enrichCallArguments` on three of those inputs (libReconstruction,
 libStructFamily.O, libSwiftOperators), serial or parallel: 53 frames, nine
 levels of `renderValue`, 512 KB. Every frame is swiftdc's. The plain debug
 and both optimized builds pass, so the margin is the instrumented frame
-size, not the depth; how much of a worker's 512 KB a release frame takes
-is unmeasured.
+size, not the depth. In the release binary `enrichCallArguments` takes
+12 KB of stack and the largest of its nested closures 4 KB (`sub sp` in
+`llvm-objdump -d`), and `renderValue` stops at depth 8: under 50 KB of a
+worker's 512 KB. A sanitizer run needs the optimized build
+(`swift build -c release --sanitize=thread`).
 
 **DEAD END.** lynnswap's MachOObjCSection fork (bounded metadata reads,
 self binds): none of its 49 non-merge commits applies to 0.8.208; it left
