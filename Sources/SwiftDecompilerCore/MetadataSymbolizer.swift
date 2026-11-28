@@ -379,7 +379,7 @@ struct MetadataSymbolizer: Sendable {
         for type in UnrecordedTypes.all(in: machO) {
             guard case .class(let model) = type,
                   let name = contextName(of: model, type: type, in: machO),
-                  let owner = try? model.descriptor.name(in: machO)
+                  let owner = try? model.descriptor.name(in: machO.context)
             else { continue }
             classes.append((name, owner, model))
         }
@@ -399,11 +399,12 @@ struct MetadataSymbolizer: Sendable {
             for method in model.methodDescriptors {
                 let relative = Int(method.layout.implementation.relativeOffset)
                 // A null relative pointer is a resilient / externally-defined slot.
-                guard relative != 0 else { continue }
+                // A kind the flags do not spell is not named.
+                guard relative != 0, let kind = method.layout.flags.kind else { continue }
                 guard let address = machO.relativeAddress(fromOffset: method.offset + implementationDelta, displacement: relative)
                 else { continue }
                 record(address, isData: method.layout.flags.isData,
-                       Self.label(typeName, methodKindLabel(method.layout.flags.kind),
+                       Self.label(typeName, methodKindLabel(kind),
                                   isInstance: method.layout.flags.isInstance))
             }
             for override in model.methodOverrideDescriptors {
@@ -415,9 +416,10 @@ struct MetadataSymbolizer: Sendable {
                 // labelled only as the override it is. Its flags, which say
                 // whether the field is code, are then unknown too: the field
                 // is named only when it already lies in code.
-                if case .element(let base)? = try? override.methodDescriptor(in: machO.context) {
+                if case .element(let base)? = try? override.methodDescriptor(in: machO.context),
+                   let baseKind = base.layout.flags.kind {
                     record(address, isData: base.layout.flags.isData,
-                           Self.label(typeName, methodKindLabel(base.layout.flags.kind),
+                           Self.label(typeName, methodKindLabel(baseKind),
                                       isInstance: base.layout.flags.isInstance))
                 } else {
                     record(address, isData: false, "\(typeName).override")
@@ -453,7 +455,7 @@ struct MetadataSymbolizer: Sendable {
             }
         }
         guard contexts.isEmpty else { return nil }
-        return FieldMapBuilder.qualifiedName(of: type, in: machO) ?? (try? model.descriptor.name(in: machO))
+        return FieldMapBuilder.qualifiedName(of: type, in: machO) ?? (try? model.descriptor.name(in: machO.context))
     }
 
     /// `T.kind`, or `static T.kind` for a class or static member, as
@@ -488,13 +490,14 @@ struct MetadataSymbolizer: Sendable {
         for conformance in conformances {
             guard let protocolDescriptor = conformance.protocol?.resolved,
                   let pattern = conformance.witnessTablePattern,
-                  let proto = try? MachOSwiftSection.Protocol(descriptor: protocolDescriptor, in: machO)
+                  let proto = try? MachOSwiftSection.Protocol(descriptor: protocolDescriptor, in: machO.context)
             else { continue }
             let protocolName = proto.name
             let typeName = conformingTypeName(conformance, in: machO)
             let label = typeName.map { "\($0): \(protocolName)" } ?? protocolName
             for (index, requirement) in proto.requirements.enumerated() {
-                guard let kind = functionKindLabel(requirement.layout.flags.kind) else { continue }
+                guard let requirementKind = requirement.layout.flags.kind,
+                      let kind = functionKindLabel(requirementKind) else { continue }
                 slots.append((pattern.offset + pointerSize * (index + 1),
                               Self.label(label, kind, isInstance: requirement.layout.flags.isInstance), typeName ?? label,
                               Self.isData(requirement.layout.flags)))
@@ -565,7 +568,7 @@ struct MetadataSymbolizer: Sendable {
         _ conformance: ProtocolConformance,
         in machO: MachOFile
     ) -> String? {
-        guard let resolved = try? conformance.descriptor.resolvedTypeReference(in: machO) else {
+        guard let resolved = try? conformance.descriptor.resolvedTypeReference(in: machO.context) else {
             return nil
         }
         switch resolved {
@@ -581,9 +584,9 @@ struct MetadataSymbolizer: Sendable {
     private func typeName(of wrapper: ContextDescriptorWrapper, in machO: MachOFile) -> String? {
         guard case .type(let typeWrapper) = wrapper else { return nil }
         switch typeWrapper {
-        case .enum(let descriptor): return try? descriptor.name(in: machO)
-        case .struct(let descriptor): return try? descriptor.name(in: machO)
-        case .class(let descriptor): return try? descriptor.name(in: machO)
+        case .enum(let descriptor): return try? descriptor.name(in: machO.context)
+        case .struct(let descriptor): return try? descriptor.name(in: machO.context)
+        case .class(let descriptor): return try? descriptor.name(in: machO.context)
         }
     }
 

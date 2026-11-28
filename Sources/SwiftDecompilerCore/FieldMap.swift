@@ -451,14 +451,14 @@ public enum FieldMapBuilder {
     private static func fieldTypeNames(of type: TypeContextWrapper, in machO: MachOFile) -> [String: String] {
         let records: [FieldRecord]
         switch type {
-        case .struct(let model): records = (try? model.descriptor.fieldDescriptor(in: machO).records(in: machO)) ?? []
-        case .class(let model): records = (try? model.descriptor.fieldDescriptor(in: machO).records(in: machO)) ?? []
+        case .struct(let model): records = (try? model.descriptor.fieldDescriptor(in: machO.context).records(in: machO.context)) ?? []
+        case .class(let model): records = (try? model.descriptor.fieldDescriptor(in: machO.context).records(in: machO.context)) ?? []
         case .enum: return [:]
         }
         var names: [String: String] = [:]
         for record in records {
-            guard let field = try? record.fieldName(in: machO),
-                  let mangled = try? record.mangledTypeName(in: machO),
+            guard let field = try? record.fieldName(in: machO.context),
+                  let mangled = try? record.mangledTypeName(in: machO.context),
                   let demangled = try? SymbolicDemangler.demangleType(for: mangled, in: machO.context),
                   let node = try? ExtendedExistentials.resolve(demangled)
             else { continue }
@@ -478,9 +478,9 @@ public enum FieldMapBuilder {
 
     private static func name(of type: TypeContextWrapper, in machO: MachOFile) -> String? {
         switch type {
-        case .enum(let model): return try? model.descriptor.name(in: machO)
-        case .struct(let model): return try? model.descriptor.name(in: machO)
-        case .class(let model): return try? model.descriptor.name(in: machO)
+        case .enum(let model): return try? model.descriptor.name(in: machO.context)
+        case .struct(let model): return try? model.descriptor.name(in: machO.context)
+        case .class(let model): return try? model.descriptor.name(in: machO.context)
         }
     }
 
@@ -493,9 +493,9 @@ public enum FieldMapBuilder {
         var components = [own]
         var next: SymbolOrElement<ContextWrapper>?
         switch type {
-        case .enum(let m): next = try? m.parent(in: machO)
-        case .struct(let m): next = try? m.parent(in: machO)
-        case .class(let m): next = try? m.parent(in: machO)
+        case .enum(let m): next = try? m.parent(in: machO.context)
+        case .struct(let m): next = try? m.parent(in: machO.context)
+        case .class(let m): next = try? m.parent(in: machO.context)
         }
         var hops = 0
         while let link = next, hops < 16 {
@@ -503,13 +503,13 @@ public enum FieldMapBuilder {
             guard case .element(let wrapper) = link else { return nil }
             switch wrapper {
             case .module(let module):
-                guard let name = try? module.descriptor.name(in: machO) else { return nil }
+                guard let name = try? module.descriptor.name(in: machO.context) else { return nil }
                 components.append(name)
                 return components.reversed().joined(separator: ".")
             case .type(let parentType):
                 guard let name = name(of: parentType, in: machO) else { return nil }
                 components.append(name)
-                next = try? wrapper.parent(in: machO)
+                next = try? wrapper.parent(in: machO.context)
             default:
                 return nil   // extension / anonymous / protocol / opaque — can't qualify
             }

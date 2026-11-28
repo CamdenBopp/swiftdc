@@ -194,9 +194,9 @@ public struct SwiftDeclarationDumper: Sendable {
         var anonymous: [(address: UInt64, below: [String])] = []
         var next: SymbolOrElement<ContextWrapper>?
         switch type {
-        case .enum(let m): next = try? m.parent(in: machO)
-        case .struct(let m): next = try? m.parent(in: machO)
-        case .class(let m): next = try? m.parent(in: machO)
+        case .enum(let m): next = try? m.parent(in: machO.context)
+        case .struct(let m): next = try? m.parent(in: machO.context)
+        case .class(let m): next = try? m.parent(in: machO.context)
         }
         var hops = 0
         while let link = next, hops < 64 {
@@ -209,16 +209,16 @@ public struct SwiftDeclarationDumper: Sendable {
             case .type(let parentType):
                 let name: String?
                 switch parentType {
-                case .enum(let m): name = try? m.descriptor.name(in: machO)
-                case .struct(let m): name = try? m.descriptor.name(in: machO)
-                case .class(let m): name = try? m.descriptor.name(in: machO)
+                case .enum(let m): name = try? m.descriptor.name(in: machO.context)
+                case .struct(let m): name = try? m.descriptor.name(in: machO.context)
+                case .class(let m): name = try? m.descriptor.name(in: machO.context)
                 }
                 guard let name else { return nil }
                 chain.append(name)
             default:
                 break
             }
-            next = try? wrapper.parent(in: machO)
+            next = try? wrapper.parent(in: machO.context)
         }
         return (own, anonymous)
     }
@@ -348,9 +348,9 @@ public struct SwiftDeclarationDumper: Sendable {
         if let qualified = FieldMapBuilder.qualifiedName(of: type, in: machO) { return qualified }
         let name: String?
         switch type {
-        case .enum(let model): name = try? model.descriptor.name(in: machO)
-        case .struct(let model): name = try? model.descriptor.name(in: machO)
-        case .class(let model): name = try? model.descriptor.name(in: machO)
+        case .enum(let model): name = try? model.descriptor.name(in: machO.context)
+        case .struct(let model): name = try? model.descriptor.name(in: machO.context)
+        case .class(let model): name = try? model.descriptor.name(in: machO.context)
         }
         return name ?? "?"
     }

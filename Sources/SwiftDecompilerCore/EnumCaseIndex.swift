@@ -115,10 +115,10 @@ public struct EnumCaseIndex: Sendable {
             // No-payload enums only: a payload enum's tags don't index the case
             // list, so its bare immediate is not a declaration index.
             guard descriptor.numberOfPayloadCases == 0 else { continue }
-            guard let name = try? descriptor.name(in: machO),
-                  let records = try? descriptor.fieldDescriptor(in: machO).records(in: machO)
+            guard let name = try? descriptor.name(in: machO.context),
+                  let records = try? descriptor.fieldDescriptor(in: machO.context).records(in: machO.context)
             else { continue }
-            let cases = records.compactMap { try? $0.fieldName(in: machO) }
+            let cases = records.compactMap { try? $0.fieldName(in: machO.context) }
             // Every case name must have resolved and the count must match the
             // descriptor, or the tag→index mapping has a hole and can't be
             // trusted for any index.

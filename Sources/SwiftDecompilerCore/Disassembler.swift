@@ -4548,9 +4548,9 @@ public struct Disassembler: Sendable {
             let offset: Int
             let name: String?
             switch type {
-            case .enum(let model): offset = model.descriptor.offset; name = try? model.descriptor.name(in: machO)
-            case .struct(let model): offset = model.descriptor.offset; name = try? model.descriptor.name(in: machO)
-            case .class(let model): offset = model.descriptor.offset; name = try? model.descriptor.name(in: machO)
+            case .enum(let model): offset = model.descriptor.offset; name = try? model.descriptor.name(in: machO.context)
+            case .struct(let model): offset = model.descriptor.offset; name = try? model.descriptor.name(in: machO.context)
+            case .class(let model): offset = model.descriptor.offset; name = try? model.descriptor.name(in: machO.context)
             }
             if let name, let address = machO.imageAddress(ofOffset: offset) {
                 names[address] = "type descriptor for \(name)"

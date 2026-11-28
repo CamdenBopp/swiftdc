@@ -173,7 +173,7 @@ struct MemberAddressTests {
         }
         let header = "extension AsyncWitness.Countdown: Swift.AsyncIteratorProtocol { | "
         let next = header + "func next() async throws -> Self.Element? |"
-        let isolated = header + "func next(isolation: isolated Swift.Actor?) async throws(Self.Failure) -> Self.Element? |"
+        let isolated = header + "func next(isolation: isolated (any Swift.Actor)?) async throws(Self.Failure) -> Self.Element? |"
         let printed = Self.addresses(in: text)
         #expect(printed[next] == code("ScI4next7ElementQzSgyYaKFTW").map { [$0] }, Comment(rawValue: text))
         #expect(printed[isolated] == code("ScI4next9isolation7ElementQzSgScA_pSgYi_tYa7FailureQzYKFTW").map { [$0] })

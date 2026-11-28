@@ -107,17 +107,17 @@ public struct ClassTypeIndex: Sendable {
         for type in UnrecordedTypes.all(in: machO) {
             switch type {
             case .class(let model):
-                if let name = try? model.descriptor.name(in: machO) { classes.insert(name) }
+                if let name = try? model.descriptor.name(in: machO.context) { classes.insert(name) }
                 if let qualified = FieldMapBuilder.qualifiedName(of: type, in: machO) {
                     qualifiedClasses.insert(qualified)
                 }
             case .struct(let model):
-                if let name = try? model.descriptor.name(in: machO) { nonClasses.insert(name) }
+                if let name = try? model.descriptor.name(in: machO.context) { nonClasses.insert(name) }
                 if let qualified = FieldMapBuilder.qualifiedName(of: type, in: machO) {
                     qualifiedNonClasses.insert(qualified)
                 }
             case .enum(let model):
-                if let name = try? model.descriptor.name(in: machO) { nonClasses.insert(name) }
+                if let name = try? model.descriptor.name(in: machO.context) { nonClasses.insert(name) }
                 if let qualified = FieldMapBuilder.qualifiedName(of: type, in: machO) {
                     qualifiedNonClasses.insert(qualified)
                 }

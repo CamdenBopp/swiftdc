@@ -113,7 +113,7 @@ struct ResilientWitnessIndex {
     /// `(qualified, simple)` names of the conforming type, each nil when it
     /// cannot be read.
     private static func conformingTypeNames(_ conformance: ProtocolConformance, in machO: MachOFile) -> (String?, String?, Bool) {
-        guard let resolved = try? conformance.descriptor.resolvedTypeReference(in: machO) else { return (nil, nil, false) }
+        guard let resolved = try? conformance.descriptor.resolvedTypeReference(in: machO.context) else { return (nil, nil, false) }
         func lastComponent(_ name: String?) -> String? {
             guard let name, let last = name.split(separator: ".").last,
                   last.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" })
@@ -124,9 +124,9 @@ struct ResilientWitnessIndex {
         case .directTypeDescriptor(let wrapper?), .indirectTypeDescriptor(.element(let wrapper)?):
             guard case .type(let type) = wrapper else { return (nil, nil, false) }
             let simple: String? = switch type {
-            case .struct(let descriptor): try? descriptor.name(in: machO)
-            case .enum(let descriptor): try? descriptor.name(in: machO)
-            case .class(let descriptor): try? descriptor.name(in: machO)
+            case .struct(let descriptor): try? descriptor.name(in: machO.context)
+            case .enum(let descriptor): try? descriptor.name(in: machO.context)
+            case .class(let descriptor): try? descriptor.name(in: machO.context)
             }
             let context = try? TypeContextWrapper.forTypeContextDescriptorWrapper(type, in: machO.context)
             let qualified = context.flatMap { FieldMapBuilder.qualifiedName(of: $0, in: machO) }
@@ -148,9 +148,9 @@ struct ResilientWitnessIndex {
             let isGeneric: Bool
             let parent: SymbolOrElement<ContextWrapper>?
             switch current {
-            case .enum(let m): isGeneric = m.descriptor.layout.flags.isGeneric; parent = try? m.parent(in: machO)
-            case .struct(let m): isGeneric = m.descriptor.layout.flags.isGeneric; parent = try? m.parent(in: machO)
-            case .class(let m): isGeneric = m.descriptor.layout.flags.isGeneric; parent = try? m.parent(in: machO)
+            case .enum(let m): isGeneric = m.descriptor.layout.flags.isGeneric; parent = try? m.parent(in: machO.context)
+            case .struct(let m): isGeneric = m.descriptor.layout.flags.isGeneric; parent = try? m.parent(in: machO.context)
+            case .class(let m): isGeneric = m.descriptor.layout.flags.isGeneric; parent = try? m.parent(in: machO.context)
             }
             guard !isGeneric, case .element(let wrapper)? = parent else { return false }
             switch wrapper {

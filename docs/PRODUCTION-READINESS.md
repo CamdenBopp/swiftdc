@@ -61,6 +61,40 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-11-27: the Swift and ObjC metadata forks move to the current upstream stack
+
+**CHANGED (completeness).** MachOSwiftSection moves from 0.24.0 to 0.26.0,
+MachOObjCSection from 0.8.205 to 0.8.208 and MachOKitExtensions from 1.3.0
+to 3.3.0, each with our commits rebased onto it (a615e52b on
+`swiftdc-interim/0.26.0-interface`, 16c40683 on
+`swiftdc-interim/0.8.208-vm-relative`, 55f59104 on
+`swiftdc-interim/3.3.0-vm-relative`). The thunk attribute fix is upstream
+now and dropped out. Both upstreams fail to link into an optimized client:
+their load-time symbol language registration is an internal function only
+C calls, and a release build drops it. Each fork makes it public.
+
+Measured against the 0f277e3 release binary. Suite: 2,301 passed.
+`Tools/blast-radius.sh --real --perf`: 24 lines in 5 files per view, cost
++1.44% instructions and -0.19% footprint in total. `interface`, `dump`,
+`objc`, `layout` over 874 fixture Mach-Os: `objc` and `layout` identical;
+`interface` 331 lines in 52 files (existentials spelled `any`, a
+composition's metatype parenthesized, `@objc protocol` declarations
+printed, `override` on an NSObject subclass's `init`); `dump` 16 lines in 4
+files (a symbolic existential printed as its type, ObjC ancestor comments).
+
+**OPEN.** swift-demangling 0.7.4 prints a closure-propagated
+specialization's argument types run together, `[Swift.IntSwift.Int]`,
+where 0.7.2 printed `[Swift.Int, Swift.Int]`: the 24 lines above. It is
+what `xcrun swift-demangle` prints and upstream matches it on purpose.
+
+**OPEN.** A method or requirement descriptor whose flags spell no known
+kind is now skipped by MetadataSymbolizer and SelfTypeIndex. No fixture
+has one, so no test holds those three guards.
+
+**DEAD END.** lynnswap's MachOObjCSection fork (bounded metadata reads,
+self binds): none of its 49 non-merge commits applies to 0.8.208; it left
+upstream at 0.8.106.
+
 ## 2026-11-27: the MachOObjCSection fork takes three upstream fixes
 
 **CHANGED (robustness).** The MachOObjCSection pin moves to e0c52c74,

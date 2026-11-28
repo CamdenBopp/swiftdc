@@ -1,5 +1,5 @@
 {
-  "originHash" : "161c02d8842e663242ba423f64e325f5585d582cdd6b1b229bf033fdeb955515",
+  "originHash" : "c760a60b789d6c17359a79642338f3d6505de44c56cc7505453844e8599b4afb",
   "pins" : [
     {
       "identity" : "associatedobject",
@@ -33,8 +33,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/Mx-Iris/FrameworkToolbox",
       "state" : {
-        "revision" : "9fa37fa0f6eb6c3eb22fa92aca55045b6508c6dc",
-        "version" : "0.12.0"
+        "revision" : "25cc660fcad421bcac885a764ee3f1f4e1b6b116",
+        "version" : "0.21.0"
       }
     },
     {
@@ -50,7 +50,7 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/CamdenBopp/MachOKitExtensions.git",
       "state" : {
-        "revision" : "06195c5f9d6e3a3a5fb109cbfb0b847f66cbf5eb"
+        "revision" : "55f591047793b353a94d539142b381232c5d57d5"
       }
     },
     {
@@ -58,7 +58,7 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/CamdenBopp/MachOObjCSection.git",
       "state" : {
-        "revision" : "e0c52c748586d38a4991ced3e70bbe0a85d5c27f"
+        "revision" : "16c406835873b9348a030c9570b021ec6a4b5b21"
       }
     },
     {
@@ -66,7 +66,7 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/CamdenBopp/MachOSwiftSection",
       "state" : {
-        "revision" : "327984f3e854dfa691f23255ad57080e783e5fd6"
+        "revision" : "a615e52ba181fb57570425e38e28ad6218ed2166"
       }
     },
     {
@@ -199,8 +199,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/MxIris-Reverse-Engineering/swift-demangling",
       "state" : {
-        "revision" : "f4408116439b6fc38a984b5ad7645f1a83dfe69c",
-        "version" : "0.7.2"
+        "revision" : "2d3181d0b767244322b9633b2e49a925b2fd9ead",
+        "version" : "0.7.4"
       }
     },
     {

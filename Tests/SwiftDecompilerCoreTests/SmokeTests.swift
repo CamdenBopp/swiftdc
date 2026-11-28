@@ -2,7 +2,7 @@ import Testing
 import Foundation
 import Dependencies
 import Ccapstone
-@_spi(Internals) import MachOFoundation  // re-exports MachOSymbols → SymbolIndexStore, \.symbolIndexStore
+@_spi(Internals) import SwiftSymbols  // SwiftSymbolIndexStore, \.swiftSymbolIndexStore
 @testable import SwiftDecompilerCore
 
 private func operand(_ value: StructuredOperand) -> StructuredOperandInfo {
@@ -76,7 +76,7 @@ func withStableDependencies<R>(
 ) async rethrows -> R {
     try await withDependencies(
         isolation: isolation,
-        { $0.symbolIndexStore = .shared },
+        { $0.swiftSymbolIndexStore = .shared },
         operation: operation
     )
 }

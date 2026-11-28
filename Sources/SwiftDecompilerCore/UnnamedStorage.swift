@@ -52,7 +52,7 @@ public enum UnnamedStorage {
     }
 
     private static func hasNoRecords(_ descriptor: some TypeContextDescriptorProtocol, in machO: MachOFile) -> Bool {
-        ((try? descriptor.fieldDescriptor(in: machO).records(in: machO)) ?? []).isEmpty
+        ((try? descriptor.fieldDescriptor(in: machO.context).records(in: machO.context)) ?? []).isEmpty
     }
 
     private static func counted(_ count: Int, _ noun: String) -> String {

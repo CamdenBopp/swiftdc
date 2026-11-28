@@ -115,13 +115,13 @@ public struct VTableIndex: Sendable {
         var descriptorsByName: [String: Set<Int>] = [:]
         for type in UnrecordedTypes.all(in: machO) {
             guard case .class(let model) = type,
-                  let typeName = try? model.descriptor.name(in: machO)
+                  let typeName = try? model.descriptor.name(in: machO.context)
             else { continue }
             descriptorsByName[typeName, default: []].insert(model.descriptor.offset)
         }
         for type in UnrecordedTypes.all(in: machO) {
             guard case .class(let model) = type,
-                  let typeName = try? model.descriptor.name(in: machO),
+                  let typeName = try? model.descriptor.name(in: machO.context),
                   descriptorsByName[typeName, default: []].count == 1
             else { continue }
             // The scalar metadata slots start at the immediate members only

@@ -188,7 +188,7 @@ public struct PayloadEnumCaseIndex: Sendable {
             // Payload enums only: a no-payload enum is `EnumCaseIndex`'s domain
             // (its bare tag IS the declaration index).
             guard descriptor.numberOfPayloadCases > 0 else { continue }
-            guard let name = try? descriptor.name(in: machO) else { continue }
+            guard let name = try? descriptor.name(in: machO.context) else { continue }
 
             guard let size = (try? calculator.typeLayout(forDescriptor: .enum(descriptor)))?.size,
                   let layout = calculator.enumCaseLayoutResult(forDescriptor: .enum(descriptor))
@@ -241,14 +241,14 @@ public struct PayloadEnumCaseIndex: Sendable {
     private static func payloadWordCounts(
         of descriptor: EnumDescriptor, in machO: MachOFile
     ) -> [String: Int?] {
-        guard let records = try? descriptor.fieldDescriptor(in: machO).records(in: machO) else { return [:] }
+        guard let records = try? descriptor.fieldDescriptor(in: machO.context).records(in: machO.context) else { return [:] }
         var counts: [String: Int?] = [:]
         for record in records {
-            guard let caseName = try? record.fieldName(in: machO) else { continue }
+            guard let caseName = try? record.fieldName(in: machO.context) else { continue }
             // The record's mangled type text, read directly: no demangling, so no
             // symbolic-reference resolution through the image's fixup tables (a
             // shared, lazily built cache that concurrent analyses raced on).
-            counts[caseName] = (try? record.mangledTypeName(in: machO)).flatMap { wordScalarTupleArity(mangled: $0.typeString) }
+            counts[caseName] = (try? record.mangledTypeName(in: machO.context)).flatMap { wordScalarTupleArity(mangled: $0.typeString) }
         }
         return counts
     }
