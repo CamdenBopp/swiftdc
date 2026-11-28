@@ -52,7 +52,7 @@ let package = Package(
         // 3.x (readers take a `ReadingContext`, `machO.context`), makes a
         // method's and a requirement's kind optional, which swiftdc declines
         // on, and takes swift-demangling 0.7.4.
-        // INTERIM FORK: 0.26.0 plus nine commits, branch
+        // INTERIM FORK: 0.26.0 plus ten commits, branch
         // swiftdc-interim/0.26.0-interface. A relative pointer's delta counts
         // in memory, so the file context goes file offset -> address -> file
         // offset through each end's own segment, and a target with no file
@@ -66,12 +66,13 @@ let package = Package(
         // printed as itself, and a vtable offset under a resilient superclass
         // called relative. And the symbol-language registration entry point
         // made public, which an optimized build otherwise strips and fails to
-        // link. The `@objc` thunk commit the 0.24.0 fork carried is upstream
+        // link. A field descriptor of undefined kind reads as `.unknown`
+        // where upstream force-unwraps it. The `@objc` thunk commit the 0.24.0 fork carried is upstream
         // in 0.26.0. Return to an upstream version pin once these ship there;
         // see docs/PRODUCTION-READINESS.md.
         .package(
             url: "https://github.com/CamdenBopp/MachOSwiftSection",
-            revision: "a615e52ba181fb57570425e38e28ad6218ed2166"
+            revision: "daf03b376f363548182e912e1cac1f1e6c745a94"
         ),
         // INTERIM FORK: upstream 3.3.0 plus `MachOSegmentMap`, branch
         // swiftdc-interim/3.3.0-vm-relative. The file-to-memory mapping everything
@@ -151,12 +152,14 @@ let package = Package(
         // loads, and three upstream p-x9 fixes MxIris has not merged: a null
         // relative method implementation reads as zero, in a file and in a
         // loaded image, and a protocol's list pointer with the list-of-lists
-        // bit set is not read as a list. Its symbol-language registration
+        // bit set is not read as a list. A list or element outside the file
+        // reads as empty or nil where upstream is `try!`, and a relative list
+        // of lists whose offsets name nothing is declined. Its symbol-language registration
         // entry point is public, as in the MachOSwiftSection fork. An exact pin would be the upstream
         // one; see the note above on why it is not.
         .package(
             url: "https://github.com/CamdenBopp/MachOObjCSection.git",
-            revision: "16c406835873b9348a030c9570b021ec6a4b5b21"
+            revision: "e55c0dbc863d74d56b2bf86b6603d7aabdded3e8"
         ),
         // INTERIM FORKS of p-x9's binary-parsing and file packages: their reads
         // of file bytes use loadUnaligned. swift-binary-parse-support is 0.3.0,

@@ -121,3 +121,43 @@ private func fixturesPresent() -> Bool {
     #expect(names.unique[witness] == nil, "named \(names.unique[witness] ?? "")")
     #expect(names.folded[witness] == nil)
 }
+
+/// A field descriptor whose kind is not one the ABI defines. Its two bytes
+/// are file bytes; MachOSwiftSection 0.26.0 force-unwrapped the enum made
+/// from them, and its `@objc` protocol index reads every record's kind, so
+/// `interface` and `dump` trapped (`Tools/fuzz.swift metadata
+/// libSample.stripped.dylib 60 777`, mutant 22: one byte in
+/// `__swift5_fieldmd`). True behaviour: the record is of no known kind, so
+/// it is not an `@objc` protocol's, and nothing else reads the kind: the
+/// output is the intact file's.
+@Test func aFieldDescriptorOfUnknownKindIsReadWithoutATrapIfPresent() async throws {
+    let fixture = "Fixtures/Sample/libSample.stripped.dylib"
+    guard FileManager.default.fileExists(atPath: fixture) else { return }
+    let intact = try BinaryLoader.load(path: fixture)
+    let section = try #require(intact.sections.first { $0.sectionName == "__swift5_fieldmd" })
+    var data = try Data(contentsOf: URL(fileURLWithPath: fixture))
+    func u16(_ at: Int) -> UInt16 { data.subdata(in: at..<at + 2).withUnsafeBytes { $0.loadUnaligned(as: UInt16.self) } }
+    func u32(_ at: Int) -> UInt32 { data.subdata(in: at..<at + 4).withUnsafeBytes { $0.loadUnaligned(as: UInt32.self) } }
+    // Each record: name, superclass, kind (u16 at 8), record size (u16 at
+    // 10), field count (u32 at 12), then its fields. The first class's (1).
+    var cursor = Int(section.offset)
+    let end = cursor + Int(section.size)
+    var kindField: Int?
+    while cursor + 16 <= end {
+        if u16(cursor + 8) == 1 { kindField = cursor + 8; break }
+        cursor += 16 + Int(u32(cursor + 12)) * Int(u16(cursor + 10))
+    }
+    let field = try #require(kindField, "no class record in \(fixture)")
+    let undefined = UInt16(0x0101)
+    withUnsafeBytes(of: undefined.littleEndian) { data.replaceSubrange(field..<field + 2, with: $0) }
+    let url = FileManager.default.temporaryDirectory
+        .appendingPathComponent("swiftdc-unknown-field-kind-\(UUID().uuidString).dylib")
+    try data.write(to: url)
+    defer { try? FileManager.default.removeItem(at: url) }
+
+    let machO = try BinaryLoader.load(path: url.path)
+    let expected = try await withStableDependencies { try await InterfaceReconstructor().reconstruct(intact) }
+    let interface = try await withStableDependencies { try await InterfaceReconstructor().reconstruct(machO) }
+    #expect(interface == expected)
+    #expect(!interface.isEmpty)
+}

@@ -61,6 +61,44 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-11-28: three traps the 0.26.0 stack added, found by fuzzing
+
+**FIXED (robustness).** `Tools/fuzz.swift` on the 0f277e3 and c2aecd5
+release binaries, the five recorded campaigns and seven more fixtures.
+The old stack: 0 crashes. The new one trapped on three corrupt files it
+used to read, each in a reader MachOSwiftSection 0.26.0 newly reaches:
+
+- `FieldDescriptor.kind` force-unwrapped the enum made from a record's
+  two kind bytes, and the `@objc` protocol index reads every record's
+  kind: `interface` and `dump` (`metadata libSample.stripped.dylib 60
+  777`, mutant 22). Fork daf03b37: an undefined kind is `.unknown`.
+- 0.26.0 reads the method and protocol lists of every Swift class's
+  `class_ro_t`, reached through Swift metadata, which the Objective-C
+  preflight never sees. A `baseProtocols` pointer resolving to the Mach-O
+  header gave a count of 2^56 and `try! readData`: `dump`, `interface`,
+  `analyze` (`metadata libGenericClassPacks.dylib 80 4242`, mutant 32).
+  MachOObjCSection 2784fcb: a list or optional element outside the file
+  reads as empty or nil.
+- The same mutant's `baseMethods` with its low bit set is read as a
+  relative list of lists, which only a shared cache has, and
+  `numericCast` of the entries' negative sum trapped. MachOObjCSection
+  e55c0dbc: declined.
+
+Pins: MachOSwiftSection daf03b37, MachOObjCSection e55c0dbc. After:
+12,800 runs over eight fixtures (seed 20261128) and the two finding
+campaigns, 0 crashes, 0 timeouts. Full enforcing suite 2,307 passed;
+`Tools/blast-radius.sh --real --perf` against 82ce873, 0 lines changed in
+3,532 renders, instructions -0.01%, footprint +0.08%.
+`aFieldDescriptorOfUnknownKindIsReadWithoutATrapIfPresent` and
+`ObjCReaderHardeningTests` patch a fixture the same way; each was seen
+trapping without its fix, the two Objective-C fixes reverted separately.
+
+**OPEN (robustness).** The same class remains where no fuzz run reached
+it: `GenericPackShapeDescriptor.kind` and `GenericValueDescriptor.type`
+force-unwrap in MachOSwiftSection, and MachOObjCSection keeps twelve
+`try!` (five non-optional element reads in its file helper, seven
+elsewhere). The fuzz campaigns are not in the gate.
+
 ## 2026-11-28: the file I/O forks move to current upstream
 
 **CHANGED (robustness).** swift-fileio moves from 0.14.0 to 0.16.1

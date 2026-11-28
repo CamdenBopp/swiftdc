@@ -1,5 +1,5 @@
 {
-  "originHash" : "0e0ec384f60fa19595d3167ed5892320a63871e9f871dfdefebae2ad9dc5b56b",
+  "originHash" : "1058c66214bd67d4d5d678a4cfc2018ca7f7267fc7dd935ae38be23d4952acbf",
   "pins" : [
     {
       "identity" : "associatedobject",
@@ -58,7 +58,7 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/CamdenBopp/MachOObjCSection.git",
       "state" : {
-        "revision" : "16c406835873b9348a030c9570b021ec6a4b5b21"
+        "revision" : "e55c0dbc863d74d56b2bf86b6603d7aabdded3e8"
       }
     },
     {
@@ -66,7 +66,7 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/CamdenBopp/MachOSwiftSection",
       "state" : {
-        "revision" : "a615e52ba181fb57570425e38e28ad6218ed2166"
+        "revision" : "daf03b376f363548182e912e1cac1f1e6c745a94"
       }
     },
     {
