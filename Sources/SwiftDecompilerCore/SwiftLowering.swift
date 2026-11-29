@@ -293,11 +293,34 @@ extension SwiftLowering {
            map.trustLimitReason == nil, map.fields.isEmpty {
             return (0, 0)
         }
+        guard let registers = directValueRegisters(
+            of: type, fieldMaps: fieldMaps, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex)
+        else { return nil }
+        let floats = registers.count(where: \.isFloat)
+        return (registers.count - floats, floats)
+    }
+
+    /// One register of a struct passed directly: the bytes of the value it
+    /// carries (integers that share a chunk are merged into one) and its
+    /// bank.
+    struct ValueRegister: Equatable {
+        let begin: Int
+        var end: Int
+        let isFloat: Bool
+    }
+
+    /// The registers a struct's scalars lower to, in the order they are
+    /// assigned, each bank counting on its own. Not capped at four: the
+    /// caller decides what a longer list means.
+    static func directValueRegisters(
+        of type: String, fieldMaps: [String: FieldMap],
+        enumCaseIndex: EnumCaseIndex = EnumCaseIndex(), classTypeIndex: ClassTypeIndex = ClassTypeIndex()
+    ) -> [ValueRegister]? {
         var pieces: [ScalarPiece] = []
         guard collectScalars(of: type, at: 0, fieldMaps: fieldMaps, enumCaseIndex: enumCaseIndex,
                              classTypeIndex: classTypeIndex, depth: 0, pieces: &pieces)
         else { return nil }
-        var integers = 0, floats = 0
+        var registers: [ValueRegister] = []
         var previous: ScalarPiece?
         for piece in pieces.sorted(by: { $0.begin < $1.begin }) {
             // Two scalars at the same bytes are not one struct's fields: the
@@ -306,14 +329,14 @@ extension SwiftLowering {
             // An integer joins the register of the piece just before it when
             // that piece is an integer ending in the chunk this one starts in.
             let joinsPrevious = previous.map { !$0.isFloat && ($0.end - 1) / 8 == piece.begin / 8 } ?? false
-            if piece.isFloat {
-                floats += 1
-            } else if !joinsPrevious {
-                integers += 1
+            if !piece.isFloat, joinsPrevious {
+                registers[registers.count - 1].end = piece.end
+            } else {
+                registers.append(ValueRegister(begin: piece.begin, end: piece.end, isFloat: piece.isFloat))
             }
             previous = piece
         }
-        return (integers, floats)
+        return registers
     }
 
     /// One scalar a struct lowers to, at its bytes `begin ..< end` from the
