@@ -61,6 +61,57 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-11-29: sprint E12-b, nothing follows a runtime call that never returns
+
+**FIXED (soundness).** LLVM puts no trap after a call to a no-return
+function on Mach-O, so the block laid out after it belongs to another
+branch. The graph gave every call a fall-through edge, and
+`terminalcall.s` (hand-written: swiftc ends its own no-return calls with
+`brk #1`) rendered
+
+    swift_errorInMain(arg0)
+    goto loc_3dc          // terminal_mark(2); return
+
+and merged a result of 7 into the aborting path. A call proved to be one
+of `SwiftRuntimeSignatures.neverReturns`, bound to the runtime itself, now
+carries the fact `Instruction.Facts.neverReturns`. `FunctionCFG` ends the
+block there with no successor, the structured view prints `// no
+fall-through`, and the flat view prints the same line before the
+statements it lists next. Both a `bl` to the import and a `blr` through
+its slot are covered. Where the compiler's own trap follows the call
+(`swift_task_asyncMainDrainQueue(); brk #1` in every async `main`), the
+block still ends at the trap and renders as before: cutting there too
+made `main` two blocks, which changed 16 fixtures' `trap()` lines and took
+their straight-line idiom folding away.
+
+Blast radius (`Tools/blast-radius.sh --real --perf`, 3,716 renders): only
+`libTerminalCall.dylib` changed, 11 structured, 4 flat and 12 JSON lines;
+instructions +0.36%, footprint -0.15%.
+
+Declined, and pinned: a runtime entry that returns nothing and returns
+(`swift_deallocObject`), a call through an unnamed register, and the same
+no-return names bound to another library (`libTerminalCallShadow` against
+`terminalcallkit.c`, whose functions return).
+
+**OPEN (soundness), measured on the same shape with `bl _abort`.** `abort()` followed by
+another branch's block still renders `abort(); goto loc_…`. The SDK C
+table records no `noreturn` attribute, so `abort`, `exit`, `_exit`,
+`__stack_chk_fail`, `__assert_rtn` and `os_crash` prove nothing here.
+Compiled C has the shape: clang -O2 lays out `if (x == 3) abort(); if
+(x == 4) exit(2);` as `bl _f.cold.1` directly followed by `bl _abort`. The
+generator would have to carry the attribute, and `objc_exception_throw`
+and `__cxa_throw` need their unwind edge kept apart from their normal one.
+`swift_task_drainGlobalExecutor` is in the no-return set and has no
+provider record, so it declines too. `swift_unexpectedError` is not in the
+set (it takes its error in x21); every compiled call to it is followed by
+`brk #1`, which already ends the block.
+
+**OPEN (reconstruction).** Code after such a call that nothing branches to
+is still listed, under its own label in the structured view. It is
+unreachable from the call; whether another function enters it is not
+checked.
+
+
 ## 2026-11-29: sprint C01-b, a returned function value is its two words together
 
 **FIXED (completeness).** A function value comes back as its code in x0

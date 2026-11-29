@@ -78,7 +78,10 @@ struct FunctionCFG: Sendable, Equatable {
             // A trap ends its block like a return, though Capstone classes
             // BRK/UDF as sequential; function-start extents can hold
             // unreachable instructions after it, which are not its body.
-            if insn.isTrap, index + 1 < instructions.count {
+            // So does a call proved never to return, unless the compiler's
+            // own trap follows it: that trap is already the block's end.
+            if insn.endsExecution, index + 1 < instructions.count,
+               insn.isTrap || !instructions[index + 1].isTrap {
                 leaders.insert(instructions[index + 1].address)
             }
             switch insn.controlFlow {
@@ -153,7 +156,8 @@ struct FunctionCFG: Sendable, Equatable {
             // A trap (`brk`/`udf`) never returns or falls through; Capstone
             // classifies it as sequential, so drop the spurious fall-through edge
             // that would otherwise make the trap sink look like ordinary code.
-            if last.isTrap { return [] }
+            // A call proved never to return has none either.
+            if last.endsExecution { return [] }
             return next.map { [$0] } ?? []
         }
     }

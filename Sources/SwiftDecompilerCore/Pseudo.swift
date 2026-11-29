@@ -28,7 +28,7 @@ public extension DisassembledFunction {
         var statements: [String] = []
         var declarations: [Int: String] = [:]   // statement index -> declared name
         var hiddenCalls = 0
-        for insn in instructions {
+        for (index, insn) in instructions.enumerated() {
             let recovered = Self.pseudoStatement(of: insn, hideRuntime: hideRuntime)
             if hideRuntime, recovered == nil, Self.isHiddenCall(insn) { hiddenCalls += 1 }
             let fallback: String? = if insn.controlFlow != .return { nil }
@@ -37,6 +37,13 @@ public extension DisassembledFunction {
                 else { nil }
             if let statement = recovered ?? fallback {
                 statements += statement.components(separatedBy: "\n")
+            }
+            // The flat view lists what follows a call that never returns
+            // straight after it, as if it ran next. A trap there says it
+            // already.
+            if recovered != nil, insn.facts.neverReturns, index + 1 < instructions.count,
+               !instructions[index + 1].isTrap {
+                statements.append(ControlFlowStructure.noFallThrough)
             }
             // A loop's counters, declared before the loop is entered: the
             // flat view has no loop to declare them at, and read them

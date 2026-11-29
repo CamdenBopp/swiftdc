@@ -545,6 +545,11 @@ $SWIFTC -parse-as-library -O -emit-library -module-name ThickResult thickresult.
 $SWIFTC -parse-as-library -Osize -emit-library -module-name ThickResult thickresult.swift "$THICK_RESULT_TMP/entry.o" -o libThickResult.size.dylib
 rm -rf "$THICK_RESULT_TMP"
 
+echo "==> a runtime call that never returns, and the same names bound to a library whose functions return (terminalcall.s, terminalcallkit.c; hand-written)"
+$CLANG -O2 -mmacosx-version-min=15.0 -dynamiclib terminalcallkit.c -Wl,-install_name,@rpath/libTerminalCallKit.dylib -o libTerminalCallKit.dylib
+$CLANG -arch arm64 -mmacosx-version-min=15.0 -dynamiclib terminalcall.s -L"$(xcrun --show-sdk-path)/usr/lib/swift" -lswiftCore -o libTerminalCall.dylib
+$CLANG -arch arm64 -mmacosx-version-min=15.0 -dynamiclib terminalcall.s -L. -lTerminalCallKit -o libTerminalCallShadow.dylib
+
 echo "==> a one-case enum between other parameters (singletonslot.swift, -Onone, -Osize, and -Onone with library evolution)"
 $SWIFTC -parse-as-library -Onone -emit-library -module-name SingletonSlot singletonslot.swift -o libSingletonSlot.dylib
 $SWIFTC -parse-as-library -Osize -emit-library -module-name SingletonSlot singletonslot.swift -o libSingletonSlot.size.dylib

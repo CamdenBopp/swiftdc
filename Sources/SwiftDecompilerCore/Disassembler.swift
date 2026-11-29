@@ -208,6 +208,12 @@ public struct Instruction: Sendable {
         /// Exact symbol/provider binding for a supported ABI. Consumers still
         /// need a declaration before claiming parameters, results or effects.
         var namedABIContract: Bool = false
+        /// The exact target is a runtime entry point whose declaration says
+        /// it never returns (`SwiftRuntimeSignatures.neverReturns`), bound to
+        /// its own provider. Nothing follows such a call: no fall-through
+        /// edge, result or later effect. A matching spelling alone, or a
+        /// function that merely returns nothing, proves none of that.
+        var neverReturns: Bool = false
         /// The exact in-image body preserves x21, including every outgoing
         /// transfer. No source ABI, arity or memory contract is implied.
         var bodyPreservesSwiftError: Bool = false
@@ -4737,6 +4743,7 @@ public struct Disassembler: Sendable {
                 resolver.namedABIContract(at: $0, named: callee)
             } ?? false
             facts.nonThrowingABIContract = ValueTracer.hasKnownNonThrowingABIName(callee) && facts.namedABIContract
+            facts.neverReturns = facts.namedABIContract && SwiftRuntimeSignatures.neverReturns.contains(callee)
             return Instruction(address: insn.address, text: insn.text, annotation: insn.annotation,
                                controlFlow: insn.controlFlow, branchTarget: insn.branchTarget,
                                callArguments: insn.callArguments, callSelf: insn.callSelf,
@@ -5138,6 +5145,10 @@ public struct Disassembler: Sendable {
             facts.arcIdentityContract = resolver.arcIdentityContract(for: value, named: resolved.name)
             facts.namedABIContract = resolver.namedABIContract(for: value, named: resolved.name)
             facts.nonThrowingABIContract = ValueTracer.hasKnownNonThrowingABIName(resolved.name) && facts.namedABIContract
+            facts.neverReturns = facts.namedABIContract && SwiftRuntimeSignatures.neverReturns.contains(resolved.name)
+            // A call that never returns ends its block: the edge to what
+            // follows it goes.
+            if facts.neverReturns { changesCFG = true }
             facts.bodyPreservesSwiftError = resolver.bodyPreservesSwiftError(for: value)
             facts.bodyProjectsBoxedExistential = resolver.bodyProjectsBoxedExistential(for: value)
             let protocolWitness = protocolWitnessCall(value, site: insn.address)

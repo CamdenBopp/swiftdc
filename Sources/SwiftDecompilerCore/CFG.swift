@@ -65,4 +65,13 @@ extension Instruction {
         let mnemonic = text.prefix { $0 != " " && $0 != "\t" }
         return mnemonic == "brk" || mnemonic == "udf" || mnemonic == "trap"
     }
+
+    /// Nothing runs after this instruction in the function: a trap, or a
+    /// call proved to be a runtime entry point declared never to return.
+    /// The compiler puts no trap after such a call, so the block laid out
+    /// next is not its continuation (`bl swift_errorInMain` followed by
+    /// another branch's `mark(2); ret` read `swift_errorInMain(); mark(2)`).
+    var endsExecution: Bool {
+        isTrap || facts.neverReturns
+    }
 }
