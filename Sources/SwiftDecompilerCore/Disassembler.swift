@@ -3337,6 +3337,17 @@ public struct Disassembler: Sendable {
             Disassembler.stripLeadingUnderscore(rawSymbol) == "$sSS9hasPrefixySbSSF"
                 && ["/usr/lib/swift/libswiftCore.dylib", "@rpath/libswiftCore.dylib"].contains(libraryName)
         }
+
+        /// Whether the system ships the library this import binds to. Each
+        /// of those is built with library evolution, so a struct or enum of
+        /// one is frozen as `SDKFrozenTypes` lists it or else resilient, and
+        /// a resilient value's `self` always travels by address in x20. A
+        /// library the program brings (`@rpath/…`, `@loader_path/…`, a path
+        /// anywhere else) is built either way, and its import does not say.
+        var isSystemLibrary: Bool {
+            let library = NonThrowingABIProviders.canonicalLibrary(libraryName)
+            return library.hasPrefix("/usr/lib/") || library.hasPrefix("/System/")
+        }
     }
 
     private func importedStubFunctions(in machO: MachOFile) -> [UInt64: ImportedFunctionReference] {
@@ -10117,6 +10128,9 @@ public struct Disassembler: Sendable {
         // Missing body summaries and demangled names are not external ABI
         // proof. Both receiver consumers use the same exact loader binding.
         var importedStringReceiverSites: Set<UInt64> = []
+        /// The calls bound to a function of a library the system does not
+        /// ship, whose build this image holds no record of.
+        var programLibrarySites: Set<UInt64> = []
         for insn in function.instructions where calleeByAddress[insn.address] != nil {
             let imported: ImportedFunctionReference?
             if let target = insn.branchTarget {
@@ -10127,6 +10141,10 @@ public struct Disassembler: Sendable {
             if let imported, imported.isStringHasPrefix,
                resolver.demangleSymbol(imported.rawSymbol) == calleeByAddress[insn.address] {
                 importedStringReceiverSites.insert(insn.address)
+            }
+            if let imported, !imported.isSystemLibrary,
+               resolver.demangleSymbol(imported.rawSymbol) == calleeByAddress[insn.address] {
+                programLibrarySites.insert(insn.address)
             }
         }
 
@@ -10173,6 +10191,180 @@ public struct Disassembler: Sendable {
             default: false
             }
         }
+        let instructionIndexByAddress = Dictionary(
+            function.instructions.enumerated().map { ($0.element.address, $0.offset) }, uniquingKeysWith: { first, _ in first })
+        let branchTargetAddresses = Set(function.instructions.compactMap { insn in
+            insn.controlFlow == .call ? nil : insn.branchTarget
+        })
+        /// The general registers `callee`'s formals take, when every one of
+        /// them is proven: a by-value `self` starts in the register after.
+        func formalGeneralRegisterCount(of callee: String) -> Int? {
+            guard let signature = DisassembledFunction.splitSignature(callee),
+                  let range = DisassembledFunction.outermostArgumentListRange(of: signature.head)
+            else { return callee.contains(".getter : ") ? 0 : nil }
+            var count = 0
+            for parameter in DisassembledFunction.splitTopLevelArguments(signature.head[range]) {
+                let type = Self.parameterType(parameter)
+                guard !type.hasPrefix("inout ") else { count += 1; continue }
+                switch SwiftLowering.of(type, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex) {
+                case .oneInteger: count += 1
+                case .oneFloat, .zeroSized: break
+                case .direct, .unknown: return nil
+                }
+            }
+            return count
+        }
+        /// How many general registers the call at `insn` may hand back.
+        func resultGeneralRegisterBound(of insn: Instruction) -> Int {
+            guard Self.isSwiftCall(insn, swiftTargets: swiftTargets) else { return 2 }
+            guard let callee = calleeByAddress[insn.address] else { return 4 }
+            if callee.hasSuffix(" -> ()") { return 0 }
+            guard let result = Self.swiftReturnTypeName(forDemangledName: callee) else { return 4 }
+            switch SwiftLowering.of(result, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex) {
+            case .zeroSized, .oneFloat: return 0
+            case .oneInteger: return 1
+            case .direct, .unknown: return 4
+            }
+        }
+        /// Whether a by-value `self` is ruled out at the call at `address`.
+        /// It would start in the general register after the formals, which
+        /// the caller has to set. When, walking back in a straight line, an
+        /// earlier call is reached before anything wrote that register, and
+        /// that call cannot have returned in it, the register holds what the
+        /// earlier callee left: no `self`. Then `self` is indirect and x20
+        /// is the only place for it.
+        func byValueSelfIsRuledOut(callee: String, at address: UInt64) -> Bool {
+            guard let first = formalGeneralRegisterCount(of: callee), first < 8,
+                  var index = instructionIndexByAddress[address] else { return false }
+            let key = "x\(first)", narrow = "w\(first)"
+            while index > 0 {
+                // A join: some other path may have set the register.
+                guard !branchTargetAddresses.contains(function.instructions[index].address) else { return false }
+                index -= 1
+                let insn = function.instructions[index]
+                if insn.controlFlow == .call {
+                    return insn.branchTarget != nil && first >= resultGeneralRegisterBound(of: insn)
+                }
+                guard insn.controlFlow == .sequential, let written = insn.detail?.writtenRegisterKeys,
+                      !written.contains(key), !written.contains(narrow) else { return false }
+            }
+            return false
+        }
+        /// Whether x8 at the call at `address` is an address of this
+        /// function's making, written for the call: a frame or static
+        /// address whose write nothing reads before the call. x8 does not
+        /// survive a call, so such a write is the callee's or dead. An x8
+        /// this function only received, or one it wrote and used itself, is
+        /// no evidence of what the callee takes.
+        func resultAddressIsSetForCall(_ value: AbstractValue, at address: UInt64) -> Bool {
+            switch value {
+            case .frame, .address: break
+            default: return false
+            }
+            guard var index = instructionIndexByAddress[address] else { return false }
+            while index > 0 {
+                guard !branchTargetAddresses.contains(function.instructions[index].address) else { return false }
+                index -= 1
+                let insn = function.instructions[index]
+                guard insn.controlFlow == .sequential, let detail = insn.detail,
+                      !detail.readRegisterKeys.contains("x8"), !detail.readRegisterKeys.contains("w8")
+                else { return false }
+                if detail.writtenRegisterKeys.contains("x8") { return true }
+            }
+            return false
+        }
+        /// The types a call of this function returns through a result
+        /// address it was handed. A type returned indirectly has more than
+        /// four words or no fixed layout here, and the same rule passes it
+        /// indirectly as a `self`: by address, in x20.
+        let indirectlyReturnedTypes: Set<String> = {
+            var types = Set<String>()
+            for insn in function.instructions {
+                guard let site = sites[insn.address], resultAddressIsSetForCall(site.indirectResult, at: insn.address),
+                      Self.isSwiftCall(insn, swiftTargets: swiftTargets),
+                      let callee = calleeByAddress[insn.address],
+                      let result = Self.swiftReturnTypeName(forDemangledName: callee) else { continue }
+                types.insert(result)
+            }
+            return types
+        }()
+        /// The value types of a library the program brings whose instance
+        /// members are the only thing that can take some value this function
+        /// writes to x20. x20 is callee-saved, so a value written there that
+        /// no instruction of this function reads before it is replaced is
+        /// either dead or a callee's context register input. The compiler
+        /// emits no dead write, so when every call in its reach that could
+        /// take x20 is an instance member of one type, a member of that type
+        /// takes it: the type's `self` travels by address.
+        let soleContextConsumerTypes: Set<String> = {
+            guard !programLibrarySites.isEmpty else { return [] }
+            let instructions = function.instructions
+            var proven = Set<String>()
+            for (start, write) in instructions.enumerated()
+            where write.controlFlow == .sequential && write.detail?.writtenRegisterKeys.contains("x20") == true {
+                var consumer: String?
+                var sound = true
+                var seen = Set<Int>()
+                var work = [start + 1]
+                walk: while let index = work.popLast() {
+                    guard index < instructions.count else { sound = false; break }
+                    guard seen.insert(index).inserted else { continue }
+                    let insn = instructions[index]
+                    guard let detail = insn.detail else { sound = false; break }
+                    let leavesFunction = insn.controlFlow == .branch
+                        && insn.branchTarget.map { instructionIndexByAddress[$0] == nil } != false
+                        && function.switchTargets[insn.address] == nil
+                    if insn.controlFlow == .call || leavesFunction {
+                        // What this callee may do with x20.
+                        guard let target = insn.branchTarget else { sound = false; break walk }
+                        if let summary = registerSummaries[target] {
+                            guard summary.provenEntryRegisterReads & (1 << 20) == 0,
+                                  summary.mayReadRegisters & (1 << 20) == 0 else { sound = false; break walk }
+                        } else if resolver.importedFunction(at: target) == nil {
+                            // A body of this image with no summary: unread.
+                            sound = false; break walk
+                        } else if Self.isSwiftCall(insn, swiftTargets: swiftTargets) {
+                            guard let callee = calleeByAddress[insn.address] else { sound = false; break walk }
+                            if !DisassembledFunction.takesNoSelf(callee),
+                               !DisassembledFunction.receivesThinMetatype(callee, classTypeIndex: classTypeIndex) {
+                                guard programLibrarySites.contains(insn.address),
+                                      let owner = Self.qualifiedSelfTypeFromDemangledName(callee),
+                                      classTypeIndex.isValueType(owner),
+                                      consumer == nil || consumer == owner else { sound = false; break walk }
+                                consumer = owner
+                            }
+                        }
+                        if insn.controlFlow == .call { work.append(index + 1) }
+                        continue
+                    }
+                    // This function's own use of the value ends the proof.
+                    guard !detail.readRegisterKeys.contains("x20"), !detail.readRegisterKeys.contains("w20")
+                    else { sound = false; break }
+                    // Replaced: this path's reach ends here.
+                    if detail.writtenRegisterKeys.contains("x20") { continue }
+                    switch insn.controlFlow {
+                    case .sequential: work.append(index + 1)
+                    case .conditionalBranch:
+                        guard let target = insn.branchTarget, let next = instructionIndexByAddress[target]
+                        else { sound = false; break walk }
+                        work.append(next); work.append(index + 1)
+                    case .branch:
+                        if let targets = function.switchTargets[insn.address] {
+                            for target in targets {
+                                guard let next = instructionIndexByAddress[target] else { sound = false; break walk }
+                                work.append(next)
+                            }
+                        } else if let target = insn.branchTarget, let next = instructionIndexByAddress[target] {
+                            work.append(next)
+                        } else { sound = false; break walk }
+                    // Still live at a return: an output this does not model.
+                    default: sound = false; break walk
+                    }
+                }
+                if sound, let consumer { proven.insert(consumer) }
+            }
+            return proven
+        }()
         var selfValueBySite: [UInt64: AbstractValue] = [:]
         /// The `self` words a value method or getter takes after (or as) its
         /// formals, by site: the ones every path that renders the call shows.
@@ -10204,6 +10396,26 @@ public struct Disassembler: Sendable {
                 if DisassembledFunction.receivesThinMetatype(callee, classTypeIndex: classTypeIndex)
                     || DisassembledFunction.takesNoSelf(callee)
                     || Self.signatureSpecializationRewritesSelf(callee) { continue }
+                // An instance member of a struct or enum takes `self` in x20
+                // only by address: when it is mutating, or the type is
+                // resilient or address-only. Otherwise `self` is its words
+                // after the formals and x20 is the caller's own. For a type
+                // of a library the program brings, the import says none of
+                // that and there is no body to read, so what the caller wrote
+                // to x20 is not proven the receiver, an address included,
+                // unless the register a by-value `self` would start in is
+                // provably what an earlier call left there
+                // (`byValueSelfIsRuledOut`). The call still has a receiver,
+                // which is unknown.
+                if programLibrarySites.contains(insn.address),
+                   let owner = Self.qualifiedSelfTypeFromDemangledName(callee),
+                   classTypeIndex.isValueType(owner),
+                   !indirectlyReturnedTypes.contains(owner),
+                   !soleContextConsumerTypes.contains(owner),
+                   !byValueSelfIsRuledOut(callee: callee, at: insn.address) {
+                    selfValueBySite[insn.address] = .unknown
+                    continue
+                }
                 // A frozen standard-library struct's method takes `self` in
                 // x20 only by address, when it is mutating; a non-mutating
                 // one takes `self`'s words after its formals, and a static

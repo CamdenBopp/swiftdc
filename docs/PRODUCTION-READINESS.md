@@ -61,6 +61,58 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-11-29: sprint F01-a, an address in x20 is a foreign value's receiver only with proof
+
+**FIXED (soundness).** For an instance member of a struct or enum of a
+library the program brings, the import does not say whether `self`
+travels by address in x20 or by value in the registers after the formals,
+and an address in x20 was named the receiver either way.
+`libForeignValueSelf` (-Onone, -O, -Osize) has four authored bodies that
+write a frame address to x20, call a member of the one-word `Reading`
+with `self` in a register, and read x20 afterwards. Each rendered
+`Reading.scaled(self: local_28, 3)` or
+`Reading.doubled.getter(self: local_28, …)`: a receiver the callee never
+saw. The 2026-11-27 entry below records the first of them and why
+declining every such receiver was not landed.
+
+Such a receiver is now `self: ?` unless the function proves the type's
+`self` travels by address, one of three ways:
+
+- **Sole consumer.** A value written to x20 that no instruction of the
+  function reads before it is replaced is a callee's input or dead, and
+  the compiler writes no dead value to a callee-saved register. When every
+  call in its reach that could take x20 is an instance member of one type,
+  that type takes it. In-image callees are judged by their summaries; one
+  with none ends the proof.
+- **Indirect return.** A call returns the type through a frame or static
+  address written to x8 for the call, with no read of x8 between. A type
+  returned indirectly is passed indirectly.
+- **By value ruled out.** The register a by-value `self` would start in,
+  the one after the formals, is reached walking back in a straight line
+  only by an earlier call that cannot have returned in it.
+
+Measured against f2e569a (`Tools/blast-radius.sh --real --perf`, 3,584
+renders): 13 files, 418 lines structured. 209 receivers become `self: ?`
+and none is newly named. 13 are the new images' own. 193 are in the
+swift-syntax dylibs, plain and stripped (ParserDiagnostics 57 each,
+IfConfig 32, Operators 6, CompilerPluginMessageHandling 1 and 2), against
+the 1,622 the blanket rule declined there: `SyntaxCollectionIterator.next`
+(38), `Syntax.positionAfterSkippingLeadingTrivia.getter` (10) and others
+keep a receiver the proofs do not reach. 3 are in existing fixtures:
+`GenExLib.GBox.apply` in libGenExUse (-Osize), and in libSelfAgain
+`Pair.sum(1)` and `Mode.code()` now print `self: ?` where they printed no
+receiver. Instructions +0.39%, footprint +0.37%.
+
+**OPEN (completeness).** The 193 declined in swift-syntax are almost
+certainly true receivers: x20 is set once and read again by the function
+after several calls on one object, so no proof here applies. Reading the
+providing library's own metadata for the type's size would settle them.
+
+**Premises, stated.** The first two proofs rest on the compiler emitting
+no dead write to x20 or x8. Authored code that parks a value in x20 and
+never reads it is rendered as passing it.
+
+
 ## 2026-11-28: sprint O02-a, a producer retained in the tail is printed once
 
 **FIXED (soundness).** `bl producer; b swift_retain` is one call: the
@@ -596,6 +648,12 @@ Instructions +0.16%.
 
 
 ## 2026-11-27: an address parked in x20 is named a foreign struct method's receiver
+
+**SUPERSEDED** by the 2026-11-29 entry (sprint F01-a), which lands a
+decline with three proofs. The untried idea at the end of this entry is
+the third of them and rescued almost nothing alone: with it as the only
+proof the four plain dylibs gained 1,226 `self: ?` lines, with all three
+96. As written:
 
 **OPEN (soundness), with a DEAD END.** For an instance member of a struct
 or enum of a library the program brings, the import does not say whether

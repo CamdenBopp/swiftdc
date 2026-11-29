@@ -518,6 +518,23 @@ $CLANG -arch arm64 -dynamiclib async_edge_role_provider.s \
     -Wl,-install_name,@rpath/libAsyncEdgeRoleProvider.dylib -o libAsyncEdgeRoleProvider.dylib
 $CLANG -arch arm64 -dynamiclib async_edge_role.s -L. -lAsyncEdgeRoleProvider -Wl,-rpath,@loader_path -o libAsyncEdgeRole.dylib
 
+echo "==> an address kept in x20 across another module's struct member is no receiver (foreignvalueselfkit.swift -O; foreignvalueself.swift + .s, -Onone, -O and -Osize)"
+$SWIFTC -parse-as-library -O -emit-library -emit-module -module-name ForeignValueSelfKit foreignvalueselfkit.swift \
+    -Xlinker -install_name -Xlinker @rpath/libForeignValueSelfKit.dylib -o libForeignValueSelfKit.dylib
+FOREIGN_VALUE_SELF_TMP=$(mktemp -d)
+$CLANG -arch arm64 -mmacosx-version-min=15.0 -c foreignvalueself.s -o "$FOREIGN_VALUE_SELF_TMP/entry.o"
+for FOREIGN_VALUE_SELF_LEVEL in Onone O Osize; do
+    case "$FOREIGN_VALUE_SELF_LEVEL" in
+        Onone) FOREIGN_VALUE_SELF_SUFFIX="" ;;
+        O) FOREIGN_VALUE_SELF_SUFFIX=".opt" ;;
+        Osize) FOREIGN_VALUE_SELF_SUFFIX=".size" ;;
+    esac
+    $SWIFTC -parse-as-library -$FOREIGN_VALUE_SELF_LEVEL -emit-library -module-name ForeignValueSelf \
+        foreignvalueself.swift "$FOREIGN_VALUE_SELF_TMP/entry.o" -I . -L . -lForeignValueSelfKit \
+        -Xlinker -rpath -Xlinker @loader_path -o libForeignValueSelf$FOREIGN_VALUE_SELF_SUFFIX.dylib
+done
+rm -rf "$FOREIGN_VALUE_SELF_TMP"
+
 echo "==> a producer whose result is retained in the tail (tailretain.swift, -O)"
 $SWIFTC -parse-as-library -O -emit-library -module-name TailRetain tailretain.swift -o libTailRetain.dylib
 
