@@ -33,8 +33,28 @@ enum SwiftErrorExitProof {
         excluding excludedEdges: Set<CFGEdge> = [],
         callPreserves: (Instruction) -> Bool
     ) -> Set<UInt64> {
+        solve(blocks: blocks, entry: entry, key: key, entryState: entryIsNoError, excluding: excludedEdges,
+              callPreserves: callPreserves, afterWrite: { isZeroing($0, key: key) }, provenEdgeIsZero: true).points
+    }
+
+    /// A forward must-analysis of one fact about `key` over the CFG. A call
+    /// keeps the fact only where `callPreserves`; a write leaves it as
+    /// `afterWrite` says; and a full-width `cbz`/`cbnz` of the register
+    /// proves it along its zero edge (`provenEdgeIsZero`) or its nonzero
+    /// one. Returns the instructions before which the fact holds on every
+    /// modelled path, and the state each block leaves along each out-edge.
+    private static func solve(
+        blocks: [BasicBlock],
+        entry: UInt64,
+        key: String,
+        entryState entryFact: Bool,
+        excluding excludedEdges: Set<CFGEdge>,
+        callPreserves: (Instruction) -> Bool,
+        afterWrite: (StructuredInsn) -> Bool,
+        provenEdgeIsZero: Bool
+    ) -> (points: Set<UInt64>, edges: [UInt64: [UInt64: Bool]]) {
         let blockByStart = Dictionary(blocks.map { ($0.startAddress, $0) }, uniquingKeysWith: { a, _ in a })
-        guard blockByStart[entry] != nil else { return [] }
+        guard blockByStart[entry] != nil else { return ([], [:]) }
 
         let reachable = reach(from: [entry], in: blockByStart)
         var predecessors: [UInt64: [UInt64]] = [:]
@@ -44,22 +64,22 @@ enum SwiftErrorExitProof {
             }
         }
 
-        func transfer(_ insn: Instruction, _ noError: Bool) -> Bool {
-            if insn.controlFlow == .call { return noError && callPreserves(insn) }
+        func transfer(_ insn: Instruction, _ fact: Bool) -> Bool {
+            if insn.controlFlow == .call { return fact && callPreserves(insn) }
             guard let detail = insn.detail else { return false }
-            guard detail.writtenRegisterKeys.contains(key) else { return noError }
-            return isZeroing(detail, key: key)
+            guard detail.writtenRegisterKeys.contains(key) else { return fact }
+            return afterWrite(detail)
         }
 
         /// The state each block leaves along each of its out-edges. Greatest
         /// fixpoint: reachable blocks start optimistic and only fall to false.
         var edgeOut: [UInt64: [UInt64: Bool]] = [:]
-        func outEdges(of block: BasicBlock, from noError: Bool) -> [UInt64: Bool] {
-            var state = noError
+        func outEdges(of block: BasicBlock, from fact: Bool) -> [UInt64: Bool] {
+            var state = fact
             for insn in block.instructions { state = transfer(insn, state) }
             var edges: [UInt64: Bool] = [:]
             for successor in block.successors { edges[successor] = state }
-            // The zero edge of a full-width compare-and-branch on the register.
+            // One edge of a full-width compare-and-branch on the register.
             if let test = block.instructions.last, test.controlFlow == .conditionalBranch,
                let detail = test.detail, detail.id == AARCH64_INS_CBZ || detail.id == AARCH64_INS_CBNZ,
                let tested = detail.operands.first?.operand.register,
@@ -67,14 +87,14 @@ enum SwiftErrorExitProof {
                let taken = test.branchTarget, block.successors.count == 2,
                Set(block.successors).count == 2,
                let fallThrough = block.successors.first(where: { $0 != taken }) {
-                edges[detail.id == AARCH64_INS_CBZ ? taken : fallThrough] = true
+                edges[(detail.id == AARCH64_INS_CBZ) == provenEdgeIsZero ? taken : fallThrough] = true
             }
             return edges
         }
         func entryState(of start: UInt64) -> Bool {
             guard reachable.contains(start) else { return false }
             let incoming = predecessors[start] ?? []
-            var state = start == entry ? entryIsNoError : true
+            var state = start == entry ? entryFact : true
             for predecessor in incoming {
                 if let end = blockByStart[predecessor]?.instructions.last?.address,
                    excludedEdges.contains(CFGEdge(from: end, to: start)) { continue }
@@ -107,7 +127,7 @@ enum SwiftErrorExitProof {
                 state = transfer(insn, state)
             }
         }
-        return points
+        return (points, edgeOut)
     }
 
     /// The blocks every way into which is a modelled path from the entry:
