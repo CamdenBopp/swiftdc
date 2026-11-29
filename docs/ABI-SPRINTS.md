@@ -79,21 +79,21 @@ premise touches.
 | 10 | [O01-a](research/abi-sprints-2026-11-23/04-foreign-ownership.md) | Hide runtime calls only under an exact effect contract | soundness | S | fixed in `113266f`: reproduced with an in-image twin, see [readiness](PRODUCTION-READINESS.md#2026-11-23-sprint-o01-a-a-call-hidden-as-runtime-bookkeeping-by-its-name) |
 | 11 | [F05-a](research/abi-sprints-2026-11-23/04-foreign-ownership.md) | Prove the dispatcher before interpreting an Objective-C send | soundness | M | fixed in `477c832`: reproduced with authored assembly only, see [readiness](PRODUCTION-READINESS.md#2026-11-23-sprint-f05-a-a-stub-named-a-send-for-its-selector-load) |
 | 12 | [F06-a](research/abi-sprints-2026-11-23/04-foreign-ownership.md) | Stop deriving objc_direct from missing metadata | soundness | S | fixed in `cd5db2c`: reproduced with authored code, see [readiness](PRODUCTION-READINESS.md#2026-11-23-sprint-f06-a-objc_direct-inferred-from-missing-metadata) |
-| 13 | [F01-a](research/abi-sprints-2026-11-23/04-foreign-ownership.md) | Reject address-shaped x20 as external nominal Self proof | soundness | S | open |
+| 13 | [F01-a](research/abi-sprints-2026-11-23/04-foreign-ownership.md) | Reject address-shaped x20 as external nominal Self proof | soundness | S | open: reproduced with authored assembly, but the drafted fix declines 1,622 true receivers in the swift-syntax dylibs; needs a proof that x20 was set for the call, see [readiness](PRODUCTION-READINESS.md#2026-11-27-an-address-parked-in-x20-is-named-a-foreign-struct-methods-receiver) |
 | 14 | [E07-a](research/abi-sprints-2026-11-23/03-async-errors.md) | Propagate a callee's no-success result | soundness | M | fixed: reproduced on compiled Swift, see [readiness](PRODUCTION-READINESS.md#2026-11-23-a-callee-whose-result-is-never-hands-back-no-value) |
 | 15 | [E03-a](research/abi-sprints-2026-11-23/03-async-errors.md) | Require a proven direct typed-error carrier | soundness | S/M | fixed: reproduced with authored assembly beside compiled controls, see [readiness](PRODUCTION-READINESS.md#2026-11-24-a-typed-error-is-named-from-x0-only-beside-a-proven-direct-result) |
 | 16 | [M04-a](research/abi-sprints-2026-11-23/01-lowering-machine.md) | Keep pointer reach past outgoing stack holes | soundness | M | fixed: reproduced with authored assembly, see [readiness](PRODUCTION-READINESS.md#2026-11-23-a-stack-argument-past-a-hole-or-past-the-sixteenth-word) |
 | 17 | [L03-a](research/abi-sprints-2026-11-23/01-lowering-machine.md) | Preserve an FP barrier when counting integer pieces | soundness | M | count fixed, unreachable until Float16 is laid out: see [readiness](PRODUCTION-READINESS.md#2026-11-23-a-float-between-two-integers-keeps-them-in-separate-registers) |
 | 18 | [L06-a](research/abi-sprints-2026-11-23/01-lowering-machine.md) | Bound recursive Optional direct-result claims | soundness | S/M | guarded: not reproduced, see [readiness](PRODUCTION-READINESS.md#2026-11-23-nested-optional-results-are-held-to-the-compilers-x8-use) |
-| 19 | [M02-a](research/abi-sprints-2026-11-23/01-lowering-machine.md) | Include a proven async context in unknown-edge reach | soundness | M | open |
+| 19 | [M02-a](research/abi-sprints-2026-11-23/01-lowering-machine.md) | Include a proven async context in unknown-edge reach | soundness | M | fixed in `4954763`, and the veneer side in `ccd79d5` |
 | 20 | [M01-a](research/abi-sprints-2026-11-23/01-lowering-machine.md) | Decline ordinary preservation for an unproved nondefault convention | soundness | M | fixed one call further than the card: reproduced with authored assembly, see [readiness](PRODUCTION-READINESS.md#2026-11-24-a-register-stored-and-never-reloaded-is-clobbered-for-every-caller-up-the-chain) |
-| 21 | [A02-a](research/abi-sprints-2026-11-23/03-async-errors.md) | Stop entry-slot seeds at unproved child effects | soundness | S/M | open |
+| 21 | [A02-a](research/abi-sprints-2026-11-23/03-async-errors.md) | Stop entry-slot seeds at unproved child effects | soundness | S/M | fixed in `d94c2c5`, see [readiness](PRODUCTION-READINESS.md#2026-11-27-an-entrys-context-slot-is-not-carried-across-an-awaited-child) |
 | 22 | [A08-a](research/abi-sprints-2026-11-23/03-async-errors.md) | Qualify rendered runtime-hop roles | soundness | S/M | fixed: reproduced with authored assembly, in-image and from another image, see [readiness](PRODUCTION-READINESS.md#2026-11-28-sprint-a08-a-a-task-switch-or-a-runtime-wait-is-the-runtimes-by-its-binding) |
 | 23 | [C06-a](research/abi-sprints-2026-11-23/02-generics-closures.md) | Separate a placed capture word from its source value category | soundness | M | open |
-| 24 | [G04-a](research/abi-sprints-2026-11-23/02-generics-closures.md) | Require enum evidence for enum-only witness names | soundness | S | open |
+| 24 | [G04-a](research/abi-sprints-2026-11-23/02-generics-closures.md) | Require enum evidence for enum-only witness names | soundness | S | fixed in `cf55245`, see [readiness](PRODUCTION-READINESS.md#2026-11-27-an-enum-only-witness-slot-is-named-only-for-an-enums-table) |
 | 25 | [C07-a](research/abi-sprints-2026-11-23/02-generics-closures.md) | Make an unsupported specialization contract explicitly unavailable | soundness | M | open |
-| 26 | [O01-b](research/abi-sprints-2026-11-23/04-foreign-ownership.md) | Derive direct runtime result ABI from an exact declaration | soundness | S | open |
-| 27 | [F10-a](research/abi-sprints-2026-11-23/04-foreign-ownership.md) | Provider-qualify the void-runtime result discard | soundness | S | open |
+| 26 | [O01-b](research/abi-sprints-2026-11-23/04-foreign-ownership.md) | Derive direct runtime result ABI from an exact declaration | soundness | S | fixed in `04c5995` and `4e78b4f` |
+| 27 | [F10-a](research/abi-sprints-2026-11-23/04-foreign-ownership.md) | Provider-qualify the void-runtime result discard | soundness | S | guarded in `79be42e`: not reproduced, see [readiness](PRODUCTION-READINESS.md#2026-11-27-a-void-runtime-names-result-stays-declined-bound-or-not) |
 | 28 | [M07-a](research/abi-sprints-2026-11-23/01-lowering-machine.md) | Separate authenticated slot identity from invocation proof | soundness | M | open |
 | 29 | [C06-b](research/abi-sprints-2026-11-23/02-generics-closures.md) | Validate repeated propagated-closure roots | soundness | S | open |
 | 30 | [C09-a](research/abi-sprints-2026-11-23/02-generics-closures.md) | Decline ordinary function directness for differentiable products | soundness | S | open |
@@ -109,10 +109,10 @@ phase 1 when their cards are written.
 
 | Found by | Behaviour | Axis |
 |---|---|---|
-| L06-a | Decline a direct result for an existential metatype of four or more witness-bearing protocols (`SwiftLowering` calls any `.Type` direct) | soundness |
+| L06-a | Decline a direct result for an existential metatype of four or more witness-bearing protocols (`SwiftLowering` calls any `.Type` direct): **fixed** in `cdc7083` | soundness |
 | E07-a | Do not name x0 as the result on the error path of a synchronous `throws(E)` callee (the async path already declines): **fixed**, see [readiness](PRODUCTION-READINESS.md#2026-11-24-the-result-of-a-typed-throwing-call-ends-at-its-error-edge) | soundness |
-| M02-a | Count x22 as read by an in-image veneer that tail-branches to an async import (the summary side of M02) | soundness |
-| L03-a | Give `Swift.Float16` a size in the layout reader, so a struct holding one is placed (needs the L03-a count) | completeness |
+| M02-a | Count x22 as read by an in-image veneer that tail-branches to an async import (the summary side of M02): **fixed** in `ccd79d5` | soundness |
+| L03-a | Give `Swift.Float16` a size in the layout reader, so a struct holding one is placed (needs the L03-a count): **fixed** in `3b440f5` | completeness |
 
 ## Phase 2: completeness
 
