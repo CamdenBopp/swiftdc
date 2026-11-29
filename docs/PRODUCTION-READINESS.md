@@ -61,6 +61,55 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-11-29: sprint F01-b, a struct receiver arrives as its ordered registers
+
+**FIXED (completeness), ab4bebc and the commit after it.** A struct passed
+directly as `self` arrives as the registers its scalars lower to, after
+the formal parameters. Two shapes were placed (word integers, and scalars
+each alone in an 8-byte unit). Anything else fell back to an x20 receiver
+the method never reads: `orderedreceiver.swift`'s `{ a: Int16, b: Float16,
+c: Int16 }` method `sum(_ x: Int)`, which takes x0, w1, h0, w2, rendered
+`return ?` at -Onone, -O and -Osize. It now renders
+`return ((arg0 + sext(self.a)) + sext(self.c))`, the sign extension still
+spelled as mask and shifts.
+
+`SwiftLowering.directReceiverRegisters` lists the registers in order from
+the same lowering the argument footprint uses, with the image's own class
+and enum indexes. A register is named only when it holds exactly one
+scalar field. Integers merged into one register and a nested struct's
+scalar take their place and name nothing.
+
+The demangled name does not say `mutating`, and a mutating method takes
+the value's address in x20 with those registers dead. So the placement is
+taken only where the straight-line code at the entry reads one of the
+receiver's registers before writing it (`Disassembler.readsAtEntry`), and
+never for a generic struct, whose metadata is among the registers.
+Both rules came out of the blast radius, not the design:
+`Sample.Stack.pop()` (generic, mutating) lost its `self: self` and had x0,
+its metadata, seeded as `self.items`. And lowered without the class index,
+a class-typed field took no register, so `PtrRef.r.getter` returned
+`self.f` and `GenExLib.Ref.obj.getter` returned `self.n`.
+
+Blast radius (`--real --perf`, 3,728 renders, against the refactor
+ab4bebc): 16 fixtures, 120 lines in each pseudocode view. Outside the new
+fixture every change is `return ?` becoming the method's own field or
+expression (33 getters, `Rectangle.area` among them), plus
+`ReceiverKit.Holder.sum`, `return ?` to `return (? + arg0)`. Instructions
++0.04%, footprint +0.21%.
+
+**OPEN (completeness).** A caller still renders `Split.sum(self: ?, arg0)`:
+the call side does not assemble the receiver from these registers. A
+method that never reads its receiver at entry (`Reader.shifted()` in
+libThrowForward, which only forwards its registers) stays unplaced, as
+does every generic struct. A getter whose body is a bare `ret` is
+unplaced too.
+
+**UNKNOWN (soundness), read from the code and not reproduced.** The two
+older placements (word integers and one scalar per 8-byte unit) have no
+entry-read proof and no generic check, so a mutating method of such a
+struct that never loads through x20 may be taken for a direct receiver.
+
+
 ## 2026-11-29: sprint E12-b, nothing follows a runtime call that never returns
 
 **FIXED (soundness).** LLVM puts no trap after a call to a no-return

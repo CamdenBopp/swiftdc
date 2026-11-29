@@ -550,6 +550,11 @@ $CLANG -O2 -mmacosx-version-min=15.0 -dynamiclib terminalcallkit.c -Wl,-install_
 $CLANG -arch arm64 -mmacosx-version-min=15.0 -dynamiclib terminalcall.s -L"$(xcrun --show-sdk-path)/usr/lib/swift" -lswiftCore -o libTerminalCall.dylib
 $CLANG -arch arm64 -mmacosx-version-min=15.0 -dynamiclib terminalcall.s -L. -lTerminalCallKit -o libTerminalCallShadow.dylib
 
+echo "==> a struct receiver passed by its ordered registers (orderedreceiver.swift, -Onone, -O and -Osize)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name OrderedReceiver orderedreceiver.swift -o libOrderedReceiver.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name OrderedReceiver orderedreceiver.swift -o libOrderedReceiver.opt.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name OrderedReceiver orderedreceiver.swift -o libOrderedReceiver.size.dylib
+
 echo "==> a one-case enum between other parameters (singletonslot.swift, -Onone, -Osize, and -Onone with library evolution)"
 $SWIFTC -parse-as-library -Onone -emit-library -module-name SingletonSlot singletonslot.swift -o libSingletonSlot.dylib
 $SWIFTC -parse-as-library -Osize -emit-library -module-name SingletonSlot singletonslot.swift -o libSingletonSlot.size.dylib

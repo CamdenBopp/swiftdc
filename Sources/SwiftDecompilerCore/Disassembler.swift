@@ -2354,7 +2354,8 @@ public struct Disassembler: Sendable {
         // would otherwise seed x20, which this ABI leaves as garbage). The
         // HFA + no-`[x20]` guards inside confine it to exactly that shape.
         let valueSelf = objcMethod == nil && symbolEntry == nil && !isResumeFunclet
-            ? Self.swiftValueTypeSelfFields(of: function, fieldMaps: context.fieldMaps)
+            ? Self.swiftValueTypeSelfFields(of: function, fieldMaps: context.fieldMaps,
+                                            enumCaseIndex: context.enumCaseIndex, classTypeIndex: context.classTypeIndex)
             : nil
         let selfTypeName = classSelfTypeName ?? valueSelf?.typeName
         let resolver = context.resolver
@@ -8872,8 +8873,33 @@ public struct Disassembler: Sendable {
         }
     }
 
+    /// Whether the straight-line code at the entry reads one of `registers`
+    /// (`x<n>` or `v<n>`) before writing it: the register is an input.
+    /// Stops at the first call or branch, where nothing is proven.
+    static func readsAtEntry(_ registers: Set<String>, in function: DisassembledFunction) -> Bool {
+        var written: Set<String> = []
+        for insn in function.instructions {
+            guard insn.controlFlow == .sequential || insn.controlFlow == nil, let detail = insn.detail else { return false }
+            var writes: [String] = []
+            for info in detail.operands {
+                switch info.operand {
+                case .register(let register):
+                    if info.isRead, registers.contains(register.key), !written.contains(register.key) { return true }
+                    if info.isWritten { writes.append(register.key) }
+                case .memory(let base, let index, _):
+                    for register in [base, index].compactMap({ $0 })
+                    where registers.contains(register.key) && !written.contains(register.key) { return true }
+                default: break
+                }
+            }
+            written.formUnion(writes)
+        }
+        return false
+    }
+
     static func swiftValueTypeSelfFields(
-        of function: DisassembledFunction, fieldMaps: [String: FieldMap]
+        of function: DisassembledFunction, fieldMaps: [String: FieldMap],
+        enumCaseIndex: EnumCaseIndex, classTypeIndex: ClassTypeIndex
     ) -> (typeName: String, fieldMap: FieldMap,
           seeded: [String: AbstractValue], argumentFieldMaps: [Int: FieldMap])? {
         guard function.objcMethod == nil, let name = function.analysisName,
@@ -8932,7 +8958,13 @@ public struct Disassembler: Sendable {
         var integerSelfAfterFormals: [Int]?
         // A struct of scalars in both banks: each field follows the formals
         // in its own bank.
-        var mixedSelfAfterFormals: [(offset: Int, isFloat: Bool)]?
+        var mixedSelfAfterFormals: [(offset: Int?, isFloat: Bool)]?
+        // The name does not say `mutating`, and a mutating method takes the
+        // value's address in x20 with these registers dead. The ordered
+        // placement is taken only where the body reads one of them before
+        // writing it.
+        var needsEntryRead = false
+        var selfRegisters: Set<String> = []
         if floatingSelfOffsets != nil {
             // Seeded after the formal arguments, below.
         } else if let selfOffsets = selfMap.wordIntegerFieldOffsetsInRegisters, !parameters.isEmpty {
@@ -8950,6 +8982,10 @@ public struct Disassembler: Sendable {
             integerIndex = selfOffsets.count
         } else if let banks = selfMap.mixedScalarFieldBanksInRegisters {
             mixedSelfAfterFormals = banks
+        } else if let registers = SwiftLowering.directReceiverRegisters(
+            of: selfMap, fieldMaps: fieldMaps, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex) {
+            mixedSelfAfterFormals = registers
+            needsEntryRead = true
         } else {
             return nil
         }
@@ -8988,12 +9024,15 @@ public struct Disassembler: Sendable {
             for field in mixedSelfAfterFormals {
                 if field.isFloat {
                     guard floatIndex < 8 else { return nil }
-                    seeded["v\(floatIndex)"] = .selfFieldValue(offset: field.offset); floatIndex += 1
+                    selfRegisters.insert("v\(floatIndex)")
+                    seeded["v\(floatIndex)"] = field.offset.map { .selfFieldValue(offset: $0) }; floatIndex += 1
                 } else {
                     guard integerIndex < 8 else { return nil }
-                    seeded["x\(integerIndex)"] = .selfFieldValue(offset: field.offset); integerIndex += 1
+                    selfRegisters.insert("x\(integerIndex)")
+                    seeded["x\(integerIndex)"] = field.offset.map { .selfFieldValue(offset: $0) }; integerIndex += 1
                 }
             }
+            if needsEntryRead, !Self.readsAtEntry(selfRegisters, in: function) { return nil }
         }
         if let floatingSelfOffsets {
             guard floatIndex + floatingSelfOffsets.count <= 8 else { return nil }

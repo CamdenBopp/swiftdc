@@ -339,6 +339,43 @@ extension SwiftLowering {
         return registers
     }
 
+    /// The registers a struct receiver passed directly arrives in, in
+    /// order, each with the field it is: `{ a: Int16, b: Float16, c: Int16 }`
+    /// is a, b, c in an integer, a float and an integer register, the float
+    /// keeping the two integers of one chunk apart. A register is a field
+    /// only when it holds exactly one scalar field: integers merged into
+    /// one register, and a nested struct's scalar, take their place and
+    /// name nothing (offset nil). Nil when the layout is not proven or the
+    /// value takes more than four registers and goes by address.
+    ///
+    /// The indexes are the image's own, not defaults: without the class
+    /// index a class-typed field read as a struct with nothing in it, took
+    /// no register, and the field after it was named in its place
+    /// (`PtrRef.r.getter` returned `self.f`).
+    static func directReceiverRegisters(
+        of map: FieldMap, fieldMaps: [String: FieldMap],
+        enumCaseIndex: EnumCaseIndex, classTypeIndex: ClassTypeIndex
+    ) -> [(offset: Int?, isFloat: Bool)]? {
+        // A generic struct's methods take its metadata too, where a field
+        // would be. A class has no value layout, so it yields no registers.
+        guard map.isGeneric == false,
+              let registers = directValueRegisters(
+                of: map.typeName, fieldMaps: fieldMaps, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex),
+              (1...4).contains(registers.count)
+        else { return nil }
+        return registers.map { register in
+            let isField = map.fields.contains {
+                guard $0.offset == register.begin, $0.bytes == register.end - register.begin,
+                      let type = map.fieldTypeNames[$0.name] else { return false }
+                switch of(type, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex) {
+                case .oneInteger, .oneFloat: return true
+                default: return false
+                }
+            }
+            return (isField ? register.begin : nil, register.isFloat)
+        }
+    }
+
     /// One scalar a struct lowers to, at its bytes `begin ..< end` from the
     /// start of the outermost value. An integer piece lies within one 8-byte
     /// chunk; padding is no piece.
