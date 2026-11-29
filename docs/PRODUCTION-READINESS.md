@@ -61,6 +61,20 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-11-29: sprint C09-a, a differentiable function value is not an ordinary one
+
+**FIXED (soundness) at the classification; no render shown wrong.**
+`SwiftLowering` skipped `@differentiable(reverse)` like `@escaping`, so
+`@differentiable(reverse) (Swift.Float) -> Swift.Float` was classed with
+an ordinary function value: two words, in registers, never through x8.
+The product is the original function and its derivative functions, each
+a pair of words. It is now not proven to travel in registers, like any
+type of unknown layout. The toolchain here has no `_Differentiation`
+module, so no compiled reduction exists; an authored body returning the
+product through x8 rendered the same before and after. Measured against
+40d4036: 0 lines in 3,584 renders.
+
+
 ## 2026-11-29: sprint C06-b, a repeated closure root must name an earlier closure
 
 **FIXED (soundness), on symbols no compiler emits.** A function signature

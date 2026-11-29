@@ -200,6 +200,11 @@ enum SwiftLowering: Equatable, Sendable {
         var rest = Substring(type)
         while rest.hasPrefix("@") {
             guard let space = rest.firstIndex(of: " ") else { return false }
+            // A differentiable function value is the original function and
+            // its derivative functions, each a pair of words: more than the
+            // two an ordinary function value is, and past what registers
+            // return. Not proven to travel in registers.
+            if rest[..<space].hasPrefix("@differentiable") { return false }
             rest = rest[rest.index(after: space)...]
         }
         guard rest.first == "(" else { return false }
