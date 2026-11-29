@@ -75,10 +75,12 @@ private let fixture = "Fixtures/Sample/libStringArity.dylib"
     #expect(slots("M.f(Swift.String, Swift.String, Swift.String, Swift.String, Swift.Int) -> ()") == nil)
     // A typed throw may add an error pointer parameter.
     #expect(slots("M.f(Swift.String) throws(M.E) -> ()") == nil)
-    // Still declined: a closure, an existential, and an instance
-    // method of a type not known to be a class. (`Int?` is laid out in
+    // A function value is its function and its context, two registers
+    // (`ThickFunctionArgumentTests`).
+    #expect(slots("M.f(() -> Swift.Int, Swift.Int) -> Swift.Int") == [2, 1])
+    // Still declined: an existential, and an instance method of a type
+    // not known to be a class. (`Int?` is laid out in
     // `OptionalScalarTests`.)
-    #expect(slots("M.f(() -> Swift.Int, Swift.Int) -> Swift.Int") == nil)
     #expect(slots("M.f(Swift.CustomStringConvertible, Swift.Int) -> Swift.Int") == nil)
     // A generic value is its address; the metadata after the formals is
     // not laid out.

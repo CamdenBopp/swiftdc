@@ -518,6 +518,11 @@ $CLANG -arch arm64 -dynamiclib async_edge_role_provider.s \
     -Wl,-install_name,@rpath/libAsyncEdgeRoleProvider.dylib -o libAsyncEdgeRoleProvider.dylib
 $CLANG -arch arm64 -dynamiclib async_edge_role.s -L. -lAsyncEdgeRoleProvider -Wl,-rpath,@loader_path -o libAsyncEdgeRole.dylib
 
+echo "==> a function value passed between two integers (thickfunction.swift, -Onone, -O and -Osize)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name ThickFunction thickfunction.swift -o libThickFunction.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name ThickFunction thickfunction.swift -o libThickFunction.opt.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name ThickFunction thickfunction.swift -o libThickFunction.size.dylib
+
 echo "==> a one-case enum between other parameters (singletonslot.swift, -Onone, -Osize, and -Onone with library evolution)"
 $SWIFTC -parse-as-library -Onone -emit-library -module-name SingletonSlot singletonslot.swift -o libSingletonSlot.dylib
 $SWIFTC -parse-as-library -Osize -emit-library -module-name SingletonSlot singletonslot.swift -o libSingletonSlot.size.dylib

@@ -8315,6 +8315,8 @@ public struct Disassembler: Sendable {
         // stdlib/public/core/StaticString.swift:77-92: a start pointer (or
         // a scalar), a code-unit count and a flags byte.
         if type == "Swift.StaticString" { return 3 }
+        // A function value is its function and its context.
+        if SwiftLowering.isThickFunctionValue(type) { return 2 }
         if let payload = optionalScalarPayload(ofParameterType: type) { return payload.bytes == 8 ? 2 : 1 }
         return nil
     }

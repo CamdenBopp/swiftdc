@@ -193,6 +193,15 @@ enum SwiftLowering: Equatable, Sendable {
         return false
     }
 
+    /// Whether `type` is a thick function value: a function and its
+    /// context, two words in two integer registers wherever it is passed.
+    /// A `@convention(c)`, `(block)` or `(thin)` function is one word, and
+    /// a `@differentiable` one is several pairs.
+    static func isThickFunctionValue(_ type: String) -> Bool {
+        let type = type.trimmingCharacters(in: .whitespaces)
+        return !type.contains("@convention(") && isFunctionType(type)
+    }
+
     /// Whether `type` is a function type as a whole, `(…) -> …` with
     /// attributes, not a tuple or generic that contains one: `((Int) -> Int,
     /// (Int) -> Int, (Int) -> Int)` is six words.

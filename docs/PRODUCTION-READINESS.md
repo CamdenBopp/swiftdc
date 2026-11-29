@@ -61,6 +61,34 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-11-29: sprint C01-a, a function value takes its two registers
+
+**FIXED (completeness).** A function value is its function and its
+context, two integer registers. It had no footprint, so a call left it
+and everything after it unplaced, and an entry seeded nothing after it:
+`apply(a, f, b)` rendered `apply(arg0, ?, ?)` with `b` in x3, and
+`apply`'s own body read `b` as a raw register (libThickFunction, -Onone,
+-O and -Osize). It is a two-register slot now: `apply(arg0, ?, arg2)`,
+and the body's `(3 * arg2)`. A `@convention(c)`, `(block)` or `(thin)`
+function is one word and a `@differentiable` one is several pairs; none
+of them gets the footprint, and `applyC(arg0, ?, ?)` stays as it was.
+
+Measured against 3f8e15a (`Tools/blast-radius.sh --real --perf`, 3,652
+renders): 23 files, 531 lines structured. 188 are in the F4
+function-value family (libF4 at three levels), almost all an indirect
+call's `recovered_args: […]` gaining the values it holds. Checked against
+source in libDroppedArgs: `twoClosures(?, ?, ?, ?)` is
+`twoClosures(?, arg2, ?, arg3)` (`x` and `z` of `useTwoClosures(a, b, x,
+z)`); `oneOfTwo(?, ?, ?)` is `oneOfTwo(?, ?, arg1)`;
+`Runner.run(arg1, ?)` is `Runner.run(self: arg0.v, arg1, ?)`, the
+by-value `self` word the IR passes after the function value;
+`ClosProp.apply(?, ?)` is `apply(?, arg0)`. The rest were sampled, not
+all read. Instructions +0.07%.
+
+**OPEN (completeness).** The function value itself still prints `?`:
+neither its code nor its context is named.
+
+
 ## 2026-11-29: sprint L02-a, a parameter after a one-case enum keeps its register
 
 **FIXED (completeness).** A one-case enum has no value to pass and takes
