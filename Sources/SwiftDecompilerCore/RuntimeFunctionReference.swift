@@ -37,6 +37,44 @@ struct RuntimeFunctionReference: Sendable, Equatable {
         return slot
     }
 
+    /// How a bound pointer is signed: its key (0 IA, 1 IB, 2 DA, 3 DB),
+    /// whether the slot's own address is blended in, and the constant
+    /// discriminator.
+    struct PointerSignature: Equatable, Sendable {
+        let key: UInt8
+        let addressDiversified: Bool
+        let diversity: UInt16
+    }
+
+    /// Whether an import island's final branch authenticates its target the
+    /// way the slot it loads is signed. A plain `br` goes with an unsigned
+    /// pointer; `braaz`/`brabz` with one signed under that key and nothing
+    /// else; `braa`/`brab` with one signed under that key and the slot's
+    /// address, which the island must hold in the modifier register. A
+    /// branch that authenticates differently faults instead of arriving:
+    /// the slot still names the import, and the call is not proven to
+    /// reach it.
+    static func islandAuthenticates(
+        _ instructions: [Instruction], slot: UInt64, signedAs signature: PointerSignature?
+    ) -> Bool {
+        guard let branch = instructions.last?.detail else { return false }
+        func signed(_ key: UInt8, withAddress: Bool) -> PointerSignature {
+            PointerSignature(key: key, addressDiversified: withAddress, diversity: 0)
+        }
+        switch branch.id {
+        case AARCH64_INS_BR: return signature == nil
+        case AARCH64_INS_BRAAZ: return signature == signed(0, withAddress: false)
+        case AARCH64_INS_BRABZ: return signature == signed(1, withAddress: false)
+        case AARCH64_INS_BRAA, AARCH64_INS_BRAB:
+            guard branch.operands.count == 2, let modifier = branch.operands[1].operand.register,
+                  modifier.kind == .gpr, modifier.widthBits == 64,
+                  case .address(slot)? = ValueTracer().finalState(of: Array(instructions.dropLast()))[modifier.key]
+            else { return false }
+            return signature == signed(branch.id == AARCH64_INS_BRAA ? 0 : 1, withAddress: true)
+        default: return false
+        }
+    }
+
     static func isDirectFunctionExport(_ symbol: ExportedSymbol) -> Bool {
         // A regular export has kind zero and no modifiers. Unknown future
         // flags provide no stronger proof than a known resolver or weak flag.

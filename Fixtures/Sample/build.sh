@@ -518,6 +518,12 @@ $CLANG -arch arm64 -dynamiclib async_edge_role_provider.s \
     -Wl,-install_name,@rpath/libAsyncEdgeRoleProvider.dylib -o libAsyncEdgeRoleProvider.dylib
 $CLANG -arch arm64 -dynamiclib async_edge_role.s -L. -lAsyncEdgeRoleProvider -Wl,-rpath,@loader_path -o libAsyncEdgeRole.dylib
 
+echo "==> authenticated import stubs and the signed slots they load (authstub.m, arm64e -O2, in both pointer formats)"
+$CLANG -arch arm64e -O2 -fno-objc-arc -dynamiclib authstub.m -framework Foundation -o libAuthStub.arm64e.dylib
+# An older deployment target keeps the first arm64e pointer format, whose
+# binds carry a 16-bit ordinal where the current one carries 24.
+$CLANG -arch arm64e -O2 -fno-objc-arc -mmacosx-version-min=11.0 -dynamiclib authstub.m -framework Foundation -o libAuthStub.arm64e.macos11.dylib
+
 echo "==> where each member takes self, found by running it (receiverkit.swift plain and resilient, receivernative.c, receiveruse.swift at -Onone, -O and -Osize)"
 $SWIFTC -parse-as-library -O -emit-library -emit-module -module-name ReceiverKit receiverkit.swift \
     -Xlinker -install_name -Xlinker @rpath/libReceiverKit.dylib -o libReceiverKit.dylib

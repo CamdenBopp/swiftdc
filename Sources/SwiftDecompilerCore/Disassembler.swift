@@ -3423,7 +3423,8 @@ public struct Disassembler: Sendable {
             }
             guard let slot = RuntimeFunctionReference.pointerSlot(in: instructions, startingAt: address),
                   let offset = machO.fileOffset(of: slot),
-                  bindings.validatedFunctionReference(at: UInt64(offset), in: machO) == reference
+                  bindings.validatedFunctionReference(at: UInt64(offset), in: machO) == reference,
+                  bindings.islandAuthenticates(instructions, slot: slot, fileOffset: UInt64(offset), in: machO)
             else { continue }
             references[address] = .init(stub: address, pointerFileOffset: UInt64(offset),
                                         libraryOrdinal: Int(description.libraryOrdinal), reference: reference)
@@ -6073,6 +6074,9 @@ public struct Disassembler: Sendable {
         /// Each strong two-level import's raw symbol and library, by fixup
         /// file offset, for a consumer that checks an import's origin.
         private var importedFunctions: [UInt64: ImportedFunctionReference] = [:]
+        /// How each signed bind is signed, by slot file offset.
+        private var bindSignatures: [UInt64: RuntimeFunctionReference.PointerSignature] = [:]
+        private var recordsSignatures = false
         private var rebases: [UInt64: UInt64] = [:]
         private var unresolved: Set<UInt64> = []
         private var built = false
@@ -6094,6 +6098,19 @@ public struct Disassembler: Sendable {
         /// Strong, zero-addend two-level function identity, including the
         /// initial helper path of a legacy lazy import. No name classification
         /// here: each consumer validates the ABI it intends to use.
+        /// Whether the island's branch authenticates as the bind at its
+        /// slot is signed. Only a chained-fixup image records a signature;
+        /// with opcode binds there is nothing to hold the island to.
+        func islandAuthenticates(_ instructions: [Instruction], slot: UInt64, fileOffset: UInt64,
+                                 in machO: MachOFile) -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            build(machO)
+            guard recordsSignatures else { return true }
+            return RuntimeFunctionReference.islandAuthenticates(
+                instructions, slot: slot, signedAs: bindSignatures[fileOffset])
+        }
+
         func validatedFunctionReference(at fileOffset: UInt64, in machO: MachOFile) -> RuntimeFunctionReference? {
             lock.lock()
             defer { lock.unlock() }
@@ -6187,6 +6204,7 @@ public struct Disassembler: Sendable {
                 return
             }
             guard let startsInImage = fixups.startsInImage else { return }
+            recordsSignatures = true
             let imports = fixups.imports
             var seen: Set<UInt64> = []
             for segment in fixups.startsInSegments(of: startsInImage) {
@@ -6204,6 +6222,13 @@ public struct Disassembler: Sendable {
                               imports.indices.contains(ordinal),
                               let name = fixups.symbolName(for: imports[ordinal].info.nameOffset) {
                         binds[offset] = name
+                        if let signed = pointer.fixupInfo.bind as? DyldChainedPtrArm64eAuthBind {
+                            bindSignatures[offset] = .init(key: UInt8(signed.layout.key),
+                                addressDiversified: signed.layout.addrDiv != 0, diversity: UInt16(signed.layout.diversity))
+                        } else if let signed = pointer.fixupInfo.bind as? DyldChainedPtrArm64eAuthBind24 {
+                            bindSignatures[offset] = .init(key: UInt8(signed.layout.key),
+                                addressDiversified: signed.layout.addrDiv != 0, diversity: UInt16(signed.layout.diversity))
+                        }
                         let entry = imports[ordinal].info
                         let entryAddendIsZero = Self.addendIsZero(imports[ordinal])
                         if DisassembledFunction.isARCReferenceHelper(Self.arcName(name)),

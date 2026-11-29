@@ -61,6 +61,38 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-11-29: sprint M07-a, an arm64e stub is held to how its slot is signed
+
+**FIXED (soundness), on images no linker emits.** An arm64e import stub
+ends `braa x16, x17` with the slot's address in x17, for a slot bound
+signed with key IA and its own address. A stub proved its import by the
+slot it loads alone: the branch's key and modifier were never compared
+with how the slot is signed. In a copy of `libAuthStub.arm64e.dylib` with
+each stub's branch rewritten to `brab`, or each slot re-signed with a
+discriminator of 7, a call faults before it reaches `objc_retain`, and
+`_auth_stub_kept` still rendered the call as the runtime's own retain,
+hidden as bookkeeping.
+
+`RuntimeFunctionReference.islandAuthenticates` now holds the island to
+the signature the chained fixup records: a plain `br` with an unsigned
+bind; `braaz`/`brabz` with one signed by that key alone; `braa`/`brab`
+with one signed by that key and the slot's address, which the modifier
+register must hold; no discriminator in any of them. An island that does
+not match gets no binding-based contract, and the call prints as an
+ordinary call to the named stub. An image with opcode binds records no
+signature and is treated as before. Both arm64e pointer formats are
+read (16- and 24-bit bind ordinals); the fixture is built in each.
+
+Measured against 9fe2448 (`Tools/blast-radius.sh --real --perf`): 0 lines
+in 3,628 renders, instructions -0.01%. Real arm64e code keeps every
+contract: `/bin/ls`, `/usr/bin/grep` and `/usr/bin/ssh` (arm64e slices,
+64,031 lines for ssh) render byte-identical.
+
+**OPEN.** Only import stubs are held to their signature. A call through
+an authenticated pointer loaded outside a stub (`blraa` on a vtable or
+witness entry) is still named from the slot alone.
+
+
 ## 2026-11-29: a by-address member whose receiver was not followed says so
 
 **FIXED (diagnostics).** `Five.sum(3)`, for a member the machine passes
