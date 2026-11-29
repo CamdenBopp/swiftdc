@@ -37,6 +37,34 @@ enum SwiftErrorExitProof {
               callPreserves: callPreserves, afterWrite: { isZeroing($0, key: key) }, provenEdgeIsZero: true).points
     }
 
+    /// Where `key` holds a proven error: every modelled path there took the
+    /// nonzero edge of a full-width `cbz`/`cbnz` of the register, and
+    /// nothing has written it since (a call must preserve it). A
+    /// synchronous function that returns with x21 nonzero has thrown, hook
+    /// or no hook: `let v = try provider(x)` rethrows with no
+    /// `swift_willThrow` of its own.
+    ///
+    /// `points` are the instructions before which that holds; `edges` the
+    /// CFG edges (a block's last instruction to a successor's start) along
+    /// which it holds, for an exit several paths share.
+    static func errorPoints(
+        blocks: [BasicBlock],
+        entry: UInt64,
+        key: String,
+        callPreserves: (Instruction) -> Bool
+    ) -> (points: Set<UInt64>, edges: Set<CFGEdge>) {
+        let solved = solve(blocks: blocks, entry: entry, key: key, entryState: false, excluding: [],
+                           callPreserves: callPreserves, afterWrite: { _ in false }, provenEdgeIsZero: false)
+        var edges = Set<CFGEdge>()
+        for block in blocks {
+            guard let end = block.instructions.last?.address else { continue }
+            for (successor, holds) in solved.edges[block.startAddress] ?? [:] where holds {
+                edges.insert(CFGEdge(from: end, to: successor))
+            }
+        }
+        return (solved.points, edges)
+    }
+
     /// A forward must-analysis of one fact about `key` over the CFG. A call
     /// keeps the fact only where `callPreserves`; a write leaves it as
     /// `afterWrite` says; and a full-width `cbz`/`cbnz` of the register

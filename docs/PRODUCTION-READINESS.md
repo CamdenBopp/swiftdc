@@ -61,6 +61,60 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-11-29: sprint E10-c, a rethrow with no hook is a throw
+
+**FIXED (completeness), 1b0d982 and the commit after it.** A rethrow calls
+no `swift_willThrow`: the caller tests x21 after a throwing call and
+returns with it as it is. Only a hook, a fresh error box or a nonzero
+constant proved a throw, so such an exit rendered
+`machine_return() /* unresolved Swift success/error exit */`. The card's
+own examples (`throw e`, `let saved = e; throw saved`) already rendered
+`throw arg0`; every compiled `throw` has a hook.
+
+`SwiftErrorExitProof.errorPoints` is a must-analysis of "x21 is nonzero":
+true along the nonzero edge of a full-width `cbz`/`cbnz x21`, false after
+any write or any call that may not preserve it. A synchronous throwing
+function's exit where that holds is a throw. So is a path into an exit
+other paths share, when the path's own block goes nowhere else and the
+shared block neither writes x21 nor calls anything that could. On
+`erroredge.s` (hand-written) `own` and `cleanup` render
+
+    let r0 = ErrorEdge.risky(arg0)
+    if (error != nil) {
+        free(0)
+        throw ?
+    }
+    return (r0 + 1)
+
+Declined, and pinned: x21 written or cleared on the error path, a 32-bit
+test, a call through a register on the path or in the shared block, and an
+async function, whose error is not in x21.
+
+The thrown value is `?`: nothing names what the callee left in x21 until a
+call's error has a token (sprint E02-a).
+
+Blast radius (`--real --perf`, 3,756 renders): the new fixture and two
+swift-syntax libraries. In libSwiftCompilerPluginMessageHandling and
+libSwiftIfConfig seven rethrow paths gained `throw ?` and two unresolved
+exits became `return ?`, their throwing paths now accounted for. One was
+checked against `llvm-objdump`: `JSONScanner.scanArray` has `bl scanNull;
+cbz x21, ok; b epilogue`, and the epilogue only reloads callee-saved
+registers. Instructions +0.08%, footprint -0.43%.
+
+**OPEN (completeness), the common compiled shape.** swiftc sends the error
+edge of the test itself into the epilogue the return shares
+(`cbnz x21, epilogue`). The test block also falls through, so there is no
+block end to print the throw at, and `relayPlus` at -O is still
+unresolved (`shared` in the fixture pins that no unconditional throw is
+printed). It needs an exit statement per incoming edge in the structurer.
+At -Onone the error is spilled and reloaded before the `ret`, which this
+analysis does not follow.
+
+**OPEN (soundness, pre-existing), seen on the fixture.** `cbnz w21`
+renders `if (error != nil)`: the structurer names the test by its register
+number, not its width.
+
+
 ## 2026-11-29: sprint C02-a, a partial-apply forwarder reads its closure context
 
 **FIXED (completeness).** A closure value's code word points at a

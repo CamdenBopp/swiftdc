@@ -13837,6 +13837,42 @@ public struct Disassembler: Sendable {
             default: return false
             }
         }
+        // x21 is callee-saved: a call keeps it unless the callee may throw or
+        // its own body does not restore it (an outlined fragment).
+        func callPreservesX21(_ call: Instruction) -> Bool {
+            if tracer.clobbers(atCall: call).contains("x21") { return false }
+            return ValueTracer.provablyDoesNotThrow(call)
+        }
+        // An error no hook announced: a rethrow tests x21 after a throwing
+        // call and leaves with it as it is. Where x21 is proven nonzero
+        // (`SwiftErrorExitProof.errorPoints`) the exit is a throw, though
+        // of a value nothing names yet.
+        let provenErrors: (points: Set<UInt64>, edges: Set<CFGEdge>) = {
+            guard let signature = throwsSignature, signature.isThrowing, !signature.isAsync, !opaqueErrorProofTransfer
+            else { return ([], []) }
+            return SwiftErrorExitProof.errorPoints(
+                blocks: cfg.basicBlocks(of: function, consumer: "error-edge-proof"), entry: function.startAddress,
+                key: "x21", callPreserves: callPreservesX21)
+        }()
+        /// Whether the path that enters `exit`'s block from the block
+        /// ending at `end` arrives at `exit` with x21 a proven error.
+        /// The throw is printed at the end of that block, so the block
+        /// must go nowhere else: the error edge of the test itself
+        /// (`cbnz x21, epilogue`) has no place of its own to print one, and
+        /// a throw there read as unconditional.
+        func errorReaches(_ exit: UInt64, from end: UInt64) -> Bool {
+            guard !provenErrors.edges.isEmpty else { return false }
+            let blocks = cfg.basicBlocks(of: function, consumer: "error-edge-proof")
+            guard let block = blocks.first(where: { $0.instructions.contains { $0.address == exit } }),
+                  provenErrors.edges.contains(CFGEdge(from: end, to: block.startAddress)),
+                  let from = blocks.first(where: { $0.instructions.last?.address == end }),
+                  Set(from.successors) == [block.startAddress]
+            else { return false }
+            return block.instructions.prefix(while: { $0.address != exit }).allSatisfy { insn in
+                if insn.controlFlow == .call { return callPreservesX21(insn) }
+                return insn.detail.map { !$0.writtenRegisterKeys.contains("x21") } ?? false
+            }
+        }
         // A throw that falls into the normal epilogue shares its `ret` with
         // the return: `if (r0 < 0) { swift_willThrow(…) }; return r0` for a
         // function that throws on that path. Per path into the `ret`, a proven
@@ -13866,7 +13902,7 @@ public struct Disassembler: Sendable {
                 return true
             }
             for (exit, paths) in analysis.exitErrorValuesByPredecessor {
-                let throwing = paths.filter { isThrownError($0.value, at: $0.key) }.map(\.key)
+                let throwing = paths.filter { isThrownError($0.value, at: $0.key) || errorReaches(exit, from: $0.key) }.map(\.key)
                 guard !throwing.isEmpty else { continue }
                 if throwing.count == paths.count {
                     mergedThrowExits.insert(exit)
@@ -13893,7 +13929,12 @@ public struct Disassembler: Sendable {
         }
         let throwExits: Set<UInt64> = {
             guard throwsSignature?.isThrowing == true, !opaqueErrorProofTransfer else { return [] }
-            return asyncThrowExits.union(mergedThrowExits).union(analysis.exitErrorValues.compactMap { address, value in
+            // An exit only the error edge reaches has no x21 value to look
+            // up: the tracer knows nothing of what the callee left there.
+            let edgeProven = function.instructions.filter {
+                $0.controlFlow == .return && provenErrors.points.contains($0.address)
+            }.map(\.address)
+            return asyncThrowExits.union(mergedThrowExits).union(edgeProven).union(analysis.exitErrorValues.compactMap { address, value in
                 isThrownError(value, at: address) ? address : nil
             })
         }()
@@ -13919,12 +13960,6 @@ public struct Disassembler: Sendable {
             }
             return edges
         }()
-        // x21 is callee-saved: a call keeps it unless the callee may throw or
-        // its own body does not restore it (an outlined fragment).
-        func callPreservesX21(_ call: Instruction) -> Bool {
-            if tracer.clobbers(atCall: call).contains("x21") { return false }
-            return ValueTracer.provablyDoesNotThrow(call)
-        }
         let syncNoErrorPoints = errorProofBlocks.isEmpty ? [] : SwiftErrorExitProof.noErrorPoints(
             blocks: errorProofBlocks, entry: function.startAddress, key: "x21",
             entryIsNoError: throwsSignature?.isAsync != true, excluding: mergedThrowEdges,
