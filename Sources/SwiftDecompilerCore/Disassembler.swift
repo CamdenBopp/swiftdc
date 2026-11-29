@@ -8092,6 +8092,14 @@ public struct Disassembler: Sendable {
                 (kind, registers) = (.integer, 1)
             } else if signature.thrownType == nil, let words = integerRegisterFootprint(ofParameterType: type) {
                 (kind, registers) = (.integer, words)
+            } else if enumCaseIndex.isSingleCaseEnum(type), !enumCaseIndex.isResilient(type) {
+                // A one-case enum has no value to pass and takes no
+                // register (GenEnum.cpp, the singleton strategy): it keeps
+                // its place in the list, and the parameters after it keep
+                // their registers. Left unplaced it took every later one
+                // with it: `take(a, .only, b)` read `take(arg0, ?, ?)`. A
+                // resilient one is passed by address.
+                (kind, registers) = (.aggregate(integers: 0, floats: 0), 1)
             // A complete storage layout does not prove a newly admitted
             // operator's aggregate ABI. A resilient two-Int value is passed
             // by address, so sizing it as two integer registers reads the

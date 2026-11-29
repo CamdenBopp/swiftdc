@@ -123,7 +123,7 @@ moves up and the move is recorded here.
 
 | # | Sprint | Behaviour | Axis | Size | Status |
 |---|---|---|---|---|---|
-| 33 | [L02-a](research/abi-sprints-2026-11-23/01-lowering-machine.md) | Preserve singleton enum source slots at calls | completeness | S | open |
+| 33 | [L02-a](research/abi-sprints-2026-11-23/01-lowering-machine.md) | Preserve singleton enum source slots at calls | completeness | S | fixed: reproduced on compiled Swift, see [readiness](PRODUCTION-READINESS.md#2026-11-29-sprint-l02-a-a-parameter-after-a-one-case-enum-keeps-its-register) |
 | 34 | [C01-a](research/abi-sprints-2026-11-23/02-generics-closures.md) | Place an ordinary thick function argument as a pair | completeness | M | open |
 | 35 | [E12-a](research/abi-sprints-2026-11-23/03-async-errors.md) | Retain exact runtime terminal attributes | soundness | S | open |
 | 36 | [F09-b](research/abi-sprints-2026-11-23/04-foreign-ownership.md) | Recover the declared width of one scalar C result | completeness | M | open |

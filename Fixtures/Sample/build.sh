@@ -518,6 +518,11 @@ $CLANG -arch arm64 -dynamiclib async_edge_role_provider.s \
     -Wl,-install_name,@rpath/libAsyncEdgeRoleProvider.dylib -o libAsyncEdgeRoleProvider.dylib
 $CLANG -arch arm64 -dynamiclib async_edge_role.s -L. -lAsyncEdgeRoleProvider -Wl,-rpath,@loader_path -o libAsyncEdgeRole.dylib
 
+echo "==> a one-case enum between other parameters (singletonslot.swift, -Onone, -Osize, and -Onone with library evolution)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name SingletonSlot singletonslot.swift -o libSingletonSlot.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name SingletonSlot singletonslot.swift -o libSingletonSlot.size.dylib
+$SWIFTC -parse-as-library -Onone -enable-library-evolution -emit-library -module-name SingletonSlot singletonslot.swift -o libSingletonSlot.resilient.dylib
+
 echo "==> authenticated import stubs and the signed slots they load (authstub.m, arm64e -O2, in both pointer formats)"
 $CLANG -arch arm64e -O2 -fno-objc-arc -dynamiclib authstub.m -framework Foundation -o libAuthStub.arm64e.dylib
 # An older deployment target keeps the first arm64e pointer format, whose

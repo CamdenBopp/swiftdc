@@ -61,6 +61,31 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-11-29: sprint L02-a, a parameter after a one-case enum keeps its register
+
+**FIXED (completeness).** A one-case enum has no value to pass and takes
+no register. A call's layout left it unplaced, which unplaces everything
+after it: `take(a, .only, b)` rendered `take(arg0, ?, ?)` with `b` in x1,
+and `mix(x, .only, y)` rendered `mix(arg0, ?, ?)` with `y` in d1
+(libSingletonSlot, -Onone and -Osize; -O drops the argument by
+specialization). The enum now keeps its place in the list with no
+register, as the entry side already had it: `take(arg0, ?, arg1)`,
+`mix(arg0, ?, arg1)`. Built with library evolution the enum is resilient
+and passed by address (`b` is in x2), and stays unplaced, as does an
+`Optional` of one.
+
+Measured against 5207b40 (`Tools/blast-radius.sh --real --perf`, 3,640
+renders): 3 files, 5 lines structured. Four are the new images'. The
+fifth is the same recovery in an existing fixture: `OneCase.oneMid(arg0,
+?, ?)` becomes `oneMid(arg0, ?, arg1)`. Instructions -0.03%.
+
+**OPEN (soundness), seen on the way.** `viaInout(a, &o, b)` with `o` of a
+one-case type renders `viaInout(arg0, arg1, arg1)` at -Onone. The address
+of a zero-sized value is undefined and the compiler leaves x1 as it was,
+so the register does hold `arg1`, but it is not the parameter: the same
+stale-register class as other positional reads. Not changed here.
+
+
 ## 2026-11-29: an entry keeps the parameters ahead of an unproven one
 
 **FIXED (completeness).** A Swift entry whose signature holds one
