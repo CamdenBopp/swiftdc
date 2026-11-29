@@ -61,6 +61,41 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-11-29: where a member takes `self`, measured by running it
+
+**ADDED (tests).** Whether `self` is in x20 is the question behind sprint
+F01-a, and until now the answer for a fixture was a comment. The new
+`receiver-native-oracle` (receivernative.c) runs each of 13 members of
+receiverkit.swift, built plain and with library evolution, under four
+hypotheses, each in a child process: `self` by value in the registers
+after the formals, by address in x20, as a reference in x20, or nowhere.
+A hypothesis holds when the call returns the value only a callee that saw
+the right `self` returns; a wrong one traps on a null or patterned x20 or
+returns something else. Each of the 26 members has one answer:
+
+| Member | Plain | Library evolution |
+|---|---|---|
+| `One.sum`, `One.twice`, `Two.sum`, `Four.sum`, `Holder.sum`, `Flag.sum` | value | address |
+| `FrozenOne.sum` | value | value |
+| `One.bump` (mutating), `Five.sum`, `Opaque.sum` | address | address |
+| `Counter.sum` (class) | reference | reference |
+| `One.fixed` (static), `Empty.sum` | none | none |
+
+ReceiverNativeOracleTests holds the render of each call in
+receiveruse.swift (-Onone, -O, -Osize, against each kit) to that.
+
+- **Soundness: holds.** No call names a receiver where the machine passed
+  none in x20, and every named receiver is the caller's third parameter.
+- **OPEN (completeness), now counted.** Of the 42 calls whose receiver
+  the machine passed in x20, 8 are named (`Counter.sum` everywhere,
+  `One.bump` at -O), 2 are declined as `self: ?`, and 32 print no
+  receiver at all: `Five.sum(3)` reads like a call with none. The cause is
+  the caller's own entry. Its third parameter has a type of no proven
+  layout, so no parameter is seeded (`lab`: `entry none seeds: none`) and
+  x20 is unknown at the call. The test records the three counts, so a
+  recovery shows as a changed number.
+
+
 ## 2026-11-29: sprint C09-a, a differentiable function value is not an ordinary one
 
 **FIXED (soundness) at the classification; no render shown wrong.**

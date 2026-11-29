@@ -1,0 +1,155 @@
+import Foundation
+import Testing
+@testable import SwiftDecompilerCore
+
+/// Where a member takes `self` is not something a caller's listing says.
+/// `receiver-native-oracle` (receivernative.c) finds out by running each
+/// member of receiverkit.swift under four hypotheses, each in a child
+/// process: `self` by value in the registers after the formals, by address
+/// in x20, as a reference in x20, or nowhere. These tests hold swiftdc's
+/// render of each call in receiveruse.swift to what the machine did.
+private enum Convention: String {
+    case value, address, reference, none
+}
+
+private let fixtures = "Fixtures/Sample"
+private let levels = ["", ".opt", ".size"]
+private let members = ["One.sum", "One.twice", "One.bump", "One.fixed", "FrozenOne.sum", "Two.sum", "Four.sum",
+                       "Five.sum", "Holder.sum", "Opaque.sum", "Empty.sum", "Flag.sum", "Counter.sum"]
+
+/// Each member's convention by `<kit image> <member>`, or nil when the
+/// oracle is not built. A member with no single answer fails here.
+private func conventions() throws -> [String: Convention]? {
+    let oracle = "\(fixtures)/receiver-native-oracle"
+    guard FileManager.default.fileExists(atPath: oracle) else { return nil }
+    let process = Process(), pipe = Pipe()
+    process.executableURL = URL(fileURLWithPath: oracle)
+    process.standardOutput = pipe
+    process.standardError = FileHandle.nullDevice
+    try process.run()
+    let output = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+    process.waitUntilExit()
+    try #require(process.terminationStatus == 0, Comment(rawValue: output))
+    var result: [String: Convention] = [:]
+    for line in output.split(separator: "\n") where line.hasPrefix("OBS ") {
+        let parts = line.split(separator: " ").map(String.init)
+        try #require(parts.count == 8 && parts[3] == "returned", Comment(rawValue: String(line)))
+        var held: Set<Convention> = []
+        for pair in parts.dropFirst(4) {
+            let sides = pair.split(separator: "=").map(String.init)
+            let convention = try #require(sides.count == 2 ? Convention(rawValue: sides[0]) : nil,
+                                          Comment(rawValue: String(line)))
+            if sides[1] == "1" { held.insert(convention) }
+        }
+        // No `self` at all satisfies every hypothesis that can be posed.
+        let answer: Convention = held.contains(.none) ? .none : try #require(
+            held.count == 1 ? held.first : nil, Comment(rawValue: "no single convention: \(line)"))
+        result["\(parts[1]) \(parts[2])"] = answer
+    }
+    try #require(output.split(separator: "\n").last == "PASS receiver native: \(result.count) observations",
+                 Comment(rawValue: output))
+    return result
+}
+
+/// The call to `member` in its caller, in `image`.
+private func callSite(to member: String, in image: String) async throws -> (Instruction, String)? {
+    let path = "\(fixtures)/\(image)"
+    guard FileManager.default.fileExists(atPath: path) else { return nil }
+    let name = "use" + member.split(separator: ".").map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined()
+    let functions = try await withStableDependencies {
+        try await Disassembler(preset: .default).disassemble(path: path, functionFilter: name + "(")
+    }
+    let function = try #require(functions.first { $0.displayName.contains(".\(name)(") }, "\(image): \(name)")
+    let site = try #require(
+        function.instructions.first { DisassembledFunction.calleeName(of: $0)?.contains(".\(member)") == true },
+        Comment(rawValue: "\(image): \(member)\n" + function.renderPseudo()))
+    return (site, function.renderPseudo())
+}
+
+@Test func theOracleFindsOneConventionForEveryMemberIfPresent() throws {
+    guard let conventions = try conventions() else { return }
+    #expect(conventions.count == 2 * members.count)
+    // What the convention says, as the machine confirmed it. A struct of up
+    // to four words travels by value; five, or one with no fixed copy, by
+    // address; a mutating member always by address; a class by reference.
+    let plain: [String: Convention] = [
+        "One.sum": .value, "One.twice": .value, "One.bump": .address, "One.fixed": .none,
+        "FrozenOne.sum": .value, "Two.sum": .value, "Four.sum": .value, "Five.sum": .address,
+        "Holder.sum": .value, "Opaque.sum": .address, "Empty.sum": .none, "Flag.sum": .value,
+        "Counter.sum": .reference,
+    ]
+    // Built with library evolution, everything not frozen goes by address.
+    var resilient = plain.mapValues { $0 == .value ? Convention.address : $0 }
+    resilient["FrozenOne.sum"] = .value
+    for member in members {
+        #expect(conventions["libReceiverKit.dylib \(member)"] == plain[member], "\(member)")
+        #expect(conventions["libReceiverKitResilient.dylib \(member)"] == resilient[member], "resilient \(member)")
+    }
+}
+
+/// Soundness, against the machine. Where `self` is not in x20, no value is
+/// named a receiver. Where it is, a named receiver is the caller's third
+/// parameter or a copy of it, never one of the two `inout` addresses the
+/// caller keeps in callee-saved registers.
+@Test func noCallNamesAReceiverTheMachineDidNotPassIfPresent() async throws {
+    guard let conventions = try conventions() else { return }
+    for (kit, use) in [("libReceiverKit.dylib", "libReceiverUse"),
+                       ("libReceiverKitResilient.dylib", "libReceiverUseResilient")] {
+        for level in levels {
+            for member in members {
+                let convention = try #require(conventions["\(kit) \(member)"])
+                guard let (site, text) = try await callSite(to: member, in: "\(use)\(level).dylib") else { continue }
+                let comment = Comment(rawValue: "\(use)\(level) \(member): \(convention)\n\(text)")
+                switch convention {
+                case .value, .none:
+                    #expect(site.callSelf == nil || site.callSelf == "?", comment)
+                case .address, .reference:
+                    if let receiver = site.callSelf, receiver != "?" {
+                        #expect(receiver == "arg2" || receiver.hasPrefix("local_"), comment)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Completeness, as it stands: which receivers the machine passed in x20
+/// are named, which are declined as `self: ?`, and which print no receiver
+/// at all. A change here is a change in what is recovered; the last group
+/// is the open work.
+@Test func theReceiversRecoveredAreTheOnesRecordedIfPresent() async throws {
+    guard let conventions = try conventions() else { return }
+    var named: Set<String> = [], declined: Set<String> = [], absent: Set<String> = []
+    for (kit, use) in [("libReceiverKit.dylib", "libReceiverUse"),
+                       ("libReceiverKitResilient.dylib", "libReceiverUseResilient")] {
+        for level in levels {
+            for member in members {
+                let convention = try #require(conventions["\(kit) \(member)"])
+                guard convention == .address || convention == .reference,
+                      let (site, _) = try await callSite(to: member, in: "\(use)\(level).dylib") else { continue }
+                let key = "\(use)\(level) \(member)"
+                switch site.callSelf {
+                case nil: absent.insert(key)
+                case "?"?: declined.insert(key)
+                default: named.insert(key)
+                }
+            }
+        }
+    }
+    guard !named.isEmpty || !declined.isEmpty || !absent.isEmpty else { return }
+    let expectedNamed: Set<String> = [
+        "libReceiverUse Counter.sum", "libReceiverUse.opt Counter.sum", "libReceiverUse.size Counter.sum",
+        "libReceiverUseResilient Counter.sum", "libReceiverUseResilient.opt Counter.sum",
+        "libReceiverUseResilient.size Counter.sum",
+        "libReceiverUse.opt One.bump", "libReceiverUseResilient.opt One.bump",
+    ]
+    let expectedDeclined: Set<String> = ["libReceiverUse One.bump", "libReceiverUseResilient One.bump"]
+    #expect(named == expectedNamed, Comment(rawValue: "named: \(named.sorted())"))
+    #expect(declined == expectedDeclined, Comment(rawValue: "declined: \(declined.sorted())"))
+    // Of the 42 calls whose receiver the machine passed in x20: 8 named, 2
+    // declined, and 32 that print no receiver. Those are Five and Opaque in
+    // the plain kit, every by-address member of the resilient kit, and
+    // One.bump at -Osize. Each caller's own third parameter is of a type
+    // with no proven layout, so its entry seeds nothing and x20 is unknown.
+    #expect(absent.count == 32, Comment(rawValue: "absent: \(absent.count) \(absent.sorted())"))
+}

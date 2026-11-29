@@ -518,6 +518,24 @@ $CLANG -arch arm64 -dynamiclib async_edge_role_provider.s \
     -Wl,-install_name,@rpath/libAsyncEdgeRoleProvider.dylib -o libAsyncEdgeRoleProvider.dylib
 $CLANG -arch arm64 -dynamiclib async_edge_role.s -L. -lAsyncEdgeRoleProvider -Wl,-rpath,@loader_path -o libAsyncEdgeRole.dylib
 
+echo "==> where each member takes self, found by running it (receiverkit.swift plain and resilient, receivernative.c, receiveruse.swift at -Onone, -O and -Osize)"
+$SWIFTC -parse-as-library -O -emit-library -emit-module -module-name ReceiverKit receiverkit.swift \
+    -Xlinker -install_name -Xlinker @rpath/libReceiverKit.dylib -o libReceiverKit.dylib
+$SWIFTC -parse-as-library -O -enable-library-evolution -emit-library -emit-module -module-name ReceiverKitResilient receiverkit.swift \
+    -Xlinker -install_name -Xlinker @rpath/libReceiverKitResilient.dylib -o libReceiverKitResilient.dylib
+for RECEIVER_LEVEL in Onone O Osize; do
+    case "$RECEIVER_LEVEL" in
+        Onone) RECEIVER_SUFFIX="" ;;
+        O) RECEIVER_SUFFIX=".opt" ;;
+        Osize) RECEIVER_SUFFIX=".size" ;;
+    esac
+    $SWIFTC -parse-as-library -$RECEIVER_LEVEL -emit-library -module-name ReceiverUse receiveruse.swift \
+        -I . -L . -lReceiverKit -Xlinker -rpath -Xlinker @loader_path -o libReceiverUse$RECEIVER_SUFFIX.dylib
+    $SWIFTC -parse-as-library -$RECEIVER_LEVEL -D RESILIENT -emit-library -module-name ReceiverUseResilient receiveruse.swift \
+        -I . -L . -lReceiverKitResilient -Xlinker -rpath -Xlinker @loader_path -o libReceiverUseResilient$RECEIVER_SUFFIX.dylib
+done
+$CLANG -O1 receivernative.c -o receiver-native-oracle
+
 echo "==> an address kept in x20 across another module's struct member is no receiver (foreignvalueselfkit.swift -O; foreignvalueself.swift + .s, -Onone, -O and -Osize)"
 $SWIFTC -parse-as-library -O -emit-library -emit-module -module-name ForeignValueSelfKit foreignvalueselfkit.swift \
     -Xlinker -install_name -Xlinker @rpath/libForeignValueSelfKit.dylib -o libForeignValueSelfKit.dylib
