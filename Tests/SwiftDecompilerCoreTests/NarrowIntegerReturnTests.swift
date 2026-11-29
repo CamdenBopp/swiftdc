@@ -217,30 +217,18 @@ private let narrowIntegerReturnTailImages: [(path: String, oracle: String)] = [
     ("Fixtures/Sample/libNarrowIntegerReturnTail.Tail.Osize.dylib", "Fixtures/Sample/narrow-integer-return-Tail.Osize-oracle"),
 ]
 
-@Test func narrowIntegerCTailReturnsDeclineWithoutDroppingTheirCallAcrossAllAPIsIfPresent() async throws {
+/// `int32_t OSAtomicAdd32` reinterpreted as a UInt32: the declared 32 bits,
+/// masked, and the call printed once. It declined to `return ?` while the
+/// table recorded no result width.
+@Test func narrowIntegerCTailReturnsReadTheirDeclaredWidthAcrossAllAPIsIfPresent() async throws {
     for item in narrowIntegerReturnTailImages {
         guard FileManager.default.fileExists(atPath: item.path) else { continue }
         for function in try await narrowIntegerReturnStages(item.path, prefix: "NarrowIntegerReturnTail.unsignedAtomic(") {
-            if !item.path.contains(".Onone.") {
-                let tail = try #require(function.instructions.first { $0.callBeforeReturn != nil })
-                let copied = Instruction(address: tail.address, text: tail.text,
-                    annotation: #""call-before-return: fake_call()  return 42""#,
-                    controlFlow: tail.controlFlow, branchTarget: tail.branchTarget,
-                    callArguments: tail.callArguments, callSelf: tail.callSelf,
-                    resultConsumed: tail.resultConsumed, sourceType: tail.sourceType, detail: tail.detail,
-                    callee: .kept(tail.callee), facts: tail.facts)
-                #expect(DisassembledFunction.pseudoStatement(of: copied, hideRuntime: true)
-                    == DisassembledFunction.pseudoStatement(of: tail, hideRuntime: true))
-                #expect(DisassembledFunction.pseudoStatement(of: copied, hideRuntime: true)?.contains("fake_call") == false)
-            }
             for text in [function.renderPseudo(), function.renderStructured()] {
                 let details = Comment(rawValue: item.path + "\n" + text)
-                #expect(text.contains("return ?"), details)
+                #expect(text.contains("return (OSAtomicAdd32(0, arg0) & 0xffffffff)"), details)
                 #expect(!text.contains("return OSAtomicAdd32("), details)
                 #expect(text.components(separatedBy: "OSAtomicAdd32(").count == 2, details)
-                let effect = try #require(text.range(of: "OSAtomicAdd32("))
-                let returned = try #require(text.range(of: "return ?"))
-                #expect(effect.lowerBound < returned.lowerBound, details)
             }
         }
     }
@@ -259,5 +247,31 @@ private let narrowIntegerReturnTailImages: [(path: String, oracle: String)] = [
         let dependencies = Array(image.dependencies)
         try #require(dependencies.indices.contains(index))
         #expect(dependencies[index].dylib.name == "/usr/lib/libSystem.B.dylib")
+    }
+}
+
+/// A declined tail call is still a statement, and its note cannot be
+/// spoofed by annotation text. cresultwidth.swift's `enumRaw` ends in `b
+/// qos_class_self`, whose enum result has no declared width in the table.
+@Test func aDeclinedCTailReturnKeepsItsCallAsAFactIfPresent() async throws {
+    for path in ["Fixtures/Sample/libCResultWidth.opt.dylib", "Fixtures/Sample/libCResultWidth.size.dylib"] {
+        guard FileManager.default.fileExists(atPath: path) else { continue }
+        let functions = try await withStableDependencies { try await Disassembler().disassemble(path: path) }
+        let function = try #require(functions.first { $0.displayName.hasPrefix("CResultWidth.enumRaw(") })
+        let tail = try #require(function.instructions.first { $0.callBeforeReturn != nil })
+        let copied = Instruction(address: tail.address, text: tail.text,
+            annotation: #""call-before-return: fake_call()  return 42""#,
+            controlFlow: tail.controlFlow, branchTarget: tail.branchTarget,
+            callArguments: tail.callArguments, callSelf: tail.callSelf,
+            resultConsumed: tail.resultConsumed, sourceType: tail.sourceType, detail: tail.detail,
+            callee: .kept(tail.callee), facts: tail.facts)
+        #expect(DisassembledFunction.pseudoStatement(of: copied, hideRuntime: true)
+            == DisassembledFunction.pseudoStatement(of: tail, hideRuntime: true))
+        #expect(DisassembledFunction.pseudoStatement(of: copied, hideRuntime: true)?.contains("fake_call") == false)
+        for text in [function.renderPseudo(), function.renderStructured()] {
+            #expect(text.contains("return ?"), Comment(rawValue: path + "\n" + text))
+            #expect(text.components(separatedBy: "qos_class_self(").count == 2, Comment(rawValue: path + "\n" + text))
+            #expect(!text.contains("return qos_class_self("), Comment(rawValue: path + "\n" + text))
+        }
     }
 }

@@ -8573,9 +8573,10 @@ public struct Disassembler: Sendable {
     /// of the same width and signedness does not. Unproved physical bits
     /// decline before producer-use collection, preserving the call itself.
     static func cIntegerArgumentValue(
-        _ value: AbstractValue, type: String, arguments: [Int: ValueType]
+        _ value: AbstractValue, type: String, arguments: [Int: ValueType],
+        atomType: (AbstractValue) -> ValueType? = { _ in nil }
     ) -> AbstractValue {
-        integerScalarValue(value, type: type, arguments: arguments)
+        integerScalarValue(value, type: type, arguments: arguments, atomType: atomType)
     }
 
     /// A source scalar view may consume only the physical bits its operands
@@ -11720,7 +11721,8 @@ public struct Disassembler: Sendable {
             argumentsByAddress[address] = zip(values, types).map { rawValue, type in
                 let value: AbstractValue
                 if cIntegerArgumentSites.contains(address) {
-                    value = Self.cIntegerArgumentValue(rawValue, type: type, arguments: argumentTypes)
+                    value = Self.cIntegerArgumentValue(rawValue, type: type, arguments: argumentTypes,
+                        atomType: integerScalarAtomType)
                 } else if swiftIntegerArgumentSites.contains(address) {
                     value = Self.integerScalarValue(rawValue, type: type,
                         arguments: argumentTypes, atomType: integerScalarAtomType)
@@ -13037,6 +13039,16 @@ public struct Disassembler: Sendable {
                 // renderer names, not the whole containing integer. Only the
                 // bytes actually read are available to a later conversion.
                 return isPart ? .unsignedInteger(width * 8) : classified
+            }
+            // A C function's result has the width its declaration gives
+            // it, when the call is bound to the library that declares it. A
+            // function of this image with that name, or an import from
+            // another provider, proves nothing; `long`, a pointer and an
+            // enum have no narrow width, and a consumer's wish is no proof.
+            if case .callResult(let site) = value, namedABISites.contains(site),
+               let callee = calleeByAddress[site],
+               let type = DisassembledFunction.cPrototype(of: callee)?.resultType {
+                return TypeInference.classify(type)
             }
             guard case .callResult(let site) = value,
                   !multiWordResultSites.contains(site), !nonScalarObjCResultSites.contains(site),

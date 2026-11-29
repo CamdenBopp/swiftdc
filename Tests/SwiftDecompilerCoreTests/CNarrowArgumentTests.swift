@@ -99,7 +99,10 @@ private let cNarrowArgumentImages = [
     }
 }
 
-@Test func decliningUnprovedCArgumentBitsPreservesTheProducerIfPresent() async throws {
+/// `pid_t getpid(void)` is declared an `int` and `kill` takes one: the
+/// result is the argument, evaluated once. It read `getpid()` then
+/// `kill(?, 0)` while the table recorded no result width.
+@Test func aNarrowCResultIsItsConsumersNarrowArgumentIfPresent() async throws {
     for path in cNarrowArgumentImages {
         guard FileManager.default.fileExists(atPath: path) else { continue }
         let functions = try await withStableDependencies { try await Disassembler().disassemble(path: path) }
@@ -107,10 +110,7 @@ private let cNarrowArgumentImages = [
         for text in [function.renderPseudo(), function.renderStructured()] {
             let context = Comment(rawValue: path + "\n" + text)
             #expect(text.components(separatedBy: "getpid()").count == 2, context)
-            #expect(text.contains("kill(?, 0)"), context)
-            let producer = try #require(text.range(of: "getpid()"))
-            let consumer = try #require(text.range(of: "kill(?, 0)"))
-            #expect(producer.lowerBound < consumer.lowerBound, context)
+            #expect(text.contains("kill(getpid(), 0)"), context)
         }
     }
 }

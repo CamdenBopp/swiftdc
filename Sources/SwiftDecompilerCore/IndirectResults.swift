@@ -223,6 +223,8 @@ extension Disassembler {
     static func isDirectResultRole(_ role: Character, inRuntimeTable: Bool) -> Bool {
         switch role {
         case "v", "i", "f", "d": return true
+        // A narrow C integer, by its declared width (`SDKCPrototypes`).
+        case "w", "u", "h", "H", "b", "B", "z": return true
         case "x": return inRuntimeTable
         default: return false
         }

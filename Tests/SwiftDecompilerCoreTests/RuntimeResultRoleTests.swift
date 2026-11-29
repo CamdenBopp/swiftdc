@@ -202,7 +202,7 @@ func aResultBufferIsNotKeptAcrossARuntimeNameFromAnotherLibraryIfPresent(name: S
         guard fields.count >= 2, let role = fields[1].first, fields[1].count == 1 else { continue }
         let name = String(fields[0])
         guard isRuntimeName(name), !forwards.contains(name) else { continue }
-        #expect(Disassembler.isKnownDirectReturnCallee(name) == "vifd".contains(role), "\(name) \(role)")
+        #expect(Disassembler.isKnownDirectReturnCallee(name) == "vifdwuhHbBz".contains(role), "\(name) \(role)")
         checked += 1
     }
     #expect(checked > 600)

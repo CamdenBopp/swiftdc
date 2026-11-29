@@ -34,8 +34,8 @@ import Darwin
     Darwin.close(-1)
 }
 
-// The current SDK catalog does not record C result widths. Losing a result
-// as an argument must keep its producing call and its order.
+// `pid_t getpid(void)` returns an int and `kill` takes one: the result is
+// the argument, and the call happens once.
 @inline(never) public func narrowProducer() -> Int32 {
     Darwin.kill(Darwin.getpid(), 0)
 }

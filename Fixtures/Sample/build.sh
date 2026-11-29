@@ -523,6 +523,15 @@ $SWIFTC -parse-as-library -Onone -emit-library -module-name ThickFunction thickf
 $SWIFTC -parse-as-library -O -emit-library -module-name ThickFunction thickfunction.swift -o libThickFunction.opt.dylib
 $SWIFTC -parse-as-library -Osize -emit-library -module-name ThickFunction thickfunction.swift -o libThickFunction.size.dylib
 
+echo "==> a narrow C result by its declared width, and callers bound to another provider (cresultwidth.swift, cresultwidthtwin.swift, cresultwidthkit.c; -Onone, -O and -Osize)"
+$CLANG -O2 -dynamiclib cresultwidthkit.c -Wl,-install_name,@rpath/libCResultWidthKit.dylib -o libCResultWidthKit.dylib
+$SWIFTC -parse-as-library -Onone -emit-library -module-name CResultWidth cresultwidth.swift -o libCResultWidth.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name CResultWidth cresultwidth.swift -o libCResultWidth.opt.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name CResultWidth cresultwidth.swift -o libCResultWidth.size.dylib
+$SWIFTC -parse-as-library -Onone -emit-library -module-name CResultTwin cresultwidthtwin.swift -L. -lCResultWidthKit -o libCResultTwin.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name CResultTwin cresultwidthtwin.swift -L. -lCResultWidthKit -o libCResultTwin.opt.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name CResultTwin cresultwidthtwin.swift -L. -lCResultWidthKit -o libCResultTwin.size.dylib
+
 echo "==> a one-case enum between other parameters (singletonslot.swift, -Onone, -Osize, and -Onone with library evolution)"
 $SWIFTC -parse-as-library -Onone -emit-library -module-name SingletonSlot singletonslot.swift -o libSingletonSlot.dylib
 $SWIFTC -parse-as-library -Osize -emit-library -module-name SingletonSlot singletonslot.swift -o libSingletonSlot.size.dylib

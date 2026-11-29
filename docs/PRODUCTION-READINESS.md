@@ -61,6 +61,45 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-11-29: sprint F09-b, a narrow C result has its declared width
+
+**FIXED (completeness).** The SDK prototype table recorded a C result
+only as "an integer", so a narrow one had no width and every consumer of
+its low bits declined: `abs(atoi(p))` rendered `atoi(arg0)` then
+`abs(?)`, an `Int32` function forwarding `atoi` rendered `return ?`, and
+a Swift `Int32` parameter fed by it rendered `take32(?)`
+(libCResultWidth, -Onone, -O and -Osize). The generator now keeps the
+declared width of a result as it already did for a parameter (`int` `w`,
+`unsigned` `u`, the shorts, the chars, `bool`): 11,247 of the table's
+27,027 entries changed their result code and nothing else did. A call
+bound to the declaring library gives its result that type, so the three
+read `abs(atoi(arg0))`, `return atoi(arg0)` and `take32(atoi(arg0))`. A
+`long`, a pointer and an enum stay untyped: `Int32(truncatingIfNeeded:
+atol(p))` still returns `?`. The same name bound to another library, and
+a name no header declares, still decline (libCResultTwin).
+
+Measured against 5693cf2's sources (`Tools/blast-radius.sh --real
+--perf`, 3,680 renders): 13 files, 208 lines structured, 45 of them the
+new fixture. All checked against source: libCNarrowArguments' `close`,
+`kill`, `sleep` and `toupper` callers return the call instead of `?`
+(111 lines, three levels) and its `kill(getpid(), 0)` is one expression;
+libNarrowIntegerReturnTail returns `(OSAtomicAdd32(0, arg0) &
+0xffffffff)`, the `UInt32(bitPattern:)` of its source;
+libSwiftCompilerPluginMessageHandling's `dup(fileno(?))` and
+`close(fileno(?))` (36 lines with the stripped twin) are swift-syntax's
+`dup(fileno(stdin))`; the two native oracles' `waitpid(r0, …)` is the
+`pid_t` of their `fork()`. Instructions +0.00%, footprint +0.15%.
+
+`Tools/generate-nonthrowing-abi-providers.py` matched a declaration by
+its result code and would have dropped every narrow one at its next run;
+it accepts the new codes and regenerates the same table.
+
+**OPEN (completeness).** An enum result has no recorded width. A `bool`
+result's code is in the table and nothing reads it. A widened narrow
+result still prints its extension: `Int(atoi(p))` is
+`(((atoi(arg0) & 0xffffffff) << 32) >>ˢ 32)`.
+
+
 ## 2026-11-29: sprint E12-a, the runtime table keeps a declaration's no-return
 
 **ADDED (soundness groundwork), no render changed.** The generated

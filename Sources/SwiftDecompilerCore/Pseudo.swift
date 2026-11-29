@@ -1242,8 +1242,19 @@ public extension DisassembledFunction {
     /// other struct or an unclassified type).
     struct CPrototype: Equatable {
         let result: Character
+        /// The declared type of an integer result narrower than a register
+        /// (`int atoi`: `Swift.Int32`), nil for any other. The callee
+        /// defines only those low bits of x0.
+        let resultType: String?
         let parameters: [String]
         let isVariadic: Bool
+
+        init(result: Character, resultType: String? = nil, parameters: [String], isVariadic: Bool) {
+            self.result = result
+            self.resultType = resultType
+            self.parameters = parameters
+            self.isVariadic = isVariadic
+        }
     }
 
     /// The integer parameter codes of `SDKCPrototypes` and the type each is
@@ -1258,7 +1269,11 @@ public extension DisassembledFunction {
     static func cPrototype(of callee: String) -> CPrototype? {
         guard let entry = SDKCPrototypes.entry(callee) ?? SwiftRuntimeSignatures.table[callee]
                 ?? SwiftIntrinsicSignatures.table[callee],
-              let result = entry.first else { return nil }
+              let declared = entry.first else { return nil }
+        // A narrow integer result is still one integer register; its width
+        // is a separate fact (`resultType`).
+        let resultType = declared == "i" ? nil : cIntegerParameterTypes[String(declared)]
+        let result: Character = resultType == nil ? declared : "i"
         var body = Substring(entry.dropFirst(2))
         let isVariadic = body.hasSuffix("...")
         if isVariadic { body = body.dropLast(3) }
@@ -1274,7 +1289,7 @@ public extension DisassembledFunction {
             }
             parameters.append(token)
         }
-        return CPrototype(result: result, parameters: parameters, isVariadic: isVariadic)
+        return CPrototype(result: result, resultType: resultType, parameters: parameters, isVariadic: isVariadic)
     }
 
     internal static func cPrototype(of callee: String, namedABIContract: Bool) -> CPrototype? {

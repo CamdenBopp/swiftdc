@@ -20,7 +20,7 @@ import Testing
     }
     #expect(missed.isEmpty, "\(missed.prefix(5))")
     // Neither a prefix of a name nor a name extended matches.
-    #expect(SDKCPrototypes.entry("ioctl") == "i wi...")
+    #expect(SDKCPrototypes.entry("ioctl") == "w wi...")
     #expect(SDKCPrototypes.entry("ioct") == nil)
     #expect(SDKCPrototypes.entry("ioctlx") == nil)
     #expect(SDKCPrototypes.entry("") == nil)
