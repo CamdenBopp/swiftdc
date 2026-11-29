@@ -116,6 +116,8 @@ public struct Instruction: Sendable {
     public var awaitBinding: String? { factBox?.facts.awaitBinding }
     /// `facts.indirectJumpTarget`.
     public var indirectJumpTarget: String? { factBox?.facts.indirectJumpTarget }
+    /// `facts.functionValueTarget`.
+    public var functionValueTarget: String? { factBox?.facts.functionValueTarget }
     /// `facts.condition`.
     public var condition: String? { factBox?.facts.condition }
     /// `facts.loopUpdates`.
@@ -158,6 +160,10 @@ public struct Instruction: Sendable {
         /// For a `br` through a register to no known function (`jump=…`):
         /// the rendered target, `?` when not proven.
         public var indirectJumpTarget: String?
+        /// For a `blr` through a function value another call returned
+        /// (`through=…`): that call, rendered. Set only when the register
+        /// called is the call's code word and x20 its context word.
+        public var functionValueTarget: String?
         /// For a conditional branch whose comparison the tracer rebuilt with
         /// real operands: that comparison, rendered (`cond: …`).
         public var condition: String?
@@ -7096,6 +7102,13 @@ public struct Disassembler: Sendable {
         } else if !callee.contains(".getter : ") {
             return .unknown
         }
+        // A function value is two words, its code in x0 and its context in
+        // x1 (`swiftReturnTypeName` reads no type past a second arrow).
+        // Neither word alone is the result.
+        if let declared = DisassembledFunction.splitSignature(callee)?.result,
+           SwiftLowering.isThickFunctionValue(declared) {
+            return .notOneRegister
+        }
         guard let type = swiftReturnTypeName(forDemangledName: callee) else { return .unknown }
         if twoWordStringTypes.contains(type) || type == "()" || type == "Swift.Never" { return .unknown }
         // A generic parameter's layout is its substitution's: a
@@ -13061,6 +13074,23 @@ public struct Disassembler: Sendable {
             return classified.category == .integer ? classified : nil
         }
 
+        /// The function value a `blr` calls, when another call returned it:
+        /// the register called is that call's first result word, the code,
+        /// and x20 is its second, the context, and the call's signature
+        /// returns a function. Either word alone, or the two from different
+        /// calls, is no function value.
+        func functionValueTarget(at insn: Instruction) -> AbstractValue? {
+            guard insn.controlFlow == .call, insn.branchTarget == nil, calleeByAddress[insn.address] == nil,
+                  case .callResult(let producer)? = analysis.indirectControlFlowTargets[insn.address],
+                  multiWordResultSites.contains(producer),
+                  sites[insn.address]?.x20Value == .callResultHigh(producer),
+                  let callee = calleeByAddress[producer],
+                  let type = DisassembledFunction.splitSignature(callee)?.result,
+                  SwiftLowering.isThickFunctionValue(type)
+            else { return nil }
+            return .aggregate([.callResult(producer), .callResultHigh(producer)])
+        }
+
         func typedReturnValue(_ rawValue: AbstractValue) -> AbstractValue {
             let value = sanitizeValue(rawValue)
             guard let returnTypeName else { return value }
@@ -14087,6 +14117,9 @@ public struct Disassembler: Sendable {
             && function.switchTargets[insn.address] == nil && !asyncReturns.contains(insn.address) {
             if let target = analysis.indirectControlFlowTargets[insn.address] { countDirectUses(target, at: insn.address) }
         }
+        for insn in function.instructions {
+            if let target = functionValueTarget(at: insn) { countDirectUses(target, at: insn.address) }
+        }
         for (address, access) in analysis.selfFieldAccesses {
             if let values = access.storedValues { values.forEach { countDirectUses($0, at: address) } }
             else if let value = access.storedValue { countDirectUses(value, at: address) }
@@ -14186,6 +14219,9 @@ public struct Disassembler: Sendable {
         for insn in function.instructions where insn.controlFlow == .branch && insn.branchTarget == nil
             && function.switchTargets[insn.address] == nil && !asyncReturns.contains(insn.address) {
             if let target = analysis.indirectControlFlowTargets[insn.address] { collectCallResults(in: target, into: &consumedCallResults) }
+        }
+        for insn in function.instructions {
+            if let target = functionValueTarget(at: insn) { collectCallResults(in: target, into: &consumedCallResults) }
         }
         for access in analysis.selfFieldAccesses.values {
             if let value = access.storedValue {
@@ -14657,6 +14693,12 @@ public struct Disassembler: Sendable {
                     .map(sanitizeValue).map { renderValue($0, depth: 0) } ?? "?"
                 facts.indirectJumpTarget = target
                 sourceNotes.append(DisassembledFunction.indirectJumpNote + target)
+            }
+
+            if let target = functionValueTarget(at: insn) {
+                let text = renderValue(target, depth: 0)
+                facts.functionValueTarget = text
+                sourceNotes.append(DisassembledFunction.functionValueNote + text)
             }
 
             // A `_modify` accessor's ramp yields `&self.field` (the mutable

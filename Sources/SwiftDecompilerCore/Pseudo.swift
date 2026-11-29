@@ -201,6 +201,11 @@ public extension DisassembledFunction {
             if let target = insn.branchTarget {
                 return "sub_\(String(target, radix: 16))(recovered_args: [\(arguments.joined(separator: ", "))])"
             }
+            // The function called is known, a value another call returned;
+            // its parameters are not laid out, so the values stay recovered.
+            if let target = insn.functionValueTarget {
+                return "\(target)(recovered_args: [\(arguments.joined(separator: ", "))])"
+            }
             return "/* unresolved call @ 0x\(String(insn.address, radix: 16)) */ indirect_call(?, recovered_args: [\(arguments.joined(separator: ", "))])"
         }
         guard !insn.resultConsumed else { return nil }
@@ -234,6 +239,9 @@ public extension DisassembledFunction {
     /// The note on a `br` through a register to no known function, followed
     /// by the rendered register value or `?` (`Instruction.indirectJumpTarget`).
     static let indirectJumpNote = "jump="
+    /// The note on a `blr` through a function value a call returned,
+    /// followed by that call (`Instruction.functionValueTarget`).
+    static let functionValueNote = "through="
 
     /// The note on the last instruction of a path that throws into a shared
     /// epilogue.
@@ -638,7 +646,7 @@ public extension DisassembledFunction {
         guard let annotation else { return nil }
         let base = stripNotes(annotation)
         if base.isEmpty || base.hasPrefix("args(") || base.hasPrefix("self=") || base.hasPrefix("→")
-            || base.hasPrefix("await=") || base.hasPrefix(indirectJumpNote) || base.hasPrefix("swift-exit=")
+            || base.hasPrefix("await=") || base.hasPrefix(indirectJumpNote) || base.hasPrefix(functionValueNote) || base.hasPrefix("swift-exit=")
             || base.hasPrefix(thenThrowNote) || base == directObjCMethodNote
             // A loop's counters declared on the `b` that enters it.
             || base.hasPrefix("loop-entry: ") {

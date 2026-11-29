@@ -61,6 +61,43 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-11-29: sprint C01-b, a returned function value is its two words together
+
+**FIXED (completeness).** A function value comes back as its code in x0
+and its context in x1. A function-typed result had no register bank, so
+x0 alone stood for the call, x1 was nothing, and the pair never met
+again: `make(k)(a)` rendered `ThickResult.make(arg0)` then
+`indirect_call(?, recovered_args: [arg1, …])`, and `apply(make(k), a)`
+rendered `apply(?, arg1)` (libThickResult, -Onone). The result is two
+words now, as a String's is. A `blr` through the code word with the same
+call's context word in x20 is a call through that function value:
+`ThickResult.make(arg0)(recovered_args: [arg1, …])`, bound once as `r0`
+when it is called twice, and passed on whole as `apply(r0, arg1)`. The
+listing notes it as `through=…`.
+
+Still unresolved, by authored bodies in thickresult.s: the code of one
+call with the context of another, the code with no context, the two
+words of a two-Int struct, and a pairing whose producer was handed an x8
+buffer. A `@convention(c)` result is one word and is not touched.
+Optimized, the compiler calls the closure it knows and reads the capture
+out of the context, so there is no call through the result to name.
+
+Measured against f19985e's sources (`Tools/blast-radius.sh --real
+--perf`, 3,704 renders): 6 files, 169 lines structured; 32 are the new
+fixture and 137 are libF4 at three levels, where a returned closure
+handed to `invokeEsc` is the producing call or its binding instead of
+`?`. Checked against f4closures.swift: `t45_counter` binds
+`makeCounter(arg0)` once and passes it three times; `t27_curried` is
+`curry3` into `invokeMake` into `invokeEsc`; `t59_callReturnedValue`
+calls `launder`'s result twice; `t13_selfStruct` passes
+`Scale.makeMixer(…)`. Instructions +0.09%, footprint +0.30%.
+
+**OPEN (completeness).** The call's arguments stay `recovered_args`: the
+function type's own layout is not applied, so the call's result is still
+`/* unresolved call */ ?` where it is used. A getter of a function-typed
+property has no bank.
+
+
 ## 2026-11-29: sprint L01-a, a widened Float16 result keeps its producer
 
 **GUARDED (completeness), not reproduced.** The card expected

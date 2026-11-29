@@ -537,6 +537,14 @@ $SWIFTC -parse-as-library -Onone -emit-library -module-name HalfForward halfforw
 $SWIFTC -parse-as-library -O -emit-library -module-name HalfForward halfforward.swift -o libHalfForward.opt.dylib
 $SWIFTC -parse-as-library -Osize -emit-library -module-name HalfForward halfforward.swift -o libHalfForward.size.dylib
 
+echo "==> a returned function value called through its code and context words (thickresult.swift + .s, -Onone, -O and -Osize)"
+THICK_RESULT_TMP=$(mktemp -d)
+$CLANG -arch arm64 -mmacosx-version-min=15.0 -c thickresult.s -o "$THICK_RESULT_TMP/entry.o"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name ThickResult thickresult.swift "$THICK_RESULT_TMP/entry.o" -o libThickResult.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name ThickResult thickresult.swift "$THICK_RESULT_TMP/entry.o" -o libThickResult.opt.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name ThickResult thickresult.swift "$THICK_RESULT_TMP/entry.o" -o libThickResult.size.dylib
+rm -rf "$THICK_RESULT_TMP"
+
 echo "==> a one-case enum between other parameters (singletonslot.swift, -Onone, -Osize, and -Onone with library evolution)"
 $SWIFTC -parse-as-library -Onone -emit-library -module-name SingletonSlot singletonslot.swift -o libSingletonSlot.dylib
 $SWIFTC -parse-as-library -Osize -emit-library -module-name SingletonSlot singletonslot.swift -o libSingletonSlot.size.dylib
