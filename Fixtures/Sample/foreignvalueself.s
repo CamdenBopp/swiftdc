@@ -84,3 +84,26 @@ _foreign_value_self_scratch_then_parked:
     ldp x20, x19, [sp, #32]
     add sp, sp, #64
     ret
+
+// var r = Reading(n: n); r.bump(3); return r.scaled(3). bump is mutating:
+// it takes the address of r in x20. scaled is not: it takes r's one word
+// in x1, and x20 still holds the address only because nothing replaced it.
+// Returns (n + 3) * 3.
+.p2align 2
+.globl _foreign_value_self_bumped_then_scaled
+_foreign_value_self_bumped_then_scaled:
+    sub sp, sp, #48
+    stp x20, x19, [sp, #16]
+    stp x29, x30, [sp, #32]
+    add x29, sp, #32
+    str x0, [sp, #8]
+    add x20, sp, #8
+    mov x0, #3
+    bl _$s19ForeignValueSelfKit7ReadingV4bumpyySiF
+    mov x0, #3
+    ldr x1, [sp, #8]
+    bl _$s19ForeignValueSelfKit7ReadingV6scaledyS2iF
+    ldp x29, x30, [sp, #32]
+    ldp x20, x19, [sp, #16]
+    add sp, sp, #48
+    ret

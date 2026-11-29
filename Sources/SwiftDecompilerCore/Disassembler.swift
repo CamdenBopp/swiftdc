@@ -10313,15 +10313,17 @@ public struct Disassembler: Sendable {
             }
             return types
         }()
-        /// The value types of a library the program brings whose instance
-        /// members are the only thing that can take some value this function
-        /// writes to x20. x20 is callee-saved, so a value written there that
-        /// no instruction of this function reads before it is replaced is
+        /// The instance members of a program library's value types that are
+        /// the only thing that can take some value this function writes to
+        /// x20. x20 is callee-saved, so a value written there that no
+        /// instruction of this function reads before it is replaced is
         /// either dead or a callee's context register input. The compiler
         /// emits no dead write, so when every call in its reach that could
-        /// take x20 is an instance member of one type, a member of that type
-        /// takes it: the type's `self` travels by address.
-        let soleContextConsumerTypes: Set<String> = {
+        /// take x20 is to one member, that member takes it. The proof is the
+        /// member's, not its type's: a mutating member takes `self` by
+        /// address where a non-mutating one of the same one-word type takes
+        /// it by value, and their names do not say which is which.
+        let soleContextConsumerCallees: Set<String> = {
             guard !programLibrarySites.isEmpty else { return [] }
             let instructions = function.instructions
             var proven = Set<String>()
@@ -10355,8 +10357,8 @@ public struct Disassembler: Sendable {
                                 guard programLibrarySites.contains(insn.address),
                                       let owner = Self.qualifiedSelfTypeFromDemangledName(callee),
                                       classTypeIndex.isValueType(owner),
-                                      consumer == nil || consumer == owner else { sound = false; break walk }
-                                consumer = owner
+                                      consumer == nil || consumer == callee else { sound = false; break walk }
+                                consumer = callee
                             }
                         }
                         if insn.controlFlow == .call { work.append(index + 1) }
@@ -10415,7 +10417,7 @@ public struct Disassembler: Sendable {
                let callee = calleeByAddress[insn.address],
                // A static's name yields no owner here, so it gets none.
                let owner = Self.qualifiedSelfTypeFromDemangledName(callee), classTypeIndex.isValueType(owner),
-               indirectlyReturnedTypes.contains(owner) || soleContextConsumerTypes.contains(owner) {
+               indirectlyReturnedTypes.contains(owner) || soleContextConsumerCallees.contains(callee) {
                 selfValueBySite[insn.address] = .unknown
                 continue
             }
@@ -10448,7 +10450,7 @@ public struct Disassembler: Sendable {
                    let owner = Self.qualifiedSelfTypeFromDemangledName(callee),
                    classTypeIndex.isValueType(owner),
                    !indirectlyReturnedTypes.contains(owner),
-                   !soleContextConsumerTypes.contains(owner),
+                   !soleContextConsumerCallees.contains(callee),
                    !byValueSelfIsRuledOut(callee: callee, at: insn.address) {
                     selfValueBySite[insn.address] = .unknown
                     continue

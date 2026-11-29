@@ -61,6 +61,35 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-11-29: the sole-consumer proof is a member's, not its type's
+
+**FIXED (soundness), a defect sprint F01-a introduced the same day.** The
+sole-consumer proof concluded that a *type* is passed by address when
+every call that could take a value written to x20 was a member of that
+type. A mutating member takes `self` by address where a non-mutating one
+of the same one-word type takes it by value, and their names do not say
+which is which. In `_foreign_value_self_bumped_then_scaled`
+(`r.bump(3)`, mutating, then `r.scaled(3)` with `r` in x1 and x20 left as
+it was) the proof held for `Reading` through `bump`, and `scaled` was
+given a receiver it is not passed: `Reading.scaled(self: ?, 3)` at
+a406ce2 through a3a7428. The native oracle says the same of the kit's
+`One.bump` (address) and `One.sum` (value).
+
+The proof now concludes only that a *member* takes x20, and only when
+every call in reach that could take it is to that one member. The
+indirect-return proof stays the type's: a type returned through an
+address is passed by address to every member.
+
+Measured against a3a7428 (`Tools/blast-radius.sh --real --perf`, 3,628
+renders): 12 files, 221 lines structured. 115 named receivers become
+`self: ?` and 102 calls lose a `self: ?` they had, 190 of the lines in
+the swift-syntax dylibs (ParserDiagnostics 81 each, IfConfig 13,
+Operators 1), 25 in the three `x8-entry-*-resilient-oracle` images and 6
+in libForeignValueSelf. Those are calls to several different members of
+one object in reach of a single write to x20: at least one takes it and
+the proof cannot say which. The receiver oracle's counts are unchanged.
+
+
 ## 2026-11-29: sprint M07-a, an arm64e stub is held to how its slot is signed
 
 **FIXED (soundness), on images no linker emits.** An arm64e import stub

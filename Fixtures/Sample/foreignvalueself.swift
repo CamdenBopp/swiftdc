@@ -90,6 +90,9 @@ public func notedThenParked(_ n: Int) -> Int
 @_silgen_name("foreign_value_self_scratch_then_parked")
 public func scratchThenParked(_ n: Int) -> Int
 
+@_silgen_name("foreign_value_self_bumped_then_scaled")
+public func bumpedThenScaled(_ n: Int) -> Int
+
 // What the machine does with each body above: 1 when every result is the
 // true one.
 @_cdecl("foreign_value_self_oracle")
@@ -101,6 +104,7 @@ public func foreignValueSelfOracle() -> Int64 {
     guard total == 135, count == 2 else { return 0 }
     guard parkedAddress(7) == 21 else { return 0 }
     guard madeThenParked(7) == 16, notedThenParked(7) == 21, scratchThenParked(7) == 16 else { return 0 }
+    guard bumpedThenScaled(7) == 30 else { return 0 }
     var reading = Reading(n: 7)
     advance(&reading)
     guard reading.n == 10 else { return 0 }

@@ -88,6 +88,25 @@ private func call(to callee: String, in function: DisassembledFunction) throws -
     }
 }
 
+/// A mutating member takes its receiver's address in x20; a non-mutating
+/// member of the same one-word type takes the word in a register. With
+/// both in reach of one write to x20, neither is proven to be the one that
+/// takes it, and the second is not given a receiver because the first has
+/// one: `Reading.scaled(self: ?, 3)` claimed an x20 receiver for a member
+/// the machine passes none.
+@Test func aMutatingMembersReceiverIsNotItsTypesIfPresent() async throws {
+    for path in foreignValueSelfFixtures where FileManager.default.fileExists(atPath: path) {
+        for functions in try await everyEntryPoint(path) {
+            let function = try #require(
+                functions.first { $0.symbol == "_foreign_value_self_bumped_then_scaled" }, "\(path)")
+            let comment = Comment(rawValue: "\(path)\n" + function.renderPseudo())
+            #expect(try call(to: "Reading.scaled", in: function).callSelf == nil, comment)
+            let bump = try call(to: "Reading.bump", in: function).callSelf
+            #expect(bump == "?" || bump?.hasPrefix("local_") == true, comment)
+        }
+    }
+}
+
 /// What the compiler emits: an `inout` address kept in x20 across a method
 /// and a getter of a one-word struct, which takes `self` in a register
 /// after its formals. Neither names a receiver.
