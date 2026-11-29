@@ -16,7 +16,7 @@ import Testing
             try #require(!matching.isEmpty)
             for text in [matching.map { $0.renderPseudo() }.joined(separator: "\n"), matching.map { $0.renderStructured() }.joined(separator: "\n")] {
                 #expect(text.contains(path.contains("Await") ? "await indirect_call(" : "indirect_jump("), Comment(rawValue: text))
-                #expect(!text.contains("leaf / pure computation"), Comment(rawValue: text))
+                #expect(!text.contains("no statement recovered"), Comment(rawValue: text))
                 if name == "choose_and_apply" {
                     #expect(text.components(separatedBy: "choose(").count == 2, Comment(rawValue: text))
                     // The jump goes through choose's one result: inline when

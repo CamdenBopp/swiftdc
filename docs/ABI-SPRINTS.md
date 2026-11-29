@@ -98,7 +98,7 @@ premise touches.
 | 29 | [C06-b](research/abi-sprints-2026-11-23/02-generics-closures.md) | Validate repeated propagated-closure roots | soundness | S | open |
 | 30 | [C09-a](research/abi-sprints-2026-11-23/02-generics-closures.md) | Decline ordinary function directness for differentiable products | soundness | S | open |
 | 31 | [O02-a](research/abi-sprints-2026-11-23/04-foreign-ownership.md) | Render the producer once through a tail-called retain | soundness | S | open |
-| 32 | [X08](research/abi-sprints-2026-11-23/04-foreign-ownership.md) | Distinguish empty render causes without claiming purity | soundness | S | open |
+| 32 | [X08](research/abi-sprints-2026-11-23/04-foreign-ownership.md) | Distinguish empty render causes without claiming purity | soundness | S | fixed: reproduced on compiled Swift and C, see [readiness](PRODUCTION-READINESS.md#2026-11-28-sprint-x08-a-body-with-no-recovered-statement-is-not-called-pure) |
 
 ### Found while drafting sprints 13 to 20
 

@@ -27,8 +27,10 @@ public extension DisassembledFunction {
         if let asyncLine = asyncHeaderLine() { lines.append("    \(asyncLine)") }
         var statements: [String] = []
         var declarations: [Int: String] = [:]   // statement index -> declared name
+        var hiddenCalls = 0
         for insn in instructions {
             let recovered = Self.pseudoStatement(of: insn, hideRuntime: hideRuntime)
+            if hideRuntime, recovered == nil, Self.isHiddenCall(insn) { hiddenCalls += 1 }
             let fallback: String? = if insn.controlFlow != .return { nil }
                 else if signatureThrows { Self.unresolvedSwiftExitStatement }
                 else if hasProvenMachineValueReturn { "return ?" }
@@ -61,13 +63,36 @@ public extension DisassembledFunction {
         if instructions.isEmpty {
             lines.append("    \(Self.noDecodedInstructionNote)")
         } else if statements.isEmpty {
-            lines.append("    // no non-runtime calls (leaf / pure computation)")
+            let onlyReturns = instructions.count == 1 && instructions[0].controlFlow == .return
+            lines.append("    \(onlyReturns ? Self.onlyReturnNote : Self.noStatementNote(instructions: instructions.count, hiddenCalls: hiddenCalls))")
         } else {
             for statement in statements { lines.append("    \(statement)") }
         }
         if let fallThroughNote { lines.append("    \(fallThroughNote)") }
         lines.append("}")
         return lines.joined(separator: "\n")
+    }
+
+    /// A named call this view shows no statement for: runtime bookkeeping or
+    /// generic plumbing. A call whose result another statement prints is
+    /// shown there.
+    static func isHiddenCall(_ insn: Instruction) -> Bool {
+        (insn.controlFlow == .call || insn.controlFlow == .branch)
+            && !insn.resultConsumed && calleeName(of: insn) != nil
+    }
+
+    /// The body of a function that is one return instruction.
+    static let onlyReturnNote = "// nothing but a return"
+
+    /// The body of a function with instructions and no recovered statement.
+    /// It says what was seen and never that the body is pure: an
+    /// instruction with no statement may still write memory, and a hidden
+    /// runtime call is an effect. A body with no instruction at all has
+    /// `noDecodedInstructionNote`.
+    static func noStatementNote(instructions: Int, hiddenCalls: Int) -> String {
+        let seen = "\(instructions) instruction\(instructions == 1 ? "" : "s")"
+        guard hiddenCalls > 0 else { return "// no statement recovered from \(seen)" }
+        return "// no statement recovered from \(seen): \(hiddenCalls) runtime call\(hiddenCalls == 1 ? "" : "s") hidden"
     }
 
     /// The name a `var name = value` declaration binds.

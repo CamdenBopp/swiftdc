@@ -61,6 +61,37 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-11-28: sprint X08, a body with no recovered statement is not called pure
+
+**FIXED (diagnostics).** Every body with instructions and no recovered
+statement printed `// no non-runtime calls (leaf / pure computation)`.
+`libEmptyCauses.dylib` has three such bodies with three different truths:
+`empty()` is one `ret`; `drop(_:_:)` is two `bl swift_release`, which can
+run a deinit; `_empty_causes_set` is `str w1, [x8, w0, sxtw #2]`, a write
+to a global. All three were called a pure leaf.
+
+The pseudocode view (and the structured view of a one-block body, which
+is the same text) now prints what it saw and never a purity claim:
+
+    // nothing but a return
+    // no statement recovered from 11 instructions: 2 runtime calls hidden
+    // no statement recovered from 4 instructions
+
+A hidden call is a named call or tail call with no statement of its own
+whose result no other statement prints (`isHiddenCall`).
+
+Measured against f53d53d (`Tools/blast-radius.sh --real --perf`, 3,560
+renders): 4,917 structured and 5,540 pseudo lines carried the old note.
+Each became one new note and no other line changed: 925 bare returns in
+each view; 3,992 and 4,615 general notes, of which 1,271 and 1,495 report
+hidden runtime calls. Listing and JSON: 0 lines. Instructions -0.07%.
+
+**OPEN (completeness).** The store through an extended index in
+`_empty_causes_set` still has no statement. The note no longer denies
+it, and does not announce it either: it counts hidden calls, not
+unprinted stores.
+
+
 ## 2026-11-28: sprint C06-a, a capture by address is not read as the value it points at
 
 **GUARDED (soundness), not reproduced.** A closure specialization's clause

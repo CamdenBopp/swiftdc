@@ -659,7 +659,7 @@ private func reconstructionStructured(
     // field (`exposed.modify` yields `&self._backing`). The property name and the
     // yielded field disagree, so naming the storage would be a guess — decline.
     if let exposed = try await reconstructionPseudo("BackedWrapper.exposed.modify", in: resilient) {
-        #expect(exposed.contains("no non-runtime calls"))
+        #expect(exposed.contains("no statement recovered"))
         #expect(!exposed.contains("yield"))
     }
 }

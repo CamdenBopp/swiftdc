@@ -518,6 +518,11 @@ $CLANG -arch arm64 -dynamiclib async_edge_role_provider.s \
     -Wl,-install_name,@rpath/libAsyncEdgeRoleProvider.dylib -o libAsyncEdgeRoleProvider.dylib
 $CLANG -arch arm64 -dynamiclib async_edge_role.s -L. -lAsyncEdgeRoleProvider -Wl,-rpath,@loader_path -o libAsyncEdgeRole.dylib
 
+echo "==> bodies with no recovered statement, for three different reasons (emptycauses.swift + emptycauses.c, -O)"
+$CLANG -O2 -c emptycauses.c -o emptycauses.o
+$SWIFTC -parse-as-library -O -emit-library -module-name EmptyCauses emptycauses.swift emptycauses.o -o libEmptyCauses.dylib
+rm -f emptycauses.o
+
 echo "==> an Int captured by value and by address through a closure specialization (capturecategory.swift, -O and -Osize)"
 $SWIFTC -parse-as-library -O -emit-library -module-name CaptureCategory capturecategory.swift -o libCaptureCategory.dylib
 $SWIFTC -parse-as-library -Osize -emit-library -module-name CaptureCategory capturecategory.swift -o libCaptureCategory.osize.dylib

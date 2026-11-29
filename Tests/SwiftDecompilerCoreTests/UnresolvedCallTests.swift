@@ -37,7 +37,7 @@ import Testing
         source: .symbol
     )
     #expect(function.renderPseudo().contains("unresolved call"))
-    #expect(!function.renderPseudo().contains("leaf / pure computation"))
+    #expect(!function.renderPseudo().contains("no statement recovered"))
 }
 
 @Test func unresolvedBranchIsNotInventedAsACall() {

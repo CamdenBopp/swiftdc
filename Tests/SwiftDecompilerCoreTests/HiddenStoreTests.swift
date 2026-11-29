@@ -29,7 +29,7 @@ import Testing
         #expect(shape.contains(level == "Onone" ? "__swift_assign_boxed_opaque_existential_1(arg0, arg1, …)"
                                                 : "outlined init with copy of HS.Shape(arg1, arg0, …)"),
                 "\(level): \(shape)")
-        for text in [setter, copy, assign, shape] { #expect(!text.contains("no non-runtime calls"), "\(level): \(text)") }
+        for text in [setter, copy, assign, shape] { #expect(!text.contains("no statement recovered"), "\(level): \(text)") }
     }
 }
 
