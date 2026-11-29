@@ -14024,6 +14024,19 @@ public struct Disassembler: Sendable {
                 else { return nil }
                 return layout.signature
             })
+        // A tail call that is the return prints its arguments whatever the
+        // callee, runtime bookkeeping included (`return swift_retain(make())`
+        // for `bl make; b swift_retain`). A call among them is printed
+        // there, once: left out of the consumed set it was also a statement
+        // of its own, and one `bl` read as two calls.
+        for site in scalarTailReturns.sorted() {
+            guard let callee = calleeByAddress[site], isRuntimeNoise(callee, at: site) else { continue }
+            let values = argumentsByAddress[site] ?? []
+            for value in normalizedArguments(callee: callee, values: values, at: site) {
+                collectCallResults(in: value, into: &consumedCallResults)
+            }
+        }
+        consumedCallResults.subtract(boundResultSites.keys)
         func returnPath(at address: UInt64) -> ProbeValue {
             if observedReturnPaths == nil { observedReturnPaths = Probe.returnPathConditions(analysis, of: function, cfg: cfg) }
             return .abstractValue(observedReturnPaths?[address] ?? .unknown)

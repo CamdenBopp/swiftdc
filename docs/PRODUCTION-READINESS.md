@@ -61,6 +61,39 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-11-28: sprint O02-a, a producer retained in the tail is printed once
+
+**FIXED (soundness).** `bl producer; b swift_retain` is one call: the
+retain returns its argument. The compiler emits it when a function
+returns at +1 what its `Return = Owned To Guaranteed` specialization
+produced. `libTailRetain.dylib` (-O) rendered
+
+    TailRetain.Holder.get() -> TailRetain.Box {
+        function signature specialization <Return = Owned To Guaranteed> of TailRetain.Holder.get()
+        return swift_retain(function signature specialization <Return = Owned To Guaranteed> of TailRetain.Holder.get())
+    }
+
+for one `bl`: it read as two calls of a body that adds 2 to a global.
+`current`, `pick`, `borrowed` and `noted` did the same. The tail return
+prints its arguments whatever the callee, but the set of calls "printed
+by a consumer" skipped a consumer that is runtime bookkeeping, so the
+producer stayed a statement as well. A tail return's arguments now count
+as printed. Each body is one line, `return swift_retain(…)`.
+
+Measured against ee5672e (`Tools/blast-radius.sh --real --perf`, 3,568
+renders): 9 lines removed in each of structured, pseudo and JSON and none
+added. Five are the new image's. The other four are the same defect in
+`libReconstruction` (-O and -Osize, plain and stripped): `castForced`
+printed `(arg0 as! Reconstruction.Dog)` as a statement above
+`return swift_retain((arg0 as! Reconstruction.Dog))`. Instructions +0.01%.
+
+**OPEN (reconstruction).** The retain is still printed around the value.
+`return producer(…)` would say the same with less.
+
+**OPEN (completeness).** The specialization of `Holder.get` is called
+with no `self:` though its body reads x20 (`lab`: `layout body-reads(0)`).
+
+
 ## 2026-11-28: a generic record of undefined kind is declined, not a trap
 
 **FIXED (robustness).** MachOSwiftSection 0.26.0 force-unwrapped or

@@ -518,6 +518,9 @@ $CLANG -arch arm64 -dynamiclib async_edge_role_provider.s \
     -Wl,-install_name,@rpath/libAsyncEdgeRoleProvider.dylib -o libAsyncEdgeRoleProvider.dylib
 $CLANG -arch arm64 -dynamiclib async_edge_role.s -L. -lAsyncEdgeRoleProvider -Wl,-rpath,@loader_path -o libAsyncEdgeRole.dylib
 
+echo "==> a producer whose result is retained in the tail (tailretain.swift, -O)"
+$SWIFTC -parse-as-library -O -emit-library -module-name TailRetain tailretain.swift -o libTailRetain.dylib
+
 echo "==> bodies with no recovered statement, for three different reasons (emptycauses.swift + emptycauses.c, -O)"
 $CLANG -O2 -c emptycauses.c -o emptycauses.o
 $SWIFTC -parse-as-library -O -emit-library -module-name EmptyCauses emptycauses.swift emptycauses.o -o libEmptyCauses.dylib
