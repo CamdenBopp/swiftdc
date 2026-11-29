@@ -377,7 +377,7 @@ extension DisassembledFunction {
         guard entries.count == parameters.count else { return nil }
         var kept: [SpecializedParameter] = []
         var captures: [SpecializedParameter] = []
-        for (entry, parameter) in zip(entries, parameters) {
+        for (position, (entry, parameter)) in zip(entries, parameters).enumerated() {
             guard let kind = entry.children.first else {
                 kept.append(parameter)
                 continue
@@ -392,6 +392,18 @@ extension DisassembledFunction {
                                                          isCapture: true))
                 }
             case ParameterKind.sameClosureAsEarlierArgument:
+                // It goes because an earlier entry already carries the
+                // closure and its captures: the payload names that entry.
+                // One that names itself, a later entry, an entry past the
+                // list or one that is no propagated closure authorizes
+                // nothing, and the operand cannot be dropped on its word.
+                guard let payload = entry.children.dropFirst().first,
+                      payload.kind == .functionSignatureSpecializationParamPayload,
+                      let root = payload.index, root < UInt64(position),
+                      let rootKind = entries[Int(root)].children.first,
+                      rootKind.kind == .functionSignatureSpecializationParamKind,
+                      rootKind.index == ParameterKind.closure || rootKind.index == ParameterKind.escapingClosure
+                else { return nil }
                 continue
             default:
                 return nil

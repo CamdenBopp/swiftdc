@@ -61,6 +61,21 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-11-29: sprint C06-b, a repeated closure root must name an earlier closure
+
+**FIXED (soundness), on symbols no compiler emits.** A function signature
+specialization's `Arg[1] = [Same As Argument 0]` drops an operand because
+an earlier entry already carries the closure and its captures.
+`SpecializedLayout.applying` dropped it without reading which entry the
+payload names. `droppedargs.swift`'s `sameTwice`, with only the payload
+changed, was followed as `sameTwice(Swift.Int, Swift.Int)` when it named
+itself, a later entry, an entry past the list, or an earlier entry that
+is no propagated closure. The payload now has to name an earlier entry
+whose kind is a propagated closure; otherwise the clause is not followed
+and the call is bounded by its body. The compiler's own symbol is
+followed as before. Measured against a406ce2: 0 lines in 3,584 renders.
+
+
 ## 2026-11-29: sprint F01-a, an address in x20 is a foreign value's receiver only with proof
 
 **FIXED (soundness).** For an instance member of a struct or enum of a
