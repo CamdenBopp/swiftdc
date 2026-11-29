@@ -61,6 +61,38 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-11-29: sprint L01-b, a struct formal's Float16 field is its float register
+
+**FIXED (completeness).** A struct formal passed directly was seeded field
+by field only when every field was an integer, `Double` or `Float` alone
+in an 8-byte unit. `halffield.swift`'s `read(_ v: Half)` with
+`Half { h: Float16 }` has v.h in h0 and rendered `return ?`; so did
+`lessRead(_ k: Float16, _ v: Half)` and `spread(_ v: HalfPair, _ k:
+Float16)` at -Onone, -O and -Osize. The receiver side already worked after
+sprint F01-b.
+
+A formal the older rule declines now takes the ordered registers of
+`SwiftLowering.directReceiverRegisters`: `return arg0.h`,
+`return (arg0 - arg1.h)`, `return (arg0.a - (arg0.b * arg1))`. A formal
+needs no entry-read proof: it is passed by value or spelled `inout`. A
+register that is two merged integers names nothing and still takes its
+place (`packedHalf(_ v: Packed, _ x: Int)` reads x from x1 and v.h from
+h0; `packedLow`, which reads v.a out of the merged register, stays
+`return ?`).
+
+Blast radius (`--real --perf`, 3,740 renders): 11 fixtures, 54 lines in
+each pseudocode view. Outside the new fixture, nine functions in
+libStructFamily, libFPBarrierPieces and libCallerFrameAlias went from
+`return ?` or a raw register to an expression over `arg<n>.<field>`, each
+checked against the formula in its fixture comment (`sThenInts_TwoF` is
+`1097 + 3*p0.a + 5*p0.b + 7*p1 + 11*p2`). Instructions -0.01%, footprint
++0.34%.
+
+**OPEN (completeness).** `sThenInts_FloatMid` at -Onone names `arg0.c` and
+leaves `arg0.a`, the first integer register, `?`. A field inside a merged
+register is not projected (`packedLow`).
+
+
 ## 2026-11-29: sprint F01-b, a struct receiver arrives as its ordered registers
 
 **FIXED (completeness), ab4bebc and the commit after it.** A struct passed

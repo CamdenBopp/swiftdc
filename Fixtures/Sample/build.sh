@@ -555,6 +555,11 @@ $SWIFTC -parse-as-library -Onone -emit-library -module-name OrderedReceiver orde
 $SWIFTC -parse-as-library -O -emit-library -module-name OrderedReceiver orderedreceiver.swift -o libOrderedReceiver.opt.dylib
 $SWIFTC -parse-as-library -Osize -emit-library -module-name OrderedReceiver orderedreceiver.swift -o libOrderedReceiver.size.dylib
 
+echo "==> a struct formal with a Float16 field, by its ordered registers (halffield.swift, -Onone, -O and -Osize)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name HalfField halffield.swift -o libHalfField.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name HalfField halffield.swift -o libHalfField.opt.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name HalfField halffield.swift -o libHalfField.size.dylib
+
 echo "==> a one-case enum between other parameters (singletonslot.swift, -Onone, -Osize, and -Onone with library evolution)"
 $SWIFTC -parse-as-library -Onone -emit-library -module-name SingletonSlot singletonslot.swift -o libSingletonSlot.dylib
 $SWIFTC -parse-as-library -Osize -emit-library -module-name SingletonSlot singletonslot.swift -o libSingletonSlot.size.dylib

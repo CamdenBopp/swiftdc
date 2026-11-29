@@ -7668,12 +7668,19 @@ public struct Disassembler: Sendable {
                     // the next register of its own bank, so each register is
                     // `arg<n>.field` (`borrowFD(_ fd: FileDesc)` reads fd.fd
                     // in w0).
+                    // Any other struct passed directly goes by the ordered
+                    // registers its scalars lower to: `read(_ v: H)` with
+                    // `H { h: Float16 }` has v.h in h0. A register that is
+                    // not exactly one scalar field takes its place and
+                    // names nothing.
                     if let map = Self.namedFieldMap(type, in: fieldMaps),
-                       let layout = map.mixedScalarFieldBanksInRegisters {
+                       let layout = map.mixedScalarFieldBanksInRegisters.map({ $0.map { (offset: Optional($0.offset), isFloat: $0.isFloat) } })
+                        ?? SwiftLowering.directReceiverRegisters(
+                            of: map, fieldMaps: fieldMaps, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex) {
                         var (integer, float) = (integerIndex, floatIndex)
                         for field in layout {
-                            if field.isFloat { fields["v\(float)"] = (index, field.offset); float += 1 }
-                            else { fields["x\(integer)"] = (index, field.offset); integer += 1 }
+                            if field.isFloat { fields["v\(float)"] = field.offset.map { (index, $0) }; float += 1 }
+                            else { fields["x\(integer)"] = field.offset.map { (index, $0) }; integer += 1 }
                         }
                         argumentMaps[index] = map
                     }
