@@ -518,6 +518,10 @@ $CLANG -arch arm64 -dynamiclib async_edge_role_provider.s \
     -Wl,-install_name,@rpath/libAsyncEdgeRoleProvider.dylib -o libAsyncEdgeRoleProvider.dylib
 $CLANG -arch arm64 -dynamiclib async_edge_role.s -L. -lAsyncEdgeRoleProvider -Wl,-rpath,@loader_path -o libAsyncEdgeRole.dylib
 
+echo "==> an Int captured by value and by address through a closure specialization (capturecategory.swift, -O and -Osize)"
+$SWIFTC -parse-as-library -O -emit-library -module-name CaptureCategory capturecategory.swift -o libCaptureCategory.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name CaptureCategory capturecategory.swift -o libCaptureCategory.osize.dylib
+
 echo "==> a task switch and a runtime wait, bound to the runtime, to in-image twins and to another image's (hoptwin.s)"
 $CLANG -dynamiclib -x assembler-with-cpp hoptwin.s -L"$(xcrun --show-sdk-path)/usr/lib/swift" -lswift_Concurrency -o libHopReal.dylib
 $CLANG -dynamiclib -DTWIN -x assembler-with-cpp hoptwin.s -o libHopTwin.dylib

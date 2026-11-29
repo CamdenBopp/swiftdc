@@ -61,6 +61,25 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-11-28: sprint C06-a, a capture by address is not read as the value it points at
+
+**GUARDED (soundness), not reproduced.** A closure specialization's clause
+prints a capture by address with the type of what it points at, so
+`SpecializedLayout` rebuilds `run(Swift.Int, Swift.Int)` for both
+specializations in `capturecategory.swift`, and in one of them the second
+Int is the address of the caller's local. The card expected the address
+to be rendered or compared as an Int. At 8e4f401 it is not, at -O and
+-Osize: `byAddress` prints `…run(arg1, local_18)` and `return ?`, since
+the callee may write the local, and the specialized body prints its store
+`mem64[arg1] = x9` and never compares or returns arg1. `byValue` prints
+`…run(arg1, arg0)`. At -Onone no specialization exists and every capture
+is `?`. CaptureCategoryTests holds those renders.
+
+**OPEN (completeness).** `byAddress` returns `?` and the specialized
+loop bodies print empty (`while (x8 != 0) { }`): the load through the
+captured address and the fold are not recovered.
+
+
 ## 2026-11-28: sprint A08-a, a task switch or a runtime wait is the runtime's by its binding
 
 **FIXED (soundness).** A tail branch to `swift_task_switch` with a resume
