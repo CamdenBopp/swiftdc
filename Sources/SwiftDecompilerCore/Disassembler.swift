@@ -10382,6 +10382,18 @@ public struct Disassembler: Sendable {
                Self.isClassInstanceMember(callee, classTypeIndex: classTypeIndex) {
                 site.selfValue = site.x20Value
             }
+            // A member of a type this function proves is passed by address
+            // has a receiver in x20 whether or not its value was followed.
+            // Printed with none, `Five.sum(3)` reads as a call that takes
+            // none; the receiver is there and unknown.
+            if site.selfValue == .unknown, programLibrarySites.contains(insn.address),
+               let callee = calleeByAddress[insn.address],
+               // A static's name yields no owner here, so it gets none.
+               let owner = Self.qualifiedSelfTypeFromDemangledName(callee), classTypeIndex.isValueType(owner),
+               indirectlyReturnedTypes.contains(owner) || soleContextConsumerTypes.contains(owner) {
+                selfValueBySite[insn.address] = .unknown
+                continue
+            }
             guard site.selfValue != .unknown else { continue }
             // A String result's second word moved into x20 is no receiver.
             if case .callResultHigh = site.selfValue { continue }

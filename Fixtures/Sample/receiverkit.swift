@@ -44,6 +44,7 @@ public struct Five {
     public var a: Int, b: Int, c: Int, d: Int, e: Int
     public init(a: Int, b: Int, c: Int, d: Int, e: Int) { self.a = a; self.b = b; self.c = c; self.d = d; self.e = e }
     @inline(never) public func sum(_ k: Int) -> Int { a &+ b &+ c &+ d &+ e &+ k }
+    @inline(never) public static func fixed(_ k: Int) -> Int { k &+ 500 }
 }
 
 // One word, and that word is a reference.

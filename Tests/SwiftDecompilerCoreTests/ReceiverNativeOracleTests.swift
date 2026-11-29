@@ -15,7 +15,7 @@ private enum Convention: String {
 private let fixtures = "Fixtures/Sample"
 private let levels = ["", ".opt", ".size"]
 private let members = ["One.sum", "One.twice", "One.bump", "One.fixed", "FrozenOne.sum", "Two.sum", "Four.sum",
-                       "Five.sum", "Holder.sum", "Opaque.sum", "Empty.sum", "Flag.sum", "Counter.sum"]
+                       "Five.sum", "Five.fixed", "Holder.sum", "Opaque.sum", "Empty.sum", "Flag.sum", "Counter.sum"]
 
 /// Each member's convention by `<kit image> <member>`, or nil when the
 /// oracle is not built. A member with no single answer fails here.
@@ -74,7 +74,7 @@ private func callSite(to member: String, in image: String) async throws -> (Inst
     // address; a mutating member always by address; a class by reference.
     let plain: [String: Convention] = [
         "One.sum": .value, "One.twice": .value, "One.bump": .address, "One.fixed": .none,
-        "FrozenOne.sum": .value, "Two.sum": .value, "Four.sum": .value, "Five.sum": .address,
+        "FrozenOne.sum": .value, "Two.sum": .value, "Four.sum": .value, "Five.sum": .address, "Five.fixed": .none,
         "Holder.sum": .value, "Opaque.sum": .address, "Empty.sum": .none, "Flag.sum": .value,
         "Counter.sum": .reference,
     ]
@@ -101,6 +101,9 @@ private func callSite(to member: String, in image: String) async throws -> (Inst
                 guard let (site, text) = try await callSite(to: member, in: "\(use)\(level).dylib") else { continue }
                 let comment = Comment(rawValue: "\(use)\(level) \(member): \(convention)\n\(text)")
                 switch convention {
+                case .none where member.hasSuffix(".fixed"):
+                    // A static takes nothing: not even an unknown receiver.
+                    #expect(site.callSelf == nil, comment)
                 case .value, .none:
                     #expect(site.callSelf == nil || site.callSelf == "?", comment)
                 case .address, .reference:
@@ -143,13 +146,22 @@ private func callSite(to member: String, in image: String) async throws -> (Inst
         "libReceiverUseResilient.size Counter.sum",
         "libReceiverUse.opt One.bump", "libReceiverUseResilient.opt One.bump",
     ]
-    let expectedDeclined: Set<String> = ["libReceiverUse One.bump", "libReceiverUseResilient One.bump"]
+    // At -O every by-address member whose caller proves its type passed by
+    // address says so, the receiver's value unknown.
+    let expectedDeclined: Set<String> = [
+        "libReceiverUse One.bump", "libReceiverUseResilient One.bump",
+        "libReceiverUse.opt Five.sum", "libReceiverUse.opt Opaque.sum",
+        "libReceiverUseResilient.opt One.sum", "libReceiverUseResilient.opt One.twice",
+        "libReceiverUseResilient.opt Two.sum", "libReceiverUseResilient.opt Four.sum",
+        "libReceiverUseResilient.opt Five.sum", "libReceiverUseResilient.opt Holder.sum",
+        "libReceiverUseResilient.opt Opaque.sum", "libReceiverUseResilient.opt Flag.sum",
+        "libReceiverUseResilient.size One.twice",
+    ]
     #expect(named == expectedNamed, Comment(rawValue: "named: \(named.sorted())"))
     #expect(declined == expectedDeclined, Comment(rawValue: "declined: \(declined.sorted())"))
-    // Of the 42 calls whose receiver the machine passed in x20: 8 named, 2
-    // declined, and 32 that print no receiver. Those are Five and Opaque in
-    // the plain kit, every by-address member of the resilient kit, and
-    // One.bump at -Osize. Each caller's own third parameter is of a type
-    // with no proven layout, so its entry seeds nothing and x20 is unknown.
-    #expect(absent.count == 32, Comment(rawValue: "absent: \(absent.count) \(absent.sorted())"))
+    // Of the 42 calls whose receiver the machine passed in x20: 8 named,
+    // 13 declined, and 21 that print no receiver, all at -Onone and
+    // -Osize, where the caller copies the value or sets x20 in an outlined
+    // function and no proof here reaches it.
+    #expect(absent.count == 21, Comment(rawValue: "absent: \(absent.count) \(absent.sorted())"))
 }

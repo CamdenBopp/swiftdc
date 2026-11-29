@@ -37,6 +37,11 @@ import ReceiverKit
 @inline(never) public func useFiveSum(_ total: inout Int, _ count: inout Int, _ o: Five) {
     total &+= o.sum(3); count &+= 1
 }
+// A static beside an instance member of the same by-address type: the
+// first takes the receiver in x20, the second takes nothing.
+@inline(never) public func useFiveFixed(_ total: inout Int, _ count: inout Int, _ o: Five) {
+    total &+= o.sum(3) &+ Five.fixed(3); count &+= 1
+}
 @inline(never) public func useHolderSum(_ total: inout Int, _ count: inout Int, _ o: Holder) {
     total &+= o.sum(3); count &+= 1
 }

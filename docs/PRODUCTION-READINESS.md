@@ -61,6 +61,36 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-11-29: a by-address member whose receiver was not followed says so
+
+**FIXED (diagnostics).** `Five.sum(3)`, for a member the machine passes
+its receiver to in x20, read as a call that takes none. Where the
+function proves the type is passed by address (the sole-consumer or
+indirect-return proof of sprint F01-a) and x20's value was not followed,
+the call now prints `self: ?`. A static, a by-value member and a type
+with no proof print as before.
+
+Against the oracle: of the 42 calls whose receiver the machine passed in
+x20, 8 are named, 13 are declined explicitly (2 before) and 21 print no
+receiver (32 before), all of those at -Onone and -Osize. At -O every
+by-address member of both kits now shows a receiver, and no by-value or
+static member does.
+
+Measured against 431143d (`Tools/blast-radius.sh --real --perf`, 3,620
+renders): 13 files, 545 lines structured, each the same line with
+`self: ?` added and nothing else changed. 477 are in the swift-syntax
+dylibs (ParserDiagnostics 168 and 167, IfConfig 60 each, Operators 11
+each), 53 in the three `x8-entry-*-resilient-oracle` images
+(`EntryResults.Big5.b.getter(self: ?, r1)`), 14 in the new images and 1
+in libForeignValueSelf. Instructions +0.00%.
+
+**OPEN (completeness).** The receiver's value is still unknown in all of
+these. The proof that the type is by-address also says the caller's own
+parameter of that type arrives as an address in one register, which
+would seed it and name the receiver `arg2`. The 21 at -Onone and -Osize
+need the copy into a frame slot and the outlined x20 write followed.
+
+
 ## 2026-11-29: where a member takes `self`, measured by running it
 
 **ADDED (tests).** Whether `self` is in x20 is the question behind sprint

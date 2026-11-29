@@ -124,6 +124,7 @@ static void kit(const char *imageName, const char *module, char substitution) {
     member(imageName, "Two.sum", symbol(handle, module, "3TwoV3sumyS2iF"), 1, two, 2, 36);
     member(imageName, "Four.sum", symbol(handle, module, "4FourV3sumyS2iF"), 1, four, 4, 113);
     member(imageName, "Five.sum", symbol(handle, module, "4FiveV3sumyS2iF"), 1, five, 5, 168);
+    member(imageName, "Five.fixed", symbol(handle, module, "4FiveV5fixedyS2iFZ"), 1, five, 5, 503);
     member(imageName, "Holder.sum", symbol(handle, module, "6HolderV3sumyS2iF"), 1, holder, 1, 43);
     member(imageName, "Opaque.sum", symbol(handle, module, "6OpaqueV3sumyS2iF"), 1, opaque, 5, 53);
     member(imageName, "Empty.sum", symbol(handle, module, "5EmptyV3sumyS2iF"), 1, nothing, 0, 10);
