@@ -165,3 +165,29 @@ private func callSite(to member: String, in image: String) async throws -> (Inst
     // function and no proof here reaches it.
     #expect(absent.count == 21, Comment(rawValue: "absent: \(absent.count) \(absent.sorted())"))
 }
+
+/// A parameter of no proven footprint places nothing after it, but those
+/// before it are where the convention put them: `useFiveSum(inout Int,
+/// inout Int, Five)` has its two addresses in x0 and x1 whatever a `Five`
+/// is. The entry seeded nothing, and the body's stores through them read
+/// `mem64[x21] = x8`. A list that must be whole, as a call's layout must,
+/// is still none.
+@Test(arguments: ["libReceiverUse.opt.dylib", "libReceiverUseResilient.opt.dylib"])
+func theParametersBeforeAnUnprovenOneAreSeededIfPresent(image: String) async throws {
+    let path = "\(fixtures)/\(image)"
+    guard FileManager.default.fileExists(atPath: path) else { return }
+    let functions = try await withStableDependencies {
+        try await Disassembler(preset: .default).disassemble(path: path, functionFilter: "useFiveSum(")
+    }
+    let function = try #require(functions.first { $0.displayName.contains(".useFiveSum(") })
+    for text in [function.renderStructured(), function.renderPseudo()] {
+        #expect(text.contains("mem64[arg0] = "), Comment(rawValue: text))
+        #expect(text.contains("mem64[arg1] = "), Comment(rawValue: text))
+        #expect(!text.contains("mem64[x21]"), Comment(rawValue: text))
+        // The third parameter is still not placed.
+        #expect(!text.contains("arg2"), Comment(rawValue: text))
+    }
+    #expect(Disassembler.swiftArgumentRegisters(of: function) == nil)
+    let prefix = try #require(Disassembler.swiftArgumentRegisters(of: function, keepingProvenPrefix: true))
+    #expect(prefix.scalars == ["x0": 0, "x1": 1])
+}

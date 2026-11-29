@@ -2370,7 +2370,7 @@ public struct Disassembler: Sendable {
                 return .swiftInstance(scalarArguments: arguments?.scalars ?? [:],
                                       existentialTables: arguments?.existentialTables ?? [:])
             }()
-        } else if let arguments = Self.swiftArgumentRegisters(of: function, enumCaseIndex: context.enumCaseIndex, classTypeIndex: context.classTypeIndex, fieldMaps: context.fieldMaps, isOpaqueExistential: isOpaqueExistential, isClassBoundExistential: isClassBoundExistential) {
+        } else if let arguments = Self.swiftArgumentRegisters(of: function, enumCaseIndex: context.enumCaseIndex, classTypeIndex: context.classTypeIndex, fieldMaps: context.fieldMaps, isOpaqueExistential: isOpaqueExistential, isClassBoundExistential: isClassBoundExistential, keepingProvenPrefix: true) {
             {
                 let metadata = Self.genericMetadataRegisters(
                     of: function, enumCaseIndex: context.enumCaseIndex,
@@ -7543,7 +7543,8 @@ public struct Disassembler: Sendable {
         of function: DisassembledFunction, enumCaseIndex: EnumCaseIndex = EnumCaseIndex(),
         classTypeIndex: ClassTypeIndex = ClassTypeIndex(), fieldMaps: [String: FieldMap] = [:],
         isOpaqueExistential: (String) -> Bool = { _ in false },
-        isClassBoundExistential: (String) -> Bool = { _ in false }
+        isClassBoundExistential: (String) -> Bool = { _ in false },
+        keepingProvenPrefix: Bool = false
     ) -> (scalars: [String: Int], existentialTables: [String: Int],
           fields: [String: (argument: Int, offset: Int)], fieldMaps: [Int: FieldMap])? {
         guard function.objcMethod == nil, let name = function.layoutName,
@@ -7667,7 +7668,15 @@ public struct Disassembler: Sendable {
                 guard split.thrownType == nil,
                       let words = Self.integerRegisterFootprint(ofParameterType: type),
                       integerIndex + words <= 8
-                else { return nil }
+                else {
+                    // A parameter of no proven footprint places nothing
+                    // after it. Those before it are where they were found:
+                    // a register is assigned from the parameters ahead of
+                    // it alone. For an entry that is worth keeping; a list
+                    // that must be whole (a call's layout) is none.
+                    guard keepingProvenPrefix, !registers.isEmpty else { return nil }
+                    return (registers, tables, fields, argumentMaps)
+                }
                 // An `inout` parameter is its address, one register, as a
                 // call site lays it out: `mix(_ h: inout Hasher, …)` passes
                 // that `h` to `h.combine(v)` as `self` in x20.

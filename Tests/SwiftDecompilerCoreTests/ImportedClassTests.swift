@@ -64,5 +64,7 @@ import Demangling
         #expect(streaming.renderPseudo() == text)
     }
     let point = try #require(functions.first { $0.displayName.hasPrefix("ImportedClassProbe.withPoint(") })
-    #expect(point.renderPseudo().contains("note(?)"))
+    // The Int ahead of the CGPoint is in x0 whatever the point's registers
+    // are: `withPoint(n, point)` is `note(n &+ 3)`.
+    #expect(point.renderPseudo().contains("note((arg0 + 3))"), Comment(rawValue: point.renderPseudo()))
 }

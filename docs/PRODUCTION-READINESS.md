@@ -61,6 +61,37 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-11-29: an entry keeps the parameters ahead of an unproven one
+
+**FIXED (completeness).** A Swift entry whose signature holds one
+parameter of no proven footprint seeded none of its parameters
+(`lab`: `entry none seeds: none`), the ones before it included.
+`useFiveSum(inout Int, inout Int, Five)` printed its two stores as
+`mem64[x21] = x8` and `mem64[x19] = x8`. A register is assigned from the
+parameters ahead of it alone, so those are now seeded and the stores read
+`mem64[arg0] = x8`, `mem64[arg1] = x8`. The unproven parameter and
+everything after it stay unplaced, and a list that must be whole (a
+call's layout) is still none.
+
+Measured against 2e746df (`Tools/blast-radius.sh --real --perf`, 3,628
+renders): 43 files, 511 lines structured. Checked against source:
+`withPoint(_ n: Int, _ point: CGPoint)` was `note(?)` and is
+`note((arg0 + 3))` (the fixture's `note(n &+ 3)`); f3errors' `return ?`
+is `return (arg0 * 311)`; f4support's `pick` is
+`return (!arg0 ? -43 : ((7 * …) + 1))`; loops gain `if (arg0 < 0)` and a
+named counter. The rest are raw registers and `?` becoming `argN` in the
+same way; they were sampled, not all read. Instructions -0.01%.
+
+One consequence in the receiver fixtures: with x20 now a known `inout`
+address, the plain kit's by-value members print `One.sum(self: ?, 3)` at
+-O where they printed no receiver. `self: ?` there means x20 holds an
+address and nothing proves whether the member takes it.
+
+**OPEN (diagnostics).** `self: ?` now covers two states: a receiver
+proven to be in x20 whose value was not followed, and an address in x20
+with no proof either way. They deserve different spellings.
+
+
 ## 2026-11-29: the sole-consumer proof is a member's, not its type's
 
 **FIXED (soundness), a defect sprint F01-a introduced the same day.** The
