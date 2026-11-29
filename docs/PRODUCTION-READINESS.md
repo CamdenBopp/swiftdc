@@ -61,6 +61,48 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-11-29: sprint C02-a, a partial-apply forwarder reads its closure context
+
+**FIXED (completeness).** A closure value's code word points at a
+partial-apply forwarder, which receives the closure's context in x20 and
+loads the captures from it. Nothing seeded x20 there, so every capture was
+unknown: `closurecontext.swift`'s forwarder for `{ x in x &* k &- j }`
+rendered `closure #1 (arg0, ?, ?)` at -Onone and `return ?` at -O and
+-Osize.
+
+A function whose demangled name is `partial apply forwarder for …` now
+enters with x20 seeded as the receiver pointer and no type
+(`Disassembler.closureContextEntry`), and where no field names it the
+pointer is spelled `context`: `closure #1 (arg0, context[0x10],
+context[0x18])`, `return (-context[0x18] + (context[0x10] * arg0))`,
+`if (context[0x10] < arg0) { … throw ? }`. No lexical name and no nominal
+field is invented. A method value's context is the captured object
+itself and stays a context: `Meter.add(self: context, arg0)`.
+
+Declined, and pinned: an async forwarder (it takes an async context as
+well; its entry stays `swift-function  seeds: none`), a generic one (its
+context carries metadata), and one whose formal is a struct passed as its
+fields.
+
+Blast radius (`--real --perf`, 3,752 renders): 18 fixtures, 362 structured
+and 354 flat lines. Outside the new fixture every change is a forwarder in
+15 inputs (libF4 at three levels, libThickResult, libClosureCapture,
+libSwiftIfConfig, libSwiftParserDiagnostics and others) gaining its
+captures: 47 `return ?` and about 80 `closure #n (arg0, ?)` lines became
+expressions over `context[…]`. Checked against the fixture formulas:
+`t06_classRefOnly`'s `o.v*53 + o.w*59 + x*61` is
+`(((arg0 * 61) + (context[0x10] * 53)) + (context[0x18] * 59))`, and
+`makeCounter`'s `n = n*3 + x; return n` is a store to `context + 0x10`
+followed by `return context[0x10]`. Instructions +0.13%, footprint -0.14%.
+
+**OPEN (completeness).** A capture has no type or name yet (sprint C03-a),
+and a load through a captured object (`a.n` behind `context[0x10]`) is
+still `?`. A forwarder with a field-passed struct formal is not seeded,
+because the instance convention has no place for argument fields: at -O
+`makeHalf`'s forwarder is `return ?`. A closure body the optimizer leaves
+without a forwarder is not a proved entry and gets nothing.
+
+
 ## 2026-11-29: sprint L01-b, a struct formal's Float16 field is its float register
 
 **FIXED (completeness).** A struct formal passed directly was seeded field

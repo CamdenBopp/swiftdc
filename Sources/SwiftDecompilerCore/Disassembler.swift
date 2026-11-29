@@ -2410,7 +2410,19 @@ public struct Disassembler: Sendable {
         let hasAsyncEntryABI = !isResumeFunclet && (function.asyncFunclet?.isEntry == true
             || (metadataFunclet.map { $0.parent == function.startAddress && $0.kind == nil && $0.ordinal == 0 } ?? false)
             || function.layoutName.flatMap { DisassembledFunction.splitSignature($0) }?.isAsync == true)
-        let entry = hasAsyncEntryABI ? Self.asyncEntryParameterConvention(ordinaryEntry) : ordinaryEntry
+        // A partial-apply forwarder receives the closure's context in x20
+        // (swiftself): the compiler emits it for exactly that. Its loads
+        // through x20 were unknown, so `closure #1 (arg0, ?, ?)` forwarded
+        // nothing nameable. The context is seeded as the x20 pointer with
+        // no type: a capture is `context[0x10]`, never a nominal field,
+        // even where the context is a captured object itself. An async
+        // forwarder, a generic one, and one whose name already gave it a
+        // receiver (it is then no `swiftFunction`) are left as they were.
+        let hasAsyncSignature = function.layoutName.flatMap { DisassembledFunction.splitSignature($0) }?.isAsync == true
+        let closureEntry = Self.closureContextEntry(
+            ordinaryEntry, isForwarder: Self.isPartialApplyForwarder(function),
+            isAsync: function.asyncFunclet != nil || metadataFunclet != nil || hasAsyncSignature)
+        let entry = hasAsyncEntryABI ? Self.asyncEntryParameterConvention(closureEntry) : closureEntry
         let fieldMap: FieldMap? = if let objcMethod, !objcMethod.isClassMethod {
             context.objcIndex.fieldMaps[objcMethod.className]
         } else if let className = objcMethod == nil ? Self.objcClassName(fromSymbol: function.symbol) : nil {
@@ -9314,6 +9326,28 @@ public struct Disassembler: Sendable {
         return type
     }
 
+    /// The entry convention of a partial-apply forwarder: its ordinary
+    /// formals, with x20 the closure context. Only a synchronous forwarder
+    /// whose formals are plain scalars: an async one takes an async context
+    /// as well, a generic one's context carries metadata, and a formal
+    /// passed as a struct's fields has no place in this convention.
+    static func closureContextEntry(
+        _ ordinary: MethodEntryConvention?, isForwarder: Bool, isAsync: Bool
+    ) -> MethodEntryConvention? {
+        guard isForwarder, !isAsync,
+              case .swiftFunction(let scalars, let metadata, let tables, let existentials, let fields)? = ordinary,
+              metadata.isEmpty, tables.isEmpty, fields.isEmpty
+        else { return ordinary }
+        return .swiftInstance(scalarArguments: scalars, existentialTables: existentials)
+    }
+
+    /// A partial-apply forwarder, by its own mangled name: the thunk a
+    /// closure value's code word points at, which takes the closure's
+    /// context in x20.
+    static func isPartialApplyForwarder(_ function: DisassembledFunction) -> Bool {
+        (function.analysisName ?? "").hasPrefix("partial apply forwarder for ")
+    }
+
     private func enrichCallArguments(
         in function: DisassembledFunction,
         cfg: FunctionCFG,
@@ -12237,6 +12271,9 @@ public struct Disassembler: Sendable {
             }
         }
 
+        // What x20 is called where no field names it: a forwarder's is its
+        // closure context, not a `self`.
+        let receiverName = Self.isPartialApplyForwarder(function) ? "context" : "self"
         func renderValue(_ rawValue: AbstractValue, depth: Int) -> String {
             // Precision is consumed by physical projections, not printed.
             // Peel it without another renderer frame: a chain of FP calls
@@ -12297,12 +12334,12 @@ public struct Disassembler: Sendable {
                 let magnitude = String(abs(offset), radix: 16)
                 return offset < 0 ? "local_\(magnitude)" : "frame_\(magnitude)"
             case .selfPointer:
-                return "self"
+                return receiverName
             case .selfField(let offset):
                 // `&self.breed`, when the field is nameable; otherwise the raw
                 // offset, which is still true.
                 guard let name = fieldName(at: offset, bytes: 0) else {
-                    return "&self+0x\(String(offset, radix: 16))"
+                    return "&\(receiverName)+0x\(String(offset, radix: 16))"
                 }
                 return "&\(fieldPath(name))"
             case .selfFieldValue(offset: 0) where selfEnumType != nil:
@@ -12328,7 +12365,7 @@ public struct Disassembler: Sendable {
                     }
                 }
                 guard let name = fieldName(at: offset, bytes: 1) else {
-                    return "self[0x\(String(offset, radix: 16))]"
+                    return "\(receiverName)[0x\(String(offset, radix: 16))]"
                 }
                 return fieldPath(name)
             case .selfVTableMethod(let offset):

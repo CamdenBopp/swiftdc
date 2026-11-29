@@ -560,6 +560,11 @@ $SWIFTC -parse-as-library -Onone -emit-library -module-name HalfField halffield.
 $SWIFTC -parse-as-library -O -emit-library -module-name HalfField halffield.swift -o libHalfField.opt.dylib
 $SWIFTC -parse-as-library -Osize -emit-library -module-name HalfField halffield.swift -o libHalfField.size.dylib
 
+echo "==> a partial-apply forwarder reading its closure context (closurecontext.swift, -Onone, -O and -Osize)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name ClosureContext closurecontext.swift -o libClosureContext.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name ClosureContext closurecontext.swift -o libClosureContext.opt.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name ClosureContext closurecontext.swift -o libClosureContext.size.dylib
+
 echo "==> a one-case enum between other parameters (singletonslot.swift, -Onone, -Osize, and -Onone with library evolution)"
 $SWIFTC -parse-as-library -Onone -emit-library -module-name SingletonSlot singletonslot.swift -o libSingletonSlot.dylib
 $SWIFTC -parse-as-library -Osize -emit-library -module-name SingletonSlot singletonslot.swift -o libSingletonSlot.size.dylib
