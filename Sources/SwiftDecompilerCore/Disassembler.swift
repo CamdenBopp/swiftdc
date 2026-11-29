@@ -2150,9 +2150,26 @@ public struct Disassembler: Sendable {
         }
         // The first consumer is the structured probe. Regular analysis has
         // no additional body decode or binding scan until it consumes this fact.
+        // The concurrency runtime's entries by their binding, resolved at the
+        // first transfer that claims one of its names.
+        var runtimeStubs: [UInt64: RuntimeFunctionReference]?
+        var cacheSymbols: CacheSymbolResolver??
+        let isRuntimeEntry: (UInt64, String) -> Bool = { target, name in
+            if machO.isLoadedFromDyldCache {
+                if cacheSymbols == nil { cacheSymbols = .some(CacheSymbolResolver(machO: machO)) }
+                return cacheSymbols??.concurrencyRuntimeContract(forCallTarget: target, named: name) == true
+            }
+            if runtimeStubs == nil {
+                runtimeStubs = self.validatedFunctionReferences(in: machO) {
+                    $0.permitsConcurrencyIdentity(named: $0.symbolName)
+                }
+            }
+            return runtimeStubs?[target]?.permitsConcurrencyIdentity(named: name) == true
+        }
         guard Probe.isActive else {
             return AsyncFuncletIndex.build(
-                hints: hints, functionStarts: boundaries, instructions: instructions, nameOf: nameOf
+                hints: hints, functionStarts: boundaries, instructions: instructions, nameOf: nameOf,
+                isRuntimeEntry: isRuntimeEntry
             )
         }
         // Resolve the provider only for an otherwise eligible handoff. Names
@@ -2173,7 +2190,7 @@ public struct Disassembler: Sendable {
         })
         return AsyncFuncletIndex.build(
             hints: hints, functionStarts: boundaries, instructions: instructions, nameOf: nameOf,
-            handoffEvidence: evidence
+            isRuntimeEntry: isRuntimeEntry, handoffEvidence: evidence
         )
     }
 

@@ -479,11 +479,16 @@ struct AsyncFuncletIndex: Sendable {
     ///   - functionStarts: every declared function start (the boundary set).
     ///   - instructions: decodes one function's body, by start address.
     ///   - nameOf: display name of a function or stub at an address.
+    ///   - isRuntimeEntry: whether the address is the concurrency runtime's
+    ///     own entry of that name. A task switch or a runtime wait is claimed
+    ///     only then: the name alone is any function's to take. The default
+    ///     is for a hand-built body, which has no image to bind against.
     static func build(
         hints: HintSections?,
         functionStarts: Set<UInt64>,
         instructions: (UInt64) -> [Instruction],
         nameOf: (UInt64) -> String?,
+        isRuntimeEntry: (UInt64, String) -> Bool = { _, _ in true },
         handoffEvidence: AsyncDescriptorHandoff.Evidence? = nil
     ) -> AsyncFuncletIndex {
         var index = AsyncFuncletIndex(hintSectionsPresent: hints != nil)
@@ -649,8 +654,13 @@ struct AsyncFuncletIndex: Sendable {
                 }
                 let terminatorName = terminatorTarget.flatMap(nameOf)
                     ?? terminator.flatMap { DisassembledFunction.calleeName(of: $0) }
-                let hop = terminalProved && terminatorIsBranch && Self.isTaskSwitch(terminatorName)
-                let wait = terminalProved && terminatorIsBranch ? Self.runtimeWait(terminatorName) : nil
+                // A transfer to the runtime is the runtime's by its binding.
+                let runtimeName = terminalProved && terminatorIsBranch
+                    ? terminatorName.flatMap { name in
+                        terminatorTarget.flatMap { isRuntimeEntry($0, name) ? name : nil }
+                    } : nil
+                let hop = Self.isTaskSwitch(runtimeName)
+                let wait = Self.runtimeWait(runtimeName)
                 if hop || wait != nil { allocatesContext.insert(start) }
 
                 for insn in path {

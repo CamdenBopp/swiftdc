@@ -88,7 +88,7 @@ premise touches.
 | 19 | [M02-a](research/abi-sprints-2026-11-23/01-lowering-machine.md) | Include a proven async context in unknown-edge reach | soundness | M | open |
 | 20 | [M01-a](research/abi-sprints-2026-11-23/01-lowering-machine.md) | Decline ordinary preservation for an unproved nondefault convention | soundness | M | fixed one call further than the card: reproduced with authored assembly, see [readiness](PRODUCTION-READINESS.md#2026-11-24-a-register-stored-and-never-reloaded-is-clobbered-for-every-caller-up-the-chain) |
 | 21 | [A02-a](research/abi-sprints-2026-11-23/03-async-errors.md) | Stop entry-slot seeds at unproved child effects | soundness | S/M | open |
-| 22 | [A08-a](research/abi-sprints-2026-11-23/03-async-errors.md) | Qualify rendered runtime-hop roles | soundness | S/M | open |
+| 22 | [A08-a](research/abi-sprints-2026-11-23/03-async-errors.md) | Qualify rendered runtime-hop roles | soundness | S/M | fixed: reproduced with authored assembly, in-image and from another image, see [readiness](PRODUCTION-READINESS.md#2026-11-28-sprint-a08-a-a-task-switch-or-a-runtime-wait-is-the-runtimes-by-its-binding) |
 | 23 | [C06-a](research/abi-sprints-2026-11-23/02-generics-closures.md) | Separate a placed capture word from its source value category | soundness | M | open |
 | 24 | [G04-a](research/abi-sprints-2026-11-23/02-generics-closures.md) | Require enum evidence for enum-only witness names | soundness | S | open |
 | 25 | [C07-a](research/abi-sprints-2026-11-23/02-generics-closures.md) | Make an unsupported specialization contract explicitly unavailable | soundness | M | open |

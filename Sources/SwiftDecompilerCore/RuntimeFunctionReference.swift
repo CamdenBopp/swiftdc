@@ -48,6 +48,18 @@ struct RuntimeFunctionReference: Sendable, Equatable {
          "/usr/lib/libobjc.A.dylib", "/usr/lib/libobjc.dylib"].contains(name)
     }
 
+    static func isConcurrencyRuntimeImage(_ name: String) -> Bool {
+        ["/usr/lib/swift/libswift_Concurrency.dylib", "@rpath/libswift_Concurrency.dylib"].contains(name)
+    }
+
+    /// The concurrency runtime's own entry of this name. Its task switch and
+    /// its waits take a resume address and never return to the instruction
+    /// after them; a function that only shares the spelling promises neither.
+    func permitsConcurrencyIdentity(named callee: String) -> Bool {
+        let name = callee.hasPrefix("_") ? String(callee.dropFirst()) : callee
+        return name == symbolName && Self.isConcurrencyRuntimeImage(libraryName)
+    }
+
     /// One Mach-O prefix, not an arbitrary spelling normalization.
     var symbolName: String { rawSymbol.hasPrefix("_") ? String(rawSymbol.dropFirst()) : rawSymbol }
 

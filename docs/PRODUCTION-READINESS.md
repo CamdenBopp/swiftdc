@@ -61,6 +61,58 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-11-28: sprint A08-a, a task switch or a runtime wait is the runtime's by its binding
+
+**FIXED (soundness).** A tail branch to `swift_task_switch` with a resume
+address in x0 was an executor hop, and one to a runtime wait
+(`swift_task_future_wait` and the eight others in
+`runtimeWaitResumeRegister`) with a resume address in its register was a
+suspension, for any callee of that name. `hoptwin.s` builds the same two
+bodies three ways. In `libHopTwin.dylib` both names are functions of the
+image that return to their caller with 99 and 98; in `libHopForeign.dylib`
+they are imports from `libHopProvider.dylib`. In both, `_hop_owner`
+rendered
+
+    // async function: 1 resume funclet(s): resume #1 @0x2a4
+    await hop_to_executor(generic)
+
+its store `mem64[x22 + 0x10] = 7` was not printed, and `_hop_resume` was
+titled `resume #1 of the async function … entered after the executor hop`.
+Neither twin runs the address it is handed. `_wait_owner` rendered
+`await swift_task_future_wait()` the same way.
+
+`AsyncFuncletIndex.build` now takes `isRuntimeEntry`, and claims a hop or a
+wait only when the branch target is the concurrency runtime's own entry of
+that name: in a standalone image a validated two-level import from
+`/usr/lib/swift/libswift_Concurrency.dylib` or
+`@rpath/libswift_Concurrency.dylib` behind a complete stub
+(`RuntimeFunctionReference.permitsConcurrencyIdentity`), in a shared-cache
+image an exact plain export of that image
+(`CacheSymbolResolver.concurrencyRuntimeContract`). The twins now print the
+store and `swift_task_switch()` or `swift_task_switch(hop_resume, 0, 0)`,
+and the resume bodies are ordinary functions. `libHopReal.dylib`, bound to
+the runtime, is the control and renders as before.
+
+Measured against 8e4f401 (`Tools/blast-radius.sh --real --perf`): the two
+new images only (28 lines structured, 28 pseudo, 32 listing, 114 JSON) in
+3,548 renders; instructions +0.06%, footprint +0.10%. Real hops are kept:
+GoodLinks arm64 `--structured` is byte-identical (1,261,968 lines, 1,556
+hops, 4,022 awaits), and so are `--image libswift_Concurrency` (208 hops),
+`libswiftObservation` (18) and `libswiftDistributed` (15) from the host's
+shared cache. A cache image's peak footprint rises about 7 MB (33 to 40 MB
+on libswiftObservation): the index builds its own `CacheSymbolResolver`.
+
+**OPEN (soundness).** The foreign twin's call prints
+`swift_task_switch(hop_resume, 0, 0)` and
+`swift_task_future_wait(?, ?, wait_resume, 0)`: the argument count comes
+from the runtime's declaration by the callee's name, for a callee that is
+not the runtime's. The in-image twin takes what its body reads (nothing).
+
+**OPEN (completeness).** A weak or flat-namespace import of the runtime, or
+a stub that is not a complete 12- or 16-byte island, is not proven and
+loses its hop. No fixture or measured image has one.
+
+
 ## 2026-11-28: three traps the 0.26.0 stack added, found by fuzzing
 
 **FIXED (robustness).** `Tools/fuzz.swift` on the 0f277e3 and c2aecd5

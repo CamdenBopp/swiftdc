@@ -518,6 +518,12 @@ $CLANG -arch arm64 -dynamiclib async_edge_role_provider.s \
     -Wl,-install_name,@rpath/libAsyncEdgeRoleProvider.dylib -o libAsyncEdgeRoleProvider.dylib
 $CLANG -arch arm64 -dynamiclib async_edge_role.s -L. -lAsyncEdgeRoleProvider -Wl,-rpath,@loader_path -o libAsyncEdgeRole.dylib
 
+echo "==> a task switch and a runtime wait, bound to the runtime, to in-image twins and to another image's (hoptwin.s)"
+$CLANG -dynamiclib -x assembler-with-cpp hoptwin.s -L"$(xcrun --show-sdk-path)/usr/lib/swift" -lswift_Concurrency -o libHopReal.dylib
+$CLANG -dynamiclib -DTWIN -x assembler-with-cpp hoptwin.s -o libHopTwin.dylib
+$CLANG -dynamiclib -DPROVIDER -x assembler-with-cpp hoptwin.s -install_name @rpath/libHopProvider.dylib -o libHopProvider.dylib
+$CLANG -dynamiclib -x assembler-with-cpp hoptwin.s -L. -lHopProvider -o libHopForeign.dylib
+
 echo "==> the emulator oracle: any address, any register, traps and loops as outcomes (emuoracle.c, needs Unicorn)"
 if pkg-config --exists unicorn 2>/dev/null; then
     $CLANG -O1 $(pkg-config --cflags --libs unicorn) emuoracle.c -o emu-oracle
