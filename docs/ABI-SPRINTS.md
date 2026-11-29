@@ -125,7 +125,7 @@ moves up and the move is recorded here.
 |---|---|---|---|---|---|
 | 33 | [L02-a](research/abi-sprints-2026-11-23/01-lowering-machine.md) | Preserve singleton enum source slots at calls | completeness | S | fixed: reproduced on compiled Swift, see [readiness](PRODUCTION-READINESS.md#2026-11-29-sprint-l02-a-a-parameter-after-a-one-case-enum-keeps-its-register) |
 | 34 | [C01-a](research/abi-sprints-2026-11-23/02-generics-closures.md) | Place an ordinary thick function argument as a pair | completeness | M | placed as a two-register slot, the value itself still `?`: reproduced on compiled Swift, see [readiness](PRODUCTION-READINESS.md#2026-11-29-sprint-c01-a-a-function-value-takes-its-two-registers) |
-| 35 | [E12-a](research/abi-sprints-2026-11-23/03-async-errors.md) | Retain exact runtime terminal attributes | soundness | S | open |
+| 35 | [E12-a](research/abi-sprints-2026-11-23/03-async-errors.md) | Retain exact runtime terminal attributes | soundness | S | fact carried, nothing reads it yet, see [readiness](PRODUCTION-READINESS.md#2026-11-29-sprint-e12-a-the-runtime-table-keeps-a-declarations-no-return) |
 | 36 | [F09-b](research/abi-sprints-2026-11-23/04-foreign-ownership.md) | Recover the declared width of one scalar C result | completeness | M | open |
 | 37 | [L01-a](research/abi-sprints-2026-11-23/01-lowering-machine.md) | Keep a Float16 producer when forwarding its FP result | completeness | S | open |
 | 38 | [C01-b](research/abi-sprints-2026-11-23/02-generics-closures.md) | Preserve a thick function result's code/context pairing | completeness | M | open |

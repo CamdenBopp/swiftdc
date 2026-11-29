@@ -61,6 +61,21 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-11-29: sprint E12-a, the runtime table keeps a declaration's no-return
+
+**ADDED (soundness groundwork), no render changed.** The generated
+runtime signature table kept each entry's result class and dropped the
+declaration's `NoReturn`, so "returns nothing" and "never returns" were
+one fact. `Tools/runtime-signatures.py` now carries it into
+`SwiftRuntimeSignatures.neverReturns`: `swift_deletedMethodError`,
+`swift_errorInMain`, `swift_task_asyncMainDrainQueue` and
+`swift_task_drainGlobalExecutor`, of the 609 entries the table keeps.
+`swift_unexpectedError` is declared no-return too and is not in the
+table (it takes its error in x21). Nothing reads the set yet; sprint
+E12-b is the consumer. The table itself regenerates byte-identical from
+`audit/compiler-grounded`'s JSON.
+
+
 ## 2026-11-29: sprint C01-a, a function value takes its two registers
 
 **FIXED (completeness).** A function value is its function and its

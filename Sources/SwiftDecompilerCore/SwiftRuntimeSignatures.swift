@@ -20,6 +20,12 @@ enum SwiftRuntimeSignatures {
         return table
     }()
 
+    /// The entry points declared never to return (`NoReturn` in
+    /// RuntimeFunctions.def, `SWIFT_NORETURN` on the declaration). A
+    /// contract of the runtime's own function: a caller still has to prove
+    /// its callee is that function before relying on it.
+    static let neverReturns: Set<String> = ["swift_deletedMethodError", "swift_errorInMain", "swift_task_asyncMainDrainQueue", "swift_task_drainGlobalExecutor"]
+
     private static let data = """
 __isOSVersionAtLeast i uuu
 __isPlatformOrVariantPlatformVersionAtLeast i uuuuuuuu
