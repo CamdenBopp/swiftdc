@@ -225,11 +225,14 @@ hops, 4,022 awaits), and so are `--image libswift_Concurrency` (208 hops),
 shared cache. A cache image's peak footprint rises about 7 MB (33 to 40 MB
 on libswiftObservation): the index builds its own `CacheSymbolResolver`.
 
-**OPEN (soundness).** The foreign twin's call prints
-`swift_task_switch(hop_resume, 0, 0)` and
-`swift_task_future_wait(?, ?, wait_resume, 0)`: the argument count comes
-from the runtime's declaration by the callee's name, for a callee that is
-not the runtime's. The in-image twin takes what its body reads (nothing).
+**Not a defect (corrected 2026-11-28).** This entry first said the foreign
+twin's call, `swift_task_switch(hop_resume, 0, 0)` and
+`swift_task_future_wait(?, ?, wait_resume, 0)`, took the runtime
+declaration's argument count by the callee's name. It does not. `swiftdc
+lab` shows `layout positional(3)` and `positional(4)`: the list is the
+registers the body wrote before the branch, the ordinary layout for an
+import with no signature, and the same list a callee of any other name
+gets. Nothing about the runtime is claimed.
 
 **OPEN (completeness).** A weak or flat-namespace import of the runtime, or
 a stub that is not a complete 12- or 16-byte island, is not proven and
