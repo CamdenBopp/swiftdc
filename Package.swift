@@ -52,7 +52,7 @@ let package = Package(
         // 3.x (readers take a `ReadingContext`, `machO.context`), makes a
         // method's and a requirement's kind optional, which swiftdc declines
         // on, and takes swift-demangling 0.7.4.
-        // INTERIM FORK: 0.26.0 plus ten commits, branch
+        // INTERIM FORK: 0.26.0 plus twelve commits, branch
         // swiftdc-interim/0.26.0-interface. A relative pointer's delta counts
         // in memory, so the file context goes file offset -> address -> file
         // offset through each end's own segment, and a target with no file
@@ -67,12 +67,14 @@ let package = Package(
         // called relative. And the symbol-language registration entry point
         // made public, which an optimized build otherwise strips and fails to
         // link. A field descriptor of undefined kind reads as `.unknown`
-        // where upstream force-unwraps it. The `@objc` thunk commit the 0.24.0 fork carried is upstream
+        // where upstream force-unwraps it, and a generic requirement, layout
+        // or value parameter of undefined kind is declined where upstream
+        // traps. The `@objc` thunk commit the 0.24.0 fork carried is upstream
         // in 0.26.0. Return to an upstream version pin once these ship there;
         // see docs/PRODUCTION-READINESS.md.
         .package(
             url: "https://github.com/CamdenBopp/MachOSwiftSection",
-            revision: "daf03b376f363548182e912e1cac1f1e6c745a94"
+            revision: "ee146ff0e4cd86f74f707613896ea5fb82f83822"
         ),
         // INTERIM FORK: upstream 3.3.0 plus `MachOSegmentMap`, branch
         // swiftdc-interim/3.3.0-vm-relative. The file-to-memory mapping everything

@@ -1211,6 +1211,9 @@ for level in Onone O Osize; do
         -module-name GenericClassPacks generic_class_packs.swift -o "libGenericClassPacks$suffix.dylib"
 done
 
+echo "==> one generic context of each trailing-record kind, for corrupting its kind word (descriptor_kinds.swift, -O; macOS 26 for the value parameter)"
+$SWIFTC -target arm64-apple-macosx26.0 -parse-as-library -O -emit-library -module-name DescriptorKinds descriptor_kinds.swift -o libDescriptorKinds.dylib
+
 echo "==> a generic class's protocol requirements through self's metadata (classprotowitness.swift, -O; resilient, and a fragile copy with no method descriptor symbols)"
 $SWIFTC -parse-as-library -O -enable-library-evolution -emit-library -module-name ClassProtoWitness classprotowitness.swift -o libClassProtoWitness.dylib
 $SWIFTC -parse-as-library -O -emit-library -module-name ClassProtoWitness classprotowitness.swift -o libClassProtoWitness.fragile.dylib

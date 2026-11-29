@@ -1,5 +1,5 @@
 {
-  "originHash" : "1058c66214bd67d4d5d678a4cfc2018ca7f7267fc7dd935ae38be23d4952acbf",
+  "originHash" : "9b773c0d0693cb5720b52ac4ac0ad4355f685d54f9c339930a10883704a972bb",
   "pins" : [
     {
       "identity" : "associatedobject",
@@ -66,7 +66,7 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/CamdenBopp/MachOSwiftSection",
       "state" : {
-        "revision" : "daf03b376f363548182e912e1cac1f1e6c745a94"
+        "revision" : "ee146ff0e4cd86f74f707613896ea5fb82f83822"
       }
     },
     {

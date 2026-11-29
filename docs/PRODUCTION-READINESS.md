@@ -61,6 +61,46 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-11-28: a generic record of undefined kind is declined, not a trap
+
+**FIXED (robustness).** MachOSwiftSection 0.26.0 force-unwrapped or
+`preconditionFailure`d on three kind fields read from the file, each
+reached from `interface` and `dump`: a layout requirement's layout kind
+(`GenericRequirementDescriptor.swift:36`), a requirement's own kind
+(`:41`) and a value parameter's type (`GenericValueDescriptor.swift:14`).
+`libDescriptorKinds.dylib` has one generic context of each record kind;
+GenericRecordHardeningTests writes an undefined value into one field of a
+copy, and at pin daf03b37 each of its four tests killed the process.
+
+The fork (two commits, pin ee146ff0) reads each as unknown, and the dumper
+throws `unknownGenericRecord` for that one type. `dump` prints
+`// struct DescriptorKinds.Bounded: not rendered: unknownGenericRecord(…)`
+and every other type as before; `interface` lists the type as not
+declared. With the fork in edit mode, mutations replacing each decline
+with a plausible value (an undefined layout kind read as `class`, an
+unknown requirement kind as a layout, an unknown value type as `Int`,
+the protocol-signature decline in the dumper and in the demangler's
+signature builder) were each killed.
+
+Measured against 9440497: 0 lines changed in 3,564 renders, instructions
+-0.02%, footprint -0.08%. `swift Tools/fuzz.swift metadata
+Fixtures/Sample/libDescriptorKinds.dylib 200 20261128`: 2,000 runs, 0
+crashes, 0 timeouts.
+
+The same two commits also read a pack shape of undefined kind as nil and
+size an associated-type descriptor in `Int`. Neither is reached from
+swiftdc (the pack kind only from the runtime layout backend; the
+overflowing count is refused by `MachOPreflight`), so neither has a test.
+
+**OPEN (diagnostics).** `interface` drops a protocol that fails to render
+without saying so: its "not declared above" note covers `__swift5_types`
+only. `dump` names the protocol and the reason.
+
+**OPEN (tests).** Byte-random fuzzing does not find this class: 2,000
+runs on the new fixture with the unfixed binary produced no crash. A
+kind word needs a boundary-value mode.
+
+
 ## 2026-11-28: sprint X08, a body with no recovered statement is not called pure
 
 **FIXED (diagnostics).** Every body with instructions and no recovered
