@@ -61,6 +61,31 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-11-29: sprint L01-a, a widened Float16 result keeps its producer
+
+**GUARDED (completeness), not reproduced.** The card expected
+`log(Double(half(h)))`, with `half` returning a Float16, to lose its
+operand, because the list of whole-float result types in
+`returnsOneFloat` leaves Float16 out. It renders at -Onone, -O and
+-Osize (libHalfForward): `log(Double(HalfForward.half(arg0)))`
+optimized, `log(Swift.Double.init(HalfForward.half(arg0)))` unoptimized.
+The list is consulted only for a call result that is itself a C
+floating argument, and no Float16 reaches a C `float` or `double`
+without a conversion. `SwiftLowering` already makes Float16 one FP
+register, and that is what the render rests on. The guard also holds the
+card's negatives: the first field of a pair of halves or floats is v0
+too, and its producer stays a statement with `log(?)`.
+
+**OPEN (soundness).** Found while reducing this: a module whose name is
+one capital letter is read as a generic parameter
+(`containsGenericParameterToken` sees `H.Pair` as it sees `A.Element`),
+so a callee returning its type has an unknown result bank and both x0
+and v0 are taken for the whole result. Built as module `H`, the same
+source rendered `log(Double(H.floatPair(arg0)))` for `floatPair(f).a`.
+The printed type alone cannot tell the two apart; the image's own module
+names can.
+
+
 ## 2026-11-29: sprint F09-b, a narrow C result has its declared width
 
 **FIXED (completeness).** The SDK prototype table recorded a C result

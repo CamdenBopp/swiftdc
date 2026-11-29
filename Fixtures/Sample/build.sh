@@ -532,6 +532,11 @@ $SWIFTC -parse-as-library -Onone -emit-library -module-name CResultTwin cresultw
 $SWIFTC -parse-as-library -O -emit-library -module-name CResultTwin cresultwidthtwin.swift -L. -lCResultWidthKit -o libCResultTwin.opt.dylib
 $SWIFTC -parse-as-library -Osize -emit-library -module-name CResultTwin cresultwidthtwin.swift -L. -lCResultWidthKit -o libCResultTwin.size.dylib
 
+echo "==> a Float16 result widened for a C double, and a pair's first field (halfforward.swift, -Onone, -O and -Osize)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name HalfForward halfforward.swift -o libHalfForward.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name HalfForward halfforward.swift -o libHalfForward.opt.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name HalfForward halfforward.swift -o libHalfForward.size.dylib
+
 echo "==> a one-case enum between other parameters (singletonslot.swift, -Onone, -Osize, and -Onone with library evolution)"
 $SWIFTC -parse-as-library -Onone -emit-library -module-name SingletonSlot singletonslot.swift -o libSingletonSlot.dylib
 $SWIFTC -parse-as-library -Osize -emit-library -module-name SingletonSlot singletonslot.swift -o libSingletonSlot.size.dylib
