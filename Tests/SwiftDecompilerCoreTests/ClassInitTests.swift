@@ -47,7 +47,8 @@ func aClassInitializerStoresThroughItsObjectIfPresent(image: String) async throw
 func onlyAnInitializingClassEntryHasAnObjectIfPresent(image: String) async throws {
     guard let allocating = try await text("Plain.__allocating_init(", in: image) else { return }
     #expect(!allocating.contains("self."), "\(allocating)")
-    #expect(allocating.contains("swift_allocObject(?, 32, 7)"), "\(allocating)")
+    // Its x20 is the class metadata it allocates from (sprint F03-b).
+    #expect(allocating.contains("swift_allocObject(Self, 32, 7)"), "\(allocating)")
     for name in ["Lone.init(", "Outer.Value.init(", "Pair.init(positive:"] {
         let body = try #require(try await text(name, in: image))
         #expect(!body.contains("self"), "\(name): \(body)")

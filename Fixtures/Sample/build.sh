@@ -633,6 +633,11 @@ $SWIFTC -parse-as-library -Onone -emit-library -module-name WitnessShape witness
 $SWIFTC -parse-as-library -O -emit-library -module-name WitnessShape witnessshape.swift -o libWitnessShape.opt.dylib
 $SWIFTC -parse-as-library -Osize -emit-library -module-name WitnessShape witnessshape.swift -o libWitnessShape.size.dylib
 
+echo "==> the metatype an allocating initializer is entered with (requiredinit.swift, -Onone, -O and -Osize)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name RequiredInit requiredinit.swift -o libRequiredInit.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name RequiredInit requiredinit.swift -o libRequiredInit.opt.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name RequiredInit requiredinit.swift -o libRequiredInit.size.dylib
+
 echo "==> a method specialized to drop its dead self (deadself.swift, -O and -Osize)"
 $SWIFTC -parse-as-library -O -emit-library -module-name DeadSelf deadself.swift -o libDeadSelf.opt.dylib
 $SWIFTC -parse-as-library -Osize -emit-library -module-name DeadSelf deadself.swift -o libDeadSelf.size.dylib

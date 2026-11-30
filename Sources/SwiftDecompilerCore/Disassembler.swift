@@ -2461,7 +2461,8 @@ public struct Disassembler: Sendable {
         // blr x8`), and unseeded they were unresolved indirect calls.
         let metatypeSelf = instanceSelfTypeName != nil ? nil : Self.classMetatypeSelfType(
             of: function, classTypeIndex: context.classTypeIndex)
-        let metatypeEntry = Self.classMetatypeEntry(closureEntry, selfType: metatypeSelf)
+        let metatypeEntry = Self.classMetatypeEntry(
+            closureEntry, selfType: metatypeSelf, takesNoFormals: Self.takesNoFormals(function))
         let entry = hasAsyncEntryABI ? Self.asyncEntryParameterConvention(metatypeEntry.entry) : metatypeEntry.entry
         let selfTypeName = instanceSelfTypeName ?? (metatypeEntry.seeded ? metatypeSelf : nil)
         let fieldMap: FieldMap? = if let objcMethod, !objcMethod.isClassMethod {
@@ -6731,6 +6732,18 @@ public struct Disassembler: Sendable {
         return fieldMaps[simpleName]
     }
 
+    /// `Module.Type` of `Module.Type.__allocating_init(…) -> Module.Type`:
+    /// the class a plain allocating initializer allocates. Nil for a
+    /// failable, throwing or async one, whose result is not the class.
+    static func qualifiedAllocatedType(_ name: String) -> String? {
+        guard let split = DisassembledFunction.splitSignature(name), !split.isAsync, !split.isThrowing else { return nil }
+        let member = stripSignature(split.head)
+        let allocator = ".__allocating_init"
+        guard member.hasSuffix(allocator) else { return nil }
+        let qualified = String(member.dropLast(allocator.count))
+        return split.result == qualified ? qualified : nil
+    }
+
     /// `Module.Outer.Type` of `Module.Outer.Type.init(…) -> …`: the type an
     /// initializer's name says it initializes. A thunk's or a
     /// specialization's name gives its whole prefix, which is no type.
@@ -9535,13 +9548,31 @@ public struct Disassembler: Sendable {
     /// and its type is a class by metadata. A struct's or enum's metatype is
     /// thin and takes no register.
     static func classMetatypeSelfType(of function: DisassembledFunction, classTypeIndex: ClassTypeIndex) -> String? {
-        guard isSwiftMangled(function.symbol), let name = function.analysisName, name.hasPrefix("static "),
+        guard isSwiftMangled(function.symbol), let name = function.analysisName,
               DisassembledFunction.signatureKnown(displayName: name, objcSignature: nil)
         else { return nil }
+        // An allocating initializer is entered with the metatype too
+        // (SILGenConstructor allocates from it, then calls the initializing
+        // entry). Only a plain one: the result is the class itself.
+        if let allocated = qualifiedAllocatedType(name) {
+            guard classTypeIndex.isClass(allocated) else { return nil }
+            return allocated.split(separator: ".").last.map(String.init)
+        }
+        guard name.hasPrefix("static ") else { return nil }
         let member = String(name.dropFirst("static ".count))
         guard let qualified = qualifiedSelfTypeFromDemangledName(member), classTypeIndex.isClass(qualified)
         else { return nil }
         return selfTypeFromDemangledName(member)
+    }
+
+    /// `Self`: the spelling of the class metadata a `static` method or an
+    /// allocating initializer holds in x20.
+    static let dynamicSelfTypeName = "Self"
+
+    /// Whether an entry convention seeds x20 with class metadata.
+    static func holdsClassMetatype(_ entry: MethodEntryConvention?) -> Bool {
+        if case .swiftValueInstance(let seeds)? = entry { return seeds["x20"] == .selfIsaSnapshot }
+        return false
     }
 
     /// The entry convention of a class method: its ordinary formals, with
@@ -9550,8 +9581,13 @@ public struct Disassembler: Sendable {
     /// plain scalars; `seeded` says whether it applied. An async method has
     /// no ordinary convention to start from and is left as it was.
     static func classMetatypeEntry(
-        _ ordinary: MethodEntryConvention?, selfType: String?
+        _ ordinary: MethodEntryConvention?, selfType: String?, takesNoFormals: Bool = false
     ) -> (entry: MethodEntryConvention?, seeded: Bool) {
+        // A method of no parameters has no ordinary convention at all
+        // (nothing to seed), and the metatype is still in x20.
+        if selfType != nil, ordinary == nil, takesNoFormals {
+            return (.swiftValueInstance(seededRegisters: ["x20": .selfIsaSnapshot]), true)
+        }
         guard selfType != nil,
               case .swiftFunction(let scalars, let metadata, let tables, let existentials, let fields)? = ordinary,
               metadata.isEmpty, tables.isEmpty, existentials.isEmpty, fields.isEmpty
@@ -9734,6 +9770,11 @@ public struct Disassembler: Sendable {
         // an unsigned machine comparison reads as a signed range check.
         let argumentTypes = TypeInference.argumentTypes(of: function, classTypeIndex: classTypeIndex)
 
+        // Whether x20 on entry is class metadata, not an instance
+        // (`classMetatypeEntry`): the isa-shaped value there is the entry's
+        // own metatype, where in an instance method it is a load.
+        let entryHoldsClassMetatype = Self.holdsClassMetatype(entry)
+
         /// A source-level field path for this method convention.
         func fieldPath(_ name: String) -> String {
             objcFieldSyntax ? "self->\(name)" : "self.\(name)"
@@ -9880,6 +9921,10 @@ public struct Disassembler: Sendable {
                 // Async plumbing: the context pointer, the continuation, and an
                 // unproven context slot are not source values.
                 return .unknown
+            case .selfIsaSnapshot where entryHoldsClassMetatype:
+                // The class metadata a `static` method or an allocating
+                // initializer was entered with: `Self`, a value.
+                return value
             case .loadedThrough, .loadedFrom, .selfIsaSnapshot, .genericWitnessTable, .existentialWitnessTable:
                 // A word read through a loaded pointer: named only as a call
                 // target (`indirectCallTarget`), unknown as a value. So is an
@@ -12692,6 +12737,10 @@ public struct Disassembler: Sendable {
             switch value {
             case .genericMetadata(let name):
                 return "type metadata for \(name)"
+            case .selfIsaSnapshot where entryHoldsClassMetatype:
+                // The dynamic class: a subclass's metadata where the
+                // caller passed one, never the declaring class by name.
+                return Self.dynamicSelfTypeName
             case .unknown, .callResultHigh, .loadedBits, .loadedThrough, .loadedFrom, .selfIsaSnapshot, .genericWitnessTable,
                  .existentialWitnessTable:
                 // A String result's second word alone is no source value, nor

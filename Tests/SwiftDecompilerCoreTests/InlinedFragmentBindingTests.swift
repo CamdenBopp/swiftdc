@@ -26,7 +26,8 @@ import Testing
     }
     for text in [allocating.renderStructured(), allocating.renderPseudo()] {
         // Metadata, size and alignment mask: 32 bytes for two Int fields.
-        #expect(text.contains("swift_allocObject(?, 32, 7)"), Comment(rawValue: text))
+        // The metadata is the allocator's own, `Self` (sprint F03-b).
+        #expect(text.contains("swift_allocObject(Self, 32, 7)"), Comment(rawValue: text))
     }
     for text in [deallocating.renderStructured(), deallocating.renderPseudo()] {
         #expect(text.contains("swift_deallocClassInstance(self, 16, 7)"), Comment(rawValue: text))

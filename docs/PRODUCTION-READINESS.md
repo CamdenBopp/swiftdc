@@ -61,6 +61,50 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-11-30: sprint F03-b, an allocating initializer allocates from Self
+
+**FIXED (completeness).** `C.__allocating_init` is entered with the class
+metadata in x20, allocates from it and calls the initializing entry with
+the new object. x20 was seeded as metadata only for a `static` method, so
+on `requiredinit.swift` `Base.__allocating_init` rendered
+`swift_allocObject(?, 24, 7)`.
+
+A plain allocating initializer of a class by metadata is now a metatype
+entry too (`classMetatypeSelfType`, `qualifiedAllocatedType`), including
+one of no formals, and the metadata it was entered with renders `Self`:
+`let r0 = swift_allocObject(Self, 24, 7)`, then
+`return RequiredInit.Base.init(self: r0, arg0)`. It is `Self` and never
+the declaring class by name: `make(Sub.self)` reaches this entry through
+Sub's vtable with Sub's metadata. The new object stays its own value,
+`r0`. A `static` method's own metatype renders the same way
+(`self.tag(self: Self, …)`).
+
+Only the metatype an entry was handed is named. An instance method's isa
+is a word it loaded, and stays unknown: `describe(type(of: self), k)` is
+`describe(?, arg0)`, and `Reader.count(?)` in libThrowForward. A
+failable, throwing or async allocating initializer and a struct's
+initializer are as they were.
+
+Blast radius: 199 files, 762 lines in the structured view. Nearly all
+are an allocating initializer's `swift_allocObject(?, n, 7)` becoming
+`swift_allocObject(Self, n, 7)` (325 lines each way), and an
+Objective-C-derived class's `[? allocWithZone:nil]` becoming `[Self
+allocWithZone:nil]`. With the entry now placed, formals that read as raw
+registers there are named (`mem64[x0 + 0x10] = x21` to `= arg0`), and at
+-Osize an outlined `mov x0, x20` no longer stands in for the metadata
+(`swift_allocObject(OUTLINED_FUNCTION_34(), 32, 7)` to the fragment's
+call and `swift_allocObject(Self, 32, 7)`; checked against the
+fragment's disassembly). Three pinned expectations moved from `?` to
+`Self`. Cost: instructions +0.31% over 3,932 renders.
+
+**OPEN.** `make(_ t: Base.Type) { t.init(7) }` is a vtable dispatch
+through a metatype argument and renders `indirect_call(?,
+recovered_args: [7, …])`, dropping the metatype. A subclass's
+initializer that stores a field it inherits renders
+`mem64[self + 0x10] = arg0`: its own field map has no inherited fields.
+
+Command: `swiftdc disasm Fixtures/Sample/libRequiredInit.dylib --structured -f 'RequiredInit.Base.__allocating_init('`.
+
 ## 2026-11-30: sprint A01-a, a funclet filtered alone reads its chain
 
 **FIXED (completeness).** A filtered run (`-f`, or `disassemble(path:
