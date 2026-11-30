@@ -89,6 +89,8 @@ enum SwiftLowering: Equatable, Sendable {
     static let fixedWidthIntegers: Set<String> = [
         "Swift.Bool", "Swift.Int", "Swift.UInt", "Swift.Int8", "Swift.UInt8", "Swift.Int16", "Swift.UInt16",
         "Swift.Int32", "Swift.UInt32", "Swift.Int64", "Swift.UInt64",
+        // One frozen `UInt32`, passed the same way.
+        "Swift.Unicode.Scalar",
     ]
 
     /// A result of more words than this is returned through x8.
@@ -152,6 +154,10 @@ enum SwiftLowering: Equatable, Sendable {
         "Swift.String.Index",
         // `case equal, less` (StringComparison.swift).
         "Swift._StringComparisonResult",
+        // `@frozen struct Scalar { var _value: UInt32 }`
+        // (stdlib/public/core/UnicodeScalar.swift): one 32-bit integer, not
+        // the words of a String, which is what `Character` is.
+        "Swift.Unicode.Scalar",
         // The compiler's own scalars (`_stdlib_isOSVersionAtLeast…` returns
         // `Builtin.Int1`).
         "Builtin.Int1", "Builtin.Int8", "Builtin.Int16", "Builtin.Int32", "Builtin.Int64", "Builtin.Word",
@@ -165,7 +171,7 @@ enum SwiftLowering: Equatable, Sendable {
     ]
     /// Two to four words.
     private static let multiWord: Set<String> = [
-        "Swift.String", "Swift._StringGuts", "Swift.Substring", "Swift.Character", "Swift.Unicode.Scalar", "Swift.StaticString",
+        "Swift.String", "Swift._StringGuts", "Swift.Substring", "Swift.Character", "Swift.StaticString",
         "Swift.AnyKeyPath",
     ]
     private static let multiWordGenerics = [

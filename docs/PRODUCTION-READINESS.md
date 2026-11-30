@@ -61,6 +61,35 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-11-30: sprint L01-c, a Unicode.Scalar is one 32-bit integer
+
+**FIXED (completeness).** `Unicode.Scalar` is `@frozen` with one stored
+`UInt32`. `SwiftLowering` listed it with `String` and `Character` as a
+value of two to four words, so nothing after it was placed. On
+`unicodescalar.swift`, `value(_ s: Unicode.Scalar, _ k: Int)` rendered
+`return ?` and its caller `value(?, ?)` at -Onone, -O and -Osize.
+
+It is now one general register: `return (arg1 + (arg0 & 0xffffffff))`,
+`between(arg0, 98, 2)`. The value read is the low 32 bits, never the
+whole register. As a getter's receiver it is by value like a fixed-width
+integer, or at -Onone `value.getter(arg0, arg1)` took the caller's next
+formal as a second argument; it reads `value.getter(self: arg0)`.
+
+Still declined, and pinned: `Character` (a String's words),
+`Unicode.Scalar.UTF8View`, and a tuple of two scalars.
+
+Blast radius (`--real --perf`, 3,780 renders): the new fixture, and in
+libSwiftParserDiagnostics (stripped and not) four
+`Unicode.Scalar.properties.getter(r30)` calls gained their receiver label.
+Instructions +0.03%, footprint +0.40%.
+
+**OPEN (completeness).** A struct with a `Unicode.Scalar` field has no
+layout (`typeDescriptorNotFound("Swift.Unicode.Scalar")`): the
+dependency's known-layout table does not list it, as it did not list
+`Float16` before 3b440f5. A method of such a struct stays `return ?`.
+Fixing it is a change to the MachOSwiftSection fork.
+
+
 ## 2026-11-29: sprint F01-c, a class method dispatches through the metadata in x20
 
 **FIXED (completeness).** A class's `static`/`class` method receives the
