@@ -196,6 +196,10 @@ $SWIFTC -parse-as-library -O -emit-library -module-name SelfTail selftail.swift 
 echo "==> a general register replicated into two- and four-lane vectors (dup_lanes.c, -O2)"
 $CLANG -O2 -dynamiclib dup_lanes.c -o libDupLanes.dylib
 
+echo "==> a signatureless C function passing its own argument to an int parameter (narrowpass.c, -O0 and -O2)"
+$CLANG -arch arm64 -O0 -dynamiclib narrowpass.c -o libNarrowPass.O0.dylib
+$CLANG -arch arm64 -O2 -dynamiclib narrowpass.c -o libNarrowPass.dylib
+
 echo "==> calls through function pointers in writable and read-only-after-fixup data (writablepointer.c, -O2)"
 $CLANG -arch arm64 -O2 -dynamiclib writablepointer.c -o libWritablePointer.dylib
 

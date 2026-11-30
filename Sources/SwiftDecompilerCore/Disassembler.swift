@@ -8717,6 +8717,19 @@ public struct Disassembler: Sendable {
         return .binary(.bitAnd, inner, .immediate(mask))
     }
 
+    /// The argument types a narrow-value proof may use. With no signature
+    /// each of x0 to x7 is a whole 64-bit word of no known sign; a typed
+    /// formal keeps its own type. An Objective-C method's arguments are
+    /// typed by its encoding and numbered from x2, so they are left alone.
+    static func registerWordArgumentTypes(
+        _ types: [Int: ValueType], isObjCMethod: Bool, signatureKnown: Bool
+    ) -> [Int: ValueType] {
+        guard !isObjCMethod, !signatureKnown else { return types }
+        let word = ValueType(category: .integer, width: 64, signedness: .unknownSign)
+        return Dictionary(uniqueKeysWithValues: (0 ..< generalArgumentRegisterCount).map { ($0, word) })
+            .merging(types) { _, typed in typed }
+    }
+
     /// A C integer formal reads only its declared low bits. A source atom
     /// wider than that formal still needs truncation; an already typed atom
     /// of the same width and signedness does not. Unproved physical bits
@@ -12073,6 +12086,16 @@ public struct Disassembler: Sendable {
             }
         }
 
+        // In a function with no signature (a C symbol, a stripped body) an
+        // `argN` is the whole register the body read on entry, not a typed
+        // formal with undefined bits above its width: every bit of it is
+        // that word's. Passed on to an `int` parameter its low 32 bits are
+        // proven, where `lj(v) { longjmp(jb, v); }` rendered `longjmp(…,
+        // ?)` over a plain `mov x1, x0`.
+        let registerWordArgumentTypes = Self.registerWordArgumentTypes(
+            argumentTypes, isObjCMethod: function.objcMethod != nil,
+            signatureKnown: DisassembledFunction.signatureKnown(
+                displayName: function.analysisDisplayName, objcSignature: nil))
         // Apply a scalar argument's physical view before collecting producer
         // uses, as well as before rendering. A wider, unproved read becomes
         // unknown; its producer must still execute as a standalone call.
@@ -12081,7 +12104,7 @@ public struct Disassembler: Sendable {
             argumentsByAddress[address] = zip(values, types).map { rawValue, type in
                 let value: AbstractValue
                 if cIntegerArgumentSites.contains(address) {
-                    value = Self.cIntegerArgumentValue(rawValue, type: type, arguments: argumentTypes,
+                    value = Self.cIntegerArgumentValue(rawValue, type: type, arguments: registerWordArgumentTypes,
                         atomType: integerScalarAtomType)
                 } else if swiftIntegerArgumentSites.contains(address) {
                     value = Self.integerScalarValue(rawValue, type: type,

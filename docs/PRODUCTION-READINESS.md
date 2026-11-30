@@ -96,10 +96,23 @@ value.
   names the register and claims no source position (`x0: arg0`) would
   keep the value; that is a render design change, not made here. The
   same rule removed a false third argument from `Pair.deinit`.
-- **OPEN (completeness). `longjmp(0x8040, arg0)` is `longjmp(0x8040,
-  ?)`** in ten frame builds, over `mov x1, x0`. The analysis has
-  `x1=arg0` and `layout c-declaration(2)`; the declaration's second
-  parameter is an `int`.
+- **FIXED (completeness, two commits after). `longjmp(0x8040, arg0)`
+  was `longjmp(0x8040, ?)`** in ten frame builds, over `mov x1, x0`. The
+  declaration's second parameter is an `int`, and the narrow-value proof
+  took `arg0`, which has no type in a function with no signature, for a
+  value of unknown width. There an `argN` is the whole register the body
+  found on entry, so every bit is that word's
+  (`registerWordArgumentTypes`): `longjmp(0x8040, ((arg0 << 32) >>ˢ
+  32))`, the low 32 bits read as the signed int the callee takes. On
+  `narrowpass.c`, `close((int)(a + b))` renders `close((((arg0 + arg1)
+  << 32) >>ˢ 32))`. A typed formal keeps its own width, and an
+  Objective-C method's arguments their encoding. Optimized, a bare `b
+  close` still prints `close(?)`: a register untouched since the entry
+  is not taken for an argument there. Blast radius: the new fixture, and
+  one line in the stripped libSwiftCompilerPluginMessageHandling, whose
+  signatureless `IOError.description` body now reads
+  `strerror_r(((arg2 << 32) >>ˢ 32), local_438, 1024)`. Cost:
+  instructions +0.21% over 3,908 renders.
 - **FIXED (completeness, the commit after). `rev w0, w0` and `lsl w0,
   w0, w1` returned `?`.** `im.bswap32` and `im2.lsl32` rendered
   `byteSwap32((arg0 & 0xffffffff))` and `((arg0 & 0xffffffff) << (arg1 &
