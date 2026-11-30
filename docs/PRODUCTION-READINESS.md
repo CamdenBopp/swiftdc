@@ -135,13 +135,19 @@ value.
   0x40] = 0`, the `var t = 0` its next funclet reads back; `closure #1 in
   groupSum` lost `mem64[x22 + 0x90] = 0` the same way. `Bank.plain` at -O
   (`act2`) lost `return (arg0 + 1)` across its suspension.
-- **OPEN (diagnostics). A void C function ends `return // x0 =
-  "const-str"`** (`passKStr`, globals `cglob2` -O0): x0 surviving a call
-  to a callee that does not write it is reported as an exit value.
-- **UNKNOWN. `makeShape` (packs `g` -Onone) prints `Sq.init(s:)(arg0)`
-  and then `mem64[&result] = arg0`,** where the binary stores the call's
-  x0. The value is true, since that `Sq.init` leaves x0 untouched;
-  whether that was proven from its body is not yet checked.
+- **OPEN (diagnostics), by design so far. A void C function ends
+  `return // x0 = "const-str"`** (`passKStr`, globals `cglob2` -O0). The
+  callee, `use`, provably does not write x0, so the comment is true of
+  the register; with no signature nothing says the function is void.
+  The rubric scores a result comment as declined, where the bare body
+  it replaced was correct.
+- **CHECKED, sound. `makeShape` (packs `g` -Onone) prints
+  `Sq.init(s:)(arg0)` and then `mem64[&result] = arg0`,** where the
+  binary stores the call's x0. `Sq.init` is seven instructions that
+  spill x0 and return without writing it (`llvm-objdump`), and `swiftdc
+  lab` shows x0 kept across the call from that body, not assumed: the
+  stored word is `arg0`. It reads as if the call's result were
+  discarded, which is a rendering choice, not a wrong value.
 
 ## 2026-11-30: sprint L03-b, a wrapped scalar is named by its path
 
