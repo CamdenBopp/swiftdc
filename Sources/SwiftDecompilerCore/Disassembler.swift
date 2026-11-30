@@ -14794,19 +14794,19 @@ public struct Disassembler: Sendable {
                 noteExit(.normal(string.rendered))
             } else if function.objcMethod == nil, isReturn(insn), returnsDirectly,
                       normalReturnIsProven(at: insn.address), let returnTypeName,
-                      case .immediate(let x0)? = analysis.exitValues[insn.address].map(sanitizeValue) {
+                      case .immediate(let x0)? = analysis.exitValues[insn.address].map(sanitizeValue),
+                      let caseName = payloadEnumIndex.caseName(
+                        ofEnum: returnTypeName, x0: x0,
+                        x1: analysis.exitYieldValues[insn.address].map(sanitizeValue).flatMap {
+                            if case .immediate(let value) = $0 { value } else { nil }
+                        }) {
                 // Not a proven single-register type, but a payload enum returned
                 // in x0/x1 is named by its exact byte pattern over both registers
                 // (`PayloadEnumCaseIndex`), which proves its own layout. Nothing
-                // else about x0 is read here.
-                let x1: UInt64? = {
-                    guard case .immediate(let value)? = analysis.exitYieldValues[insn.address].map(sanitizeValue)
-                    else { return nil }
-                    return value
-                }()
-                if let caseName = payloadEnumIndex.caseName(ofEnum: returnTypeName, x0: x0, x1: x1) {
-                    noteExit(.normal("\(returnTypeName).\(caseName)"))
-                }
+                // else about x0 is read here. Only where a case is named:
+                // taken for any constant x0, this ended the chain, and an
+                // async function's `return 17` below never ran.
+                noteExit(.normal("\(returnTypeName).\(caseName)"))
             } else if let unproven = unprovenResults[insn.address],
                       unproven.calls.allSatisfy({ boundResultSites[$0] != nil }) {
                 // No signature and no caller says whether x0 is a result, so

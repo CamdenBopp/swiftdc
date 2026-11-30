@@ -61,6 +61,35 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-11-30: sprint A05-a, an async function's constant return
+
+**FIXED (completeness).** An async function with no suspension point
+returns through its context's ResumeParent with its result in x0:
+`ldr x1, [x22, #8]; mov w0, #17; br x1`. Both the return and the 17 were
+already proven (`asyncReturns`, the exit value), and
+`constant() async -> Int { 17 }` still rendered `return ?` at -Onone, -O
+and -Osize. The cause was the order of the exit cases: one meant to name
+a payload enum by the byte pattern of a constant x0 was entered for any
+constant x0 of a direct-result function, named nothing unless the type
+was such an enum, and ended the chain before the async case. It is now
+entered only when it names a case. `return 17`, and `yes() async -> Bool`
+is `return true`.
+
+Blast radius (`--real --perf`, 3,792 renders): 22 fixtures, 54 lines in
+each view: the new fixture, and 21 `return ?` in existing async fixtures
+that became their constants (`return 7` ten times, `return 17` seven,
+`return 2` twice, `return 41`, `return 13`), each checked against its
+source (`bumpG() async -> Int { 41 }`; `async_merged_exit.s`'s
+`mov x0, #13`). `ErrorExitProofTests` pinned the old `return ?` for that
+last one and now expects `return 13`. Instructions -0.08%, footprint
++0.24%.
+
+**OPEN (completeness).** A result built from an integer formal
+(`plusOne(_ x: Int) async -> Int`) is still `return ?`: an async entry
+seeds no general register, because x0 may be a leading isolation
+parameter. A two-word result is not claimed.
+
+
 ## 2026-11-30: sprint C03-a, first slice: a forwarder with no formals has its context
 
 **FIXED (completeness).** Sprint C02-a seeded a forwarder's context on top

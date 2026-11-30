@@ -578,6 +578,11 @@ $SWIFTC -parse-as-library -Onone -emit-library -module-name ScalarPiece unicodes
 $SWIFTC -parse-as-library -O -emit-library -module-name ScalarPiece unicodescalar.swift -o libScalarPiece.opt.dylib
 $SWIFTC -parse-as-library -Osize -emit-library -module-name ScalarPiece unicodescalar.swift -o libScalarPiece.size.dylib
 
+echo "==> a suspension-free async function's scalar return (asyncreturn.swift, -Onone, -O and -Osize)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name AsyncReturn asyncreturn.swift -o libAsyncReturn.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name AsyncReturn asyncreturn.swift -o libAsyncReturn.opt.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name AsyncReturn asyncreturn.swift -o libAsyncReturn.size.dylib
+
 echo "==> a one-case enum between other parameters (singletonslot.swift, -Onone, -Osize, and -Onone with library evolution)"
 $SWIFTC -parse-as-library -Onone -emit-library -module-name SingletonSlot singletonslot.swift -o libSingletonSlot.dylib
 $SWIFTC -parse-as-library -Osize -emit-library -module-name SingletonSlot singletonslot.swift -o libSingletonSlot.size.dylib

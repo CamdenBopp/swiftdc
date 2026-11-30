@@ -180,7 +180,9 @@ import Ccapstone
 
 @Test func provedAsyncParentExitsDistinguishFixedSuccessAndErrorIfPresent() async throws {
     for (path, wanted, forbidden) in [
-        ("Fixtures/Sample/libAsyncMergedExit.success.dylib", "return ?", "throw ?"),
+        // The success path's `mov x0, #13` is the result (sprint A05-a; it
+        // was `return ?`).
+        ("Fixtures/Sample/libAsyncMergedExit.success.dylib", "return 13", "throw ?"),
         ("Fixtures/Sample/libAsyncMergedExit.error.dylib", "throw ?", "return ?"),
     ] {
         guard FileManager.default.fileExists(atPath: path) else { continue }
