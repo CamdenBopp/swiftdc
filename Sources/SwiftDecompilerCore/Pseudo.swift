@@ -38,6 +38,9 @@ public extension DisassembledFunction {
             if let statement = recovered ?? fallback {
                 statements += statement.components(separatedBy: "\n")
             }
+            // A test whose error edge is a throw: the flat view has no edge
+            // to print it on, and lists it where the test is.
+            if insn.facts.errorEdge != nil { statements.append("throw ?") }
             // The flat view lists what follows a call that never returns
             // straight after it, as if it ran next. A trap there says it
             // already.
@@ -249,6 +252,8 @@ public extension DisassembledFunction {
     /// The note on a `blr` through a function value a call returned,
     /// followed by that call (`Instruction.functionValueTarget`).
     static let functionValueNote = "through="
+    /// `error-edge=0x…`: the successor a test reaches only by throwing.
+    static let errorEdgeNote = "error-edge="
 
     /// The note on the last instruction of a path that throws into a shared
     /// epilogue.
@@ -653,7 +658,7 @@ public extension DisassembledFunction {
         guard let annotation else { return nil }
         let base = stripNotes(annotation)
         if base.isEmpty || base.hasPrefix("args(") || base.hasPrefix("self=") || base.hasPrefix("→")
-            || base.hasPrefix("await=") || base.hasPrefix(indirectJumpNote) || base.hasPrefix(functionValueNote) || base.hasPrefix("swift-exit=")
+            || base.hasPrefix("await=") || base.hasPrefix(indirectJumpNote) || base.hasPrefix(functionValueNote) || base.hasPrefix(errorEdgeNote) || base.hasPrefix("swift-exit=")
             || base.hasPrefix(thenThrowNote) || base == directObjCMethodNote
             // A loop's counters declared on the `b` that enters it.
             || base.hasPrefix("loop-entry: ") {

@@ -185,6 +185,10 @@ public struct Instruction: Sendable {
         /// For a call to a direct Objective-C method (`objc-direct`): it takes
         /// no `_cmd`, so its keyword arguments start at x1.
         public var isDirectObjCMethod: Bool = false
+        /// The successor this conditional branch reaches only with a
+        /// proven error in x21, where that successor is an exit other paths
+        /// share: the edge is a throw, and the block it enters is not.
+        public var errorEdge: UInt64?
         /// For a call through a protocol witness table (`<requirement>
         /// witness for A`): the requirement's printed signature, which
         /// gives the call its parameters. The note is the callee's name.
@@ -13914,17 +13918,19 @@ public struct Disassembler: Sendable {
         }()
         /// Whether the path that enters `exit`'s block from the block
         /// ending at `end` arrives at `exit` with x21 a proven error.
-        /// The throw is printed at the end of that block, so the block
-        /// must go nowhere else: the error edge of the test itself
-        /// (`cbnz x21, epilogue`) has no place of its own to print one, and
-        /// a throw there read as unconditional.
-        func errorReaches(_ exit: UInt64, from end: UInt64) -> Bool {
+        /// A block that goes nowhere else has the throw printed at its
+        /// end. The error edge of the test itself (`cbnz x21, epilogue`,
+        /// swiftc's usual layout) has no block of its own: a throw at the
+        /// end of the test block read as unconditional, so that edge is
+        /// reported apart (`conditional`) and printed as an edge.
+        func errorReaches(_ exit: UInt64, from end: UInt64, conditional: Bool = false) -> Bool {
             guard !provenErrors.edges.isEmpty else { return false }
             let blocks = cfg.basicBlocks(of: function, consumer: "error-edge-proof")
             guard let block = blocks.first(where: { $0.instructions.contains { $0.address == exit } }),
                   provenErrors.edges.contains(CFGEdge(from: end, to: block.startAddress)),
                   let from = blocks.first(where: { $0.instructions.last?.address == end }),
-                  Set(from.successors) == [block.startAddress]
+                  conditional ? DisassembledFunction.isTwoWayTest(from)
+                              : Set(from.successors) == [block.startAddress]
             else { return false }
             return block.instructions.prefix(while: { $0.address != exit }).allSatisfy { insn in
                 if insn.controlFlow == .call { return callPreservesX21(insn) }
@@ -13938,6 +13944,9 @@ public struct Disassembler: Sendable {
         // block; when every path throws, the `ret` itself does.
         var mergedThrowEnds = Set<UInt64>()
         var mergedThrowExits = Set<UInt64>()
+        // A test's own error edge into an exit other paths share: the test
+        // instruction, and the block that edge enters.
+        var errorEdgeThrows: [UInt64: UInt64] = [:]
         if throwsSignature?.isThrowing == true && !opaqueErrorProofTransfer {
             let sharedExitBlocks = cfg.basicBlocks(of: function, consumer: "merged-throw-epilogue")
             /// Whether the block a throwing path shares with the return does
@@ -13960,7 +13969,10 @@ public struct Disassembler: Sendable {
                 return true
             }
             for (exit, paths) in analysis.exitErrorValuesByPredecessor {
-                let throwing = paths.filter { isThrownError($0.value, at: $0.key) || errorReaches(exit, from: $0.key) }.map(\.key)
+                let onEdge = Set(paths.keys.filter { errorReaches(exit, from: $0, conditional: true) })
+                let throwing = paths.filter {
+                    isThrownError($0.value, at: $0.key) || errorReaches(exit, from: $0.key) || onEdge.contains($0.key)
+                }.map(\.key)
                 guard !throwing.isEmpty else { continue }
                 if throwing.count == paths.count {
                     mergedThrowExits.insert(exit)
@@ -13970,7 +13982,10 @@ public struct Disassembler: Sendable {
                     // unresolved.
                     continue
                 } else {
-                    mergedThrowEnds.formUnion(throwing)
+                    mergedThrowEnds.formUnion(throwing.filter { !onEdge.contains($0) })
+                    if let target = sharedExitBlocks.first(where: { $0.instructions.contains { $0.address == exit } })?.startAddress {
+                        for end in onEdge { errorEdgeThrows[end] = target }
+                    }
                     // The value returned is the normal paths' alone: the
                     // throwing one's x0 is what `swift_willThrow` left, and
                     // joined in, `plainThrow` read `return ((arg0 < 0) ? r1
@@ -14012,7 +14027,7 @@ public struct Disassembler: Sendable {
             var edges = Set<CFGEdge>()
             for (exit, paths) in analysis.exitErrorValuesByPredecessor {
                 guard let to = blockStart[exit] else { continue }
-                for end in paths.keys where mergedThrowEnds.contains(end) {
+                for end in paths.keys where mergedThrowEnds.contains(end) || errorEdgeThrows[end] == to {
                     edges.insert(CFGEdge(from: end, to: to))
                 }
             }
@@ -14750,6 +14765,10 @@ public struct Disassembler: Sendable {
             if mergedThrowEnds.contains(insn.address) {
                 facts.thenThrows = true
                 sourceNotes.append(DisassembledFunction.thenThrowNote)
+            }
+            if let target = errorEdgeThrows[insn.address] {
+                facts.errorEdge = target
+                sourceNotes.append("\(DisassembledFunction.errorEdgeNote)0x\(String(target, radix: 16))")
             }
             if throwExits.contains(insn.address) {
                 // The normal result and typed error share native return

@@ -21,8 +21,49 @@ public extension DisassembledFunction {
         }
     }
 
+    /// A block that ends in a conditional branch with exactly two places
+    /// to go: the only kind whose one edge can be printed as an `if`. A
+    /// jump table's case, or a branch to the instruction after it, is not.
+    static func isTwoWayTest(_ block: BasicBlock) -> Bool {
+        block.instructions.last?.controlFlow == .conditionalBranch && block.switchCases == nil
+            && block.successors.count == 2 && Set(block.successors).count == 2
+    }
+
+    /// The block `splittingErrorEdges` makes: one synthetic instruction
+    /// that throws, at an address no arm64 instruction has.
+    static func isErrorEdgeSink(_ block: BasicBlock) -> Bool {
+        guard block.startAddress & 3 == 1, block.instructions.count == 1, block.successors.isEmpty,
+              case .throw? = block.instructions[0].exit
+        else { return false }
+        return true
+    }
+
+    /// A test's error edge into an exit other paths share (`facts
+    /// .errorEdge`) gets a block of its own that only throws, so the
+    /// structure reads `if (error != nil) { throw ? }` and the shared exit
+    /// is the return of the paths that are left. The block's address is
+    /// the test's plus one, which no instruction has.
+    static func splittingErrorEdges(_ blocks: [BasicBlock]) -> [BasicBlock] {
+        var result: [BasicBlock] = []
+        for block in blocks {
+            guard let test = block.instructions.last, let target = test.facts.errorEdge,
+                  isTwoWayTest(block), block.successors.contains(target)
+            else { result.append(block); continue }
+            let sink = test.address &+ 1
+            result.append(BasicBlock(startAddress: block.startAddress, instructions: block.instructions,
+                                     successors: block.successors.map { $0 == target ? sink : $0 },
+                                     switchCases: block.switchCases))
+            result.append(BasicBlock(
+                startAddress: sink,
+                instructions: [Instruction(address: sink, text: "ret", controlFlow: .return,
+                                           facts: Instruction.Facts(exit: .throw("?")))],
+                successors: []))
+        }
+        return result
+    }
+
     private func renderStructuredBody(maxStructuringDepth: Int) -> String {
-        let blocks = basicBlocks(consumer: "structured-renderer")
+        let blocks = Self.splittingErrorEdges(basicBlocks(consumer: "structured-renderer"))
         guard blocks.count > 1 else { return Probe.muted { renderPseudo() } }
 
         let depth = maxStructuringDepth > 0 ? maxStructuringDepth : ControlFlowStructure.defaultMaxDepth
@@ -1856,6 +1897,10 @@ struct ControlFlowStructure {
         guard forwardSuccessors[node].isEmpty, backSuccessors[node].isEmpty,
               let last = blocks[node].instructions.last
         else { return false }
+        // The throw an error edge was split into is one statement with no
+        // effect and no address of its own: printed wherever it is reached,
+        // never under a label.
+        if DisassembledFunction.isErrorEdgeSink(blocks[node]) { return true }
         let hasStatements = blocks[node].instructions.contains {
             !$0.isTrap && DisassembledFunction.pseudoStatement(of: $0, hideRuntime: true) != nil
         }
@@ -1977,6 +2022,7 @@ struct ControlFlowStructure {
     }
 
     private func tailStatement(_ block: BasicBlock) -> String {
+        if DisassembledFunction.isErrorEdgeSink(block), let exit = block.instructions.first?.exit { return exit.statement }
         if let last = block.instructions.last, Self.isTrap(last) { return "trap()" }
         return valuelessReturn
     }

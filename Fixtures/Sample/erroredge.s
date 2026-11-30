@@ -11,8 +11,14 @@
 // - cleanup: the error path calls free(0), which preserves x21, then
 //   joins the shared epilogue. The same behaviour as own.
 // - shared: the error edge of the test goes straight to the shared
-//   epilogue, as swiftc lays it out. True behaviour as own, but the test
-//   block has two ways out, so no throw can be printed at its end.
+//   epilogue, as swiftc lays it out. True behaviour as own. The test
+//   block has two ways out, so the throw belongs to the edge, not to the
+//   block's end.
+// - looped: risky is called in a loop, and its error edge leaves the loop
+//   for the epilogue the normal exit shares. True behaviour: the sum of
+//   risky(n), risky(n - 1), ... risky(1), or risky's first error.
+// - sharedLate: the same, but the shared epilogue sets x21 from x20 before
+//   returning: the edge proves nothing about what is returned.
 // - written: the error path sets x21 from x19. What it then holds is not
 //   the tested error.
 // - zeroed: the error path clears x21 and returns: the error is swallowed,
@@ -182,4 +188,34 @@ _$s9ErrorEdge6waitedyS2iYaKF:
     ldp x29, x30, [sp], #16
     ret
 1:  ldp x29, x30, [sp], #16
+    ret
+
+.globl _$s9ErrorEdge10sharedLateyS2iKF
+_$s9ErrorEdge10sharedLateyS2iKF:
+    stp x29, x30, [sp, #-16]!
+    mov x29, sp
+    bl _$s9ErrorEdge5riskyyS2iKF
+    cbnz x21, 1f
+    add x0, x0, #1
+1:  mov x21, x20
+    ldp x29, x30, [sp], #16
+    ret
+
+.globl _$s9ErrorEdge6loopedyS2iKF
+_$s9ErrorEdge6loopedyS2iKF:
+    stp x20, x19, [sp, #-32]!
+    stp x29, x30, [sp, #16]
+    add x29, sp, #16
+    mov x19, x0
+    mov x20, #0
+1:  cbz x19, 2f
+    mov x0, x19
+    bl _$s9ErrorEdge5riskyyS2iKF
+    cbnz x21, 3f
+    add x20, x20, x0
+    sub x19, x19, #1
+    b 1b
+2:  mov x0, x20
+3:  ldp x29, x30, [sp, #16]
+    ldp x20, x19, [sp], #32
     ret

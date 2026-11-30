@@ -61,6 +61,55 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-11-30: sprint E10-c follow-up, a throw on the test's own error edge
+
+**FIXED (completeness).** Sprint E10-c left its common case open: swiftc
+sends the error edge of the test straight into the epilogue the return
+shares (`bl provider; cbnz x21, epilogue`), and a throw printed at the end
+of the test block read as unconditional. `f3errors.swift`'s
+`seqU(_ x: Int, _ y: Int) throws -> Int { let a = try uInt(x); let b = try
+uInt(y); return a &* 823 &+ b }` rendered at -O
+
+    F3Errors.uInt(arg0)
+    if (error == nil) { F3Errors.uInt(arg1) }
+    machine_return() /* unresolved Swift success/error exit */
+
+A two-way conditional branch whose one successor is reached only with a
+proven error, where that successor is an exit other paths share, now
+carries `Instruction.Facts.errorEdge` (note `error-edge=0x…`). The
+structurer splits that edge into a block of its own that only throws
+(`splittingErrorEdges`), printed wherever it is reached and never under a
+label; the flat view lists `throw ?` where the test is. The edge is left
+out of the normal-exit proof, so the paths that remain can be a return:
+
+    let r0 = F3Errors.uInt(arg0)
+    if (error != nil) {
+        throw ?
+    } else {
+        let r1 = F3Errors.uInt(arg1)
+        if (error == nil) {
+            return (r1 + (r0 * 823))
+        } else {
+            throw ?
+        }
+    }
+
+Declined, and pinned: a shared exit block that writes x21 first, and any
+block that is not a two-way conditional branch (a jump table's case).
+
+Blast radius (`--real --perf`, 3,816 renders): 8 inputs, 179 structured
+and 55 flat lines. Outside the fixture: libF3Errors at -O and -Osize,
+libChkstkWitness, libCodableWitness, and three swift-syntax libraries. 29
+`throw ?` appear, 10 unresolved exits resolve (5 new ones are the same
+exits, now printed in the else arm where the remaining path is still
+unproven). Instructions +0.06%, footprint -0.30%.
+
+**OPEN (completeness).** Where the remaining path restores x21 from a
+callee-saved copy (`mov x20, x21; bl sink; mov x21, x20`), it is not
+proven normal and still ends in the unresolved exit (sprint E01-a). At
+-Onone the error is spilled and reloaded, which neither analysis follows.
+
+
 ## 2026-11-30: sprint L01-d, an Unmanaged is one reference word
 
 **FIXED (completeness).** `Unmanaged<T>` is `@frozen` with one

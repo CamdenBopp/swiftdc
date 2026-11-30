@@ -45,13 +45,78 @@ private let unresolved = DisassembledFunction.unresolvedSwiftExitStatement
     #expect(!waited.contains("throw ?"), "\(waited)")
 }
 
-/// The error edge of the test itself, into the epilogue the return shares:
-/// the test block also falls through, so a throw at its end would read as
-/// unconditional. It stays unresolved.
-@Test func theTestsOwnErrorEdgePrintsNoUnconditionalThrowIfPresent() async throws {
+/// The error edge of the test itself, into the epilogue the return shares
+/// (swiftc's usual layout). The test block also falls through, so the
+/// throw is the edge's: `if (error != nil) { throw ? }`, never a throw at
+/// the end of the test block, which read as unconditional. The shared
+/// exit is then the return of the path that is left.
+@Test func theTestsOwnErrorEdgeIsAThrowOnThatEdgeIfPresent() async throws {
+    guard let shared = try await body("shared") else { return }
+    #expect(shared == ["let r0 = ErrorEdge.risky(arg0)", "if (error != nil) {", "throw ?", "} else {", "return (r0 + 1)", "}"])
+    // The flat view has no edge: it lists the throw where the test is.
+    #expect(try await body("shared", structured: false) == ["let r0 = ErrorEdge.risky(arg0)", "throw ?", "return (r0 + 1)"])
+    // The shared block writes x21: nothing is claimed for either path.
     for structured in [true, false] {
-        guard let shared = try await body("shared", structured: structured) else { return }
-        #expect(!shared.contains("throw ?"), "\(shared)")
-        #expect(shared.contains(unresolved), "\(shared)")
+        let late = try #require(try await body("sharedLate", structured: structured))
+        #expect(!late.contains("throw ?") && late.contains(unresolved), "\(late)")
     }
+}
+
+/// An error edge that leaves a loop: the throw is printed where the test
+/// is, inside the loop, and never as a labelled block at an address no
+/// instruction has (`loc_…5: throw ?` with a `goto` to it).
+@Test func anErrorEdgeOutOfALoopIsPrintedInPlaceIfPresent() async throws {
+    guard let looped = try await body("looped") else { return }
+    let test = try #require(looped.firstIndex(of: "if (error != nil) {"), "\(looped)")
+    #expect(looped[test + 1] == "throw ?", "\(looped)")
+    // Every label is an instruction's address.
+    for line in looped {
+        guard let at = line.range(of: "loc_") else { continue }
+        let digits = line[at.upperBound...].prefix { $0.isHexDigit }
+        #expect(try #require(UInt64(digits, radix: 16)) % 4 == 0, "\(looped)")
+    }
+    #expect(looped.filter { $0 == "throw ?" }.count == 1, "\(looped)")
+    #expect(looped.contains { $0.hasPrefix("while ") }, "\(looped)")
+}
+
+/// The split the structurer works on: the test's error successor becomes a
+/// block of its own that only throws.
+@Test func anErrorEdgeGetsABlockOfItsOwnIfPresent() async throws {
+    let path = "Fixtures/Sample/libErrorEdge.dylib"
+    guard FileManager.default.fileExists(atPath: path) else { return }
+    let functions = try await withStableDependencies { try await Disassembler().disassemble(path: path) }
+    let shared = try #require(functions.first { $0.displayName.hasPrefix("ErrorEdge.shared(") })
+    let test = try #require(shared.instructions.first { $0.facts.errorEdge != nil })
+    #expect(test.controlFlow == .conditionalBranch)
+    let plain = shared.basicBlocks()
+    let split = DisassembledFunction.splittingErrorEdges(plain)
+    #expect(split.count == plain.count + 1)
+    let sink = try #require(split.first { $0.startAddress == test.address + 1 })
+    #expect(sink.successors.isEmpty && sink.instructions.map(\.exit) == [.throw("?")])
+    let from = try #require(split.first { $0.instructions.last?.address == test.address })
+    let target = try #require(test.facts.errorEdge)
+    #expect(from.successors.contains(sink.startAddress) && !from.successors.contains(target))
+    // No error edge, no split.
+    let own = try #require(functions.first { $0.displayName.hasPrefix("ErrorEdge.own(") })
+    #expect(DisassembledFunction.splittingErrorEdges(own.basicBlocks()).count == own.basicBlocks().count)
+}
+
+/// Only a conditional branch with two distinct successors has an edge an
+/// `if` can print.
+@Test func onlyATwoWayConditionalBranchIsATest() {
+    func block(_ flow: ControlFlow, _ successors: [UInt64], cases: [UInt64]? = nil) -> BasicBlock {
+        BasicBlock(startAddress: 0, instructions: [Instruction(address: 0, text: "x", controlFlow: flow)],
+                   successors: successors, switchCases: cases)
+    }
+    #expect(DisassembledFunction.isTwoWayTest(block(.conditionalBranch, [8, 4])))
+    #expect(!DisassembledFunction.isTwoWayTest(block(.conditionalBranch, [4, 4])))
+    #expect(!DisassembledFunction.isTwoWayTest(block(.conditionalBranch, [4])))
+    #expect(!DisassembledFunction.isTwoWayTest(block(.branch, [8, 4])))
+    #expect(!DisassembledFunction.isTwoWayTest(block(.conditionalBranch, [8, 4], cases: [8, 4])))
+    #expect(!DisassembledFunction.isTwoWayTest(block(.conditionalBranch, [8, 4, 12])))
+    #expect(!DisassembledFunction.isTwoWayTest(block(.conditionalBranch, [8, 4, 4])))
+    // A block that is no such test is left whole even with the fact.
+    let fact = Instruction(address: 0, text: "x", controlFlow: .branch, facts: Instruction.Facts())
+    let whole = BasicBlock(startAddress: 0, instructions: [fact], successors: [8, 4])
+    #expect(DisassembledFunction.splittingErrorEdges([whole]).count == 1)
 }
