@@ -168,6 +168,10 @@ enum SwiftLowering: Equatable, Sendable {
     private static let onePointerGenerics = [
         "Swift.Array", "Swift.ContiguousArray", "Swift.Dictionary", "Swift.Set",
         "Swift._ArrayBuffer", "Swift._ContiguousArrayBuffer",
+        // `@frozen struct Unmanaged { unowned(unsafe) var _value: Instance }`
+        // (stdlib/public/core/Unmanaged.swift): the reference's one word,
+        // with no retain or release of its own.
+        "Swift.Unmanaged",
     ]
     /// Two to four words.
     private static let multiWord: Set<String> = [
@@ -175,7 +179,7 @@ enum SwiftLowering: Equatable, Sendable {
         "Swift.AnyKeyPath",
     ]
     private static let multiWordGenerics = [
-        "Swift.UnsafeBufferPointer", "Swift.UnsafeMutableBufferPointer", "Swift.Unmanaged",
+        "Swift.UnsafeBufferPointer", "Swift.UnsafeMutableBufferPointer",
     ]
 
     /// Whether `type` is `generic<…>` itself, not a type nested in it:

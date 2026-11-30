@@ -61,6 +61,28 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-11-30: sprint L01-d, an Unmanaged is one reference word
+
+**FIXED (completeness).** `Unmanaged<T>` is `@frozen` with one
+`unowned(unsafe)` stored reference. `SwiftLowering` listed it with the
+buffer pointers as a value of two words, so nothing after it was placed:
+on `unmanagedpiece.swift`, `after(_ u: Unmanaged<Box>, _ k: Int)` rendered
+`return ?` and its caller `after(?, ?)`.
+
+It is one general register now: `return (arg1 + 9)`,
+`return ((3 * arg0) - arg2)`, and `toOpaque()` and `passUnretained` are
+`return arg0`. Nothing about ownership is added: no retain, release or
+pointee is rendered for it. `Optional<Unmanaged<Box>>` is still not
+placed (its nil may be an extra inhabitant, which is not proven here),
+and a type nested in `Unmanaged<…>` or one that only shares the spelling
+does not match.
+
+Blast radius (`--real --perf`, 3,816 renders): the new fixture (with
+sprint F02-a's), and one line in libOptionalNesting, where
+`makeUnmanaged(Int, Unmanaged<AnyObject>)` now passes `arg1` on.
+Instructions +0.05%, footprint +0.03%.
+
+
 ## 2026-11-30: sprint F02-a, an indirect receiver is read or changed as its body does
 
 **NOT REPRODUCED, guarded (tests).** A five-word struct's receiver is its
