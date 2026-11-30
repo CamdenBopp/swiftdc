@@ -84,10 +84,19 @@ Blast radius (`--real --perf`, 3,816 renders): the fixture, libThrowForward
 and two swift-syntax libraries: 5 unresolved exits became returns.
 Instructions +0.07%, footprint +0.31%.
 
-**OPEN (completeness), the rest of E01-a.** The test is read only as
-`cbz`/`cbnz x21`. A `cmp x21, #0; b.eq/b.ne` test proves neither edge. No
-compiled fixture has that form; it was not searched for in the app corpus.
-The error fact (`errorPoints`) does not follow copies.
+**FIXED (completeness), the compare form, in the commit after.** The
+test was read only as `cbz`/`cbnz x21`. A block ending
+`cmp x21, #0; …; b.eq/b.ne` on the whole register now proves the same two
+edges (`SwiftErrorExitProof.zeroEdgeOfCompare`), provided the branch reads
+that compare's flags and x21 is not written between. `erroredge.s`'s
+`compared` renders as `own` does. A 32-bit compare, a compare with 1,
+`cmn`, another condition, and a later flag setter prove neither edge. No
+compiled fixture or swift-syntax library has the form (the blast radius
+moved only the fixture), so it is proven on hand-written code alone; the
+app corpus was not searched for it.
+
+**OPEN (completeness).** The error fact (`errorPoints`) does not follow
+copies, and at -Onone both facts are lost to the spill and reload.
 
 
 ## 2026-11-30: sprint E10-c follow-up, a throw on the test's own error edge

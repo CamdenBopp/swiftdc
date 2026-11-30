@@ -24,6 +24,10 @@
 // - parkedNarrow: the same with `mov w20, w21`, which is not the whole
 //   register. parkedLost: x20 is written between. parkedScratch: the copy
 //   is in x9, which a call does not keep.
+// - compared: own's test spelled `cmp x21, #0; b.ne`. The same behaviour.
+// - comparedNarrow: `cmp w21, #0`. comparedOther: `cmp x21, #1`.
+// - comparedStale: another flag setter (`cmp x0, #3`) comes after the
+//   compare, so the branch reads its flags, not the error's.
 // - sharedLate: the same, but the shared epilogue sets x21 from x20 before
 //   returning: the edge proves nothing about what is returned.
 // - written: the error path sets x21 from x19. What it then holds is not
@@ -294,4 +298,57 @@ _$s9ErrorEdge13parkedScratchyS2iKF:
     add x0, x19, #1
 1:  ldp x29, x30, [sp, #16]
     ldp x20, x19, [sp], #32
+    ret
+
+.globl _$s9ErrorEdge8comparedyS2iKF
+_$s9ErrorEdge8comparedyS2iKF:
+    stp x29, x30, [sp, #-16]!
+    mov x29, sp
+    bl _$s9ErrorEdge5riskyyS2iKF
+    cmp x21, #0
+    b.ne 1f
+    add x0, x0, #1
+    ldp x29, x30, [sp], #16
+    ret
+1:  ldp x29, x30, [sp], #16
+    ret
+
+.globl _$s9ErrorEdge14comparedNarrowyS2iKF
+_$s9ErrorEdge14comparedNarrowyS2iKF:
+    stp x29, x30, [sp, #-16]!
+    mov x29, sp
+    bl _$s9ErrorEdge5riskyyS2iKF
+    cmp w21, #0
+    b.ne 1f
+    add x0, x0, #1
+    ldp x29, x30, [sp], #16
+    ret
+1:  ldp x29, x30, [sp], #16
+    ret
+
+.globl _$s9ErrorEdge13comparedOtheryS2iKF
+_$s9ErrorEdge13comparedOtheryS2iKF:
+    stp x29, x30, [sp, #-16]!
+    mov x29, sp
+    bl _$s9ErrorEdge5riskyyS2iKF
+    cmp x21, #1
+    b.ne 1f
+    add x0, x0, #1
+    ldp x29, x30, [sp], #16
+    ret
+1:  ldp x29, x30, [sp], #16
+    ret
+
+.globl _$s9ErrorEdge13comparedStaleyS2iKF
+_$s9ErrorEdge13comparedStaleyS2iKF:
+    stp x29, x30, [sp, #-16]!
+    mov x29, sp
+    bl _$s9ErrorEdge5riskyyS2iKF
+    cmp x21, #0
+    cmp x0, #3
+    b.ne 1f
+    add x0, x0, #1
+    ldp x29, x30, [sp], #16
+    ret
+1:  ldp x29, x30, [sp], #16
     ret

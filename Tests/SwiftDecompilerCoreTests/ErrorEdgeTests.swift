@@ -164,3 +164,44 @@ private let unresolved = DisassembledFunction.unresolvedSwiftExitStatement
     #expect(combined.contains("return try (") && combined.contains("Reader.count(?) + r0)"), Comment(rawValue: combined))
     #expect(!combined.contains(unresolved), Comment(rawValue: combined))
 }
+
+/// Sprint E01-a, second part. The test spelled `cmp x21, #0; b.ne` proves
+/// the same two edges as `cbnz x21`.
+@Test func aCompareWithZeroIsTheSameTestIfPresent() async throws {
+    guard let compared = try await body("compared") else { return }
+    #expect(compared == ["let r0 = ErrorEdge.risky(arg0)", "if (error != nil) {", "throw ?", "} else {", "return (r0 + 1)", "}"])
+    // Half the register, a compare with 1, and flags a later compare set
+    // prove neither edge.
+    for name in ["comparedNarrow", "comparedOther", "comparedStale"] {
+        let lines = try #require(try await body(name))
+        #expect(!lines.contains("throw ?") && !lines.contains { $0.hasPrefix("return ") }, "\(name): \(lines)")
+        #expect(lines.filter { $0 == unresolved }.count == 2, "\(name): \(lines)")
+    }
+}
+
+@Test func theZeroEdgeOfACompareIsReadOnlyFromItsOwnFlags() throws {
+    let engine = try #require(CapstoneEngine())
+    func zeroEdge(_ words: [UInt32]) -> UInt64? {
+        let bytes = words.flatMap { word in (0..<4).map { UInt8((word >> ($0 * 8)) & 0xff) } }
+        let instructions = engine.disassemble(Data(bytes), address: 0).map {
+            Instruction(address: $0.address, text: $0.text, controlFlow: $0.controlFlow,
+                        branchTarget: $0.branchTarget, detail: $0.detail)
+        }
+        let end = UInt64(words.count * 4)
+        let taken = instructions.last?.branchTarget ?? 0
+        return SwiftErrorExitProof.zeroEdgeOfCompare(
+            in: BasicBlock(startAddress: 0, instructions: instructions, successors: [taken, end]), key: "x21")
+    }
+    let cmpZero: UInt32 = 0xf10002bf       // cmp x21, #0
+    // b.ne +0x20 at 4: zero falls through to 8. b.eq: zero is taken.
+    #expect(zeroEdge([cmpZero, 0x54000101]) == 8)
+    #expect(zeroEdge([cmpZero, 0x54000100]) == 0x24)
+    #expect(zeroEdge([cmpZero, 0x5400010b]) == nil)              // b.lt
+    #expect(zeroEdge([0x710002bf, 0x54000101]) == nil)           // cmp w21, #0
+    #expect(zeroEdge([0xf10006bf, 0x54000101]) == nil)           // cmp x21, #1
+    #expect(zeroEdge([0xf100029f, 0x54000101]) == nil)           // cmp x20, #0
+    #expect(zeroEdge([0xb10002bf, 0x54000101]) == nil)           // cmn x21, #0: only `cmp` is read
+    #expect(zeroEdge([cmpZero, 0xf1000c1f, 0x54000101]) == nil)  // cmp x0, #3 after it
+    #expect(zeroEdge([cmpZero, 0xaa1403f5, 0x54000101]) == nil)  // mov x21, x20 after it
+    #expect(zeroEdge([cmpZero, 0xaa0003f3, 0x54000101]) == 12)   // mov x19, x0 between: harmless
+}

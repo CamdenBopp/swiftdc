@@ -142,6 +142,10 @@ enum SwiftErrorExitProof {
                Set(block.successors).count == 2,
                let fallThrough = block.successors.first(where: { $0 != taken }) {
                 edges[(detail.id == AARCH64_INS_CBZ) == provenEdgeIsZero ? taken : fallThrough]?.insert(key)
+            } else if let zeroEdge = zeroEdgeOfCompare(in: block, key: key),
+                      let other = block.successors.first(where: { $0 != zeroEdge }) {
+                // The same test spelled `cmp key, #0; b.eq/b.ne`.
+                edges[provenEdgeIsZero ? zeroEdge : other]?.insert(key)
             }
             return edges
         }
@@ -182,6 +186,32 @@ enum SwiftErrorExitProof {
             }
         }
         return (points, edgeOut.mapValues { $0.mapValues { $0.contains(key) } })
+    }
+
+    /// The successor a block reaches when `key` is zero, where the block
+    /// ends `cmp key, #0; …; b.eq/b.ne` on the whole register: the flags
+    /// the branch reads are that compare's (no instruction after it sets
+    /// them) and the register is not written between. Nil for a 32-bit
+    /// compare, a compare with anything but zero, another condition, and a
+    /// block with other than two distinct successors.
+    static func zeroEdgeOfCompare(in block: BasicBlock, key: String) -> UInt64? {
+        guard let branch = block.instructions.last, branch.controlFlow == .conditionalBranch,
+              let condition = branch.detail?.conditionCode,
+              condition == AArch64CC_EQ || condition == AArch64CC_NE,
+              let taken = branch.branchTarget, block.successors.count == 2, Set(block.successors).count == 2,
+              let fallThrough = block.successors.first(where: { $0 != taken }),
+              let compareIndex = block.instructions.lastIndex(where: { $0.detail?.updatesFlags == true }),
+              let compare = block.instructions[compareIndex].detail,
+              block.instructions[compareIndex].text.prefix(while: { $0 != " " && $0 != "\t" }) == "cmp",
+              compare.operands.count == 2, let tested = compare.operands[0].operand.register,
+              tested.kind == .gpr, tested.key == key, tested.widthBits == 64,
+              compare.operands[1].shiftedImmediate == 0
+        else { return nil }
+        for insn in block.instructions[(compareIndex + 1)...].dropLast() {
+            guard let detail = insn.detail, insn.controlFlow != .call,
+                  !detail.writtenRegisterKeys.contains(key) else { return nil }
+        }
+        return condition == AArch64CC_EQ ? taken : fallThrough
     }
 
     /// `mov xD, xS` between two whole general registers: the destination
