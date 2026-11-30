@@ -642,6 +642,12 @@ echo "==> more integer formals than argument registers (ninthformal.swift, -Onon
 $SWIFTC -parse-as-library -Onone -emit-library -module-name NinthFormal ninthformal.swift -o libNinthFormal.dylib
 $SWIFTC -parse-as-library -Osize -emit-library -module-name NinthFormal ninthformal.swift -o libNinthFormal.size.dylib
 
+echo "==> an empty struct as a formal, with and without reflection metadata (emptystruct.swift, -Onone, -O, -Osize, and -Onone without reflection)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name EmptyStruct emptystruct.swift -o libEmptyStruct.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name EmptyStruct emptystruct.swift -o libEmptyStruct.opt.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name EmptyStruct emptystruct.swift -o libEmptyStruct.size.dylib
+$SWIFTC -parse-as-library -Onone -disable-reflection-metadata -emit-library -module-name EmptyStruct emptystruct.swift -o libEmptyStruct.noreflection.dylib
+
 echo "==> a method specialized to drop its dead self (deadself.swift, -O and -Osize)"
 $SWIFTC -parse-as-library -O -emit-library -module-name DeadSelf deadself.swift -o libDeadSelf.opt.dylib
 $SWIFTC -parse-as-library -Osize -emit-library -module-name DeadSelf deadself.swift -o libDeadSelf.size.dylib

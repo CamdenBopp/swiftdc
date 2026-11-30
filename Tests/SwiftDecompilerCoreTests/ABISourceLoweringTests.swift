@@ -661,9 +661,10 @@ struct ABISourceLoweringTests {
         let text = try #require(functions.first { $0.displayName.hasPrefix("StructLowering.pass_\(shape)(") }).renderStructured()
         #expect(text.contains("return StructLowering.take_\(shape)(?, 7)\n"), Comment(rawValue: text))
     }
-    // An empty struct has no field map here, so its footprint is not proven.
+    // An empty struct is proven empty by its descriptor's field count
+    // (sprint L02-b): no register, and the formal after it is placed.
     let empty = try #require(functions.first { $0.displayName.hasPrefix("StructLowering.pass_Empty(") }).renderStructured()
-    #expect(empty.contains("return StructLowering.take_Empty(?, ?)\n"), Comment(rawValue: empty))
+    #expect(empty.contains("return StructLowering.take_Empty(?, 7)\n"), Comment(rawValue: empty))
 }
 
 /// A value method's `self` follows its formals in the receiver's own

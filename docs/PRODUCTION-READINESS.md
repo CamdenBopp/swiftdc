@@ -92,6 +92,44 @@ empty struct ended the layout before the ninth integer.
 
 Command: `swiftdc disasm Fixtures/Sample/libNinthFormal.dylib --structured -f 'NinthFormal.nine('`.
 
+## 2026-11-30: sprint L02-b, an empty struct formal takes no register
+
+**FIXED (completeness).** A struct of no stored properties is laid out in
+zero bytes and travels in no register. `SwiftLowering` already gave a
+zero-sized layout record no footprint, but `FieldMapBuilder.build`
+dropped every type that laid out no fields, so an empty struct had no
+record: on `emptystruct.swift`, `after(_ e: Empty, _ k: Int)`, `k &+ 3`,
+rendered `return ?`, `between(_ a: Int, _ e: Empty, _ b: Int)` `return
+?`, and the caller `after(?, ?)`.
+
+A struct keeps an empty record when its own type descriptor counts no
+fields (`NumFields`), it lays out none in no bytes, and it is not generic
+(`isProvenEmptyStruct`). The renders are `return (arg1 + 3)`,
+`return (arg0 - arg2)` and `after(?, arg0)`: the empty formal keeps its
+source position and the formals around it their indices. The pinned
+`take_Empty(?, ?)` of libStructLowering is `take_Empty(?, 7)`.
+
+Blast radius: 9 files, 68 lines in the structured view. Besides the new
+fixture: a method of an empty struct no longer shows a receiver it has no
+register for (`StructFamily.Empty.consumeHash(self: ?, ?)` to
+`consumeHash(?)`, and `ExistentialMetatypes.A.one(self: ?)` to
+`A.one()`, A and B being empty structs); formals after an empty one are
+placed (`sThenInts_Empty(?, ?, ?)` to `(arg1, arg2, arg3)`); one exit
+resolves, `return (((1127 + (3 * arg1)) + (5 * arg2)) + (7 * arg3))`.
+`eightThenEmptyInt`, eight integers, an empty struct and a ninth integer
+on the stack, keeps its eight register formals: the commit before this
+one made that hold for a known layout. Cost: instructions +0.01% over
+3,956 renders.
+
+The descriptor's count is what separates empty from unreflected. Built
+with `-disable-reflection-metadata`, `Solo { var a: Int }` lays out no
+fields either; its descriptor counts one, so it gets no record and
+`afterSolo` stays `return ?`, where treating a missing layout as empty
+would have put `k` in x0. `Empty` is proven empty in that build too. An
+empty class is a reference in one register, as before.
+
+Command: `swiftdc disasm Fixtures/Sample/libEmptyStruct.dylib --structured -f 'EmptyStruct.after('`.
+
 ## 2026-11-30: sprint F03-b, an allocating initializer allocates from Self
 
 **FIXED (completeness).** `C.__allocating_init` is entered with the class

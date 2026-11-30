@@ -358,6 +358,23 @@ public enum FieldMapBuilder {
     /// `Date`/`UUID` field. Since it either crashes or changes nothing, it is
     /// not wired up. The single-image path degrades honestly instead, reporting
     /// the field it could not lay out.
+    /// Whether a type with no laid-out fields is a struct that has none.
+    /// The type's own context descriptor counts its stored properties
+    /// (`NumFields`), whatever reflection metadata the image kept: a
+    /// struct built without property reflection lays out no fields either
+    /// and is not empty. A generic struct's layout depends on its
+    /// arguments; a class is an instance; an enum has cases, not fields.
+    static func isProvenEmptyStruct(_ type: TypeContextWrapper, layout: AggregateFieldLayout) -> Bool {
+        guard case .struct(let model) = type else { return false }
+        return isProvenEmptyStruct(
+            fieldCount: Int(model.descriptor.layout.numFields), isGeneric: model.descriptor.layout.flags.isGeneric,
+            laidOutFields: layout.fields.count, size: layout.size)
+    }
+
+    static func isProvenEmptyStruct(fieldCount: Int, isGeneric: Bool, laidOutFields: Int, size: Int) -> Bool {
+        fieldCount == 0 && !isGeneric && laidOutFields == 0 && size == 0
+    }
+
     public static func build(in machO: MachOFile) throws -> [String: FieldMap] {
         let calculator = try StaticLayoutCalculator(machO: machO)
         let exportedTypes = LibraryEvolutionEvidence.exportedTypes(in: machO)
@@ -370,7 +387,8 @@ public enum FieldMapBuilder {
             else { continue }
             // Per-type isolation: one type that fails to lay out must not take
             // the whole image with it.
-            guard let layout = try? calculator.fieldLayout(of: descriptor), !layout.fields.isEmpty
+            guard let layout = try? calculator.fieldLayout(of: descriptor),
+                  !layout.fields.isEmpty || Self.isProvenEmptyStruct(type, layout: layout)
             else { continue }
             var map = FieldMap(typeName: name, layout: layout)
                 .withFieldTypeNames(Self.fieldTypeNames(of: type, in: machO))
