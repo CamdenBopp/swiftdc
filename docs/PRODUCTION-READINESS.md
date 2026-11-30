@@ -61,6 +61,36 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-11-30: sprint A01-a, a funclet filtered alone reads its chain
+
+**FIXED (completeness).** A filtered run (`-f`, or `disassemble(path:
+functionFilter:)`) decodes only what its filter selects, and gave the
+async chain analysis those functions alone. A chain's context slots are
+proven from every funclet in it, the entry's stores above all, so a
+resume funclet selected by itself had none: on libAsyncChildSeed,
+`-f '(1) suspend resume partial function for AsyncChildSeed.hopped()'`
+rendered `return AsyncChildSeed.observe(?)` where the unfiltered run
+renders `observe(7)`.
+
+`assemble` now decodes the rest of each selected funclet's own chain on
+demand (`asyncChainDependencies`), as the streaming path already did. No
+other chain is decoded, and none of it is emitted: the filter still
+returns only what it names. A funclet that does not decode is missing,
+not empty (`isDecodedFunclet`), so its chain declines as before.
+
+Measured by rendering every async function of 60 async fixtures
+unfiltered and again filtered by its own name, structured view: one
+difference before, in libAsyncChildSeed, none in it after, in either
+view.
+
+**OPEN (diagnostics).** The same sweep's other difference stands:
+`_async_memory_st4_fragment` (libAsyncMemoryEffects) is `// no statement
+recovered from 5 instructions` unfiltered and `return // x0 = local_8`
+filtered by name. The hints-only census path (`asyncChainSlots` with no
+bodies) is as it was, by design.
+
+Command: `swiftdc disasm Fixtures/Sample/libAsyncChildSeed.dylib --structured -f '(1) suspend resume partial function for AsyncChildSeed.hopped()'`.
+
 ## 2026-11-30: sprint G01-b, a generic witness call is named by its requirement's shape
 
 **FIXED (completeness).** A generic function calls a protocol requirement

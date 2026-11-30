@@ -1886,9 +1886,30 @@ public struct Disassembler: Sendable {
         // value-typed (tagged) optional still declines.
         let classTypeIndex = ClassTypeIndex.build(in: machO).adding(demangleCache.nominalTypes)
         let groupedByStart = Dictionary(functions.map { ($0.startAddress, $0) }, uniquingKeysWith: { a, _ in a })
+        // A filtered run decoded only what its filter selected, and a chain
+        // needs every one of its funclets: the entry's stores are what a
+        // resume reads back. Filtered to a resume alone, `hopped()` read
+        // `observe(?)` where the whole image reads `observe(7)`. The rest of
+        // a selected funclet's own chain is decoded here, as the streaming
+        // path decodes it; no other chain is, and none of it is emitted.
+        let chainDependencies = Self.asyncChainDependencies(
+            chains: asyncIndex.chains, selected: Set(groupedByStart.keys))
+        var dependencyFunclets: [UInt64: DisassembledFunction] = [:]
+        for address in chainDependencies.sorted() {
+            let instructions = decodeFunction(at: address, boundaries: sortedBoundaries, in: machO)
+            guard Self.isDecodedFunclet(instructions, at: address) else { continue }
+            let function = makeFunction(
+                start: address, instructions: instructions,
+                labelByAddress: labelByAddress, foldedByAddress: foldedByAddress,
+                metadataNames: metadataNames, objcIndex: objcIndex, in: machO
+            )
+            dependencyFunclets[address] = asyncIndex.info(for: address, parentName: {
+                byStart[$0]?.displayName ?? resolver.callTargetName(at: $0)
+            }).map(function.attachingAsyncFunclet) ?? function
+        }
         let chainSlots = asyncChainSlots(
             index: asyncIndex,
-            function: { groupedByStart[$0] },
+            function: { groupedByStart[$0] ?? dependencyFunclets[$0] },
             enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex
         )
         // The bodies the summaries decode, the filtered run's callees
@@ -2732,6 +2753,25 @@ public struct Disassembler: Sendable {
             }
         }
         return notes
+    }
+
+    /// Whether a decode on demand produced the funclet at `address`. One
+    /// that decoded to nothing, or from somewhere else, is missing: taken
+    /// as present it would be a funclet with no stores, and its chain's
+    /// slots would be proven from a body that was never read.
+    static func isDecodedFunclet(_ instructions: [Instruction], at address: UInt64) -> Bool {
+        instructions.first?.address == address
+    }
+
+    /// The funclets a filtered run must also read: every member of a chain
+    /// that has a selected member, less the selected ones themselves.
+    static func asyncChainDependencies(chains: [UInt64: [UInt64]], selected: Set<UInt64>) -> Set<UInt64> {
+        var needed: Set<UInt64> = []
+        for (entry, members) in chains {
+            let chain = Set(members).union([entry])
+            if !chain.isDisjoint(with: selected) { needed.formUnion(chain) }
+        }
+        return needed.subtracting(selected)
     }
 
     enum AsyncSuspensionNote {
