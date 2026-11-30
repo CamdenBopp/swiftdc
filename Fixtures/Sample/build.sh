@@ -583,6 +583,11 @@ $SWIFTC -parse-as-library -Onone -emit-library -module-name AsyncReturn asyncret
 $SWIFTC -parse-as-library -O -emit-library -module-name AsyncReturn asyncreturn.swift -o libAsyncReturn.opt.dylib
 $SWIFTC -parse-as-library -Osize -emit-library -module-name AsyncReturn asyncreturn.swift -o libAsyncReturn.size.dylib
 
+echo "==> a five-word struct receiver read and changed through its address (indirectself.swift, -Onone, -O and -Osize)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name IndirectSelf indirectself.swift -o libIndirectSelf.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name IndirectSelf indirectself.swift -o libIndirectSelf.opt.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name IndirectSelf indirectself.swift -o libIndirectSelf.size.dylib
+
 echo "==> a one-case enum between other parameters (singletonslot.swift, -Onone, -Osize, and -Onone with library evolution)"
 $SWIFTC -parse-as-library -Onone -emit-library -module-name SingletonSlot singletonslot.swift -o libSingletonSlot.dylib
 $SWIFTC -parse-as-library -Osize -emit-library -module-name SingletonSlot singletonslot.swift -o libSingletonSlot.size.dylib

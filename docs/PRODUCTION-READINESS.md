@@ -61,6 +61,24 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-11-30: sprint F02-a, an indirect receiver is read or changed as its body does
+
+**NOT REPRODUCED, guarded (tests).** A five-word struct's receiver is its
+address in x20 for a borrowing, a nonmutating and a mutating method alike.
+On `indirectself.swift` at -Onone, -O and -Osize the read-only methods
+already render their reads and no store
+(`return ((self.a + arg0) + self.e)`), and the mutating ones the store
+they make (`self.c += 1`). No mutation is invented and none is lost.
+`IndirectSelfTests` pins that, and that a value read before a store is not
+printed as the field after it: `let old = e; e = k; return old` is
+`self.e = arg0` and then `return ?`, never `return self.e`.
+
+**OPEN (reconstruction).** That last return could be a binding made
+before the store (`let r0 = self.e`). The borrowing/nonmutating/mutating
+distinction itself is not recovered as a fact: nothing downstream reads
+whether a receiver was only read.
+
+
 ## 2026-11-30: sprint A05-a, an async function's constant return
 
 **FIXED (completeness).** An async function with no suspension point
