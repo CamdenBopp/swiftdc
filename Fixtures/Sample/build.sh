@@ -628,6 +628,11 @@ $SWIFTC -parse-as-library -Onone -emit-library -module-name NarrowOps narrowops.
 $SWIFTC -parse-as-library -O -emit-library -module-name NarrowOps narrowops.swift -o libNarrowOps.opt.dylib
 $SWIFTC -parse-as-library -Osize -emit-library -module-name NarrowOps narrowops.swift -o libNarrowOps.size.dylib
 
+echo "==> a generic function's witness calls with no method descriptors (witnessshape.swift, -Onone, -O and -Osize)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name WitnessShape witnessshape.swift -o libWitnessShape.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name WitnessShape witnessshape.swift -o libWitnessShape.opt.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name WitnessShape witnessshape.swift -o libWitnessShape.size.dylib
+
 echo "==> a method specialized to drop its dead self (deadself.swift, -O and -Osize)"
 $SWIFTC -parse-as-library -O -emit-library -module-name DeadSelf deadself.swift -o libDeadSelf.opt.dylib
 $SWIFTC -parse-as-library -Osize -emit-library -module-name DeadSelf deadself.swift -o libDeadSelf.size.dylib

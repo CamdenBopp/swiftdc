@@ -4980,7 +4980,7 @@ public struct Disassembler: Sendable {
         /// be a protocol with a descriptor in this image, which only a Swift
         /// protocol that needs a table has (an `@objc` or marker protocol has
         /// none). The table must be for a parameter, not a member type.
-        func genericWitnessCall(table: Int, offset: Int) -> (name: String, signature: String)? {
+        func genericWitnessCall(table: Int, offset: Int) -> (name: String, signature: String?)? {
             guard offset >= 8, offset % 8 == 0,
                   let requirements = genericRequirements?.requirements, table < requirements.count,
                   let subject = requirements[table].subject
@@ -4990,9 +4990,17 @@ public struct Disassembler: Sendable {
                 guard let address = resolver.protocolDescriptor(named: requirements[index].protocolName) else { return nil }
                 descriptor = address
             }
-            guard let descriptor, let requirement = resolver.protocolRequirement(descriptor: descriptor, word: offset / 8)
+            guard let descriptor else { return nil }
+            if let requirement = resolver.protocolRequirement(descriptor: descriptor, word: offset / 8) {
+                return ("\(requirement.name) witness for \(subject)", requirement.signature)
+            }
+            // An image built without library evolution keeps no method
+            // descriptor symbols, so the requirement has no name there. The
+            // protocol descriptor still gives its index and kind, as for a
+            // table `swift_conformsToProtocol` returned.
+            guard let shape = resolver.protocolRequirementShape(descriptor: descriptor, word: offset / 8)
             else { return nil }
-            return ("\(requirement.name) witness for \(subject)", requirement.signature)
+            return ("\(shape.protocolName) requirement \(shape.index) (\(shape.kind)) witness for \(subject)", nil)
         }
         /// A call through slot `k` of the value-witness table of the
         /// metadata a type metadata accessor returned: `[[metadata - 8] +
@@ -9567,6 +9575,49 @@ public struct Disassembler: Sendable {
         }
     }
 
+    /// Where a witness call's general registers hold Self's metadata
+    /// directly followed by a witness table: the index of the metadata.
+    /// The subject's own metadata, not another parameter's, and with its
+    /// table, not alone.
+    static func trailingWitnessPair(in values: [AbstractValue], subject: String) -> Int? {
+        values.indices.dropLast().first { index in
+            guard values[index] == .genericMetadata(subject),
+                  case .genericWitnessTable = values[index + 1] else { return false }
+            return true
+        }
+    }
+
+    /// The generic parameter and requirement kind in a witness call named
+    /// by shape alone: `M.P requirement 0 (method) witness for B` gives
+    /// (B, method). Nil for a witness named by its requirement, a value
+    /// witness, and a witness for an argument (an existential's).
+    static func genericShapeWitness(_ callee: String) -> (subject: String, kind: String)? {
+        // Every call's name comes through here, so the common miss is
+        // decided on the last few bytes, with no regular expression: the
+        // name must end `) witness for <one capital><digits>`.
+        let bytes = callee.utf8
+        var end = bytes.endIndex
+        while end > bytes.startIndex, (48 ... 57).contains(bytes[bytes.index(before: end)]) { end = bytes.index(before: end) }
+        guard end > bytes.startIndex, (65 ... 90).contains(bytes[bytes.index(before: end)]) else { return nil }
+        let subjectStart = bytes.index(before: end)
+        let marker = ") witness for "
+        guard let markerStart = bytes.index(subjectStart, offsetBy: -marker.utf8.count, limitedBy: bytes.startIndex),
+              bytes[markerStart ..< subjectStart].elementsEqual(marker.utf8)
+        else { return nil }
+        // `<protocol> requirement <index> (<kind>`.
+        let head = callee[..<markerStart]
+        guard let open = head.lastIndex(of: "("), open > head.startIndex else { return nil }
+        let kind = head[head.index(after: open)...]
+        let before = head[..<open]
+        guard !kind.isEmpty, kind.allSatisfy({ $0.isLowercase && $0.isASCII }), before.hasSuffix(" "),
+              let requirement = before.range(of: " requirement ", options: .backwards),
+              requirement.lowerBound > before.startIndex
+        else { return nil }
+        let index = before[requirement.upperBound...].dropLast()
+        guard !index.isEmpty, index.allSatisfy({ $0.isASCII && $0.isNumber }) else { return nil }
+        return (String(callee[subjectStart...]), String(kind))
+    }
+
     /// The spelling of the error a throwing call left: `error` where the
     /// function has one such call, and numbered in address order where it
     /// has several (`error1`, `error2`), because a flat listing puts two
@@ -10790,6 +10841,15 @@ public struct Disassembler: Sendable {
         /// formals, by site: the ones every path that renders the call shows.
         var valueSelfBySite: [UInt64: AbstractValue] = [:]
         for insn in function.instructions {
+            // A protocol witness is always entered with `self` in x20
+            // (WitnessMethod is a swiftself convention): the value's address,
+            // or the metatype of a static requirement. A witness named by
+            // its shape is no named Swift call, so it is taken here.
+            if let site = sites[insn.address], let callee = calleeByAddress[insn.address],
+               Self.genericShapeWitness(callee) != nil {
+                if site.x20Value != .unknown { selfValueBySite[insn.address] = site.x20Value }
+                continue
+            }
             guard var site = sites[insn.address], Self.isSwiftCall(insn, swiftTargets: swiftTargets),
                   !importedStringReceiverSites.contains(insn.address)
             else { continue }
@@ -11618,6 +11678,22 @@ public struct Disassembler: Sendable {
                 argumentsByAddress[address] = []
                 unprovenVariadicSites.insert(address)
                 strategy = "witness-unplaced"
+                continue
+            }
+            // A witness of a generic parameter named by its requirement's
+            // index and kind alone has no signature to lay it out. It takes
+            // its formals, then Self's metadata and Self's witness table
+            // (lib/IRGen/GenProto.cpp, expandTrailingWitnessSignature), so
+            // where the call passes that pair, the general registers before
+            // it are the formals and the pair is no source argument:
+            // `u.n()` read `witness for B(type metadata for B, ?)`. A getter
+            // takes nothing more; any other kind may take floating-point
+            // formals no register here counts, so its list ends in `…`.
+            if let callee = calleeByAddress[address], let shape = Self.genericShapeWitness(callee) {
+                let pair = Self.trailingWitnessPair(in: values, subject: shape.subject)
+                argumentsByAddress[address] = pair.map { values[..<$0].map(sanitizeValue) } ?? []
+                if pair == nil || shape.kind != "getter" { unprovenVariadicSites.insert(address) }
+                strategy = pair == nil ? "witness-unplaced" : "witness-shape"
                 continue
             }
             // A runtime entry point of known C arity takes exactly its

@@ -61,6 +61,53 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-11-30: sprint G01-b, a generic witness call is named by its requirement's shape
+
+**FIXED (completeness).** A generic function calls a protocol requirement
+through the witness table it was passed: `ldr x8, [x4, #8]; blr x8`. The
+call was named only where the image kept the requirement's method
+descriptor symbol, which a build without library evolution does not. On
+`witnessshape.swift`, `first<T, U: P>(_ t: T, _ u: U, _ z: Float)`, which
+is `u.n()`, rendered `indirect_call(?, recovered_args: [type metadata for
+B, ?, type metadata for A, type metadata for B, …])` and `return ?`.
+
+The protocol descriptor still holds each requirement's index and kind,
+which already named a table `swift_conformsToProtocol` returned.
+`genericWitnessCall` falls back to it:
+`return WitnessShape.P requirement 0 (method) witness for B(self: arg1,
+…)`. Three things come with the name:
+
+- the receiver, x20, which every witness is entered with;
+- Self's metadata and Self's table, which every witness takes after its
+  formals, are not printed as source arguments, and the general
+  registers before that pair are the formals (`requirement 1 (method)
+  witness for A(self: arg0, arg1, …)` for `u.scaled(k)`);
+- only a getter is known to take nothing more; any other kind may take
+  floating-point formals no register here counts, so its list ends `…`.
+
+Blast radius: 7 files, 137 lines in the structured view: the new
+fixture, libFreeGenericKit and the three GenExLib builds, whose witness
+calls were unresolved (`return (/* unresolved call */ ? + 41)` to
+`return (GenExLib.Shape4 requirement 0 (method) witness for A(self:
+arg0, arg1, …) + 41)`). Cost: instructions +0.02% over 3,920 renders.
+
+**DEAD END (speed).** The first cut recognised a shape-named witness
+with a regular expression (`wholeMatch`) on every call's name: +22.25%
+instructions in total, +30.4% on whole-image libSwiftSyntax, and the
+blast radius refused it. `genericShapeWitness` decides the common miss
+on the name's last bytes instead.
+
+**OPEN.** `marked<T: Sendable, U: Sendable & P>` and
+`same<T: P, U> where U == T` stay unnamed. A marker protocol has no
+table, and the entry still seeds one register per printed requirement
+(x4, x5 and x6 for `marked`, where only x4 is a table); naming declines
+there because Sendable has no descriptor in the image, so nothing wrong
+is printed, but the roles are not right. A same-type requirement
+declines the whole plan. At -Osize one call is behind an outlined
+fragment.
+
+Command: `swiftdc disasm Fixtures/Sample/libWitnessShape.opt.dylib --structured -f 'WitnessShape.first<'`.
+
 ## 2026-11-30: the Ghidra comparison re-scored at c2d82b6
 
 **MEASURED.** Same pinned corpus (173 dylibs, all matching the
