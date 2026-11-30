@@ -9495,9 +9495,15 @@ public struct Disassembler: Sendable {
 
     /// A partial-apply forwarder, by its own mangled name: the thunk a
     /// closure value's code word points at, which takes the closure's
-    /// context in x20.
+    /// context in x20. A merged one is the body its originals tail-call
+    /// with x20 untouched, so the context is still there.
     static func isPartialApplyForwarder(_ function: DisassembledFunction) -> Bool {
-        (function.analysisName ?? "").hasPrefix("partial apply forwarder for ")
+        isPartialApplyForwarderName(function.analysisName ?? "")
+    }
+
+    static func isPartialApplyForwarderName(_ name: String) -> Bool {
+        let forwarder = "partial apply forwarder for "
+        return name.hasPrefix(forwarder) || name.hasPrefix("merged " + forwarder)
     }
 
     private func enrichCallArguments(

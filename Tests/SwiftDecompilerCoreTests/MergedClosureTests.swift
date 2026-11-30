@@ -107,3 +107,20 @@ func aMergedClosuresInputIsPlacedOnlyAfterGeneralFormalsIfPresent(image: String)
         #expect(entry(other) == other)
     }
 }
+
+/// A merged partial-apply forwarder is still entered with the closure's
+/// context in x20: each original moves its constant into place and
+/// branches. Its capture read `mix(arg1, ?)` for `mix(b, k)`.
+@Test func aMergedForwarderReadsItsCaptureFromItsContextIfPresent() async throws {
+    guard let functions = try await functions(in: "libMergedClosure.opt.dylib") else { return }
+    let forwarder = try #require(functions.first { $0.displayName.hasPrefix("merged partial apply forwarder for closure #1 ") })
+    #expect(body(forwarder) == """
+        let r0 = MergedClosure.mix(arg0, arg2)
+        let r1 = MergedClosure.mix(r0, MergedClosure.mix(arg1, context[0x10]))
+        return (MergedClosure.mix(arg1, 7) + r1)
+        """)
+    #expect(Disassembler.isPartialApplyForwarderName("partial apply forwarder for closure #1 () -> () in M.f()"))
+    #expect(Disassembler.isPartialApplyForwarderName("merged partial apply forwarder for closure #1 () -> () in M.f()"))
+    #expect(!Disassembler.isPartialApplyForwarderName("merged closure #1 () -> () in M.f()"))
+    #expect(!Disassembler.isPartialApplyForwarderName("closure #1 () -> () in M.partial apply forwarder for ()"))
+}

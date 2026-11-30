@@ -88,8 +88,15 @@ every one inside a `merged` function gaining named inputs
 `_ArrayBuffer._consumeAndCreateNew` specializations of
 libSwiftParserDiagnostics). Cost: instructions +0.21% over 3,848 renders.
 
-**OPEN.** A merged partial-apply forwarder's context (x20) is not seeded:
-its capture reads `?`. A thunk whose closure has a float formal prints
+A merged partial-apply forwarder is a forwarder too (follow-up): each
+original moves its constant into place and branches with x20 untouched,
+so the context is seeded there as in any forwarder and its capture reads
+`mix(arg1, context[0x10])` where it was `mix(arg1, ?)`. Three files moved,
+8 lines: the fixture, and one merged forwarder each in libSwiftIfConfig and
+libSwiftParserDiagnostics whose loads became `context[0x10]` and its
+neighbours. Cost: instructions +0.03%.
+
+**OPEN.** A thunk whose closure has a float formal prints
 the call without it (`merged closure #1 (arg1, 41)` for
 `(a, b, 41)`), which predates this change. At -Osize the merged body is
 outlined and its calls read `OUTLINED_FUNCTION_1(?, ?, ?)`. No fixture has
