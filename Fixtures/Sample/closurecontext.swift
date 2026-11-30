@@ -15,6 +15,10 @@ public enum Refused: Error { case tooLarge }
 /// context+0x10 and j at context+0x18.
 @inline(never) public func makeScaled(_ k: Int, _ j: Int) -> (Int) -> Int { { x in x &* k &- j } }
 
+/// A closure of no parameters: the forwarder has only its context.
+/// True behaviour: k + 1, k at context+0x10.
+@inline(never) public func makeConstant(_ k: Int) -> () -> Int { { k &+ 1 } }
+
 /// One capture and an error result. True behaviour: throws when x > k.
 @inline(never) public func makeBounded(_ k: Int) -> (Int) throws -> Int {
     { x in if x > k { throw Refused.tooLarge }; return x }
@@ -36,6 +40,6 @@ public struct Half { public var h: Float16 }
 @inline(never) public func makeHalf(_ k: Float16) -> (Half) -> Float16 { { v in v.h + k } }
 
 @inline(never) public func drive(_ x: Int) -> Int {
-    invoke(makeScaled(x, 3), x) &+ invoke(makeMethod(Meter()), x) &+ ((try? makeBounded(9)(x)) ?? 0)
+    makeConstant(x)() &+ invoke(makeScaled(x, 3), x) &+ invoke(makeMethod(Meter()), x) &+ ((try? makeBounded(9)(x)) ?? 0)
         &+ invoke(makeGeneric(x), 4) &+ Int(makeHalf(1.5)(Half(h: 2.5)))
 }

@@ -2421,7 +2421,8 @@ public struct Disassembler: Sendable {
         let hasAsyncSignature = function.layoutName.flatMap { DisassembledFunction.splitSignature($0) }?.isAsync == true
         let closureEntry = Self.closureContextEntry(
             ordinaryEntry, isForwarder: Self.isPartialApplyForwarder(function),
-            isAsync: function.asyncFunclet != nil || metadataFunclet != nil || hasAsyncSignature)
+            isAsync: function.asyncFunclet != nil || metadataFunclet != nil || hasAsyncSignature,
+            takesNoFormals: Self.takesNoFormals(function))
         // A class's `static`/`class` method receives the class's metadata
         // in x20, where an instance method has `self`. Its dynamic calls
         // load their vtable slots straight from it (`ldr x8, [x20, #slot];
@@ -9343,8 +9344,13 @@ public struct Disassembler: Sendable {
     /// as well, a generic one's context carries metadata, and a formal
     /// passed as a struct's fields has no place in this convention.
     static func closureContextEntry(
-        _ ordinary: MethodEntryConvention?, isForwarder: Bool, isAsync: Bool
+        _ ordinary: MethodEntryConvention?, isForwarder: Bool, isAsync: Bool, takesNoFormals: Bool = false
     ) -> MethodEntryConvention? {
+        // A closure of no parameters has no ordinary convention at all
+        // (nothing to seed), and its context is still in x20.
+        if isForwarder, !isAsync, ordinary == nil, takesNoFormals {
+            return .swiftInstance(scalarArguments: [:])
+        }
         guard isForwarder, !isAsync,
               case .swiftFunction(let scalars, let metadata, let tables, let existentials, let fields)? = ordinary,
               metadata.isEmpty, tables.isEmpty, fields.isEmpty
@@ -9381,6 +9387,16 @@ public struct Disassembler: Sendable {
         var seeds = scalars.mapValues { AbstractValue.argument($0) }
         seeds["x20"] = .selfIsaSnapshot
         return (.swiftValueInstance(seededRegisters: seeds), true)
+    }
+
+    /// Whether the function's own signature is `() -> …`: it parses, and
+    /// its parameter list is empty.
+    static func takesNoFormals(_ function: DisassembledFunction) -> Bool {
+        guard isSwiftMangled(function.symbol), let name = function.layoutName,
+              let split = DisassembledFunction.splitSignature(name),
+              let list = DisassembledFunction.outermostArgumentListRange(of: split.head)
+        else { return false }
+        return DisassembledFunction.splitTopLevelArguments(split.head[list]).isEmpty
     }
 
     /// A partial-apply forwarder, by its own mangled name: the thunk a

@@ -61,6 +61,31 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-11-30: sprint C03-a, first slice: a forwarder with no formals has its context
+
+**FIXED (completeness).** Sprint C02-a seeded a forwarder's context on top
+of its ordinary convention. A closure of no parameters has none (nothing
+to seed), so its forwarder was skipped: the card's own example,
+`make(_ k: Int64) -> () -> Int64 { { k } }`, still rendered `return ?`.
+A forwarder whose own signature parses with an empty parameter list
+(`Disassembler.takesNoFormals`) now gets the context alone:
+`return context[0x10]`, and `closurecontext.swift`'s `{ k &+ 1 }` is
+`return (context[0x10] + 1)`.
+
+Blast radius (`--real --perf`, 3,780 renders): 11 fixtures, 30 lines in
+each pseudocode view. Outside the fixture, forwarders in libClassParam,
+libF4, libRuntimeArity and libSwiftIfConfig gained their captures (four
+`return ?` among them). Instructions +0.17%, footprint unchanged.
+
+**OPEN (completeness), the rest of C03-a.** No capture descriptor is read.
+A capture is an untyped word, so one loaded as a float or narrower than a
+word has no width: `{ $0 * k + Float(j) }` with `k: Float, j: Int32` is
+`closure #1 (?, ?, ?)` at -Onone and `return ?` at -O, its own Float
+formal included. Typing it needs the descriptor the context's heap
+metadata points to (`__swift5_capture`), associated with the forwarder
+through the allocation that pairs them.
+
+
 ## 2026-11-30: sprint L01-c, a Unicode.Scalar is one 32-bit integer
 
 **FIXED (completeness).** `Unicode.Scalar` is `@frozen` with one stored

@@ -105,3 +105,34 @@ func theAsyncForwardersEntryHasNoSeededContextIfPresent(image: String) async thr
     #expect(try await entries("makeAsync") == ["entry  swift-function  seeds: none"])
     #expect(try await entries("makeScaled") == ["entry  swift-instance  seeds: x0=arg0 x20=self"])
 }
+
+/// Sprint C03-a, first slice. A closure of no parameters has no ordinary
+/// convention to build on, so its forwarder got no context either and
+/// `{ k &+ 1 }` rendered `return ?`. The capture is still untyped.
+@Test(arguments: images)
+func aForwarderWithNoFormalsStillHasItsContextIfPresent(image: String) async throws {
+    guard let constant = try await forwarder("makeConstant(", in: image) else { return }
+    #expect(image == unoptimized
+        ? constant == "closure #1 (context[0x10])"
+        : constant == "return (context[0x10] + 1)", "\(constant)")
+}
+
+@Test func onlyAForwarderOfNoFormalsIsSeededWithoutAConvention() {
+    let seeded = MethodEntryConvention.swiftInstance(scalarArguments: [:])
+    #expect(Disassembler.closureContextEntry(nil, isForwarder: true, isAsync: false, takesNoFormals: true) == seeded)
+    #expect(Disassembler.closureContextEntry(nil, isForwarder: true, isAsync: false, takesNoFormals: false) == nil)
+    // A convention that is known keeps its formals.
+    let known = MethodEntryConvention.swiftFunction(scalarArguments: ["x0": 0])
+    #expect(Disassembler.closureContextEntry(known, isForwarder: true, isAsync: false, takesNoFormals: true)
+            == .swiftInstance(scalarArguments: ["x0": 0]))
+    #expect(Disassembler.closureContextEntry(nil, isForwarder: false, isAsync: false, takesNoFormals: true) == nil)
+    #expect(Disassembler.closureContextEntry(nil, isForwarder: true, isAsync: true, takesNoFormals: true) == nil)
+    func function(_ symbol: String, _ name: String) -> DisassembledFunction {
+        DisassembledFunction(symbol: symbol, demangledName: name, startAddress: 0, instructions: [], source: .symbol)
+    }
+    #expect(Disassembler.takesNoFormals(function("_$s1M4makeSiyF", "M.make() -> Swift.Int")))
+    #expect(!Disassembler.takesNoFormals(function("_$s1M4makeyS2iF", "M.make(Swift.Int) -> Swift.Int")))
+    // Not a mangled Swift symbol, and a name with no signature.
+    #expect(!Disassembler.takesNoFormals(function("_make", "M.make() -> Swift.Int")))
+    #expect(!Disassembler.takesNoFormals(function("_$s1M4makeSivg", "M.make.getter : Swift.Int")))
+}
