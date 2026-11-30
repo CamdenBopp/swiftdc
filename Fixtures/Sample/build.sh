@@ -568,6 +568,11 @@ $SWIFTC -parse-as-library -Osize -emit-library -module-name ClosureContext closu
 echo "==> rethrows with no hook, proven by the error edge of the test (erroredge.s, hand-written)"
 $CLANG -arch arm64 -dynamiclib erroredge.s -o libErrorEdge.dylib
 
+echo "==> class methods dispatching through the metadata in x20 (classmetatype.swift, -Onone, -O and -Osize)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name ClassMetatype classmetatype.swift -o libClassMetatype.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name ClassMetatype classmetatype.swift -o libClassMetatype.opt.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name ClassMetatype classmetatype.swift -o libClassMetatype.size.dylib
+
 echo "==> a one-case enum between other parameters (singletonslot.swift, -Onone, -Osize, and -Onone with library evolution)"
 $SWIFTC -parse-as-library -Onone -emit-library -module-name SingletonSlot singletonslot.swift -o libSingletonSlot.dylib
 $SWIFTC -parse-as-library -Osize -emit-library -module-name SingletonSlot singletonslot.swift -o libSingletonSlot.size.dylib

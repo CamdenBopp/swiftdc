@@ -2357,7 +2357,7 @@ public struct Disassembler: Sendable {
             ? Self.swiftValueTypeSelfFields(of: function, fieldMaps: context.fieldMaps,
                                             enumCaseIndex: context.enumCaseIndex, classTypeIndex: context.classTypeIndex)
             : nil
-        let selfTypeName = classSelfTypeName ?? valueSelf?.typeName
+        let instanceSelfTypeName = classSelfTypeName ?? valueSelf?.typeName
         let resolver = context.resolver
         let isOpaqueExistential: (String) -> Bool = { resolver.opaqueExistentialDescriptor(named: $0) != nil }
         let isClassBoundExistential: (String) -> Bool = { resolver.classBoundExistentialDescriptor(named: $0) != nil }
@@ -2422,7 +2422,15 @@ public struct Disassembler: Sendable {
         let closureEntry = Self.closureContextEntry(
             ordinaryEntry, isForwarder: Self.isPartialApplyForwarder(function),
             isAsync: function.asyncFunclet != nil || metadataFunclet != nil || hasAsyncSignature)
-        let entry = hasAsyncEntryABI ? Self.asyncEntryParameterConvention(closureEntry) : closureEntry
+        // A class's `static`/`class` method receives the class's metadata
+        // in x20, where an instance method has `self`. Its dynamic calls
+        // load their vtable slots straight from it (`ldr x8, [x20, #slot];
+        // blr x8`), and unseeded they were unresolved indirect calls.
+        let metatypeSelf = instanceSelfTypeName != nil ? nil : Self.classMetatypeSelfType(
+            of: function, classTypeIndex: context.classTypeIndex)
+        let metatypeEntry = Self.classMetatypeEntry(closureEntry, selfType: metatypeSelf)
+        let entry = hasAsyncEntryABI ? Self.asyncEntryParameterConvention(metatypeEntry.entry) : metatypeEntry.entry
+        let selfTypeName = instanceSelfTypeName ?? (metatypeEntry.seeded ? metatypeSelf : nil)
         let fieldMap: FieldMap? = if let objcMethod, !objcMethod.isClassMethod {
             context.objcIndex.fieldMaps[objcMethod.className]
         } else if let className = objcMethod == nil ? Self.objcClassName(fromSymbol: function.symbol) : nil {
@@ -5533,7 +5541,10 @@ public struct Disassembler: Sendable {
         }
 
         static func isMember(_ name: String, of typeName: String) -> Bool {
-            let qualified = name.prefix { $0 != "(" && $0 != " " }
+            // A class method is a member too: its name leads with `static `,
+            // which read as the whole qualified name.
+            let member = name.hasPrefix("static ") ? name.dropFirst("static ".count) : Substring(name)
+            let qualified = member.prefix { $0 != "(" && $0 != " " }
             return qualified.split(separator: ".").dropLast().contains { $0 == typeName }
         }
 
@@ -9339,6 +9350,37 @@ public struct Disassembler: Sendable {
               metadata.isEmpty, tables.isEmpty, fields.isEmpty
         else { return ordinary }
         return .swiftInstance(scalarArguments: scalars, existentialTables: existentials)
+    }
+
+    /// The class whose metadata a `static`/`class` method receives in x20,
+    /// by simple name: the method's own demangled signature says `static`
+    /// and its type is a class by metadata. A struct's or enum's metatype is
+    /// thin and takes no register.
+    static func classMetatypeSelfType(of function: DisassembledFunction, classTypeIndex: ClassTypeIndex) -> String? {
+        guard isSwiftMangled(function.symbol), let name = function.analysisName, name.hasPrefix("static "),
+              DisassembledFunction.signatureKnown(displayName: name, objcSignature: nil)
+        else { return nil }
+        let member = String(name.dropFirst("static ".count))
+        guard let qualified = qualifiedSelfTypeFromDemangledName(member), classTypeIndex.isClass(qualified)
+        else { return nil }
+        return selfTypeFromDemangledName(member)
+    }
+
+    /// The entry convention of a class method: its ordinary formals, with
+    /// x20 the class metadata, the word an instance holds at offset 0, so a
+    /// load through it is a vtable slot. Only a method whose formals are
+    /// plain scalars; `seeded` says whether it applied. An async method has
+    /// no ordinary convention to start from and is left as it was.
+    static func classMetatypeEntry(
+        _ ordinary: MethodEntryConvention?, selfType: String?
+    ) -> (entry: MethodEntryConvention?, seeded: Bool) {
+        guard selfType != nil,
+              case .swiftFunction(let scalars, let metadata, let tables, let existentials, let fields)? = ordinary,
+              metadata.isEmpty, tables.isEmpty, existentials.isEmpty, fields.isEmpty
+        else { return (ordinary, false) }
+        var seeds = scalars.mapValues { AbstractValue.argument($0) }
+        seeds["x20"] = .selfIsaSnapshot
+        return (.swiftValueInstance(seededRegisters: seeds), true)
     }
 
     /// A partial-apply forwarder, by its own mangled name: the thunk a

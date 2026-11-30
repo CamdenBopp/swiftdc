@@ -61,6 +61,48 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-11-29: sprint F01-c, a class method dispatches through the metadata in x20
+
+**FIXED (completeness).** A class's `static`/`class` method receives the
+class's metadata in x20, where an instance method has `self`, and calls
+another class method through that metadata's vtable slot
+(`ldr x8, [x20, #slot]; blr x8`). x20 was unseeded at such an entry, so on
+`classmetatype.swift` `Base.twice`, which is `tag(x) + tag(x + 5)`,
+rendered two `/* unresolved call */ indirect_call(?, …)` at -Onone, -O and
+-Osize.
+
+A function whose own demangled signature says `static` and whose type is
+a class by metadata (`Disassembler.classMetatypeSelfType`) now enters with
+x20 seeded as the word an instance holds at offset 0, so a load through
+it is a vtable slot and the existing dispatch naming applies:
+
+    let r0 = self.tag(arg0)
+    return (r0 + self.tag((arg0 + 5)))
+
+`self` in a class method is the metatype, as in source. Naming the slot
+also needed `isMember` to accept a name that leads with `static `. A
+struct's static method is unchanged: its metatype is thin and its entry
+stays `swift-function` with no receiver. A generic class's method
+dispatches the same way.
+
+Declined, and pinned: a method with a formal passed as a struct's fields
+(the receiver's convention has no place for them), generic metadata or
+witness-table parameters, and an async class method, which has no
+ordinary convention to start from. No receiver type is named where none
+was seeded.
+
+Blast radius (`--real --perf`, 3,768 renders): only the new fixture, 38
+lines in each pseudocode view. No other fixture and none of the
+swift-syntax libraries has a class method that dispatches through its own
+metadata. Instructions -0.03%, footprint -0.18%.
+
+**OPEN (completeness).** A `C.Type` formal is not placed: `viaClass(_ t:
+Base.Type, _ x: Int)` seeds nothing, `x` in x1 included, and `t.tag(x)`
+through x0's slot is unresolved. At -Onone the second dispatch of a
+generic class's method prints `self.tag(self: ?, …)`: x20 is reloaded
+from a spill the receiver label does not follow.
+
+
 ## 2026-11-29: sprint E10-c, a rethrow with no hook is a throw
 
 **FIXED (completeness), 1b0d982 and the commit after it.** A rethrow calls
