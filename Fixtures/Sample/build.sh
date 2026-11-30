@@ -638,6 +638,10 @@ $SWIFTC -parse-as-library -Onone -emit-library -module-name RequiredInit require
 $SWIFTC -parse-as-library -O -emit-library -module-name RequiredInit requiredinit.swift -o libRequiredInit.opt.dylib
 $SWIFTC -parse-as-library -Osize -emit-library -module-name RequiredInit requiredinit.swift -o libRequiredInit.size.dylib
 
+echo "==> more integer formals than argument registers (ninthformal.swift, -Onone and -Osize)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name NinthFormal ninthformal.swift -o libNinthFormal.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name NinthFormal ninthformal.swift -o libNinthFormal.size.dylib
+
 echo "==> a method specialized to drop its dead self (deadself.swift, -O and -Osize)"
 $SWIFTC -parse-as-library -O -emit-library -module-name DeadSelf deadself.swift -o libDeadSelf.opt.dylib
 $SWIFTC -parse-as-library -Osize -emit-library -module-name DeadSelf deadself.swift -o libDeadSelf.size.dylib

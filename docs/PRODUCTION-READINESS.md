@@ -61,6 +61,37 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-11-30: the formals before an overflow keep their registers
+
+**FIXED (completeness).** A function with more formals than argument
+registers passes the rest on the stack. `swiftArgumentRegisters` declined
+the whole entry at the first formal that no longer fit its bank, so on
+`ninthformal.swift` `nine(_ p0: Int, …, _ p8: Int)`, `p0 &- p7`, rendered
+`return ?`, and so did nine Doubles and a ninth formal that is a generic
+value, an opaque existential, a class-bound existential or a two-word
+struct.
+
+A register is assigned from the formals ahead of it alone, so the ones
+that fit are where they were. An entry now keeps that proven prefix, as
+it already did before a formal of no proven footprint: `return (arg0 -
+arg7)`, `(3 * arg1)`, `(arg3 + 1)`. A call's layout must still be whole
+and is unchanged. The formal on the stack is not named: `ninth`, `p0 &+
+p8`, is `return ?`.
+
+Blast radius: 9 files, 83 lines in the structured view. Besides the
+new fixture: a memberwise initializer of more than eight words is
+recovered (`return CompilerSwiftIfConfig.StaticBuildConfiguration(
+customConditions: arg0, features: arg1, …)`, `SharedWitness.Laden(ref:
+arg0, a0: arg1, …)` with its stack words `?`), and calls that forward
+the register formals show them (`closure #1 (arg0, …, arg7, …)`). Cost:
+instructions +0.00% over 3,940 renders.
+
+Found by sprint L02-b's blast radius: `eightThenEmptyInt` in
+libStructFamily had its eight register formals only because the unknown
+empty struct ended the layout before the ninth integer.
+
+Command: `swiftdc disasm Fixtures/Sample/libNinthFormal.dylib --structured -f 'NinthFormal.nine('`.
+
 ## 2026-11-30: sprint F03-b, an allocating initializer allocates from Self
 
 **FIXED (completeness).** `C.__allocating_init` is entered with the class

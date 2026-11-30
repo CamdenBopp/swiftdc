@@ -7781,15 +7781,25 @@ public struct Disassembler: Sendable {
         var registers: [String: Int] = [:], tables: [String: Int] = [:]
         var fields: [String: (argument: Int, offset: Int)] = [:], argumentMaps: [Int: FieldMap] = [:]
         var integerIndex = 0, floatIndex = 0
+        // A formal that no longer fits its register bank goes on the
+        // stack, and places nothing after it here. The formals before it
+        // are where they were found: a register is assigned from the
+        // parameters ahead of it alone. With nine integers the first eight
+        // are still x0 to x7.
+        func provenPrefix() -> (scalars: [String: Int], existentialTables: [String: Int],
+                                fields: [String: (argument: Int, offset: Int)], fieldMaps: [Int: FieldMap])? {
+            guard keepingProvenPrefix, !registers.isEmpty else { return nil }
+            return (registers, tables, fields, argumentMaps)
+        }
         for (index, parameter) in parameters.enumerated() {
             switch Self.scalarParameterClass(parameter, enumCaseIndex: enumCaseIndex,
                                              classTypeIndex: classTypeIndex) {
             case .integer:
-                guard integerIndex < 8 else { return nil }
+                guard integerIndex < 8 else { return provenPrefix() }
                 registers["x\(integerIndex)"] = index
                 integerIndex += 1
             case .floating:
-                guard floatIndex < 8 else { return nil }
+                guard floatIndex < 8 else { return provenPrefix() }
                 registers["v\(floatIndex)"] = index
                 floatIndex += 1
             case .aggregate?:
@@ -7810,7 +7820,7 @@ public struct Disassembler: Sendable {
                 // its address, one integer register (as `swiftCallArgumentLayout`
                 // lays it out), and that address is the parameter.
                 if Self.isGenericValue(type, Self.genericParameterNames(in: split.head)) {
-                    guard integerIndex < 8 else { return nil }
+                    guard integerIndex < 8 else { return provenPrefix() }
                     registers["x\(integerIndex)"] = index
                     integerIndex += 1
                     continue
@@ -7820,7 +7830,7 @@ public struct Disassembler: Sendable {
                 // container passed by address: one integer register, which
                 // is the parameter.
                 if isOpaqueExistential(type) {
-                    guard integerIndex < 8 else { return nil }
+                    guard integerIndex < 8 else { return provenPrefix() }
                     registers["x\(integerIndex)"] = index
                     integerIndex += 1
                     continue
@@ -7829,7 +7839,7 @@ public struct Disassembler: Sendable {
                 // AnyObject`) is the object and then its one witness table,
                 // two integer registers.
                 if isClassBoundExistential(type) {
-                    guard integerIndex + 2 <= 8 else { return nil }
+                    guard integerIndex + 2 <= 8 else { return provenPrefix() }
                     registers["x\(integerIndex)"] = index
                     tables["x\(integerIndex + 1)"] = index
                     integerIndex += 2
@@ -7841,7 +7851,7 @@ public struct Disassembler: Sendable {
                 // `callPut(_ b: Box, _ k: Int)` seeded nothing, `k` included.
                 if let banks = SwiftLowering.aggregateRegisters(
                     of: type, fieldMaps: fieldMaps, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex) {
-                    guard integerIndex + banks.integers <= 8, floatIndex + banks.floats <= 8 else { return nil }
+                    guard integerIndex + banks.integers <= 8, floatIndex + banks.floats <= 8 else { return provenPrefix() }
                     // A struct of scalars passed in registers: each field is
                     // the next register of its own bank, so each register is
                     // `arg<n>.field` (`borrowFD(_ fd: FileDesc)` reads fd.fd
