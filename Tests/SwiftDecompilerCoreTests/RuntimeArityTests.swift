@@ -80,7 +80,8 @@ private func noteArguments(_ callee: String, in function: DisassembledFunction) 
     let expected: [(function: String, callee: String, arguments: [[String]])] = [
         ("-[_TtC12RuntimeArity22RuntimeArityFinalEvent initWithProfileName:trigger:]",
          "swift_getObjectType", [["self"]]),
-        ("RuntimeArity.RuntimeArityFinalEvent.init(", "swift_getObjectType", [["?"]]),
+        // The initializing entry's object is its `self` in x20.
+        ("RuntimeArity.RuntimeArityFinalEvent.init(", "swift_getObjectType", [["self"]]),
         ("(1) suspend resume partial function for RuntimeArity.resumeFailing(",
          "swift_continuation_throwingResumeWithError", [["r0", "r1"]]),
         ("generic specialization <Swift.Int> of static Swift.MainActor.assumeIsolated",

@@ -609,6 +609,11 @@ $SWIFTC -parse-as-library -Onone -emit-library -module-name CallError -I . -L . 
 $SWIFTC -parse-as-library -O -emit-library -module-name CallError -I . -L . -lCallErrorKit callerror.swift -o libCallError.opt.dylib
 $SWIFTC -parse-as-library -Osize -emit-library -module-name CallError -I . -L . -lCallErrorKit callerror.swift -o libCallError.size.dylib
 
+echo "==> a class's initializing entry beside its allocating one, and a nested type's (classinit.swift, -Onone, -O and -Osize)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name ClassInit classinit.swift -o libClassInit.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name ClassInit classinit.swift -o libClassInit.opt.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name ClassInit classinit.swift -o libClassInit.size.dylib
+
 echo "==> a method specialized to drop its dead self (deadself.swift, -O and -Osize)"
 $SWIFTC -parse-as-library -O -emit-library -module-name DeadSelf deadself.swift -o libDeadSelf.opt.dylib
 $SWIFTC -parse-as-library -Osize -emit-library -module-name DeadSelf deadself.swift -o libDeadSelf.size.dylib

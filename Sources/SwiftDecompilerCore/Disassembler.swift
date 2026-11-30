@@ -6480,6 +6480,9 @@ public struct Disassembler: Sendable {
             guard binding.isInstance else { return nil }
             return binding.selfTypeName
         }
+        if let initialized = classInitializerSelfType(of: function, classTypeIndex: classTypeIndex) {
+            return initialized
+        }
         guard let fromSymbol = selfTypeFromDemangledName(function.analysisName) else { return nil }
         if resolves(fromSymbol) { return fromSymbol }
         // A class instance member takes self in x20 whether or not the class
@@ -6502,6 +6505,28 @@ public struct Disassembler: Sendable {
             return fromSymbol
         }
         return nil
+    }
+
+    /// The class whose new object an initializing entry point receives in
+    /// x20, by simple name. `C.__allocating_init` allocates and calls
+    /// `C.init` with the object as `self` (SILGenConstructor), and `C.init`
+    /// stores through it and returns it: unseeded, its stores read
+    /// `mem64[x20 + 0x10] = arg0` and its result `?`.
+    ///
+    /// The demangled name is the function's own symbol, so `init` against
+    /// `__allocating_init` is the mangling's entry kind, not a guess. The
+    /// type must be a class by metadata and the result that same type:
+    /// a struct's or enum's initializer has no object, a failable one
+    /// returns an optional, and a throwing or async one has another exit.
+    static func classInitializerSelfType(of function: DisassembledFunction, classTypeIndex: ClassTypeIndex) -> String? {
+        guard isSwiftMangled(function.symbol), let name = function.analysisName,
+              DisassembledFunction.signatureKnown(displayName: name, objcSignature: nil),
+              let split = DisassembledFunction.splitSignature(name), !split.isAsync, !split.isThrowing
+        else { return nil }
+        guard let qualified = qualifiedInitializedType(name), split.result == qualified,
+              classTypeIndex.isClass(qualified)
+        else { return nil }
+        return qualified.split(separator: ".").last.map(String.init)
     }
 
     /// The no-payload enum an instance member or witness holds by address in
@@ -6646,6 +6671,17 @@ public struct Disassembler: Sendable {
             return fieldMaps[qualified]
         }
         return fieldMaps[simpleName]
+    }
+
+    /// `Module.Outer.Type` of `Module.Outer.Type.init(…) -> …`: the type an
+    /// initializer's name says it initializes. A thunk's or a
+    /// specialization's name gives its whole prefix, which is no type.
+    static func qualifiedInitializedType(_ name: String?) -> String? {
+        guard let name, let split = DisassembledFunction.splitSignature(name) else { return nil }
+        let member = stripSignature(split.head)
+        let initializer = ".init"
+        guard member.hasSuffix(initializer) else { return nil }
+        return String(member.dropLast(initializer.count))
     }
 
     /// Whether a symbol is Swift-mangled, and so uses the Swift calling

@@ -61,6 +61,40 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-11-30: sprint F03-a, a class initializer stores through its object
+
+**FIXED (completeness).** `C.__allocating_init` allocates and calls the
+initializing entry, `C.init`, with the new object in x20; `C.init` stores
+through it and returns it. Nothing seeded x20 there, so on
+`classinit.swift` `Plain.init` rendered
+`mem64[x20 + 0x10] = arg0; mem64[x20 + 0x18] = x8` and `return ?`.
+
+The initializing entry of a class is now an instance entry
+(`classInitializerSelfType`): `self.n = arg0`, `self.m = (3 * arg0)`,
+`return self`. The proof is the function's own mangled name (`init`
+against `__allocating_init` is the mangling's entry kind), a class by
+metadata, and a result of that same class. A failable initializer
+(optional result), a throwing or async one, a struct's or enum's, and the
+allocating entry are as they were.
+
+Blast radius: 175 fixtures, 1,625 lines in the structured view, every
+one inside a class's initializing entry: 261 exits became `return self`,
+raw stores became fields (`self.writes = 0`, `self.payload = 47`,
+`(self.keep, self.back) = (r0, r0)`), runtime calls gained their object
+(`swift_defaultActor_initialize(self)`, `swift_weakInit(&self.w, 0)`,
+`swift_getObjectType(self)`), and a `super.init` call its receiver
+(`Reconstruction.Animal.init(self: self)`). Two pinned expectations moved
+with it (RuntimeArity's `swift_getObjectType(self)`, RuntimeSignature's
+`swift_defaultActor_initialize(self)`). Cost: instructions +0.28% over
+3,876 renders.
+
+**OPEN.** One operand got worse: in F6's `Owner.init` at -O,
+`swift_unownedRetain(r0)` reads `swift_unownedRetain(?)`, its register
+now a read of the unowned field just stored. A failable, throwing or
+async initializer still stores through a raw x20.
+
+Command: `swiftdc disasm Fixtures/Sample/libClassInit.dylib --structured -f 'ClassInit.Plain.init('`.
+
 ## 2026-11-30: sprint E02-a, a catch names the error its call left
 
 **FIXED (completeness).** An untyped-throwing callee leaves its error in
