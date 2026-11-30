@@ -31,10 +31,12 @@ enum SwiftErrorExitProof {
         key: String,
         entryIsNoError: Bool,
         excluding excludedEdges: Set<CFGEdge> = [],
+        copySurvives: (Instruction, String) -> Bool = { _, _ in false },
         callPreserves: (Instruction) -> Bool
     ) -> Set<UInt64> {
         solve(blocks: blocks, entry: entry, key: key, entryState: entryIsNoError, excluding: excludedEdges,
-              callPreserves: callPreserves, afterWrite: { isZeroing($0, key: key) }, provenEdgeIsZero: true).points
+              callPreserves: callPreserves, copySurvives: copySurvives,
+              afterWrite: { isZeroing($0, key: key) }, provenEdgeIsZero: true).points
     }
 
     /// Where `key` holds a proven error: every modelled path there took the
@@ -71,6 +73,12 @@ enum SwiftErrorExitProof {
     /// proves it along its zero edge (`provenEdgeIsZero`) or its nonzero
     /// one. Returns the instructions before which the fact holds on every
     /// modelled path, and the state each block leaves along each out-edge.
+    ///
+    /// The fact travels with the value: a full-width `mov xN, key` gives
+    /// xN the fact, and `mov key, xN` gives it back, where nothing wrote
+    /// xN between and every call there keeps it (`copySurvives`). swiftc
+    /// parks x21 in a callee-saved register around a call that takes an
+    /// error argument of its own: `mov x20, x21; bl sink; mov x21, x20`.
     private static func solve(
         blocks: [BasicBlock],
         entry: UInt64,
@@ -78,6 +86,7 @@ enum SwiftErrorExitProof {
         entryState entryFact: Bool,
         excluding excludedEdges: Set<CFGEdge>,
         callPreserves: (Instruction) -> Bool,
+        copySurvives: (Instruction, String) -> Bool = { _, _ in false },
         afterWrite: (StructuredInsn) -> Bool,
         provenEdgeIsZero: Bool
     ) -> (points: Set<UInt64>, edges: [UInt64: [UInt64: Bool]]) {
@@ -92,20 +101,37 @@ enum SwiftErrorExitProof {
             }
         }
 
-        func transfer(_ insn: Instruction, _ fact: Bool) -> Bool {
-            if insn.controlFlow == .call { return fact && callPreserves(insn) }
-            guard let detail = insn.detail else { return false }
-            guard detail.writtenRegisterKeys.contains(key) else { return fact }
-            return afterWrite(detail)
+        // The registers that hold the fact. A block not yet computed is
+        // optimistic: every register, which only ever shrinks.
+        typealias Holders = Set<String>
+        let everything: Holders = Set((0...30).map { "x\($0)" }).union([key])
+
+        func transfer(_ insn: Instruction, _ holders: Holders) -> Holders {
+            if insn.controlFlow == .call {
+                return holders.filter { $0 == key ? callPreserves(insn) : copySurvives(insn, $0) }
+            }
+            guard let detail = insn.detail else { return [] }
+            let written = detail.writtenRegisterKeys
+            guard !written.isEmpty else { return holders }
+            var result = holders
+            if let (destination, source) = fullWidthMove(detail) {
+                // The register's whole value moves, and the fact with it.
+                if holders.contains(source) { result.insert(destination) } else { result.remove(destination) }
+                return result
+            }
+            for register in written {
+                if register == key, afterWrite(detail) { result.insert(key) } else { result.remove(register) }
+            }
+            return result
         }
 
         /// The state each block leaves along each of its out-edges. Greatest
-        /// fixpoint: reachable blocks start optimistic and only fall to false.
-        var edgeOut: [UInt64: [UInt64: Bool]] = [:]
-        func outEdges(of block: BasicBlock, from fact: Bool) -> [UInt64: Bool] {
-            var state = fact
+        /// fixpoint: reachable blocks start optimistic and only fall.
+        var edgeOut: [UInt64: [UInt64: Holders]] = [:]
+        func outEdges(of block: BasicBlock, from holders: Holders) -> [UInt64: Holders] {
+            var state = holders
             for insn in block.instructions { state = transfer(insn, state) }
-            var edges: [UInt64: Bool] = [:]
+            var edges: [UInt64: Holders] = [:]
             for successor in block.successors { edges[successor] = state }
             // One edge of a full-width compare-and-branch on the register.
             if let test = block.instructions.last, test.controlFlow == .conditionalBranch,
@@ -115,21 +141,21 @@ enum SwiftErrorExitProof {
                let taken = test.branchTarget, block.successors.count == 2,
                Set(block.successors).count == 2,
                let fallThrough = block.successors.first(where: { $0 != taken }) {
-                edges[(detail.id == AARCH64_INS_CBZ) == provenEdgeIsZero ? taken : fallThrough] = true
+                edges[(detail.id == AARCH64_INS_CBZ) == provenEdgeIsZero ? taken : fallThrough]?.insert(key)
             }
             return edges
         }
-        func entryState(of start: UInt64) -> Bool {
-            guard reachable.contains(start) else { return false }
+        func entryState(of start: UInt64) -> Holders {
+            guard reachable.contains(start) else { return [] }
             let incoming = predecessors[start] ?? []
-            var state = start == entry ? entryFact : true
+            var state: Holders = start == entry ? (entryFact ? [key] : []) : everything
             for predecessor in incoming {
                 if let end = blockByStart[predecessor]?.instructions.last?.address,
                    excludedEdges.contains(CFGEdge(from: end, to: start)) { continue }
                 // An unreachable predecessor still has an edge here that the
                 // CFG cannot account for; it proves nothing.
-                guard reachable.contains(predecessor) else { return false }
-                state = state && (edgeOut[predecessor]?[start] ?? true)
+                guard reachable.contains(predecessor) else { return [] }
+                state.formIntersection(edgeOut[predecessor]?[start] ?? everything)
             }
             return state
         }
@@ -151,11 +177,23 @@ enum SwiftErrorExitProof {
         for block in blocks {
             var state = entryState(of: block.startAddress)
             for insn in block.instructions {
-                if state { points.insert(insn.address) }
+                if state.contains(key) { points.insert(insn.address) }
                 state = transfer(insn, state)
             }
         }
-        return (points, edgeOut)
+        return (points, edgeOut.mapValues { $0.mapValues { $0.contains(key) } })
+    }
+
+    /// `mov xD, xS` between two whole general registers: the destination
+    /// and source keys. Nil for a 32-bit move, which clears the high half,
+    /// and for an immediate. A shifted source is an `orr`, not a `mov`.
+    static func fullWidthMove(_ detail: StructuredInsn) -> (destination: String, source: String)? {
+        guard detail.id == AARCH64_INS_MOV, detail.operands.count == 2,
+              let destination = detail.operands[0].operand.register,
+              let source = detail.operands[1].operand.register,
+              [destination, source].allSatisfy({ $0.kind == .gpr && $0.widthBits == 64 })
+        else { return nil }
+        return (destination.key, source.key)
     }
 
     /// The blocks every way into which is a modelled path from the entry:

@@ -10,7 +10,8 @@
 //   error the caller ignores x0, so it is `return try (count() + 1)`.
 // - `Reader.combined()` adds `bump()`, called first. It hands count() a
 //   copy of its entry x21 (`mov x19, x21` ... `mov x21, x19`), which the
-//   zero proof does not follow, so it stays unresolved.
+//   zero proof follows since sprint E01-a: `let r0 = bump(); return try
+//   (count() + r0)`. Before that it was unresolved.
 public struct Refused: Error {}
 
 public protocol Source {

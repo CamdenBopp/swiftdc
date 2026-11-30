@@ -17,6 +17,13 @@
 // - looped: risky is called in a loop, and its error edge leaves the loop
 //   for the epilogue the normal exit shares. True behaviour: the sum of
 //   risky(n), risky(n - 1), ... risky(1), or risky's first error.
+// - parked: after the test, x21 (zero on this path) is parked in x20
+//   around a call and put back: `mov x20, x21; bl free; mov x21, x20`,
+//   as swiftc does around a call that takes an error argument. True
+//   behaviour: throws risky's error; otherwise free(0), risky(n) + 1.
+// - parkedNarrow: the same with `mov w20, w21`, which is not the whole
+//   register. parkedLost: x20 is written between. parkedScratch: the copy
+//   is in x9, which a call does not keep.
 // - sharedLate: the same, but the shared epilogue sets x21 from x20 before
 //   returning: the edge proves nothing about what is returned.
 // - written: the error path sets x21 from x19. What it then holds is not
@@ -217,5 +224,74 @@ _$s9ErrorEdge6loopedyS2iKF:
     b 1b
 2:  mov x0, x20
 3:  ldp x29, x30, [sp, #16]
+    ldp x20, x19, [sp], #32
+    ret
+
+.globl _$s9ErrorEdge6parkedyS2iKF
+_$s9ErrorEdge6parkedyS2iKF:
+    stp x20, x19, [sp, #-32]!
+    stp x29, x30, [sp, #16]
+    add x29, sp, #16
+    bl _$s9ErrorEdge5riskyyS2iKF
+    cbnz x21, 1f
+    mov x19, x0
+    mov x20, x21
+    mov x0, #0
+    bl _free
+    mov x21, x20
+    add x0, x19, #1
+1:  ldp x29, x30, [sp, #16]
+    ldp x20, x19, [sp], #32
+    ret
+
+.globl _$s9ErrorEdge12parkedNarrowyS2iKF
+_$s9ErrorEdge12parkedNarrowyS2iKF:
+    stp x20, x19, [sp, #-32]!
+    stp x29, x30, [sp, #16]
+    add x29, sp, #16
+    bl _$s9ErrorEdge5riskyyS2iKF
+    cbnz x21, 1f
+    mov x19, x0
+    mov w20, w21
+    mov x0, #0
+    bl _free
+    mov w21, w20
+    add x0, x19, #1
+1:  ldp x29, x30, [sp, #16]
+    ldp x20, x19, [sp], #32
+    ret
+
+.globl _$s9ErrorEdge10parkedLostyS2iKF
+_$s9ErrorEdge10parkedLostyS2iKF:
+    stp x20, x19, [sp, #-32]!
+    stp x29, x30, [sp, #16]
+    add x29, sp, #16
+    bl _$s9ErrorEdge5riskyyS2iKF
+    cbnz x21, 1f
+    mov x19, x0
+    mov x20, x21
+    mov x0, #0
+    bl _free
+    add x20, x19, #1
+    mov x21, x20
+    add x0, x19, #1
+1:  ldp x29, x30, [sp, #16]
+    ldp x20, x19, [sp], #32
+    ret
+
+.globl _$s9ErrorEdge13parkedScratchyS2iKF
+_$s9ErrorEdge13parkedScratchyS2iKF:
+    stp x20, x19, [sp, #-32]!
+    stp x29, x30, [sp, #16]
+    add x29, sp, #16
+    bl _$s9ErrorEdge5riskyyS2iKF
+    cbnz x21, 1f
+    mov x19, x0
+    mov x9, x21
+    mov x0, #0
+    bl _free
+    mov x21, x9
+    add x0, x19, #1
+1:  ldp x29, x30, [sp, #16]
     ldp x20, x19, [sp], #32
     ret

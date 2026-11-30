@@ -9403,6 +9403,9 @@ public struct Disassembler: Sendable {
         return DisassembledFunction.splitTopLevelArguments(split.head[list]).isEmpty
     }
 
+    /// x19 to x28: the registers a callee hands back as it found them.
+    static let calleeSavedCopyRegisters: Set<String> = Set((19...28).map { "x\($0)" })
+
     /// A partial-apply forwarder, by its own mangled name: the thunk a
     /// closure value's code word points at, which takes the closure's
     /// context in x20.
@@ -14036,6 +14039,11 @@ public struct Disassembler: Sendable {
         let syncNoErrorPoints = errorProofBlocks.isEmpty ? [] : SwiftErrorExitProof.noErrorPoints(
             blocks: errorProofBlocks, entry: function.startAddress, key: "x21",
             entryIsNoError: throwsSignature?.isAsync != true, excluding: mergedThrowEdges,
+            // A copy of x21 parked in a callee-saved register is the same
+            // value after a call that keeps that register.
+            copySurvives: { call, register in
+                Self.calleeSavedCopyRegisters.contains(register) && !tracer.clobbers(atCall: call).contains(register)
+            },
             callPreserves: callPreservesX21
         )
         // -Onone spills the incoming x21 and reloads it on the way out. The

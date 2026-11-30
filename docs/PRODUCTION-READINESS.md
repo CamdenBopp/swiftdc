@@ -61,6 +61,35 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-11-30: sprint E01-a, a parked error register is still zero when restored
+
+**FIXED (completeness).** On the path where a test found no error, swiftc
+parks x21 in a callee-saved register around a call and puts it back:
+`mov x20, x21; bl sink; mov x21, x20`. `SwiftErrorExitProof` took the
+restore for an unknown write, so the exit after it was
+`machine_return() /* unresolved Swift success/error exit */`. The fact now
+travels with the value: a full-width `mov xN, x21` gives xN the fact,
+`mov x21, xN` gives it back, a write to xN or a 32-bit move loses it, and
+a call keeps it only in x19 to x28 where the callee's own body does not
+say otherwise.
+
+`throwforward.swift`'s `combined()`, `let before = bump(); return try
+count() &+ before`, was three bare statements ending in the unresolved
+exit and is `let r0 = ThrowForward.bump()` then
+`return try (…Reader.count(?) + r0)`. On `erroredge.s`, `parked` renders
+`if (error != nil) { throw ? } else { free(0); return (r0 + 1) }`; a
+32-bit park, a copy written between, and a copy in x9 stay unresolved.
+
+Blast radius (`--real --perf`, 3,816 renders): the fixture, libThrowForward
+and two swift-syntax libraries: 5 unresolved exits became returns.
+Instructions +0.07%, footprint +0.31%.
+
+**OPEN (completeness), the rest of E01-a.** The test is read only as
+`cbz`/`cbnz x21`. A `cmp x21, #0; b.eq/b.ne` test proves neither edge. No
+compiled fixture has that form; it was not searched for in the app corpus.
+The error fact (`errorPoints`) does not follow copies.
+
+
 ## 2026-11-30: sprint E10-c follow-up, a throw on the test's own error edge
 
 **FIXED (completeness).** Sprint E10-c left its common case open: swiftc

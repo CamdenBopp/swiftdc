@@ -120,3 +120,47 @@ private let unresolved = DisassembledFunction.unresolvedSwiftExitStatement
     let whole = BasicBlock(startAddress: 0, instructions: [fact], successors: [8, 4])
     #expect(DisassembledFunction.splittingErrorEdges([whole]).count == 1)
 }
+
+/// Sprint E01-a. On the path where the test found no error, swiftc parks
+/// x21 in a callee-saved register around a call and puts it back. The
+/// zero travels with the value, so the exit after the restore is still a
+/// proven return: it was `machine_return() /* unresolved … */`.
+@Test func aParkedErrorRegisterIsStillZeroWhenRestoredIfPresent() async throws {
+    guard let parked = try await body("parked") else { return }
+    #expect(parked == ["let r0 = ErrorEdge.risky(arg0)", "if (error != nil) {", "throw ?", "} else {",
+                       "free(0)", "return (r0 + 1)", "}"])
+    // Half a register, a copy written between, and a copy a call does not
+    // keep prove nothing: the throw edge stands, the return does not.
+    for name in ["parkedNarrow", "parkedLost", "parkedScratch"] {
+        let lines = try #require(try await body(name))
+        #expect(lines.contains(unresolved) && !lines.contains { $0.hasPrefix("return ") }, "\(name): \(lines)")
+        #expect(lines.contains("throw ?"), "\(name): \(lines)")
+    }
+}
+
+@Test func onlyAWholeRegisterMoveCarriesTheFact() throws {
+    let engine = try #require(CapstoneEngine())
+    func move(_ word: UInt32) -> (String, String)? {
+        let bytes = (0..<4).map { UInt8((word >> ($0 * 8)) & 0xff) }
+        guard let detail = engine.disassemble(Data(bytes), address: 0).first?.detail else { return nil }
+        return SwiftErrorExitProof.fullWidthMove(detail).map { ($0.destination, $0.source) }
+    }
+    #expect(try #require(move(0xaa1503f4)) == ("x20", "x21"))   // mov x20, x21
+    #expect(move(0x2a1503f4) == nil)                             // mov w20, w21
+    #expect(move(0xd2800014) == nil)                             // mov x20, #0
+    #expect(move(0x8b150294) == nil)                             // add x20, x20, x21
+    #expect(move(0xaa150ff4) == nil)                             // orr x20, xzr, x21, lsl #3
+}
+
+/// The compiled shape: `combined()` calls `bump()` first and hands
+/// `count()` a copy of its entry x21 (`mov x19, x21 … mov x21, x19`).
+/// throwforward.swift: `let before = bump(); return try count() &+ before`.
+@Test func aForwardAfterARestoredErrorRegisterIsResolvedIfPresent() async throws {
+    let path = "Fixtures/Sample/libThrowForward.dylib"
+    guard FileManager.default.fileExists(atPath: path) else { return }
+    let functions = try await withStableDependencies { try await Disassembler().disassemble(path: path) }
+    let combined = try #require(functions.first { $0.displayName.hasPrefix("ThrowForward.Reader.combined(") }).renderStructured()
+    #expect(combined.contains("let r0 = ThrowForward.bump()"), Comment(rawValue: combined))
+    #expect(combined.contains("return try (") && combined.contains("Reader.count(?) + r0)"), Comment(rawValue: combined))
+    #expect(!combined.contains(unresolved), Comment(rawValue: combined))
+}
