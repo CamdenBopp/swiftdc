@@ -132,23 +132,26 @@ or ABI coverage score; the sections below retain the underlying records.
 disassembly. Interface is the parameters and result shown; body is the
 statements and values.
 
-| | swiftdc 3837ea3 | swiftdc 5f012f8 | Ghidra 12.2 |
-|---|---|---|---|
-| Body correct | 671 (26%) | 862 (33%) | 1,414 (54%) |
-| Body partial | 912 (35%) | 990 (38%) | 382 (15%) |
-| Body wrong | 594 (23%) | 466 (18%) | 769 (30%) |
-| Body declined | 424 (16%) | 283 (11%) | 36 (1%) |
-| Interface correct | 1,734 (67%) | 1,748 (67%) | 2,031 (78%) |
-| Interface wrong | 356 (14%) | 263 (10%) | 260 (10%) |
-| Interface declined | 511 (20%) | 590 (23%) | 309 (12%) |
+| | swiftdc 3837ea3 | swiftdc 5f012f8 | swiftdc c2d82b6 | Ghidra 12.2 |
+|---|---|---|---|---|
+| Body correct | 671 (26%) | 862 (33%) | 895 (34%) | 1,414 (54%) |
+| Body partial | 912 (35%) | 990 (38%) | 970 (37%) | 382 (15%) |
+| Body wrong | 594 (23%) | 466 (18%) | 448 (17%) | 769 (30%) |
+| Body declined | 424 (16%) | 283 (11%) | 288 (11%) | 36 (1%) |
+| Interface correct | 1,734 (67%) | 1,748 (67%) | 1,760 (68%) | 2,031 (78%) |
+| Interface wrong | 356 (14%) | 263 (10%) | 256 (10%) | 260 (10%) |
+| Interface declined | 511 (20%) | 590 (23%) | 585 (22%) | 309 (12%) |
 
-On the six Swift areas alone (1,077 builds) at 5f012f8: swiftdc's
-interface is wrong on 1% and its body on 13%; Ghidra's on 12% and 35%.
-Ghidra's body is correct on 40% there, swiftdc's on 24%. On plain C
-Ghidra is clearly better.
+On the six Swift areas alone (1,077 builds) at c2d82b6 (2026-11-30):
+swiftdc's interface is wrong on 1% and its body on 12%; Ghidra's on 12%
+and 35%. Ghidra's body is correct on 40% there, swiftdc's on 28%. On
+plain C Ghidra is clearly better. The last re-score also found detail
+swiftdc had shown and no longer does (call arguments, two 32-bit
+results); see the method document.
 
 - Recompute: `Tools/ghidra-compare/tally.py
-  Tools/ghidra-compare/scores/2026-11-13b` (and `…/2026-11-13`).
+  Tools/ghidra-compare/scores/2026-11-30` (and `…/2026-11-13b`,
+  `…/2026-11-13`).
 - Rebuild the corpus and check it is the scored one:
   `Tools/ghidra-compare/corpus/build.sh <dir>` then `corpus/check.sh
   <dir>` (173 code hashes in `MANIFEST.tsv`).

@@ -61,6 +61,58 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-11-30: the Ghidra comparison re-scored at c2d82b6
+
+**MEASURED.** Same pinned corpus (173 dylibs, all matching the
+manifest), swiftdc's columns only, for the 427 function builds whose
+render changed since 5f012f8; 115 changed score. Body correct 862 to 895
+of 2,601 (33% to 34%), body wrong 466 to 448, interface correct 1,748 to
+1,760. On the six Swift areas the body is correct on 300 of 1,077 (was
+261) and wrong on 126 (was 137). Tables:
+`Tools/ghidra-compare/scores/2026-11-30/`; write-up:
+[research/ghidra-comparison-2026-11-13.md](research/ghidra-comparison-2026-11-13.md#re-score-at-c2d82b6-2026-11-30).
+Recompute with `Tools/ghidra-compare/tally.py
+Tools/ghidra-compare/scores/2026-11-30`.
+
+The re-score found detail swiftdc showed at 5f012f8 and does not at
+c2d82b6. Each was checked against the disassembly; none prints a false
+value.
+
+- **OPEN (completeness). A call argument the analysis has is not
+  printed.** `hot.cold.1(arg0)` is `hot.cold.1(?, …)` (linker `cold`),
+  `f #1 (arg0, arg1)` is `f #1 (?, ?, …)` (wrappers `pw` -Onone),
+  `FileDesc.deinit((arg0.fd & 0xffffffff))` is `deinit(?, …)`
+  (noncopyable `nc` -Onone), `sub_b24(0, 0xe000000000000000)` is
+  `sub_b24(…)` (strings `s4` -Osize), and every call to an in-image
+  callee in the pc-guard, TSan and ASan frame builds lost its arguments
+  (`sink(local_13b0, 7)` to `sink(?, ?, …)`, about 33 rows). `swiftdc lab
+  …/linker/cold.dylib -f _hot` shows `call x0=arg0` and `layout
+  body-reads(1)` at the site, filtered and unfiltered alike: the render
+  declines a value the analysis proved. The same change removed a false
+  third argument from `Pair.deinit`.
+- **OPEN (completeness). `longjmp(0x8040, arg0)` is `longjmp(0x8040,
+  ?)`** in ten frame builds, over `mov x1, x0`. The analysis has
+  `x1=arg0` and `layout c-declaration(2)`; the declaration's second
+  parameter is an `int`.
+- **OPEN (completeness). `rev w0, w0` and `lsl w0, w0, w1` return `?`.**
+  `im.bswap32` and `im2.lsl32` rendered `byteSwap32((arg0 & 0xffffffff))`
+  and `((arg0 & 0xffffffff) << (arg1 & 31))` and now decline at all three
+  levels (6 rows, correct to declined). `lab` shows the exit value
+  intact: the narrow-result check has no case for a byte swap or a
+  variable shift.
+- **OPEN (completeness). An async frame store is not shown.**
+  `sumStream` at -Osize (actors `act1`) no longer prints `mem64[x22 +
+  0x40] = 0`, the `var t = 0` its next funclet reads back; `closure #1 in
+  groupSum` lost `mem64[x22 + 0x90] = 0` the same way. `Bank.plain` at -O
+  (`act2`) lost `return (arg0 + 1)` across its suspension.
+- **OPEN (diagnostics). A void C function ends `return // x0 =
+  "const-str"`** (`passKStr`, globals `cglob2` -O0): x0 surviving a call
+  to a callee that does not write it is reported as an exit value.
+- **UNKNOWN. `makeShape` (packs `g` -Onone) prints `Sq.init(s:)(arg0)`
+  and then `mem64[&result] = arg0`,** where the binary stores the call's
+  x0. The value is true, since that `Sq.init` leaves x0 untouched;
+  whether that was proven from its body is not yet checked.
+
 ## 2026-11-30: sprint L03-b, a wrapped scalar is named by its path
 
 **FIXED (completeness).** A struct whose whole value is one field that is

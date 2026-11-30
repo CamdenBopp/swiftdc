@@ -4,6 +4,9 @@ How does swiftdc compare with Ghidra on Swift and Objective-C binaries? Both
 decompiled the same 173 fixture builds, and every user-written function was
 scored against ground truth: 2,601 function builds in twelve ABI areas.
 
+Re-scored twice since, most recently at c2d82b6 on 2026-11-30
+([below](#re-score-at-c2d82b6-2026-11-30)).
+
 The short answer: **swiftdc says far less, and what it says is wrong far less
 often on Swift-specific code; Ghidra recovers far more, and is confidently
 wrong much more often.** On plain C, Ghidra is clearly ahead, mostly because
@@ -114,7 +117,10 @@ writes `RUN.tsv`: the swiftdc binary's hash, the revision, Ghidra's
 version, the toolchain and every input's hash. The rubric and the scored
 tables are in `Tools/ghidra-compare/scores/2026-11-13/`. Scoring itself
 is by hand (agents under `RUBRIC.md`), so a re-score is a new dated
-directory, not an edit.
+directory, not an edit. To re-score swiftdc alone, render the corpus
+with the new binary, diff each function against the last scored renders,
+and re-score only the rows whose text changed; `scores/2026-11-30/` was
+made that way.
 
 ## Re-score after the fixes (2026-11-13b)
 
@@ -149,6 +155,92 @@ result (`return use(k)`), the result is a float in d0, or it is loaded
 from memory. No row scored worse; one new comment was wrong (a UBSan
 float function shown an `x0` that was a leftover, fixed after this
 scoring).
+
+## Re-score at c2d82b6 (2026-11-30)
+
+swiftdc's columns were re-scored on the same pinned corpus at c2d82b6,
+seventeen days and 278 commits after 5f012f8. All 173 dylibs
+still match `MANIFEST.tsv`. 138 of the 173 renders had changed; the rows
+whose own function text changed were re-scored (427 function builds),
+and 115 changed score. Ghidra's columns are unchanged. Tables and
+`RUN.tsv` are in `Tools/ghidra-compare/scores/2026-11-30/`; the rubric
+gained one addendum (an argument list ending in `…` states what was
+tracked, so it is an unresolved piece, never a dropped argument).
+
+| | swiftdc 3837ea3 | swiftdc 5f012f8 | swiftdc c2d82b6 | Ghidra 12.2 |
+|---|---|---|---|---|
+| Swift areas: interface wrong | 1% | 1% | 1% | 12% |
+| Swift areas: body wrong | 14% | 13% | 12% | 35% |
+| Swift areas: body correct | 21% | 24% | 28% | 40% |
+| All areas: interface correct | 67% | 67% | 68% | 78% |
+| All areas: interface wrong | 14% | 10% | 10% | 10% |
+| All areas: body correct | 26% | 33% | 34% | 54% |
+| All areas: body wrong | 23% | 18% | 17% | 30% |
+| All areas: body partial or declined | 51% | 49% | 48% | 16% |
+
+swiftdc counts, 2,601 builds: interface 1748 / 263 / 590 to 1760 / 256 /
+585 (correct / wrong / declined); body 862 / 990 / 466 / 283 to 895 /
+970 / 448 / 288 (correct / partial / wrong / declined). On the six Swift
+areas (1,077 builds) the body is correct on 300 (was 261) and wrong on
+126 (was 137).
+
+It moved less than that much work might suggest, and the re-score says
+why: most of the work was on shapes this corpus has few of, and some of
+it cost detail here.
+
+What moved up:
+
+- **Class initializers.** `init` now stores through its object and
+  returns it (`self.n = 0`, `return self`). Most of the interface gain
+  is this: correct interfaces rose in actors 133 to 147, wrappers 50 to
+  60, noncopyable 67 to 72, strings 228 to 233 and packs 157 to 159.
+- **Strings**: 109 to 121 correct bodies. Scalar constants render exactly
+  (`sinkU(0x20ac)`, `return 0x20ac`).
+- **Actors**: 33 to 44 correct bodies, 17 to 10 wrong. At -Osize a tail
+  into an outlined fragment is spelled `OUTLINED_FUNCTION_n(…)` where it
+  printed a false or empty argument list.
+- **Linker**: wrong bodies 10 to 5. A stale argument is gone
+  (`one_arg(3)` where it was `one_arg(3, 7)`).
+- **Wrappers**: 28 to 37 correct bodies. A by-value struct's one word is
+  named (`first.getter(self: arg0.items)`).
+
+What moved down, each checked against the disassembly:
+
+- **Frames interfaces, 82 to 59 correct.** Ten rows are a real loss:
+  `longjmp(0x8040, arg0)` is now `longjmp(0x8040, ?)`, over a plain
+  `mov x1, x0`. Twelve are the rubric, not the render: `vla` and
+  `aligned64` end in a true `return // x0 = …` comment where they had a
+  bare `return`, and a comment claims no result.
+- **A call argument the analysis has is not printed.** The largest class
+  the re-score found, in five areas: `hot.cold.1(arg0)` to
+  `hot.cold.1(?, …)`, `f #1 (arg0, arg1)` to `f #1 (?, ?, …)`,
+  `FileDesc.deinit((arg0.fd & 0xffffffff))` to `deinit(?, …)`,
+  `sub_b24(0, 0xe000000000000000)` to `sub_b24(…)`, and every call to an
+  in-image callee in the pc-guard, TSan and ASan frame builds
+  (`sink(local_13b0, 7)` to `sink(?, ?, …)`). `swiftdc lab` shows the
+  values and a proven layout at those sites (`call x0=arg0`, `layout
+  body-reads(1)`): the render declines them. Nothing printed is false,
+  so most rows stayed partial; it is still less than was shown.
+- **Two 32-bit operations lost their result.** `rev w0, w0` and
+  `lsl w0, w0, w1` rendered exactly (`byteSwap32(…)`,
+  `(arg0 << (arg1 & 31))`) and now render `return ?` at all three levels
+  (6 rows, correct to declined). The tracer still has the value.
+- **One store is no longer shown.** `sumStream` at -Osize lost
+  `mem64[x22 + 0x40] = 0`, the `var t = 0` the next funclet reads back
+  (partial to wrong). `Bank.plain` at -O lost `return (arg0 + 1)` across
+  its suspension (correct to declined).
+- **One row moved on an unchanged line.** `coll.dot` at -Onone is wrong
+  for a `makeIterator()` printed without its receiver, as it was at the
+  last scoring, which let it through; the stricter score stands. Two
+  unchanged rows of the same shape are still scored partial.
+
+What did not move: collections bodies (3 correct of 175), switch (no
+scored row changed), the Objective-C runtime (no score changed), and the
+bare-return class in frames, globals and switch, whose values come from
+a frame load, a global reload or d0.
+
+The losses are recorded as open in
+[PRODUCTION-READINESS.md](../PRODUCTION-READINESS.md#2026-11-30-the-ghidra-comparison-re-scored-at-c2d82b6).
 
 ## What each tool gets wrong
 
