@@ -78,28 +78,45 @@ The re-score found detail swiftdc showed at 5f012f8 and does not at
 c2d82b6. Each was checked against the disassembly; none prints a false
 value.
 
-- **OPEN (completeness). A call argument the analysis has is not
-  printed.** `hot.cold.1(arg0)` is `hot.cold.1(?, …)` (linker `cold`),
-  `f #1 (arg0, arg1)` is `f #1 (?, ?, …)` (wrappers `pw` -Onone),
-  `FileDesc.deinit((arg0.fd & 0xffffffff))` is `deinit(?, …)`
-  (noncopyable `nc` -Onone), `sub_b24(0, 0xe000000000000000)` is
+- **OPEN (completeness), a deliberate decline. A call argument the
+  analysis has is not printed.** `hot.cold.1(arg0)` is `hot.cold.1(?,
+  …)` (linker `cold`), `f #1 (arg0, arg1)` is `f #1 (?, ?, …)` (wrappers
+  `pw` -Onone), `FileDesc.deinit((arg0.fd & 0xffffffff))` is `deinit(?,
+  …)` (noncopyable `nc` -Onone), `sub_b24(0, 0xe000000000000000)` is
   `sub_b24(…)` (strings `s4` -Osize), and every call to an in-image
   callee in the pc-guard, TSan and ASan frame builds lost its arguments
   (`sink(local_13b0, 7)` to `sink(?, ?, …)`, about 33 rows). `swiftdc lab
   …/linker/cold.dylib -f _hot` shows `call x0=arg0` and `layout
-  body-reads(1)` at the site, filtered and unfiltered alike: the render
-  declines a value the analysis proved. The same change removed a false
-  third argument from `Pair.deinit`.
+  body-reads(1)` at the site. The mechanism is the body-reads layout's
+  floating-point tail: a callee that hands v0-v7 on to an opaque call
+  (`hot.cold.1` calls `report`; the instrumented callees call their hook
+  first) may take floating-point formals, and where they fall among the
+  general ones in source order is not in the binary, so no general value
+  is given a position. The registers themselves are proven. A form that
+  names the register and claims no source position (`x0: arg0`) would
+  keep the value; that is a render design change, not made here. The
+  same rule removed a false third argument from `Pair.deinit`.
 - **OPEN (completeness). `longjmp(0x8040, arg0)` is `longjmp(0x8040,
   ?)`** in ten frame builds, over `mov x1, x0`. The analysis has
   `x1=arg0` and `layout c-declaration(2)`; the declaration's second
   parameter is an `int`.
-- **OPEN (completeness). `rev w0, w0` and `lsl w0, w0, w1` return `?`.**
-  `im.bswap32` and `im2.lsl32` rendered `byteSwap32((arg0 & 0xffffffff))`
-  and `((arg0 & 0xffffffff) << (arg1 & 31))` and now decline at all three
-  levels (6 rows, correct to declined). `lab` shows the exit value
-  intact: the narrow-result check has no case for a byte swap or a
-  variable shift.
+- **FIXED (completeness, the commit after). `rev w0, w0` and `lsl w0,
+  w0, w1` returned `?`.** `im.bswap32` and `im2.lsl32` rendered
+  `byteSwap32((arg0 & 0xffffffff))` and `((arg0 & 0xffffffff) << (arg1 &
+  31))` at 5f012f8 and declined at c2d82b6 at all three levels (6 rows,
+  correct to declined). The tracer held the value; `integerScalarValue`,
+  which proves a narrow result's low bits, had no case for a byte swap
+  or a shift by a register. It now has: a left shift draws its low bits
+  from the same low bits, a right shift from the whole operand, either
+  needs its count whole, a byte swap draws on its whole group, and a bit
+  reversal on its whole operand. On `narrowops.swift` `swap32`, `shl32`,
+  `shr32`, `sar32`, `shl8` and the optimized `swap16` render their exact
+  expressions. Unoptimized, `swap16` is `rev w8, w0; lsr w0, w8, #16`,
+  which by this count draws on 32 bits of a UInt16's register: still
+  `?`. Blast radius: the new fixture alone (34 lines in 3 files); no
+  other fixture has the shape. On the comparison corpus `im.bswap32`
+  renders its expression again at all three levels. Cost: instructions
+  -0.03% over 3,900 renders.
 - **OPEN (completeness). An async frame store is not shown.**
   `sumStream` at -Osize (actors `act1`) no longer prints `mem64[x22 +
   0x40] = 0`, the `var t = 0` its next funclet reads back; `closure #1 in

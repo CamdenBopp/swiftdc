@@ -619,6 +619,11 @@ $SWIFTC -parse-as-library -Onone -emit-library -module-name NestedField nestedfi
 $SWIFTC -parse-as-library -O -emit-library -module-name NestedField nestedfield.swift -o libNestedField.opt.dylib
 $SWIFTC -parse-as-library -Osize -emit-library -module-name NestedField nestedfield.swift -o libNestedField.size.dylib
 
+echo "==> narrow results of a byte swap and a shift by a register (narrowops.swift, -Onone, -O and -Osize)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name NarrowOps narrowops.swift -o libNarrowOps.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name NarrowOps narrowops.swift -o libNarrowOps.opt.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name NarrowOps narrowops.swift -o libNarrowOps.size.dylib
+
 echo "==> a method specialized to drop its dead self (deadself.swift, -O and -Osize)"
 $SWIFTC -parse-as-library -O -emit-library -module-name DeadSelf deadself.swift -o libDeadSelf.opt.dylib
 $SWIFTC -parse-as-library -Osize -emit-library -module-name DeadSelf deadself.swift -o libDeadSelf.size.dylib

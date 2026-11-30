@@ -8786,10 +8786,25 @@ public struct Disassembler: Sendable {
                 case .add, .subtract, .multiply, .bitAnd, .bitOr, .bitXor:
                     return knows(lhs, needed) && knows(rhs, needed)
                 case .shiftLeft, .shiftRight, .arithmeticShiftRight:
-                    guard case .immediate(let shift) = rhs, shift < 64 else { return false }
+                    guard case .immediate(let shift) = rhs else {
+                        // A shift by a register (`lsl w0, w0, w1`): the
+                        // count must be whole. Left, bit i of the result
+                        // comes from bit i - count, never from above i;
+                        // right, from any higher bit.
+                        return knows(rhs, 64) && knows(lhs, op == .shiftLeft ? needed : 64)
+                    }
+                    guard shift < 64 else { return false }
                     return knows(lhs, op == .shiftLeft ? max(0, needed - Int(shift)) : min(64, needed + Int(shift)))
                 default: return false
                 }
+            case .unary(.byteSwap(let group), let inner):
+                // `rev`/`rev16` swap the bytes within each `group` bits, so
+                // a bit of the result comes from its own group alone.
+                guard group > 0 else { return false }
+                return knows(inner, min(64, (needed + group - 1) / group * group))
+            case .unary(.bitReverse(let width), let inner):
+                // `rbit` takes the low bits from the top of its operand.
+                return needed <= width && knows(inner, width)
             case .unary(.bitPattern(let width), _):
                 // The tracer has already projected the FP register to this
                 // exact bit pattern. The integer expression has zero upper
