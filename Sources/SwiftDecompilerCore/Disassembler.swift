@@ -9484,6 +9484,27 @@ public struct Disassembler: Sendable {
         return DisassembledFunction.splitTopLevelArguments(split.head[list]).count
     }
 
+    /// `error == nil` or `error != nil` of one call's error token.
+    static func isCallErrorTest(_ condition: AbstractValue) -> Bool {
+        guard case .binary(let op, let lhs, let rhs) = condition, op == .equal || op == .notEqual else { return false }
+        switch (lhs, rhs) {
+        case (.callError, .immediate(0)), (.immediate(0), .callError): return true
+        default: return false
+        }
+    }
+
+    /// The spelling of the error a throwing call left: `error` where the
+    /// function has one such call, and numbered in address order where it
+    /// has several (`error1`, `error2`), because a flat listing puts two
+    /// catch blocks side by side with nothing between them to say whose
+    /// error each holds.
+    static func callErrorName(_ site: UInt64, among sites: Set<UInt64>) -> String {
+        guard sites.count > 1, let index = sites.sorted().firstIndex(of: site) else {
+            return sites.contains(site) ? "error" : "?"
+        }
+        return "error\(index + 1)"
+    }
+
     /// Whether the function's own signature is `() -> …`: it parses, and
     /// its parameter list is empty.
     static func takesNoFormals(_ function: DisassembledFunction) -> Bool {
@@ -12479,6 +12500,8 @@ public struct Disassembler: Sendable {
                 return Self.renderImmediate(v)
             case .argument(let index):
                 return "arg\(index)"
+            case .callError(let site):
+                return Self.callErrorName(site, among: analysis.callErrorSites)
             case .local(let id):
                 return Self.inductionVariableName(id)
             case .awaitResult(let ordinal):
@@ -15045,8 +15068,11 @@ public struct Disassembler: Sendable {
                 let condition = sanitizeValue(raw)
                 var callResults = Set<UInt64>()
                 collectCallResults(in: condition, into: &callResults)
+                // A test of a call's error is the exception: baked, it
+                // names whose error it is (`error2 != nil`) where the text
+                // path can only say `error`.
                 if condition != .unknown, callResults.isEmpty,
-                   !Self.isTruthinessTest(condition) {
+                   !Self.isTruthinessTest(condition) || Self.isCallErrorTest(condition) {
                     let rendered = renderValue(condition, depth: 0)
                     facts.condition = rendered
                     sourceNotes.append("cond: \(rendered)")

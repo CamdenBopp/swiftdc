@@ -61,6 +61,49 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-11-30: sprint E02-a, a catch names the error its call left
+
+**FIXED (completeness).** An untyped-throwing callee leaves its error in
+x21, and the catch passes that register on. The tracer made x21 unknown
+after such a call, so on `callerror.swift` (providers compiled
+separately) a catch read `note(?)` and `swift_errorRelease(?)`, and
+`both`, whose result depends on which call threw, read `return ?`.
+
+x21 after a call whose own signature is plain `throws` is now a value of
+its own, `.callError(site)`: that call's error, or nil when it returned.
+It renders `error` where the function has one such call and `error1`,
+`error2` in address order where it has several, because a flat listing
+puts two catch blocks side by side with nothing to say whose error each
+holds. The test on it is baked as a condition fact, so the structured
+view says `if (error2 != nil)` over `note(error2)`. It is typed as a
+nilable word, so a result chosen by it resolves:
+`return ((error2 != nil) ? (… + 200) : (… + r1))` for `both`, and
+`throw error` for `catch { throw error }` at -Onone.
+
+No token is made for a typed throw (its error is in x0 or a buffer, x21
+only a flag), an async callee, an accessor (its printed type never shows
+its own effect), or a call entered with x21 holding a known value that is
+not the armed nil: a callee that returns normally leaves x21 as it found
+it. A call run again forgets its earlier token.
+
+Blast radius: 36 files, 1,223 lines in the structured view (30 and 319
+in the flat view). Nearly all are the test renamed where a function has
+several throwing calls (`if (error == nil)` to `if (error3 == nil)`) and
+a catch operand named (`swift_errorRelease(error)`,
+`swift_unexpectedError(error, …)`, `swift_willThrow(error)`,
+`Foundation._convertErrorToNSError(error)`). A test of a copy of x21
+that read as a raw register is named (`if (x26 == 0)`), and eight exits
+resolved, among them `Reconstruction`'s `return ((error != nil) ? -1 :
+r0)` and `TypedCatch.caughtLoose`'s `return ((error != nil) ? r2 : r1)`.
+Cost: instructions +0.10% over 3,864 renders.
+
+**OPEN.** The kept error reads `((error1 != nil) ? error1 : 0)` where it
+is `error1` alone. At -Osize the catch is outlined and its operands are
+`?`. Optimized, a rethrow that shares its `ret` with the normal return
+is still `machine_return()`.
+
+Command: `swiftdc disasm Fixtures/Sample/libCallError.dylib --structured -f 'CallError.both('`.
+
 ## 2026-11-30: sprint C03-c, a merged function reads its appended inputs
 
 **FIXED (completeness).** LLVM's function merging keeps one body for

@@ -603,6 +603,12 @@ $SWIFTC -parse-as-library -Onone -emit-library -module-name MergedClosure merged
 $SWIFTC -parse-as-library -O -emit-library -module-name MergedClosure mergedclosure.swift -o libMergedClosure.opt.dylib
 $SWIFTC -parse-as-library -Osize -emit-library -module-name MergedClosure mergedclosure.swift -o libMergedClosure.size.dylib
 
+echo "==> the error a throwing call left, in its catch (callerror.swift against callerrorkit.swift, -Onone, -O and -Osize)"
+$SWIFTC -parse-as-library -O -emit-library -emit-module -module-name CallErrorKit callerrorkit.swift -o libCallErrorKit.dylib
+$SWIFTC -parse-as-library -Onone -emit-library -module-name CallError -I . -L . -lCallErrorKit callerror.swift -o libCallError.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name CallError -I . -L . -lCallErrorKit callerror.swift -o libCallError.opt.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name CallError -I . -L . -lCallErrorKit callerror.swift -o libCallError.size.dylib
+
 echo "==> a method specialized to drop its dead self (deadself.swift, -O and -Osize)"
 $SWIFTC -parse-as-library -O -emit-library -module-name DeadSelf deadself.swift -o libDeadSelf.opt.dylib
 $SWIFTC -parse-as-library -Osize -emit-library -module-name DeadSelf deadself.swift -o libDeadSelf.size.dylib

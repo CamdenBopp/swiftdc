@@ -83,6 +83,10 @@ public enum TypeInference {
         case .local:
             // A loop induction variable is a Swift `Int` index — signed.
             return .signedInteger(nil)
+        case .callError:
+            // A call's error register: the error box, or nil when the call
+            // returned. Its test against 0 is a nil check.
+            return ValueType(category: .optional, width: 64, signedness: .unknownSign)
         case .immediate:
             return ValueType(category: .integer, width: nil, signedness: .unknownSign)
         case .binary(let op, let lhs, let rhs):

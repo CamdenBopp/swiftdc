@@ -173,6 +173,10 @@ public indirect enum AbstractValue: Equatable, Sendable {
     /// address, for a callee whose signature returns a `Swift.String`: with
     /// `.callResult` of the same call in x0, the whole String.
     case callResultHigh(UInt64)
+    /// What the untyped-throwing call at this instruction address left in
+    /// x21 (swifterror): that call's error, or nil when it returned. Nothing
+    /// is known of the error itself.
+    case callError(UInt64)
     /// A named source-level method argument. Objective-C's explicit arguments
     /// begin in x2 (after `self` and `_cmd`), so metadata can seed these without
     /// guessing and keep `arg0` alive through register moves and stack spills.
@@ -584,6 +588,10 @@ public struct FunctionAnalysis: Sendable {
     public var exitValues: [UInt64: AbstractValue] = [:]
     /// x21 at each `ret`: in a throwing Swift function, the error it returns.
     public var exitErrorValues: [UInt64: AbstractValue] = [:]
+    /// The calls whose x21 afterwards is a `.callError` token: the
+    /// function's untyped-throwing calls. With more than one, a renderer
+    /// numbers their errors, since a flat listing does not scope them.
+    public var callErrorSites: Set<UInt64> = []
     /// For a `ret` whose block several paths reach: x21 at the `ret` along each
     /// path, keyed by the last instruction of the predecessor block it comes
     /// from. A throw that falls into the normal epilogue merges with the
@@ -1128,6 +1136,10 @@ public struct ValueTracer: Sendable {
         /// generic error, which comes back in x0 or through a buffer, with
         /// x21 only the flag. Plain `throws` returns the error in x21.
         let throwsTypedError: Bool
+        /// The callee's own signature is plain `throws` (or throws an
+        /// existential error) and it is not async: its error, if any, is
+        /// the box it leaves in x21.
+        let throwsUntypedError: Bool
         let provablyDoesNotThrow: Bool
         /// A runtime call that returns its x0 argument (`objc_retain`).
         let returnsArgument: Bool
@@ -1180,6 +1192,8 @@ public struct ValueTracer: Sendable {
             throwsByName = callee.contains(" throws")
             throwsTypedError = DisassembledFunction.splitSignature(callee)?.thrownType
                 .map { !Self.existentialErrorTypes.contains($0) } ?? false
+            throwsUntypedError = !throwsTypedError && !asyncSignature
+                && DisassembledFunction.splitSignature(callee)?.isThrowing == true
             provablyDoesNotThrow = bodyPreservesSwiftError || ((!DisassembledFunction.isARCReferenceHelper(callee) || arcIdentityContract)
                 && (ValueTracer.hasNonThrowingLanguageContract(callee)
                     || ((nonThrowingABIContract || arcIdentityContract)
@@ -1647,6 +1661,9 @@ public struct ValueTracer: Sendable {
                    let value = registers[.x(21)], value != .unknown {
                     result.exitErrorValues[insn.address] = value
                 }
+                if insn.controlFlow == .call, Self.leavesCallError(facts.call(insn)) {
+                    result.callErrorSites.insert(insn.address)
+                }
                 // Also at a proven async return (a `br` through the context's
                 // ResumeParent): a Double-returning async function delivers in
                 // v0 there. Not at other branches: a recorded v0 would make the
@@ -1925,6 +1942,50 @@ public struct ValueTracer: Sendable {
             previous = byte
         }
         return false
+    }
+
+    /// Whether x21 after the call is that call's own error token.
+    static func leavesCallError(_ call: CallFacts) -> Bool {
+        call.throwsByName && !call.provablyDoesNotThrow && call.throwsUntypedError
+    }
+
+    /// Whether x21 before a throwing call can be the nil it is armed with:
+    /// a zero, an earlier call's error register (nil wherever execution
+    /// goes on to another call), or nothing known. A callee that returns
+    /// normally leaves x21 as it found it, so over any other value the
+    /// register afterwards is not the call's error alone.
+    static func mayBeArmed(_ value: AbstractValue?) -> Bool {
+        switch value {
+        case nil, .unknown?, .immediate(0)?, .callError?: true
+        // Where two paths meet: the catch's re-armed zero and the error
+        // register of the call that returned.
+        case .select(_, let whenTrue, let whenFalse)?: mayBeArmed(whenTrue) && mayBeArmed(whenFalse)
+        default: false
+        }
+    }
+
+    /// Whether a value is, or is built from, the error token of the call
+    /// at `site`.
+    static func mentionsCallError(_ value: AbstractValue, of site: UInt64) -> Bool {
+        switch value {
+        case .callError(let own): own == site
+        case .loadedFrom(let base, _): mentionsCallError(base, of: site)
+        case .unary(_, let operand): mentionsCallError(operand, of: site)
+        case .binary(_, let lhs, let rhs): mentionsCallError(lhs, of: site) || mentionsCallError(rhs, of: site)
+        case .select(let condition, let whenTrue, let whenFalse):
+            mentionsCallError(condition, of: site) || mentionsCallError(whenTrue, of: site)
+                || mentionsCallError(whenFalse, of: site)
+        case .aggregate(let parts): parts.contains { mentionsCallError($0, of: site) }
+        default: false
+        }
+    }
+
+    /// A call run again (a loop) leaves a new error under the same token:
+    /// whatever still holds its earlier one becomes unknown, so a token
+    /// names one execution's error.
+    static func forgetCallError(of site: UInt64, in registers: inout State) {
+        let stale = registers.filter { mentionsCallError($0.value, of: site) }.keys.map { $0 }
+        for key in stale { registers[key] = .unknown }
     }
 
     /// Whether a call cannot return a Swift error in x21: an independently
@@ -2377,8 +2438,16 @@ public struct ValueTracer: Sendable {
             // carrying a live value across the call, is untouched.
             // A declared throws signature does not defeat an exact proof
             // that this particular body hands the error register back.
+            // Where the callee's own signature is untyped `throws`, x21
+            // after the call is that call's error and no other: a token
+            // of this site, so the catch's operand is nameable.
             if call.throwsByName && !call.provablyDoesNotThrow {
-                registers[.x(21)] = .unknown
+                if Self.leavesCallError(call), Self.mayBeArmed(registers[.x(21)]) {
+                    Self.forgetCallError(of: insn.address, in: &registers)
+                    registers[.x(21)] = .callError(insn.address)
+                } else {
+                    registers[.x(21)] = .unknown
+                }
             }
             // The same convention when the name cannot say. Zeroing x21 right
             // before a call is how a caller arms swifterror, so unless the

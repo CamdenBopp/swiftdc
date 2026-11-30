@@ -14,10 +14,15 @@ private func pseudo(_ name: String, in path: String) async throws -> String? {
 /// `swift_errorRelease` whose object was unknown read `swift_errorRelease()`,
 /// a call that takes nothing.
 @Test func aKnownArityCallKeepsItsUnknownParametersIfPresent() async throws {
-    guard let text = try await pseudo("SwiftErrorProbe.tryHidden(", in: "Fixtures/Sample/libSwiftErrorProbe.dylib")
+    // The setter releases the error it replaces, a word loaded from the
+    // object: unknown, and still one parameter. (`tryHidden`'s release, the
+    // first example, now names its call's error.)
+    guard let text = try await pseudo("TV.Holder.stored.setter", in: "Fixtures/Sample/libThrowValue.O.dylib")
     else { return }
     #expect(text.contains("swift_errorRelease(?)"), Comment(rawValue: text))
     #expect(!text.contains("swift_errorRelease()"), Comment(rawValue: text))
+    let hidden = try #require(try await pseudo("SwiftErrorProbe.tryHidden(", in: "Fixtures/Sample/libSwiftErrorProbe.dylib"))
+    #expect(hidden.contains("swift_errorRelease(error)"), Comment(rawValue: hidden))
 }
 
 /// And no more than its parameters: `memset` read stale x3 and x4 as two
