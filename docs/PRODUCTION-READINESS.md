@@ -61,6 +61,50 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-11-30: sprint F02-b, a specialization that drops its self keeps its formals
+
+**FIXED (completeness).** `function signature specialization <Arg[1] =
+Dead> of DeadSelf.Pair.none(Swift.Int) -> Swift.Int` is the method with
+its unread `self` removed. Any clause but an ownership change made the
+entry decline its whole printed signature, so on `deadself.swift` at -O
+its body, `n &* 3`, rendered `return ?`.
+
+`Arg[n]` counts the formals first. A dead argument at or past their count
+is `self` (or a capture), and every formal is still where the name prints
+it, so the entry is seeded from its formals:
+`return (arg0 + (arg0 << 1))`, and under a generic specialization
+`Wrap<Double>.size` is `return (arg0 + 8)`. The count is trusted only
+where the arguments are exactly the formals
+(`formalCountWhenArgumentsAreItsFormals`): a synchronous function, a
+result returned in registers (an `@out` result is argument 0), no typed
+error and no tuple formal.
+
+Two things were wrong on the way and are pinned. Following the printed
+method at the call made the thunk read
+`Pair.none(arg0, self.a, self.b)`, resurrecting the receiver, so a call to
+a specialization with a dead argument stays bounded by its body. And that
+exclusion first covered every specialization touching `self`, which took
+the arguments off calls to ownership-only ones
+(`<Arg[1] = Owned To Guaranteed> of … dropFirst(1)` became
+`dropFirst(?, ?, ?, …)` in libSwiftIfConfig); it now applies to `Dead`
+alone.
+
+Declined, and pinned: a dead formal (`<Arg[0] = Dead> of helper(Int,
+Int)`, which moves the one after it), and a dead formal together with a
+dead self.
+
+Blast radius (`--real --perf`, 3,824 renders): 6 fixtures, 24 lines in
+each pseudocode view. Outside the new fixture, seven specialized entries
+in libF6Classes, libStructFamily, libClassMetatype, libThrowingGetter and
+libFieldVTable went from `return ?` or `(?)` to their formals, checked
+against source (`static func stat(_ x: Int) -> Int { x &* 43 }`;
+`1239 + 3*k0 + 5*k1`). Instructions +0.15%, footprint +0.32%.
+
+**OPEN (completeness).** An exploded `self` (`Arg[1] = Exploded`), whose
+pieces follow the formals, and any clause that removes a formal still
+decline the entry.
+
+
 ## 2026-11-30: sprint E01-a, a parked error register is still zero when restored
 
 **FIXED (completeness).** On the path where a test found no error, swiftc

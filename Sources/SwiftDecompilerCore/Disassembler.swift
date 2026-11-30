@@ -7345,12 +7345,48 @@ public struct Disassembler: Sendable {
         guard name.hasPrefix(prefix) else { return true }
         guard let end = name.range(of: "> of ") else { return false }
         let clause = name[name.index(name.startIndex, offsetBy: prefix.count) ..< end.lowerBound]
-        guard clause.wholeMatch(of: /Arg\[\d+\] = (Owned To Guaranteed|Guaranteed To Owned)(, Arg\[\d+\] = (Owned To Guaranteed|Guaranteed To Owned))*/) != nil
+        guard clause.wholeMatch(of: /Arg\[\d+\] = (Owned To Guaranteed|Guaranteed To Owned|Dead)(, Arg\[\d+\] = (Owned To Guaranteed|Guaranteed To Owned|Dead))*/) != nil
         else { return false }
+        let rest = String(name[end.upperBound...])
+        // A dead argument past the formals is `self` or a capture: nothing
+        // before it moves, so each formal is where the name prints it
+        // (`<Arg[1] = Dead> of Pair.none(Swift.Int)` still takes its Int in
+        // x0). One among the formals shifts those after it and declines.
+        let dead = clause.matches(of: /Arg\[(\d+)\] = Dead/).compactMap { Int($0.output.1) }
+        if !dead.isEmpty {
+            guard let formals = formalCountWhenArgumentsAreItsFormals(rest), dead.allSatisfy({ $0 >= formals })
+            else { return false }
+        }
         // A specialization of a specialization keeps the layout only if
         // both do: `<Arg[1] = Owned To Guaranteed> of <Arg[0] = [Closure
         // Propagated …]> of …` takes the inner one's registers.
-        return signatureSpecializationKeepsLayout(String(name[end.upperBound...]))
+        return signatureSpecializationKeepsLayout(rest)
+    }
+
+    /// Whether any clause of a function signature specialization, at any
+    /// depth of the name, removes an argument (`Arg[n] = Dead`).
+    static func signatureSpecializationDropsAnArgument(_ name: String) -> Bool {
+        let original = withoutSpecializationClauses(name)
+        return name.dropLast(original.count).contains(/Arg\[\d+\] = Dead/)
+    }
+
+    /// The number of formals of the function `name` prints, when a
+    /// specialization's `Arg[n]` counts exactly those before anything
+    /// else: a synchronous function with a result returned in registers
+    /// (an `@out` result is argument 0 and shifts every index), no typed
+    /// error and no tuple formal (which is one argument per element). Nil
+    /// otherwise.
+    static func formalCountWhenArgumentsAreItsFormals(_ name: String) -> Int? {
+        let original = withoutSpecializationClauses(name)
+        guard let signature = DisassembledFunction.splitSignature(original), !signature.isAsync,
+              // A typed error returned indirectly is an argument as well.
+              signature.thrownType == nil,
+              SwiftLowering.of(signature.result).isDirect,
+              let list = DisassembledFunction.outermostArgumentListRange(of: signature.head)
+        else { return nil }
+        let formals = DisassembledFunction.splitTopLevelArguments(signature.head[list])
+        guard !formals.contains(where: { Self.parameterType($0).hasPrefix("(") }) else { return nil }
+        return formals.count
     }
 
     /// The register→source-argument-index map to seed for a Swift free function
@@ -9729,7 +9765,14 @@ public struct Disassembler: Sendable {
             switch resolver.specializationClause(at: target, printedName: callee) {
             case .proven(let layout): layout.isComplete
             case .declined: false
+            // A specialization that dropped its `self` keeps its formals'
+            // registers but not the printed method's receiver: laid out as
+            // that method, a call to `<Arg[1] = Dead> of Pair.none(Int)`
+            // read `none(arg0, self.a, self.b)`. Its body bounds the call.
+            // An ownership change of `self` drops nothing, and still
+            // follows the printed signature.
             case .absent: Self.signatureSpecializationKeepsLayout(callee)
+                && !Self.signatureSpecializationDropsAnArgument(callee)
             }
         }
         var unprovenTypedErrorSites = Set<UInt64>()
