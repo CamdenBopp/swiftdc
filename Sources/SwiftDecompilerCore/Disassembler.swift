@@ -6423,8 +6423,9 @@ public struct Disassembler: Sendable {
     /// member takes `self` in x20. Static members, allocating initializers,
     /// thunks and free functions do not parse to an instance member.
     static func isClassInstanceMember(_ callee: String, classTypeIndex: ClassTypeIndex) -> Bool {
+        // A class's initializing entry takes the object it initializes.
         guard DisassembledFunction.signatureKnown(displayName: callee, objcSignature: nil),
-              let qualified = qualifiedSelfTypeFromDemangledName(callee)
+              let qualified = qualifiedSelfTypeFromDemangledName(callee) ?? qualifiedInitializedType(callee)
         else { return false }
         return classTypeIndex.isClass(qualified)
     }
@@ -6638,11 +6639,19 @@ public struct Disassembler: Sendable {
         if let arrow = DisassembledFunction.topLevelRange(of: " -> ", in: head) {
             head = String(head[..<arrow.lowerBound])
         }
-        if let colon = head.range(of: " : ") { head = String(head[..<colon.lowerBound]) }
+        let property = head.range(of: " : ")
+        if let property { head = String(head[..<property.lowerBound]) }
         head = stripSignature(head)
         guard !nonInstanceMarkers.contains(where: head.contains) else { return nil }
 
         let parts = head.split(separator: ".").map(String.init)
+        // `Type.init(…) -> Type` is an initializer, where `Type.property.init
+        // : T` is a property's init accessor. Read as the accessor, a nested
+        // type's initializer was a member of the type around it:
+        // `Outer.Inner.init` stored `self.first`, a field of Outer. An
+        // initializer is no instance member by its name: what it holds in
+        // x20 depends on its kind (`classInitializerSelfType`).
+        if parts.last == "init", property == nil { return nil }
         // `deinit` is a member of the type, not an accessor of a property:
         // `Mod.Node.deinit` is Node's, and read as an accessor it named the
         // module.
@@ -6666,7 +6675,8 @@ public struct Disassembler: Sendable {
         // A qualified self type needs its own descriptor's map: falling back to
         // the simple name could borrow another type's fields. (Recovered from
         // the pre-merge stash 983aa25.)
-        if let qualified = qualifiedSelfTypeFromDemangledName(function.analysisName) {
+        if let qualified = qualifiedSelfTypeFromDemangledName(function.analysisName)
+            ?? qualifiedInitializedType(function.analysisName) {
             guard qualified.split(separator: ".").last.map(String.init) == simpleName else { return nil }
             return fieldMaps[qualified]
         }

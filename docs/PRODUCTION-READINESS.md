@@ -88,6 +88,20 @@ with it (RuntimeArity's `swift_getObjectType(self)`, RuntimeSignature's
 `swift_defaultActor_initialize(self)`). Cost: instructions +0.28% over
 3,876 renders.
 
+**FIXED (soundness), the commit after.** An initializer's name was read
+as a property's init accessor (`Type.property.init : T`), which puts the
+type one component further out. `Outer.Inner.init`, storing Inner's `a`
+and `b`, rendered `self.first = arg0` and `self.second = (5 * arg0)`,
+fields of Outer, and `FieldWrites.FieldWrites.init` found its layout only
+because its module and class share a name. An initializer is no longer
+an instance member by its name, and its field map is looked up by the
+type it initializes, qualified: `self.a = arg0`, and of two classes named
+`Inner`, each its own (`self.x = (arg0 + 7)`). A call to a class's
+initializing entry is recognised as one directly, so it shows the object
+it passes: `F4.Node.init(k:)(self: self, arg0)` for a `super.init`, and
+`SyntaxRewriter.init(viewMode:)(self: r0, ?)` after its allocation. 37
+files, 540 lines; instructions +0.13%.
+
 **OPEN.** One operand got worse: in F6's `Owner.init` at -O,
 `swift_unownedRetain(r0)` reads `swift_unownedRetain(?)`, its register
 now a read of the unowned field just stored. A failable, throwing or

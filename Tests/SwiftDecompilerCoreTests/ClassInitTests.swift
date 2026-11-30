@@ -87,3 +87,43 @@ func onlyAnInitializingClassEntryHasAnObjectIfPresent(image: String) async throw
     #expect(Disassembler.qualifiedInitializedType("M.T.p.getter : Swift.Int") == nil)
 }
 
+/// An initializer's name was read as a property's init accessor, which
+/// puts the type one component further out: `Outer.Inner.init`, storing
+/// Inner's `a` and `b`, rendered `self.first = arg0` and `self.second = (5
+/// * arg0)`, fields of Outer. It is never given the enclosing type's.
+@Test(arguments: images)
+func aNestedInitializerIsNotAMemberOfItsOuterTypeIfPresent(image: String) async throws {
+    guard let inner = try await text("Outer.Inner.init(", in: image) else { return }
+    #expect(!inner.contains("first") && !inner.contains("second"), "\(inner)")
+    // With the type read right, its own layout names the stores.
+    #expect(inner.hasPrefix(image == unoptimized
+        ? "self.a = arg0\nself.b = (5 * arg0)" : "(self.a, self.b) = (arg0, (arg0 + (arg0 << 2)))"), "\(inner)")
+    // Two classes named Inner: each by its own qualified layout.
+    let other = try #require(try await text("Other.Inner.init(", in: image))
+    #expect(other.hasPrefix(image == unoptimized
+        ? "self.x = (arg0 + 7)\nself.y = arg0" : "(self.x, self.y) = ((arg0 + 7), arg0)"), "\(other)")
+    // The allocating entry still hands its new object to the initializer.
+    let allocating = try #require(try await text("Outer.Inner.__allocating_init(", in: image))
+    #expect(allocating.contains("ClassInit.Outer.Inner.init(self: r0, arg0)"), "\(allocating)")
+    let value = try #require(try await text("Outer.Value.init(", in: image))
+    #expect(!value.contains("first") && !value.contains("second") && !value.contains("self"), "\(value)")
+}
+
+/// The name alone: an initializer has an argument list and a result, a
+/// property's init accessor a `: Type`.
+@Test func anInitializerNameIsNotAnAccessorName() {
+    #expect(Disassembler.selfTypeFromDemangledName("M.Outer.Inner.init(Swift.Int) -> M.Outer.Inner") == nil)
+    #expect(Disassembler.selfTypeFromDemangledName("M.T.init() -> M.T") == nil)
+    #expect(Disassembler.qualifiedSelfTypeFromDemangledName("M.Outer.Inner.init(Swift.Int) -> M.Outer.Inner") == nil)
+    #expect(Disassembler.selfTypeFromDemangledName("M.T.p.init : Swift.Int") == "T")
+    #expect(Disassembler.selfTypeFromDemangledName("M.T.p.getter : Swift.Int") == "T")
+    #expect(Disassembler.selfTypeFromDemangledName("M.T.run(Swift.Int) -> Swift.Int") == "T")
+    #expect(Disassembler.selfTypeFromDemangledName("M.T.deinit") == "T")
+    // A call to a class's initializing entry passes its object, whatever
+    // the type around the class is.
+    let classes = ClassTypeIndex(qualifiedClassNames: ["M.Outer.Inner", "M.C"])
+    #expect(Disassembler.isClassInstanceMember("M.Outer.Inner.init(Swift.Int) -> M.Outer.Inner", classTypeIndex: classes))
+    #expect(Disassembler.isClassInstanceMember("M.C.init(Swift.Int) -> Swift.Optional<M.C>", classTypeIndex: classes))
+    #expect(!Disassembler.isClassInstanceMember("M.Outer.init() -> M.Outer", classTypeIndex: classes))
+    #expect(!Disassembler.isClassInstanceMember("M.C.__allocating_init(Swift.Int) -> M.C", classTypeIndex: classes))
+}
