@@ -61,6 +61,43 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-11-30: sprint C03-c, a merged function reads its appended inputs
+
+**FIXED (completeness).** LLVM's function merging keeps one body for
+functions that differ only in constants and appends a parameter for each
+difference. The merged body was seeded from the signature its name
+prints, so the appended word was unknown: on `mergedclosure.swift` at -O,
+`merged closure #1 (Int, Int) -> Int` rendered `mix(arg0, ?)` for
+`mix(a, 1001)`, beside thunks that showed the call
+`merged closure #1 (arg0, arg1, 2002)`.
+
+A `merged` function's entry now takes x0 through the highest general
+register its body reads before writing (the register summary's own
+proof), each named by position: `mix(arg0, arg2)`, and with no formals
+`mix(mix(arg0, 3), 9)`. `arg<n>` past the formals is the n-th input
+word, as the thunk's call passes it; it is not given an original's
+constant, a capture's name or `self`. It applies only where every formal
+is one general register in order, so the next register is the first
+appended word. With a float, struct or generic formal, or an async body,
+the entry is as it was: `blend(arg0, ?)` for the `(Double, Int)` closure.
+
+Blast radius: 20 fixtures and libraries, 96 lines in the structured view,
+every one inside a `merged` function gaining named inputs
+(`swift_allocObject(arg1, 24, 7)`, `mem64[x0 + 0x38] = arg1`,
+`indirect_jump(arg1)`, `memmove(?, (arg3 + 32), ?)` in the merged
+`_ArrayBuffer._consumeAndCreateNew` specializations of
+libSwiftParserDiagnostics). Cost: instructions +0.21% over 3,848 renders.
+
+**OPEN.** A merged partial-apply forwarder's context (x20) is not seeded:
+its capture reads `?`. A thunk whose closure has a float formal prints
+the call without it (`merged closure #1 (arg1, 41)` for
+`(a, b, 41)`), which predates this change. At -Osize the merged body is
+outlined and its calls read `OUTLINED_FUNCTION_1(?, ?, ?)`. No fixture has
+a merged async function, so the async decline is pinned only by the unit
+test.
+
+Command: `swiftdc disasm Fixtures/Sample/libMergedClosure.opt.dylib --structured -f 'merged closure #1 (Swift.Int, Swift.Int)'`.
+
 ## 2026-11-30: sprint L01-e, a pointer's metatype is not a pointer
 
 **FIXED (soundness).** A typed pointer was recognised by the start of its

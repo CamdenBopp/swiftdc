@@ -1,0 +1,109 @@
+import Foundation
+import Testing
+@testable import SwiftDecompilerCore
+
+/// Sprint C03-c. LLVM's function merging keeps one body for closures that
+/// differ only in a constant and appends a parameter for it. The merged
+/// body read that word unseeded: `merged closure #1 (Int, Int) -> Int`
+/// rendered `mix(arg0, ?)` for `mix(a, 1001)` and its siblings, while the
+/// thunks beside it showed the call `merged closure #1 (arg0, arg1, 1001)`.
+/// mergedclosure.swift states each closure's true behaviour.
+private let optimized = ["libMergedClosure.opt.dylib", "libMergedClosure.size.dylib"]
+
+private func functions(in image: String) async throws -> [DisassembledFunction]? {
+    let path = "Fixtures/Sample/\(image)"
+    guard FileManager.default.fileExists(atPath: path) else { return nil }
+    return try await withStableDependencies { try await Disassembler(preset: .default).disassemble(path: path) }
+}
+
+private func body(_ function: DisassembledFunction) -> String {
+    function.renderStructured().components(separatedBy: "\n").dropFirst().dropLast()
+        .map { $0.trimmingCharacters(in: .whitespaces) }.joined(separator: "\n")
+}
+
+private func merged(_ signature: String, in functions: [DisassembledFunction]) throws -> String {
+    body(try #require(functions.first { $0.displayName.hasPrefix("merged closure #1 \(signature) -> Swift.Int in ") }, "\(signature)"))
+}
+
+/// The appended constant is the word after the formals, named by position
+/// as the thunk's call passes it. No original's constant and no capture
+/// name is put on it.
+@Test func aMergedClosureReadsItsAppendedConstantIfPresent() async throws {
+    guard let functions = try await functions(in: "libMergedClosure.opt.dylib") else { return }
+    #expect(try merged("(Swift.Int, Swift.Int)", in: functions) == """
+        let r0 = MergedClosure.mix(arg0, arg2)
+        let r1 = MergedClosure.mix(r0, MergedClosure.mix(arg1, arg0))
+        return (MergedClosure.mix(arg1, 7) + r1)
+        """)
+    let thunk = try #require(functions.first { $0.displayName.hasPrefix("closure #1 (Swift.Int, Swift.Int) -> Swift.Int in MergedClosure.second()") })
+    #expect(body(thunk) == "merged closure #1 (arg0, arg1, 2002)")
+}
+
+/// With no formals the constant is the only input; with a float formal the
+/// constant's place among the general registers is not the formal count, so
+/// it stays unknown and the formals keep their own names.
+@Test(arguments: optimized)
+func aMergedClosuresInputIsPlacedOnlyAfterGeneralFormalsIfPresent(image: String) async throws {
+    guard let functions = try await functions(in: image) else { return }
+    #expect(try merged("()", in: functions) == """
+        let r0 = MergedClosure.mix(MergedClosure.mix(arg0, 3), 9)
+        return (MergedClosure.mix(arg0, 4) + r0)
+        """)
+    #expect(try merged("(Swift.Double, Swift.Int)", in: functions) == """
+        let r0 = MergedClosure.blend(arg0, ?)
+        let r1 = MergedClosure.blend(arg0, arg1)
+        return ((r1 + r0) + MergedClosure.mix(arg1, 5))
+        """)
+}
+
+/// Unoptimized, nothing is merged: each closure keeps its own constant.
+@Test func nothingIsMergedUnoptimizedIfPresent() async throws {
+    guard let functions = try await functions(in: "libMergedClosure.dylib") else { return }
+    #expect(!functions.contains { $0.displayName.hasPrefix("merged ") })
+    let second = try #require(functions.first { $0.displayName.hasPrefix("closure #1 (Swift.Int, Swift.Int) -> Swift.Int in MergedClosure.second()") })
+    #expect(body(second).contains("MergedClosure.mix(arg0, 2002)"), "\(body(second))")
+}
+
+/// The convention itself: only a `merged` name, only past formals that are
+/// each one general register in order, and only as far as the body proves.
+@Test func aMergedEntryAppendsOnlyBodyProvenWords() {
+    let two = MethodEntryConvention.swiftFunction(scalarArguments: ["x0": 0, "x1": 1])
+    let three = MethodEntryConvention.swiftFunction(scalarArguments: ["x0": 0, "x1": 1, "x2": 2])
+    func entry(_ ordinary: MethodEntryConvention?, name: String = "merged closure #1 (Swift.Int, Swift.Int) -> Swift.Int in M.f()",
+               formals: Int? = 2, proven: Int = 3) -> MethodEntryConvention? {
+        Disassembler.mergedInputEntry(ordinary, name: name, formals: formals, provenArgumentCount: proven)
+    }
+    #expect(entry(two) == three)
+    #expect(entry(two, proven: 8) == .swiftFunction(scalarArguments: Dictionary(uniqueKeysWithValues: (0 ..< 8).map { ("x\($0)", $0) })))
+    // Not merged, no parsed signature, nothing more proven, more than the
+    // registers there are.
+    #expect(entry(two, name: "closure #1 (Swift.Int, Swift.Int) -> Swift.Int in M.f()") == two)
+    #expect(entry(two, formals: nil) == two)
+    #expect(entry(two, proven: 2) == two)
+    #expect(entry(two, proven: 9) == two)
+    // An async body: x0 of a resume funclet is the awaited result.
+    #expect(Disassembler.mergedInputEntry(two, name: "merged f(Swift.Int, Swift.Int) async -> ()", formals: 2,
+                                          provenArgumentCount: 3, isAsync: true) == two)
+    #expect(Disassembler.mergedInputEntry(nil, name: "merged f() async -> ()", formals: 0,
+                                          provenArgumentCount: 1, isAsync: true) == nil)
+    // No formals: the appended words are all there is. Nothing proven
+    // leaves it without a convention.
+    #expect(entry(nil, formals: 0, proven: 1) == .swiftFunction(scalarArguments: ["x0": 0]))
+    #expect(entry(nil, formals: 0, proven: 0) == nil)
+    #expect(entry(nil) == nil)
+    // A formal that is not placed, or not in a general register.
+    let partial = MethodEntryConvention.swiftFunction(scalarArguments: ["x0": 0])
+    #expect(entry(partial) == partial)
+    let mixed = MethodEntryConvention.swiftFunction(scalarArguments: ["v0": 0, "x0": 1])
+    #expect(entry(mixed) == mixed)
+    // Metadata, witness tables, existential tables, struct fields.
+    for other in [
+        MethodEntryConvention.swiftFunction(scalarArguments: ["x0": 0, "x1": 1], genericMetadata: ["x2": "T"]),
+        .swiftFunction(scalarArguments: ["x0": 0, "x1": 1], genericWitnessTables: ["x2": 0]),
+        .swiftFunction(scalarArguments: ["x0": 0, "x1": 1], existentialTables: ["x2": 0]),
+        .swiftFunction(scalarArguments: ["x0": 0, "x1": 1], argumentFields: ["x2": [1, 8]]),
+        .swiftInstance(scalarArguments: ["x0": 0, "x1": 1]),
+    ] {
+        #expect(entry(other) == other)
+    }
+}

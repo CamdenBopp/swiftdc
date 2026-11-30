@@ -598,6 +598,11 @@ $SWIFTC -parse-as-library -Onone -emit-library -module-name PointerField pointer
 $SWIFTC -parse-as-library -O -emit-library -module-name PointerField pointerfield.swift -o libPointerField.opt.dylib
 $SWIFTC -parse-as-library -Osize -emit-library -module-name PointerField pointerfield.swift -o libPointerField.size.dylib
 
+echo "==> closures the optimizer merged, with their appended constants (mergedclosure.swift, -Onone, -O and -Osize)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name MergedClosure mergedclosure.swift -o libMergedClosure.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name MergedClosure mergedclosure.swift -o libMergedClosure.opt.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name MergedClosure mergedclosure.swift -o libMergedClosure.size.dylib
+
 echo "==> a method specialized to drop its dead self (deadself.swift, -O and -Osize)"
 $SWIFTC -parse-as-library -O -emit-library -module-name DeadSelf deadself.swift -o libDeadSelf.opt.dylib
 $SWIFTC -parse-as-library -Osize -emit-library -module-name DeadSelf deadself.swift -o libDeadSelf.size.dylib

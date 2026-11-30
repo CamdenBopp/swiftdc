@@ -2423,9 +2423,16 @@ public struct Disassembler: Sendable {
         // forwarder, a generic one, and one whose name already gave it a
         // receiver (it is then no `swiftFunction`) are left as they were.
         let hasAsyncSignature = function.layoutName.flatMap { DisassembledFunction.splitSignature($0) }?.isAsync == true
+        let isAsyncBody = function.asyncFunclet != nil || metadataFunclet != nil || hasAsyncSignature
+        // A merged function takes its originals' formals and then one
+        // word for each constant they differed in.
+        let mergedEntry = Self.mergedInputEntry(
+            ordinaryEntry, name: function.analysisName ?? "", formals: Self.formalCount(of: function),
+            provenArgumentCount: context.registerSummaries[function.startAddress]?.provenArgumentCount ?? 0,
+            isAsync: isAsyncBody)
         let closureEntry = Self.closureContextEntry(
-            ordinaryEntry, isForwarder: Self.isPartialApplyForwarder(function),
-            isAsync: function.asyncFunclet != nil || metadataFunclet != nil || hasAsyncSignature,
+            mergedEntry, isForwarder: Self.isPartialApplyForwarder(function),
+            isAsync: isAsyncBody,
             takesNoFormals: Self.takesNoFormals(function))
         // A class's `static`/`class` method receives the class's metadata
         // in x20, where an instance method has `self`. Its dynamic calls
@@ -9432,14 +9439,55 @@ public struct Disassembler: Sendable {
         return (.swiftValueInstance(seededRegisters: seeds), true)
     }
 
-    /// Whether the function's own signature is `() -> …`: it parses, and
-    /// its parameter list is empty.
-    static func takesNoFormals(_ function: DisassembledFunction) -> Bool {
+    /// The entry convention of a `merged` function. LLVM's function merging
+    /// keeps one body for functions that differ only in constants and
+    /// appends a parameter for each difference, so the body has more inputs
+    /// than the signature its name prints: `merged closure #1 (Int, Int) ->
+    /// Int` read the constant in x2, and unseeded it was `?`.
+    ///
+    /// The appended words are named by position, after the formals, as the
+    /// thunks' calls pass them. Only where the count is the body's own
+    /// proof (the registers it reads before writing) and every formal is
+    /// one general register in order, so the next register is the first
+    /// appended word: with a float, a struct or a generic formal the order
+    /// of the appended words among the banks is not known here. Never an
+    /// async function or funclet: x0 of a resume funclet is the awaited
+    /// result, not an input.
+    static func mergedInputEntry(
+        _ ordinary: MethodEntryConvention?, name: String, formals: Int?, provenArgumentCount: Int, isAsync: Bool = false
+    ) -> MethodEntryConvention? {
+        guard name.hasPrefix("merged "), !isAsync, let formals,
+              provenArgumentCount > formals, provenArgumentCount <= generalArgumentRegisterCount
+        else { return ordinary }
+        let positional = Dictionary(uniqueKeysWithValues: (0 ..< formals).map { ("x\($0)", $0) })
+        switch ordinary {
+        case nil where formals == 0: break
+        case .swiftFunction(let scalars, let metadata, let tables, let existentials, let fields)?
+            where scalars == positional && metadata.isEmpty && tables.isEmpty && existentials.isEmpty && fields.isEmpty:
+            break
+        default: return ordinary
+        }
+        return .swiftFunction(scalarArguments: Dictionary(uniqueKeysWithValues:
+            (0 ..< provenArgumentCount).map { ("x\($0)", $0) }))
+    }
+
+    /// x0 to x7.
+    static let generalArgumentRegisterCount = 8
+
+    /// How many formals the function's own signature prints, where it
+    /// parses.
+    static func formalCount(of function: DisassembledFunction) -> Int? {
         guard isSwiftMangled(function.symbol), let name = function.layoutName,
               let split = DisassembledFunction.splitSignature(name),
               let list = DisassembledFunction.outermostArgumentListRange(of: split.head)
-        else { return false }
-        return DisassembledFunction.splitTopLevelArguments(split.head[list]).isEmpty
+        else { return nil }
+        return DisassembledFunction.splitTopLevelArguments(split.head[list]).count
+    }
+
+    /// Whether the function's own signature is `() -> …`: it parses, and
+    /// its parameter list is empty.
+    static func takesNoFormals(_ function: DisassembledFunction) -> Bool {
+        formalCount(of: function) == 0
     }
 
     /// x19 to x28: the registers a callee hands back as it found them.
