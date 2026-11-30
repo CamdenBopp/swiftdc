@@ -185,7 +185,7 @@ enum SwiftLowering: Equatable, Sendable {
     /// Whether `type` is `generic<…>` itself, not a type nested in it:
     /// `Swift.Dictionary<Swift.Int, Swift.Int>.Iterator` is 40 bytes, and a
     /// prefix test read it as the dictionary's one pointer.
-    private static func isWhole(_ type: String, generic: String) -> Bool {
+    static func isWhole(_ type: String, generic: String) -> Bool {
         guard type.hasPrefix(generic + "<"), type.hasSuffix(">") else { return false }
         var depth = 0
         var previous: Character?

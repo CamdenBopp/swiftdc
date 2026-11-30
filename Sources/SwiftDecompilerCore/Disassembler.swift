@@ -9312,12 +9312,15 @@ public struct Disassembler: Sendable {
         return nil
     }
 
-    /// A single-register pointer type (nil-representable as 0).
+    /// A single-register pointer type (nil-representable as 0): the whole
+    /// type, not one that only starts with its spelling.
+    /// `UnsafePointer<Int>.Type` is a thin metatype in no register, and read
+    /// as a pointer it took x0 from the formal after it.
     static func isSingleRegisterPointer(_ type: String) -> Bool {
         ["Swift.OpaquePointer", "Swift.UnsafeRawPointer", "Swift.UnsafeMutableRawPointer"]
             .contains(type)
-            || type.hasPrefix("Swift.UnsafePointer<")
-            || type.hasPrefix("Swift.UnsafeMutablePointer<")
+            || SwiftLowering.isWhole(type, generic: "Swift.UnsafePointer")
+            || SwiftLowering.isWhole(type, generic: "Swift.UnsafeMutablePointer")
     }
 
     /// A callee named by a bare C identifier: no Swift signature, no

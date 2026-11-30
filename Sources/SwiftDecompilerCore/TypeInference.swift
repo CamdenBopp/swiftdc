@@ -60,10 +60,7 @@ public enum TypeInference {
         if let w = unsignedInts[type] { return .unsignedInteger(w) }
         if let w = floats[type] { return .floating(w) }
         if type == "Swift.Bool" { return .boolean }
-        if type == "Swift.OpaquePointer" || type == "Swift.UnsafeRawPointer"
-            || type == "Swift.UnsafeMutableRawPointer"
-            || type.hasPrefix("Swift.UnsafePointer<")
-            || type.hasPrefix("Swift.UnsafeMutablePointer<") { return .pointer }
+        if Disassembler.isSingleRegisterPointer(type) { return .pointer }
         // A reference (class) optional is a single-register nilable value; typing
         // it `.optional` is what lets its `== 0`/`!= 0` render as `== nil`/`!= nil`.
         if classTypeIndex.referenceOptionalInner(type) != nil {

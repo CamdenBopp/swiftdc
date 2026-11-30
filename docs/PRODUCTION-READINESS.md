@@ -61,6 +61,39 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-11-30: sprint L01-e, a pointer's metatype is not a pointer
+
+**FIXED (soundness).** A typed pointer was recognised by the start of its
+name (`hasPrefix("Swift.UnsafePointer<")`), so `UnsafePointer<Int>.Type`,
+a thin metatype in no register, was placed as a pointer in x0. On
+`pointerfield.swift`, `afterMeta(_ t: UnsafePointer<Int>.Type, _ k: Int)`,
+which is `k &* 9`, rendered `return (9 * arg0)` at -Onone and
+`return (arg0 + (arg0 << 3))` optimized: k's register under the
+metatype's name. The getter of a metatype field,
+`T.t.getter : UnsafePointer<Int>.Type`, rendered `return self.n`.
+
+`isSingleRegisterPointer` now matches the whole generic
+(`SwiftLowering.isWhole`), and `TypeInference.classify` asks it rather
+than repeating the prefix. All three render `return ?`: a metatype formal
+is still unplaced (OPEN below), so nothing after it is named.
+
+The card's own shape needed no change and is now guarded at -Onone, -O
+and -Osize: a struct of one `UnsafePointer`, `UnsafeMutablePointer` or
+`UnsafeRawPointer` field is one register named by the field
+(`return (arg1 + arg0.p)`), and a pointee read claims nothing
+(`return ?`). A buffer-pointer field and weak storage stay unplaced.
+
+Blast radius: only the new fixture, 14 lines in 3 files per view (the
+seven renders above, each to `return ?`). Cost: instructions -0.02% over
+3,836 renders.
+
+**OPEN.** A thin metatype formal (`Int.Type`, `UnsafePointer<Int>.Type`)
+takes no register, and placing it as zero-sized would name the formals
+after it; today the entry declines. A pointee read through an argument
+pointer with no write before it is `?`.
+
+Command: `swiftdc disasm Fixtures/Sample/libPointerField.dylib --structured -f 'PointerField.afterMeta('`.
+
 ## 2026-11-30: sprint F02-b, a specialization that drops its self keeps its formals
 
 **FIXED (completeness).** `function signature specialization <Arg[1] =
