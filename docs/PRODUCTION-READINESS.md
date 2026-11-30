@@ -61,6 +61,38 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-11-30: sprint L03-b, a wrapped scalar is named by its path
+
+**FIXED (completeness).** A struct whose whole value is one field that is
+itself a one-field struct travels as that field's register (IRGen adds
+each represented field at its own offset). A register was seeded only
+where the struct's own field was a scalar, so on `nestedfield.swift`
+`read(_ o: Outer, _ k: UInt64)`, `o.i.n &- k`, rendered `return ?` at
+every level.
+
+`SwiftLowering.scalarFieldPath` follows a field that covers the
+register's bytes exactly down through such wrappers to the scalar, and
+the register is seeded and named by the whole path:
+`return (arg0.i.n - arg1)`, `(arg0.r.d - arg1)` in the float bank, and
+`(arg1 * arg0.o.i.n)` three levels down. A class-typed field is one word
+and ends the path (`arg0.r.b`); its instance layout is never descended
+into. Two fields sharing a register, a generic inner layout, a recursive
+one and a field that is not at the wrapper's bytes give no path, and the
+register stays unnamed.
+
+One pinned expectation moved: OrderedReceiver's `Nested.sum`, a receiver
+whose first register is a one-`Int16` struct, was `return ?` and is its
+true sum.
+
+Blast radius: the new fixture and that one function, 30 lines in 4
+files. Cost: instructions -0.04% over 3,888 renders.
+
+**OPEN.** A receiver's register is named by the wrapper field
+(`return (self.i - arg0)`), not the path. A read through a wrapped
+reference is `?`.
+
+Command: `swiftdc disasm Fixtures/Sample/libNestedField.dylib --structured -f 'NestedField.read('`.
+
 ## 2026-11-30: sprint F03-a, a class initializer stores through its object
 
 **FIXED (completeness).** `C.__allocating_init` allocates and calls the

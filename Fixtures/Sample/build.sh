@@ -614,6 +614,11 @@ $SWIFTC -parse-as-library -Onone -emit-library -module-name ClassInit classinit.
 $SWIFTC -parse-as-library -O -emit-library -module-name ClassInit classinit.swift -o libClassInit.opt.dylib
 $SWIFTC -parse-as-library -Osize -emit-library -module-name ClassInit classinit.swift -o libClassInit.size.dylib
 
+echo "==> a struct that wraps a one-field struct, as a formal and a receiver (nestedfield.swift, -Onone, -O and -Osize)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name NestedField nestedfield.swift -o libNestedField.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name NestedField nestedfield.swift -o libNestedField.opt.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name NestedField nestedfield.swift -o libNestedField.size.dylib
+
 echo "==> a method specialized to drop its dead self (deadself.swift, -O and -Osize)"
 $SWIFTC -parse-as-library -O -emit-library -module-name DeadSelf deadself.swift -o libDeadSelf.opt.dylib
 $SWIFTC -parse-as-library -Osize -emit-library -module-name DeadSelf deadself.swift -o libDeadSelf.size.dylib

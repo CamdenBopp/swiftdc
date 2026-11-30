@@ -374,17 +374,46 @@ extension SwiftLowering {
               (1...4).contains(registers.count)
         else { return nil }
         return registers.map { register in
-            let isField = map.fields.contains {
-                guard $0.offset == register.begin, $0.bytes == register.end - register.begin,
-                      let type = map.fieldTypeNames[$0.name] else { return false }
-                switch of(type, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex) {
-                case .oneInteger, .oneFloat: return true
-                default: return false
-                }
-            }
-            return (isField ? register.begin : nil, register.isFloat)
+            let path = scalarFieldPath(
+                in: map, offset: register.begin, bytes: register.end - register.begin, fieldMaps: fieldMaps,
+                enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex)
+            return (path != nil ? register.begin : nil, register.isFloat)
         }
     }
+
+    /// The names from `map` down to the one scalar at exactly these bytes:
+    /// `["n"]` for a field that is itself one register, `["i", "n"]` where
+    /// the field is a struct whose whole value is one such field (`struct
+    /// Outer { var i: Inner }`, `struct Inner { var n: UInt64 }`), and so
+    /// on down. IRGen adds each represented field at its own offset
+    /// (GenStruct), so a wrapper's one field is at the wrapper's bytes.
+    ///
+    /// Only that shape: a field that covers the bytes exactly at each
+    /// level. A generic inner layout and two fields sharing the register
+    /// give nil. A class-typed field is one register and ends the path:
+    /// its map is its instance's and is never descended into.
+    static func scalarFieldPath(
+        in map: FieldMap, offset: Int, bytes: Int, fieldMaps: [String: FieldMap],
+        enumCaseIndex: EnumCaseIndex, classTypeIndex: ClassTypeIndex, depth: Int = 0
+    ) -> [String]? {
+        guard depth < maximumFieldPathDepth,
+              let field = map.fields.first(where: { $0.offset == offset && $0.bytes == bytes }),
+              let type = map.fieldTypeNames[field.name]
+        else { return nil }
+        switch of(type, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex) {
+        case .oneInteger, .oneFloat: return [field.name]
+        default: break
+        }
+        guard let inner = fieldMaps[type], inner.isGeneric == false,
+              let rest = scalarFieldPath(
+                in: inner, offset: 0, bytes: bytes, fieldMaps: fieldMaps, enumCaseIndex: enumCaseIndex,
+                classTypeIndex: classTypeIndex, depth: depth + 1)
+        else { return nil }
+        return [field.name] + rest
+    }
+
+    /// How far a field path is followed: a recursive layout ends here.
+    static let maximumFieldPathDepth = 8
 
     /// One scalar a struct lowers to, at its bytes `begin ..< end` from the
     /// start of the outermost value. An integer piece lies within one 8-byte

@@ -49,7 +49,7 @@ func aSplitReceiverIsItsOrderedRegistersIfPresent(image: String) async throws {
 }
 
 /// A register that is not one scalar field names nothing: two integers
-/// merged into one register, and a nested struct's scalar. The float after
+/// merged into one register. The float after
 /// them is still placed. Five registers go by address, as before.
 @Test(arguments: images)
 func aRegisterThatIsNotOneFieldNamesNothingIfPresent(image: String) async throws {
@@ -62,7 +62,10 @@ func aRegisterThatIsNotOneFieldNamesNothingIfPresent(image: String) async throws
     #expect(five.contains("self.a") && five.contains("self.c") && five.contains("self.e"), "\(five)")
     guard image == unoptimized else { return }
     #expect(try body("Merged.scaled", in: functions) == "return (self.b + Float16(arg0))")
-    #expect(try body("Nested.sum", in: functions) == "return ?")
+    // A nested struct that is one scalar is that scalar's register, named
+    // by the wrapper field (sprint L03-b): Int(inner.v) + Int(c) + x.
+    #expect(try body("Nested.sum", in: functions)
+        == "return (((((self.inner & 0xffffffff) << 48) >>ˢ 48) + (((self.c & 0xffffffff) << 48) >>ˢ 48)) + arg0)")
     // A mutating receiver is its address: the writes stay field writes.
     let bump = try body("Split.bump", in: functions)
     #expect(bump.hasPrefix("self.a = (arg0 & 0xffff)\nself.c = "), "\(bump)")
@@ -118,8 +121,8 @@ func aReceiverNothingReadsAtEntryStaysAnAddressIfPresent(image: String) async th
     // a and c in one register, which is neither.
     #expect(try registers("Merged") == ["x:-", "v:4"])
     #expect(try registers("Tail") == ["x:-", "v:4", "x:8"])
-    // `inner` is a struct, though it is one Int16 at the same bytes.
-    #expect(try registers("Nested") == ["x:-", "v:2", "x:4"])
+    // `inner` is a struct that is one Int16 at the same bytes: a field.
+    #expect(try registers("Nested") == ["x:0", "v:2", "x:4"])
     // A class reference is a register of its own, between p and f.
     #expect(try registers("Linked") == ["x:0", "x:8", "x:16"])
     // A generic struct and a class are never placed this way.

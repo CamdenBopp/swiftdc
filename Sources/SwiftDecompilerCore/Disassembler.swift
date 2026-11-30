@@ -9653,6 +9653,15 @@ public struct Disassembler: Sendable {
         /// Render a by-value struct argument's field — `arg1.y` — from the
         /// parameter's own field map, falling back to a byte offset.
         func argumentFieldName(argument: Int, offset: Int) -> String {
+            // A by-value struct's register that is one scalar, however many
+            // wrappers down: `arg0.i.n`.
+            if let map = argumentFieldMaps[argument],
+               let field = map.fields.first(where: { $0.offset == offset }),
+               let path = SwiftLowering.scalarFieldPath(
+                in: map, offset: offset, bytes: field.bytes, fieldMaps: typeFieldMaps,
+                enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex), path.count > 1 {
+                return "arg\(argument).\(path.joined(separator: "."))"
+            }
             if case .success(let hit)? = (argumentFieldMaps[argument] ?? classArgumentFieldMaps[argument])?
                 .lookup(offset: offset, bytes: 1) {
                 switch hit {
