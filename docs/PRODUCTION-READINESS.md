@@ -61,6 +61,57 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-11-30: sprint A05-b, a nonsending body proves where its formals are
+
+**FIXED (completeness).** `nonisolated(nonsending)` puts two isolation
+words, the caller's actor, before an async function's formals, and the
+mangled name is the same with and without them. Since 29bb3b2 an async
+entry therefore seeded no general register at all: on
+`nonsendingprefix.swift`, `order(_ a: Int, _ b: Int) async -> Int
+{ a &* 10 &+ b }` rendered `return ?` at -Onone and -O, and
+`relay(a, b)`, which calls `plain(b, a)`, rendered `plain(?, ?)`.
+
+The body is the independent proof. With N formals of one general
+register each and nothing else in that bank, the ABI without a prefix
+defines x0 to x(N-1), and compiled code reads no register its caller
+left undefined. A read of xN or x(N+1) before a write leaves the prefix
+as the only ABI (`nonsendingAsyncEntry`, on the summary's
+`provenArgumentReads`), and the formals are seeded from x2. The actor
+words in x0 and x1 are not named. The renders are `return (arg1 + (arg0
+* 10))` and `plain(arg1, arg0)`; one read is enough, so `unusedTail(a,
+b) { a &- 5 }` is `return (arg0 - 5)`.
+
+The LLVM signatures agree: `order` is `(ptr swiftasync, i64, i64, i64,
+i64)` as written and `(ptr swiftasync, i64, i64)` built `@concurrent`.
+The emulator sweep does not check an async return, so it is no oracle
+here.
+
+Declined, as before: the `@concurrent` twin of every function (same
+symbols, nothing read past the formals), a body that reads nothing, a
+float formal, a seventh formal (it would be on the stack), a generic
+function (without a prefix, the register after the formals is metadata),
+an indirect result (`wide` takes its result pointer in x0 ahead of the
+prefix), a throwing function and a method. No resume funclet takes a
+formal in a register.
+
+Blast radius (`--real --perf`, 3,992 renders): 6 files, 36 lines in the
+structured view. Fifteen are the new fixture's results at three levels.
+The other three are `boxOuter(_ box: Box, _ x: Int)` in
+libAsyncIsolation's nonsending builds, whose awaited `box.add(x)` was
+`Box.add(?)` and is `Box.add(self: arg0, ?)`: the receiver is the first
+formal. Nothing in the toolchain dylibs moved. Instructions +0.06%,
+footprint +0.32%.
+
+**OPEN (completeness).** An awaited call's arguments are still the
+consensus of both ABIs: `outer(a, b)` awaiting `inner(b, a)` is
+`inner(?, ?)`, though `inner`'s body proves its prefix (sprint A05-g). A
+class formal's field is not read under an async entry (`held(_ h:
+Holder, _ a: Int)`, `h.base &+ a`, is `return ?`). The context slots a
+proven formal is spilled to are not carried to the resume funclets. No
+proof is attempted that a function takes no prefix.
+
+Command: `swiftdc disasm Fixtures/Sample/libNonsendingPrefix.opt.dylib --structured -f 'NonsendingPrefix.order('`.
+
 ## 2026-11-30: sprint G01-c, a class formal leaves the other metadata in order
 
 **FIXED (completeness).** A class formal built from a type parameter

@@ -34,7 +34,18 @@ private func isolationEntry(_ name: String, in functions: [DisassembledFunction]
                 for text in [function.renderPseudo(), function.renderStructured()] {
                     // No source GP location is proved by these identical
                     // signatures: x0/x1 or x2/x3 can be the first formals.
-                    let gpText = name == "pairOuter" ? text.replacingOccurrences(of: "arg0.f", with: "knownFPField") : text
+                    var gpText = name == "pairOuter" ? text.replacingOccurrences(of: "arg0.f", with: "knownFPField") : text
+                    // A nonsending body that reads x2 or x3 proves its own
+                    // (sprint A05-b, NonsendingPrefixTests): boxOuter's
+                    // receiver is its first formal, and -Onone spills
+                    // both to the context. The awaited call's arguments
+                    // are still unplaced.
+                    if path.contains(".nonsending") {
+                        gpText = gpText.replacingOccurrences(of: "Box.add(self: arg0, ?)", with: "Box.add(provenReceiver, ?)")
+                            .components(separatedBy: "\n")
+                            .filter { $0.wholeMatch(of: #/\s*mem64\[x22 \+ 0x[0-9a-f]+\] = arg[01]/#) == nil }
+                            .joined(separator: "\n")
+                    }
                     #expect(!gpText.contains("arg0") && !gpText.contains("arg1"), Comment(rawValue: path + "\n" + text))
                 }
             }

@@ -2463,7 +2463,12 @@ public struct Disassembler: Sendable {
             of: function, classTypeIndex: context.classTypeIndex)
         let metatypeEntry = Self.classMetatypeEntry(
             closureEntry, selfType: metatypeSelf, takesNoFormals: Self.takesNoFormals(function))
-        let entry = hasAsyncEntryABI ? Self.asyncEntryParameterConvention(metatypeEntry.entry) : metatypeEntry.entry
+        // The body itself can prove the two leading isolation words.
+        let nonsendingEntry = hasAsyncEntryABI ? Self.nonsendingAsyncEntry(
+            metatypeEntry.entry, symbol: function.symbol,
+            provenArgumentReads: context.registerSummaries[function.startAddress]?.provenArgumentReads ?? []) : nil
+        let entry = hasAsyncEntryABI
+            ? nonsendingEntry ?? Self.asyncEntryParameterConvention(metatypeEntry.entry) : metatypeEntry.entry
         let selfTypeName = instanceSelfTypeName ?? (metatypeEntry.seeded ? metatypeSelf : nil)
         let fieldMap: FieldMap? = if let objcMethod, !objcMethod.isClassMethod {
             context.objcIndex.fieldMaps[objcMethod.className]
@@ -2481,7 +2486,8 @@ public struct Disassembler: Sendable {
         // An async funclet: layer what the async ABI fixes (x22, the awaited
         // result) over the ordinary convention, and bring the context slots the
         // chain pass proved.
-        let asyncEntry = Self.asyncConvention(for: function, base: entry, index: context.asyncIndex)
+        let asyncEntry = Self.asyncConvention(
+            for: function, base: entry, index: context.asyncIndex, provenEntry: nonsendingEntry)
         let chainSlots = context.asyncChainSlots[function.startAddress] ?? [:]
         let classArguments: [Int: (type: String, map: FieldMap)] = if case .swiftFunction(let scalarArguments, _, _, _, _)? = entry {
             Self.classArguments(of: function, scalarArguments: scalarArguments, index: context.classParameterFields)
@@ -2672,15 +2678,90 @@ public struct Disassembler: Sendable {
         }
     }
 
+    /// The entry convention of an async function whose body proves it takes
+    /// the two leading isolation words of `nonisolated(nonsending)`: its
+    /// formals from x2. The mangled name is the same with and without them
+    /// (SILFunctionType.cpp adds the implicit leading actor), so the name
+    /// proves neither. The body does: with N formals of one general register
+    /// each and nothing else in that bank, the other ABI defines x0 to
+    /// x(N-1) only, and compiled code reads no register its caller left
+    /// undefined. One read of xN or x(N+1) before a write leaves the prefix
+    /// as the only ABI. `hidden(Int, Int) async -> Int` reads x2 and x3.
+    ///
+    /// Nil, keeping only what both ABIs share, unless the symbol is a
+    /// free function of a module, not generic and not throwing, returning
+    /// nothing or one scalar (an indirect result or a typed error takes a
+    /// general register of its own), every formal is one general register
+    /// in order, and the prefix leaves them all in registers. The actor
+    /// words in x0 and x1 are not named. A body that reads only its first N
+    /// registers proves nothing: its last formals may be unused.
+    static func nonsendingAsyncEntry(
+        _ ordinary: MethodEntryConvention?, symbol: String, provenArgumentReads: RegisterSet
+    ) -> MethodEntryConvention? {
+        guard let formals = plainAsyncScalarFormalCount(symbol: symbol), formals > 0,
+              ordinary == .swiftFunction(scalarArguments: Dictionary(uniqueKeysWithValues:
+                (0 ..< formals).map { ("x\($0)", $0) })),
+              formals + isolationPrefixWords <= generalArgumentRegisterCount,
+              let highest = provenArgumentReads.max(),
+              (formals ..< formals + isolationPrefixWords).contains(highest)
+        else { return nil }
+        return .swiftFunction(scalarArguments: Dictionary(uniqueKeysWithValues:
+            (0 ..< formals).map { ("x\($0 + isolationPrefixWords)", $0) }))
+    }
+
+    /// The implicit leading actor of a nonsending function is an optional
+    /// `any Actor`: its instance and its witness table.
+    static let isolationPrefixWords = 2
+
+    /// How many formals a symbol's signature has, when it is an async free
+    /// function of a module that is not generic, does not throw, and
+    /// returns nothing or one scalar of the standard library.
+    static func plainAsyncScalarFormalCount(symbol: String) -> Int? {
+        var mangled = Substring(symbol)
+        if mangled.hasPrefix("_$s") { mangled = mangled.dropFirst() }
+        guard mangled.hasPrefix("$s"), let global = try? demangleAsNode(String(mangled)), global.kind == .global,
+              global.children.count == 1, let declaration = global.children.first, declaration.kind == .function,
+              declaration.children.first?.kind == .module,
+              let typeNode = declaration.children.last, typeNode.kind == .type, typeNode.children.count == 1,
+              let type = typeNode.children.first, type.kind == .functionType
+        else { return nil }
+        let parts = Array(type.children)
+        guard parts.contains(where: { $0.kind == .asyncAnnotation }),
+              parts.allSatisfy({ [.asyncAnnotation, .argumentTuple, .returnType].contains($0.kind) }),
+              let arguments = parts.first(where: { $0.kind == .argumentTuple }), arguments.children.count == 1,
+              let argumentType = arguments.children.first, argumentType.kind == .type,
+              argumentType.children.count == 1, let formals = argumentType.children.first,
+              let result = parts.first(where: { $0.kind == .returnType }), result.children.count == 1,
+              let resultType = result.children.first, resultType.kind == .type, resultType.children.count == 1,
+              let returned = resultType.children.first
+        else { return nil }
+        switch returned.kind {
+        case .tuple where returned.children.isEmpty: break
+        case .structure:
+            let names = Array(returned.children)
+            guard names.count == 2, names[0].kind == .module, names[0].text == "Swift",
+                  names[1].kind == .identifier, let name = names[1].text,
+                  stackWordSizes(ofParameterType: "Swift.\(name)")?.count == 1
+                    || scalarFloatingWidth("Swift.\(name)") != nil
+            else { return nil }
+        default: return nil
+        }
+        return formals.kind == .tuple ? formals.children.count : 1
+    }
+
     /// The async context and proven direct awaited result. Source GP formals
     /// have no common entry location across the two possible isolation ABIs.
     /// Resume funclets never inherit their parent's ordinary parameters.
+    /// `provenEntry` is an entry's convention with its isolation prefix
+    /// proven (`nonsendingAsyncEntry`), kept whole.
     static func asyncConvention(
-        for function: DisassembledFunction, base: MethodEntryConvention?, index: AsyncFuncletIndex
+        for function: DisassembledFunction, base: MethodEntryConvention?, index: AsyncFuncletIndex,
+        provenEntry: MethodEntryConvention? = nil
     ) -> MethodEntryConvention? {
         guard let info = function.asyncFunclet, info.parent != nil else { return nil }
         if info.isEntry {
-            return .asyncFunclet(base: asyncEntryParameterConvention(base), seededRegisters: ["x22": .asyncContext])
+            return .asyncFunclet(base: provenEntry ?? asyncEntryParameterConvention(base),
+                                 seededRegisters: ["x22": .asyncContext])
         }
         switch info.kind {
         case .continuation:

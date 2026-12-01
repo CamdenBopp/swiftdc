@@ -586,6 +586,16 @@ echo "==> a suspension-free async function's scalar return (asyncreturn.swift, -
 $SWIFTC -parse-as-library -Onone -emit-library -module-name AsyncReturn asyncreturn.swift -o libAsyncReturn.dylib
 $SWIFTC -parse-as-library -O -emit-library -module-name AsyncReturn asyncreturn.swift -o libAsyncReturn.opt.dylib
 $SWIFTC -parse-as-library -Osize -emit-library -module-name AsyncReturn asyncreturn.swift -o libAsyncReturn.size.dylib
+echo "==> an async body that proves its leading isolation words, and its @concurrent twin (nonsendingprefix.swift, -Onone, -O and -Osize)"
+NONSENDING_PREFIX_TMP=$(mktemp -d)
+sed 's/nonisolated(nonsending)/@concurrent/' nonsendingprefix.swift > "$NONSENDING_PREFIX_TMP/nonsendingprefix.swift"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name NonsendingPrefix nonsendingprefix.swift -o libNonsendingPrefix.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name NonsendingPrefix nonsendingprefix.swift -o libNonsendingPrefix.opt.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name NonsendingPrefix nonsendingprefix.swift -o libNonsendingPrefix.size.dylib
+$SWIFTC -parse-as-library -Onone -emit-library -module-name NonsendingPrefix "$NONSENDING_PREFIX_TMP/nonsendingprefix.swift" -o libNonsendingPrefix.concurrent.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name NonsendingPrefix "$NONSENDING_PREFIX_TMP/nonsendingprefix.swift" -o libNonsendingPrefix.concurrent.opt.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name NonsendingPrefix "$NONSENDING_PREFIX_TMP/nonsendingprefix.swift" -o libNonsendingPrefix.concurrent.size.dylib
+rm -rf "$NONSENDING_PREFIX_TMP"
 
 echo "==> a five-word struct receiver read and changed through its address (indirectself.swift, -Onone, -O and -Osize)"
 $SWIFTC -parse-as-library -Onone -emit-library -module-name IndirectSelf indirectself.swift -o libIndirectSelf.dylib
