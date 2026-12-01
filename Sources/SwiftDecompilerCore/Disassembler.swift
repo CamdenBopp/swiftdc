@@ -7856,12 +7856,14 @@ public struct Disassembler: Sendable {
         let names = (clause.range(of: " where ").map { clause[..<$0.lowerBound] } ?? clause)
             .split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
         guard !names.isEmpty, names.allSatisfy({ $0.wholeMatch(of: #/[A-Z][0-9]*/#) != nil }),
+              let resultBuffers = leadingTupleResultBuffers(name),
               let layout = swiftCallArgumentLayout(callee: name, enumCaseIndex: enumCaseIndex,
-                                                   classTypeIndex: classTypeIndex, fieldMaps: fieldMaps),
+                                                   classTypeIndex: classTypeIndex, fieldMaps: fieldMaps,
+                                                   formalsOnly: true),
               layout.stack.isEmpty, let passed = passedParameters(names),
               passed.allSatisfy({ $0 < names.count })
         else { return [:] }
-        let integers = layout.slots.reduce(0) { total, slot in
+        let integers = layout.slots.reduce(resultBuffers) { total, slot in
             switch slot.kind {
             case .integer: total + slot.registers
             case .floating: total
@@ -8196,7 +8198,7 @@ public struct Disassembler: Sendable {
         let signature = split.head
         // A tuple result with a generic element takes its buffers first,
         // from x0 (`dup<A>(A) -> (A, A)` receives its A in x2).
-        guard !Self.returnsGenericTupleFromX0(name),
+        guard let resultBuffers = Self.leadingTupleResultBuffers(name),
               let paramsRange = DisassembledFunction.outermostArgumentListRange(of: signature)
         else { return nil }
         let parameters = DisassembledFunction.splitTopLevelArguments(signature[paramsRange])
@@ -8204,7 +8206,7 @@ public struct Disassembler: Sendable {
 
         var registers: [String: Int] = [:], tables: [String: Int] = [:]
         var fields: [String: (argument: Int, offset: Int)] = [:], argumentMaps: [Int: FieldMap] = [:]
-        var integerIndex = 0, floatIndex = 0
+        var integerIndex = resultBuffers, floatIndex = 0
         // A scalar that no longer fits its register bank goes on the
         // stack, and the two banks fill independently
         // (swift/docs/ABI/CallingConventionSummary.rst): nine Ints and
@@ -8586,6 +8588,35 @@ public struct Disassembler: Sendable {
         return result.hasPrefix("(") && !result.hasPrefix("()") && mentionsGenericParameter(result, Set(names))
     }
 
+    /// How many buffers a function's result puts ahead of its formals, from
+    /// x0. A tuple result with a generic element returns that element
+    /// through a buffer passed as a leading argument and the rest directly
+    /// (GenCall.cpp, the indirect results of a native signature): `split<A>(
+    /// A, Int) -> (A, Int)` is `i64 (ptr %0, ptr %x, i64 %n, ptr %T)`, the Int
+    /// back in x0. Zero for any other result; one for a pair of a bare type
+    /// parameter and a word-sized integer; nil for a tuple this does not
+    /// place.
+    static func leadingTupleResultBuffers(_ callee: String) -> Int? {
+        guard returnsGenericTupleFromX0(callee) else { return 0 }
+        return tupleResultBufferElement(callee) == nil ? nil : 1
+    }
+
+    /// The element of such a pair that is returned through the buffer in
+    /// x0: the bare type parameter. The other comes back in x0.
+    static func tupleResultBufferElement(_ callee: String) -> Int? {
+        guard returnsGenericTupleFromX0(callee),
+              let signature = DisassembledFunction.splitSignature(callee)
+        else { return nil }
+        let result = signature.result.trimmingCharacters(in: .whitespaces)
+        let elements = DisassembledFunction.splitTopLevelArguments(result.dropFirst().dropLast())
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+        let generics = genericParameterNames(in: signature.head)
+        guard elements.count == 2, let buffer = elements.firstIndex(where: generics.contains),
+              wordSizedIntegers.contains(elements[1 - buffer])
+        else { return nil }
+        return buffer
+    }
+
     /// Whether `type` is a value of one of `generics`, or of an associated
     /// type of one (`A`, `A.Element`), which a generic function takes by
     /// address; `inout A` is an address too.
@@ -8658,7 +8689,7 @@ public struct Disassembler: Sendable {
     /// x0-x7 as eight arguments.
     static func swiftCallArgumentLayout(
         callee: String, enumCaseIndex: EnumCaseIndex, classTypeIndex: ClassTypeIndex,
-        anyContext: Bool = false, fieldMaps: [String: FieldMap] = [:]
+        anyContext: Bool = false, fieldMaps: [String: FieldMap] = [:], formalsOnly: Bool = false
     ) -> SwiftArgumentLayout? {
         // A dispatch thunk calls a class method or a protocol requirement
         // through its vtable or witness table: `self` travels in x20 and the
@@ -8729,7 +8760,10 @@ public struct Disassembler: Sendable {
             // false`), and laid out from x0 `split<A>(_: A, _: Int) -> (A,
             // Swift.Int)` read the buffer as its `x`.
             let result = signature.result.trimmingCharacters(in: .whitespaces)
-            if result.hasPrefix("("), !result.hasPrefix("()"), Self.mentionsGenericParameter(result, genericParameters) {
+            // `formalsOnly` asks for the formals' own footprint, for a
+            // caller that places the buffers itself.
+            if !formalsOnly, result.hasPrefix("("), !result.hasPrefix("()"),
+               Self.mentionsGenericParameter(result, genericParameters) {
                 return nil
             }
         }
@@ -10618,6 +10652,12 @@ public struct Disassembler: Sendable {
         let typedErrorBufferRegister = Self.typedErrorBufferRegister(
             of: function, entry: entry, fieldMaps: typeFieldMaps, enumCaseIndex: enumCaseIndex)
         tracer.typedErrorBufferRegister = typedErrorBufferRegister
+        // The entry's formals were placed past this buffer
+        // (`swiftArgumentRegisters`), under the same name.
+        let tupleResultBufferElement: Int? = if case .swiftFunction? = entry, let name = function.layoutName {
+            Self.tupleResultBufferElement(name)
+        } else { nil }
+        tracer.tupleResultBufferElement = tupleResultBufferElement
         tracer.callResultBank = { callee in
             Self.callResultBank(of: callee, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex, fieldMaps: typeFieldMaps, cache: callResultBanks)
         }
@@ -13487,6 +13527,8 @@ public struct Disassembler: Sendable {
             case .typedErrorBuffer:
                 // A pointer no source value names.
                 return unknownRenderedValue()
+            case .tupleResultBuffer(let element):
+                return "&result.\(element)"
             case .indirectResultPointer:
                 // The caller-owned buffer this function returns into.
                 return "&result"
@@ -16008,6 +16050,14 @@ public struct Disassembler: Sendable {
                         noteExit(.normal(renderReturnValue(exit, before: insn.address)))
                     }
                 }
+            } else if function.objcMethod == nil, isReturn(insn), normalReturnIsProven(at: insn.address),
+                      let buffer = tupleResultBufferElement,
+                      let direct = analysis.exitValues[insn.address].map(sanitizeValue), direct != .unknown {
+                // One element was written through its buffer; the other
+                // is x0.
+                var elements = ["result.\(buffer)", "result.\(buffer)"]
+                elements[1 - buffer] = renderReturnValue(direct, before: insn.address)
+                noteExit(.normal("(\(elements.joined(separator: ", ")))"))
             } else if function.objcMethod == nil, isReturn(insn), returnsDirectly,
                       normalReturnIsProven(at: insn.address), let returnTypeName,
                       let field = swiftTwoWordFieldReturn(at: insn.address, type: returnTypeName) {

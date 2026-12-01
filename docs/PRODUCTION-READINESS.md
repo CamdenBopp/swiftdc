@@ -61,6 +61,53 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-01: sprint G02-c, a tuple result's buffer in x0 is no formal
+
+**FIXED (completeness).** A tuple result with one generic element and
+one direct element returns the generic one through a buffer passed
+ahead of the formals, in x0, and the direct one in x0 (`GenCall.cpp`:
+an indirect result beside a direct one is no sret). `split<A>(A, Int)
+-> (A, Int)` is `i64 (ptr %0, ptr %x, i64 %n, ptr %T)`. Such an entry
+was declined whole, because seeded from x0 the buffer read as `x`. On
+`tuplebuffer.swift`, `split` rendered `/* unresolved call */
+indirect_call(?, recovered_args: […])` and `return ?`, at -Onone and
+-O.
+
+Where the result is a pair of a bare type parameter and a word-sized
+integer (`tupleResultBufferElement`), the entry now places its formals
+from x1, the type metadata after them, and x0 is the buffer of that
+element (`AbstractValue.tupleResultBuffer`, `&result.0`). With the
+metadata placed, the value-witness call is named, and the return is
+the pair: `initializeWithCopy value witness for A(&result.0, arg0)`,
+`return (result.0, (arg1 + 3))`. With the direct element first,
+`flip<A>(Int, A) -> (Int, A)` reads `initializeWithCopy value witness
+for A(&result.1, arg1)` and `return ((arg0 - 7), result.1)`.
+
+Unplaced, each with a control: two generic elements (two buffers,
+sprint G02-d), a Double beside the buffer, two direct elements, a
+String beside it, and a call to such a function, which still shows its
+declared parameters unread (`split<A>(?, ?)`).
+
+Blast radius: 60 lines in each text view and 180 in JSON, in nine
+images. The two new images carry four entries each. `split` in
+`libGenericCalls.dylib` (which returns `(x, n &+ 1)`) and `mixed<A>(A)
+-> (A, Int)` in the six `libX8EntryResults` images (which returns `(x,
+37)`) moved the same way: the unresolved call and `return ?` are
+`initializeWithCopy value witness for A(&result.0, arg0)` and `return
+(result.0, (arg1 + 1))` or `return (result.0, 37)`. No swift-syntax
+dylib moved. Cost over 4,192 renders: instructions -0.02%, footprint
+-0.45%.
+
+Verified: `TupleBufferTests` (3 tests) red under nine mutations (the
+buffer read as the first formal, the metadata not shifted, the buffer
+unseeded, always the first element, the direct value in the buffer's
+slot, any direct type, any element count, the call layout admitting
+the tuple, no tuple return). One check no test could kill was
+redundant and was removed. Suite: 2,539 tests.
+
+Open: the arguments of a call to such a function (G02-f), two buffers
+(G02-d), and a direct element that is not one integer word.
+
 ## 2026-12-01: sprint L08-d, a String split at x7 keeps its place, and so does what follows
 
 **FIXED (completeness).** A String is two lowered words, and each takes

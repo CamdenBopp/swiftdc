@@ -617,6 +617,9 @@ $SWIFTC -parse-as-library -Osize -emit-library -module-name StoredResult storedr
 echo "==> an awaited two-word struct, one field per register (awaitedpair.swift, -Onone and -O)"
 $SWIFTC -parse-as-library -Onone -emit-library -module-name AwaitedPair awaitedpair.swift -o libAwaitedPair.dylib
 $SWIFTC -parse-as-library -O -emit-library -module-name AwaitedPair awaitedpair.swift -o libAwaitedPair.opt.dylib
+echo "==> a generic tuple result: one element through a buffer in x0, one direct (tuplebuffer.swift, -Onone and -O)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name TupleBuffer tuplebuffer.swift -o libTupleBuffer.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name TupleBuffer tuplebuffer.swift -o libTupleBuffer.opt.dylib
 echo "==> a String split between x7 and the stack, and the formals after it (splitstring.swift, -Onone and -O)"
 $SWIFTC -parse-as-library -Onone -emit-library -module-name SplitString splitstring.swift -o libSplitString.dylib
 $SWIFTC -parse-as-library -O -emit-library -module-name SplitString splitstring.swift -o libSplitString.opt.dylib

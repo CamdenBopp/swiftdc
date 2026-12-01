@@ -313,6 +313,11 @@ public indirect enum AbstractValue: Equatable, Sendable {
     /// `addOpaquePointerParameter` after the error result). Unknown as a
     /// value; a store through it is the error thrown.
     case typedErrorBuffer
+    /// The buffer one element of this function's tuple result is returned
+    /// through, passed ahead of the formals from x0 beside a direct
+    /// element: `split<A>(A, Int) -> (A, Int)` writes its A through x0 and
+    /// returns the Int in x0.
+    case tupleResultBuffer(element: Int)
     /// `x8 + constant`: the address of a byte offset inside the result buffer.
     case indirectResultField(offset: Int)
     /// The eight bytes at `offset` of the value the call at `site` returned
@@ -875,11 +880,14 @@ public struct ValueTracer: Sendable {
     var typedErrorBufferRegister: Int?
 
     private func seedingTypedErrorBuffer(_ state: State) -> State {
-        guard let register = typedErrorBufferRegister else { return state }
         var state = state
-        state[.x(register)] = .typedErrorBuffer
+        if let register = typedErrorBufferRegister { state[.x(register)] = .typedErrorBuffer }
+        if let element = tupleResultBufferElement { state[.x(0)] = .tupleResultBuffer(element: element) }
         return state
     }
+    /// The element of this function's tuple result whose buffer arrives
+    /// in x0, ahead of the formals, where that is proven.
+    var tupleResultBufferElement: Int?
 
     public init(calleeConventions: [UInt64: CalleeResultConvention] = [:], asyncContextSlots: [Int: AbstractValue] = [:],
                 entryHasResultBuffer: Bool = true) {
