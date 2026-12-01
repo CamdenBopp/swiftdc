@@ -31,10 +31,11 @@ func aDestroyingDeinitReturnsItsObjectIfPresent(image: String) async throws {
     for type in returningSelf {
         #expect(try body("\(type).deinit").last == "return self", "\(image) \(type)")
     }
-    // A subclass returns what its superclass's destructor hands back; that
-    // call is inlined when optimized.
+    // A subclass returns what its superclass's destructor hands back,
+    // which is the object (sprint F03-e); that call is inlined when
+    // optimized.
     let sub = try body("Sub.deinit")
-    #expect(sub.last == (image == "libDestroyingDeinit.dylib" ? "return r0" : "return self"), "\(image): \(sub)")
+    #expect(sub.last == "return self", "\(image): \(sub)")
     #expect(try body("Reads.deinit").first == "DestroyingDeinit.log(self.n)")
     // The deallocating entries, an Objective-C class's among them, and an
     // ordinary method return nothing.
@@ -85,4 +86,53 @@ func aFilteredDestroyingDeinitRendersAsInTheWholeImageIfPresent(image: String) a
     #expect(Disassembler.destroyingDeinitResult(symbol: "_$s16DestroyingDeinit6LoggedCfD", displayName: "DestroyingDeinit.Logged.__deallocating_deinit") == nil)
     // A C symbol that only looks like one.
     #expect(Disassembler.destroyingDeinitResult(symbol: "_module.C.deinit", displayName: "module.C.deinit") == nil)
+}
+
+/// Sprint F03-e. A call to a destroying destructor returns the object the
+/// caller passed in x20. Taken as an opaque result, a subclass's
+/// destructor returned `r0` and released `[r0 + 32]`, and a deallocating
+/// entry freed `Logged.deinit(…)`.
+@Test func aCallToADestroyingDeinitReturnsItsReceiverIfPresent() async throws {
+    // -Onone keeps the calls; optimized, they are inlined.
+    let path = "Fixtures/Sample/libDestroyingDeinit.dylib"
+    guard FileManager.default.fileExists(atPath: path) else { return }
+    let functions = try await withStableDependencies { try await Disassembler(preset: .default).disassemble(path: path) }
+    func function(_ name: String) throws -> DisassembledFunction {
+        try #require(functions.first { $0.displayName == "DestroyingDeinit.\(name)" }, "\(name)")
+    }
+    let sub = try function("Sub.deinit")
+    #expect(statements(sub) == ["DestroyingDeinit.log(9)", "DestroyingDeinit.Logged.deinit(…)", "return self"])
+    // Its own field, released after the superclass's destructor returns.
+    #expect(sub.render().contains("swift_release  args(self.extra)"), Comment(rawValue: sub.render()))
+    for (type, size) in [("Box", 24), ("Plain", 32), ("Logged", 32), ("Reads", 32), ("Sub", 40)] {
+        let text = try statements(function("\(type).__deallocating_deinit"))
+        #expect(text.count == 2 && text[0].hasPrefix("DestroyingDeinit.\(type).deinit("), "\(type): \(text)")
+        #expect(text.last == "swift_deallocClassInstance(self, \(size), 7)", "\(type): \(text)")
+    }
+}
+
+/// `bl callee; ret`, with x20 holding `self` or nothing known.
+@Test func onlyADestroyingDeinitHandsItsReceiverBack() throws {
+    let words: [UInt32] = [0x94000000, 0xd65f03c0]
+    let bytes = Data(words.flatMap { word in (0 ..< 4).map { UInt8(truncatingIfNeeded: word >> ($0 * 8)) } })
+    let engine = try #require(CapstoneEngine())
+    func exit(callee: String, entry: MethodEntryConvention?) -> AbstractValue? {
+        let instructions = engine.disassemble(bytes, address: 0x1000).map {
+            Instruction(address: $0.address, text: $0.text, controlFlow: $0.controlFlow,
+                        branchTarget: $0.branchTarget, detail: $0.detail,
+                        callee: .kept($0.controlFlow == .call ? callee : nil))
+        }
+        let function = DisassembledFunction(symbol: "caller", demangledName: nil, startAddress: 0x1000,
+                                            instructions: instructions, source: .address)
+        return ValueTracer().analyze(function, entry: entry).exitValues[0x1004]
+    }
+    let method = MethodEntryConvention.swiftInstance(scalarArguments: [:])
+    #expect(exit(callee: "M.C.deinit", entry: method) == .selfPointer)
+    // The deallocating entry returns nothing, and a method its own result.
+    #expect(exit(callee: "M.C.__deallocating_deinit", entry: method) != .selfPointer)
+    #expect(exit(callee: "M.C.next() -> M.C", entry: method) != .selfPointer)
+    // x20 unknown: the result is still the call's, not nothing.
+    let opaque = exit(callee: "M.C.deinit", entry: nil)
+    #expect(opaque == exit(callee: "M.C.next() -> M.C", entry: nil))
+    #expect(opaque != nil && opaque != .unknown && opaque != .selfPointer)
 }

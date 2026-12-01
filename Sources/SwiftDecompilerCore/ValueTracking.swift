@@ -1143,6 +1143,8 @@ public struct ValueTracer: Sendable {
         let provablyDoesNotThrow: Bool
         /// A runtime call that returns its x0 argument (`objc_retain`).
         let returnsArgument: Bool
+        /// A destroying `deinit`: it returns the object it took in x20.
+        let returnsReceiver: Bool
         /// `objc_retain_xN`: the register it retains and returns.
         let retainedRegister: Int?
         let allocatesArray: Bool
@@ -1201,6 +1203,7 @@ public struct ValueTracer: Sendable {
             let runtimeName = callee.hasPrefix("_") ? String(callee.dropFirst()) : callee
             returnsArgument = applies && arcIdentityContract && DisassembledFunction.returnsItsArgument(callee)
             retainedRegister = applies && arcIdentityContract ? ValueTracer.retainedRegister(runtimeName) : nil
+            returnsReceiver = DisassembledFunction.isDestroyingDeinit(callee)
             // The name's contract is the library function's. A function
             // that only shares the name (`swift_endAccess` defined in the
             // image and writing a field) has none: across a call to one,
@@ -2470,6 +2473,13 @@ public struct ValueTracer: Sendable {
                 // Matched as a prefix of `objc_retain`, it returned the stale
                 // x0: an `@objc` thunk passed the wrong receiver and `self`.
                 let copied = beforeCall.registerFacts.snapshotForCopy(.x(source))
+                registers.registerFacts.installCopy(copied, at: .x(0), fallback: .unknown)
+            } else if call.returnsReceiver, beforeCall[.x(20)] ?? .unknown != .unknown {
+                // A destroying destructor hands back the object it was
+                // given. Taken as an opaque result, a subclass's release of
+                // its own field after `super`'s destructor read
+                // `[r + 32]`, and its own `return self` was lost.
+                let copied = beforeCall.registerFacts.snapshotForCopy(.x(20))
                 registers.registerFacts.installCopy(copied, at: .x(0), fallback: .unknown)
             } else if call.allocatesArray {
                 // Returns the array in x0 (and its element buffer in x1); the

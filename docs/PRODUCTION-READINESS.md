@@ -61,6 +61,37 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-11-30: sprint F03-e, a destroying deinit hands its receiver back
+
+**FIXED (completeness).** A destroying destructor returns the object it
+was given in x20 (sprint F03-c, below), so x0 after a call to one is the
+caller's x20. The tracer took it for an opaque result: on
+`destroyingdeinit.swift` at -Onone a deallocating entry rendered
+`swift_deallocClassInstance(Logged.deinit(…), 32, 7)`, and `Sub.deinit`,
+which runs `Logged`'s destructor and then releases its own field,
+rendered `let r0 = Logged.deinit(…)`, `return r0`, its release reading
+`[r0 + 32]`.
+
+Where the callee's name is a destroying `deinit` and x20 at the call is
+known, x0 takes x20's value (`ValueTracer.CallInfo.returnsReceiver`).
+The renders are `Logged.deinit(…)`, `swift_deallocClassInstance(self,
+32, 7)`, and for the subclass `return self` with `swift_release
+args(self.extra)` in the listing. With x20 unknown the result stays the
+call's.
+
+Blast radius (`--real --perf`, 4,004 renders): 59 files, 496 lines in the
+structured view. 147 deallocating entries split their nested call into
+the destructor call and `swift_deallocClassInstance(self, …)`; seven of
+those are generic classes whose size operand reads `(? & 0xffffffff)`
+where it read `?`, an unknown either way. Fifteen tail calls of a
+superclass's destructor are the call and `return self` where they were
+`return Base.deinit()`, and two bound ones lost their `r0`. Instructions
++0.04%. One whole-image run's footprint rose from 198 MB to 231 MB with
+identical output, inside the budget and not reproduced on the other
+three.
+
+Command: `swiftdc disasm Fixtures/Sample/libDestroyingDeinit.dylib --structured -f 'DestroyingDeinit.Sub.deinit'`.
+
 ## 2026-11-30: sprint F03-c, a destroying deinit returns its object
 
 **FIXED (completeness).** A class has two destructor entries. The
@@ -93,10 +124,9 @@ bare `return`. Fifteen tail calls of a superclass's destructor became
 OUTLINED_FUNCTION_3()`. Four toolchain dylibs changed the same way.
 Instructions -0.06%, footprint -0.22%.
 
-**OPEN (completeness).** The result of a call to a destroying entry is
-still opaque (sprint F03-e): a subclass's release of its own field
-after `super`'s destructor reads `[r0 + 32]`. An isolated `deinit` and
-an Objective-C class's `dealloc` path are unchanged and unexamined.
+**OPEN (completeness).** An isolated `deinit` and an Objective-C class's
+`dealloc` path are unchanged and unexamined. The result of a call to a
+destroying entry was opaque here; sprint F03-e, above, closed that.
 
 Command: `swiftdc disasm Fixtures/Sample/libDestroyingDeinit.dylib --structured -f 'DestroyingDeinit.Plain.deinit'`.
 

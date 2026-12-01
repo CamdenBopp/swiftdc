@@ -335,7 +335,7 @@ target and ranked last.
 | 237 | [O09-c](research/abi-sprints-2026-11-23/04-foreign-ownership.md) | Preserve complete destructor and cleanup responsibility | completeness | M | open |
 | 238 | [F13-d](research/abi-sprints-2026-11-23/04-foreign-ownership.md) | Retain a proved virtual this adjustment | completeness | M | open |
 | 239 | [A05-g](PRODUCTION-READINESS.md#2026-11-30-sprint-a05-b-a-nonsending-body-proves-where-its-formals-are) | Place an awaited call's arguments behind a callee's proven nonsending prefix | completeness | M | open: split from A05-b; `outer(a, b)` awaiting `inner(b, a)` is still `inner(?, ?)` where `inner`'s body proves its prefix |
-| 240 | [F03-e](PRODUCTION-READINESS.md#2026-11-30-sprint-f03-c-a-destroying-deinit-returns-its-object) | Give a call to a destroying deinit its receiver as the result | completeness | S | open: split from F03-c; a subclass's `deinit` renders `let r0 = Base.deinit(…)`, `return r0` and releases `[r0 + 32]` where the object is `self` |
+| 240 | [F03-e](PRODUCTION-READINESS.md#2026-11-30-sprint-f03-e-a-destroying-deinit-hands-its-receiver-back) | Give a call to a destroying deinit its receiver as the result | completeness | S | fixed: x0 after the call is the object the caller passed in x20, where that is known; `swift_deallocClassInstance(self, 32, 7)` and a subclass's `return self`, see [readiness](PRODUCTION-READINESS.md#2026-11-30-sprint-f03-e-a-destroying-deinit-hands-its-receiver-back) |
 
 ## Landed before the queue
 
