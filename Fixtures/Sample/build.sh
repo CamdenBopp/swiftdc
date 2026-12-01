@@ -614,6 +614,10 @@ echo "==> a call's result stored to memory (storedresult.swift, -Onone, -O and -
 $SWIFTC -parse-as-library -Onone -emit-library -module-name StoredResult storedresult.swift -o libStoredResult.dylib
 $SWIFTC -parse-as-library -O -emit-library -module-name StoredResult storedresult.swift -o libStoredResult.opt.dylib
 $SWIFTC -parse-as-library -Osize -emit-library -module-name StoredResult storedresult.swift -o libStoredResult.size.dylib
+echo "==> a generic result sized by the metadata its caller passes, with an authored caller (genericresult.swift + genericresult.s, -Onone)"
+$CLANG -arch arm64 -c genericresult.s -o genericresult.o
+$SWIFTC -parse-as-library -Onone -emit-library -module-name GenericResult genericresult.swift genericresult.o -o libGenericResult.dylib
+rm -f genericresult.o
 echo "==> a word-sized integer formal on the stack, with authored frame-word controls (stackscalar.swift + stackscalar.s, -Onone, -O and -Osize)"
 $CLANG -arch arm64 -c stackscalar.s -o stackscalar.o
 $SWIFTC -parse-as-library -Onone -emit-library -module-name StackScalar stackscalar.swift stackscalar.o -o libStackScalar.dylib

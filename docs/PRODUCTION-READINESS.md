@@ -61,6 +61,58 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-01: sprint G02-b, a generic result bound to an Int is that call's value
+
+**FIXED (completeness).** A generic function writes its result through
+x8 whatever the type is: `copy<T>(_ x: T) -> T` is `void (ptr sret, ptr
+x, ptr %T)`. Its printed result, `A`, gives no size, so the caller's
+buffer was forgotten at the call and every read of it was unknown. On
+`genericresult.swift` at -Onone, `useInt(n)`, which returns `copy(n) &+
+1`, rendered `copy<A>(local_28)` then `return ?`; `sink(copy(n))`
+rendered `sink(?)`.
+
+The caller knows the type, because it passes T's metadata. After the
+first trace, a call whose callee returns one of its own type parameters
+is sized where the register that carries that parameter's metadata
+holds a load of `type metadata for Swift.Int` (or `UInt`, `Int64`,
+`UInt64`): the buffer is one word, the call's convention becomes an
+eight-byte indirect result, and the function is traced again. The word
+read back is the call's value: `let r0 = copy<A>(local_28)`, `return
+(r0 + 1)`, `sink(r0)`, and for `second<A, B>(d, n)`, whose result is
+its second parameter with metadata in x3, `return (r0 - 2)`.
+
+The metadata register comes from the callee's printed name
+(`unconstrainedGenericMetadataRegisters`), and only where that is
+enough: no requirement, and every formal that mentions a type parameter
+is that parameter bare. A requirement can drop a metadata argument and
+a formal such as `Crate<A>` can supply one, which the mangled name says
+and the printed one does not.
+
+Controls keep `return ?`: the caller's own type parameter (`useOwn`), a
+constrained callee (`marked<A: Marked>`), a callee whose formal
+supplies the parameter (`unboxed(Crate<Int>)`), an `Int8` and a
+`String` result, and an authored caller that reads the word after an
+Int's buffer, which is no part of the result.
+
+**OPEN:** a struct of this image is bound through the bare address of
+its metadata (`add x1, x9, #0x10` past `…Mf`), which nothing names, so
+`copy(t).c` is still `return ?`; naming that address is its own sprint.
+Narrow integers, floating-point and multi-word results are not sized.
+Optimized callers specialize the callee and have no such call.
+
+Blast radius (fixtures and the toolchain dylibs, four views): the new
+fixture alone, 20 structured lines, the five functions above. Cost:
+10468.2G to 10477.4G instructions over 4,160 renders (+0.09%),
+footprint +0.10%; the largest input, libSwiftSyntax `xrefs`, +0.3%. The
+cost is reading each indirect callee's printed name once.
+
+Verified: `GenericResultTests` (3 tests); 8 mutations each seen red
+under `Tools/mutate.py` (the first parameter taken for the result,
+requirements ignored, formals unchecked, any metadata a word, no second
+trace, the word not the whole value, the size not installed, a size of
+16); the enforcing suite, 2,525 tests, green.
+
+
 ## 2026-12-01: sprint L08-c, a word-sized integer formal is read from the stack
 
 **FIXED (completeness).** The ninth integer formal of a Swift function

@@ -7752,8 +7752,41 @@ public struct Disassembler: Sendable {
         of function: DisassembledFunction, enumCaseIndex: EnumCaseIndex, classTypeIndex: ClassTypeIndex,
         fieldMaps: [String: FieldMap]
     ) -> [String: String] {
-        guard let name = function.analysisName, isSwiftMangled(function.symbol),
-              signatureSpecializationKeepsLayout(name), !name.hasPrefix("function signature specialization"),
+        guard let name = function.analysisName, isSwiftMangled(function.symbol) else { return [:] }
+        return genericMetadataRegisters(
+            named: name, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex, fieldMaps: fieldMaps
+        ) { _ in passedGenericMetadata(symbol: function.symbol) }
+    }
+
+    /// The same for a callee known by its printed name alone, at a call:
+    /// only where the signature has no requirement (`<A>`, no `where`) and
+    /// every formal that mentions a type parameter is that parameter bare,
+    /// so each parameter has its metadata argument, in order. A
+    /// requirement can drop an argument and a formal such as `Box<A>` can
+    /// supply one (`passedGenericMetadata`), which the mangled name says
+    /// and the printed one does not.
+    static func unconstrainedGenericMetadataRegisters(
+        callee name: String, enumCaseIndex: EnumCaseIndex, classTypeIndex: ClassTypeIndex,
+        fieldMaps: [String: FieldMap]
+    ) -> [String: String] {
+        genericMetadataRegisters(
+            named: name, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex, fieldMaps: fieldMaps
+        ) { names in
+            guard !name.contains(" where "),
+                  let signature = DisassembledFunction.splitSignature(name),
+                  let range = DisassembledFunction.outermostArgumentListRange(of: signature.head)
+            else { return nil }
+            let formals = DisassembledFunction.splitTopLevelArguments(signature.head[range]).map(parameterType)
+            guard formals.allSatisfy({ names.contains($0) || !containsGenericParameterToken($0) }) else { return nil }
+            return Array(names.indices)
+        }
+    }
+
+    private static func genericMetadataRegisters(
+        named name: String, enumCaseIndex: EnumCaseIndex, classTypeIndex: ClassTypeIndex,
+        fieldMaps: [String: FieldMap], passed passedParameters: ([String]) -> [Int]?
+    ) -> [String: String] {
+        guard signatureSpecializationKeepsLayout(name), !name.hasPrefix("function signature specialization"),
               !name.hasPrefix("generic specialization"),
               let signature = DisassembledFunction.splitSignature(name), !signature.isAsync,
               let range = DisassembledFunction.outermostArgumentListRange(of: signature.head)
@@ -7769,7 +7802,7 @@ public struct Disassembler: Sendable {
         guard !names.isEmpty, names.allSatisfy({ $0.wholeMatch(of: #/[A-Z][0-9]*/#) != nil }),
               let layout = swiftCallArgumentLayout(callee: name, enumCaseIndex: enumCaseIndex,
                                                    classTypeIndex: classTypeIndex, fieldMaps: fieldMaps),
-              layout.stack.isEmpty, let passed = passedGenericMetadata(symbol: function.symbol),
+              layout.stack.isEmpty, let passed = passedParameters(names),
               passed.allSatisfy({ $0 < names.count })
         else { return [:] }
         let integers = layout.slots.reduce(0) { total, slot in
@@ -8044,10 +8077,38 @@ public struct Disassembler: Sendable {
     /// before it.
     /// For async declarations this is the no-isolation-prefix candidate;
     /// asyncEntryParameterConvention retains only bank-independent facts.
+    /// The integers that are one whole eight-byte word.
+    static let wordSizedIntegers: Set<String> = ["Swift.Int", "Swift.UInt", "Swift.Int64", "Swift.UInt64"]
     /// The scalars that take one whole eight-byte word on the stack.
-    static let wordSizedStackScalars: Set<String> = [
-        "Swift.Int", "Swift.UInt", "Swift.Int64", "Swift.UInt64", "Swift.Double",
-    ]
+    static let wordSizedStackScalars: Set<String> = wordSizedIntegers.union(["Swift.Double"])
+
+    /// Whether a call binds its callee's result to a word-sized integer:
+    /// the result is one of the callee's own type parameters (`copy<A>(A)
+    /// -> A`) and the register that carries that parameter's metadata
+    /// holds a load of `type metadata for Swift.Int` (or another of
+    /// `wordSizedIntegers`) at the call. The callee writes that integer
+    /// through x8, so the caller's buffer is one word, and the call's
+    /// value.
+    ///
+    /// False where the metadata register is not proven
+    /// (`unconstrainedGenericMetadataRegisters`), or holds anything else:
+    /// another type's metadata, the caller's own type parameter, an
+    /// accessor's result, the bare address of this image's own metadata
+    /// (`add x1, x9, #0x10` past `…Mf`), which has no name here yet.
+    static func bindsGenericResultToAWord(
+        callee: String, arguments: [AbstractValue], resolver: ReferenceResolver,
+        enumCaseIndex: EnumCaseIndex, classTypeIndex: ClassTypeIndex, fieldMaps: [String: FieldMap]
+    ) -> Bool {
+        guard let result = swiftReturnTypeName(ofDemangled: callee) else { return false }
+        let registers = unconstrainedGenericMetadataRegisters(
+            callee: callee, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex, fieldMaps: fieldMaps)
+        guard let register = registers.first(where: { $0.value == result })?.key,
+              let index = Int(register.dropFirst()), index < arguments.count,
+              case .loaded(let slot) = arguments[index], let name = resolver.loadedName(at: slot)
+        else { return false }
+        return wordSizedIntegers.contains { name == "type metadata for \($0)" }
+    }
+
 
     static func swiftArgumentRegisters(
         of function: DisassembledFunction, enumCaseIndex: EnumCaseIndex = EnumCaseIndex(),
@@ -10790,7 +10851,23 @@ public struct Disassembler: Sendable {
                 resolvedNamedDirectReturns = true
             }
         }
-        if !resolvedVoidCalls.isEmpty || resolvedARCCalls || resolvedNamedDirectReturns
+        // A generic result's buffer is as large as the type the call binds
+        // it to, which the first trace's metadata argument names. Sized,
+        // the words the callee wrote are that call's result (`copy(n) + 1`
+        // read `return ?`).
+        var wordSizedGenericResults = Set<UInt64>()
+        for instruction in function.instructions where instruction.controlFlow == .call
+            && tracer.calleeConventions[instruction.address] == .indirect(sizeBytes: nil) {
+            guard let callee = DisassembledFunction.calleeName(of: instruction),
+                  Self.bindsGenericResultToAWord(
+                      callee: callee, arguments: analysis.callSites[instruction.address]?.arguments ?? [],
+                      resolver: resolver, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex,
+                      fieldMaps: typeFieldMaps)
+            else { continue }
+            tracer.calleeConventions[instruction.address] = .indirect(sizeBytes: 8)
+            wordSizedGenericResults.insert(instruction.address)
+        }
+        if !resolvedVoidCalls.isEmpty || resolvedARCCalls || resolvedNamedDirectReturns || !wordSizedGenericResults.isEmpty
             || resolvedSwiftErrorBodyProofs != originalSwiftErrorBodyProofs
             || resolvedProjectionBodyProofs != originalProjectionBodyProofs
             || resolvedNonThrowingABIContracts != originalNonThrowingABIContracts
@@ -13324,6 +13401,9 @@ public struct Disassembler: Sendable {
                 // the raw offset.
                 guard depth < 6 else { return unknownRenderedValue() }
                 let call = boundResultSites[site] ?? renderValue(.callResult(site), depth: depth + 1)
+                // A generic result bound to a word-sized integer is that
+                // integer, whole: its buffer is the one word.
+                if wordSizedGenericResults.contains(site) { return call }
                 if let callee = calleeByAddress[site],
                    let type = Self.swiftReturnTypeName(ofDemangled: callee),
                    let layout = Self.completeValueLayout(of: type, fieldMaps: typeFieldMaps, classTypeIndex: classTypeIndex),
