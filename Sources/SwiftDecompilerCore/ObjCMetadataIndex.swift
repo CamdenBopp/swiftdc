@@ -699,6 +699,8 @@ public struct ObjCMetadataIndex: Sendable {
         let agreedTypes: [String]?
         let classesReturningVoid: Set<String>
         let allReturnVoid: Bool
+        let classesReturningTwoWords: Set<String>
+        let allReturnTwoWords: Bool
     }
 
     private final class SelectorSendFacts: @unchecked Sendable {
@@ -731,11 +733,16 @@ public struct ObjCMetadataIndex: Sendable {
             let types = matching.map {
                 ObjCArgumentABI.parameterTypes(encoding: $0.typeEncoding, argumentCount: $0.argumentCount)
             }
+            let twoWords = matching.filter {
+                ObjCArgumentABI.returnType(encoding: $0.typeEncoding).map(ObjCArgumentABI.isTwoIntegerWords) == true
+            }
             return SendFacts(
                 firstByClass: Dictionary(matching.map { ($0.className, $0) }, uniquingKeysWith: { first, _ in first }),
                 agreedTypes: types.first.flatMap { first in types.allSatisfy { $0 == first } ? first : nil },
                 classesReturningVoid: Set(matching.filter(\.returnsVoid).map(\.className)),
-                allReturnVoid: matching.allSatisfy(\.returnsVoid))
+                allReturnVoid: matching.allSatisfy(\.returnsVoid),
+                classesReturningTwoWords: Set(twoWords.map(\.className)),
+                allReturnTwoWords: twoWords.count == matching.count)
         }
     }
 
@@ -855,6 +862,15 @@ public struct ObjCMetadataIndex: Sendable {
     func outgoingReturnsVoid(selector: String, className: String, isClassMethod: Bool) -> Bool {
         let facts = sendFacts(selector, isClassMethod: isClassMethod)
         return facts.classesReturningVoid.contains(className) && facts.allReturnVoid
+    }
+
+    /// Whether a send to a receiver of `className` returns a struct of two
+    /// 64-bit integers, one in x0 and one in x1: that class implements the
+    /// selector so, and no implementation in the image returns anything
+    /// else. Two implementations that disagree prove neither.
+    func outgoingReturnsTwoIntegerWords(selector: String, className: String, isClassMethod: Bool) -> Bool {
+        let facts = sendFacts(selector, isClassMethod: isClassMethod)
+        return facts.classesReturningTwoWords.contains(className) && facts.allReturnTwoWords
     }
 
     /// With no receiver identity, the explicit arguments are read one x

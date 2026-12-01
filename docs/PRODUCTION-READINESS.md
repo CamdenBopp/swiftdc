@@ -61,6 +61,64 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-01: sprint F08-a, a message that returns two longs is read by member
+
+**FIXED (completeness).** A message whose result is a struct of two
+64-bit integers comes back through the ordinary `objc_msgSend` with its
+first member in x0 and its second in x1. Any selector an implementation
+returns a struct for was vetoed whole, and x1 after a call was unknown,
+so on `objcpairresult.m`, `[self pairFrom:x].b - 5` (`bl; sub x0, x1,
+#5`) rendered `[self pairFrom:arg0]` then `return ?`, at -O0 and -O1.
+
+The tracer now gives such a send's x0 and x1 one member each of the
+call's result. A method's type encoding gives the members' types and
+order (`{?=qq}`), never their names, so they read as the printed
+signature names them, `x0` and `x1`: `return ([self pairFrom:arg0].x1 -
+5)`, and for both members of one send `let r0 = [self pairFrom:arg0]` /
+`return (r0.x0 + r0.x1)`. A tail send from a method that returns a long
+is the send's first member: `return [self pairFrom:(arg0 + 2)].x0`.
+
+The proof is narrow. The receiver's class is proven (self, or an ivar
+whose encoding names its class), that class implements the selector,
+and every implementation of the selector in the image returns a struct
+whose members are exactly two `q` or `Q`. Each limit has a control in
+the fixture that stays as it was: an `id` receiver, two implementations
+that disagree (`PROther` returns a long), a subclass that only inherits
+the method, three words, an integer and a double, two ints in one word,
+an integer and a pointer, a nested pair (the same words under other
+member names), two doubles, and the whole pair handed on by `forward:`.
+
+Two older guards keyed on the vetoed site had to learn the new sites. A
+send spelled `__derived_enum_equals` is no Swift comparison, and its
+result is bound once, where it rendered `takeOne((self == ?).x0, …)`
+and then spelled the send twice.
+
+Blast radius: 47 lines in structured and pseudo, 38 in the listing, 87
+in JSON, in three images. The two new images carry the renders above.
+`libObjCSendResults.dylib` moved three bodies, all NSRange-shaped
+results read on self: `location:` (a bare `[self range:arg0]`, no
+return) is `return [self range:arg0].x0`, `length:` is `return [self
+range:arg0].x1`, and `consumeLocation:` is `return consumeLong([self
+range:arg0].x0)` where it read `consumeLong(?)`. No other fixture and
+no swift-syntax dylib moved. Cost over 4,176 renders: instructions
++0.06%, footprint +0.21%.
+
+Verified: `ObjCPairResultTests` (4 tests) and the updated
+`ObjCSendResultTests`, red under 16 mutations (members swapped, x1
+unnamed, x0 the whole result, the site still vetoed, the receiver's
+class not required, a disagreement admitted, any member count, any
+member type, `Q` declined, a nested pair admitted, any receiver, a tail
+send read whole, a tail send into a float result, the tail site not
+recorded, the comparison idiom, the idiom-named send unbound). Four
+checks no test could kill were redundant or unreachable and were
+removed. Suite: 2,532 tests.
+
+Open: the members' real names (an ivar of the same struct type carries
+them); a receiver proven by something other than self or an ivar; a
+subclass that inherits the method; the whole pair handed on
+(F08-e). A C function that passes its first argument straight to a
+nullary send still reads `[? pair]`: nothing seeds its entry.
+
 ## 2026-12-01: sprint A05-c, an awaited pair of words is its two fields
 
 **FIXED (completeness).** An awaited call that returns a two-word struct

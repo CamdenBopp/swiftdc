@@ -970,6 +970,9 @@ $CLANG -arch arm64 -dynamiclib -undefined dynamic_lookup platformregister.s -o l
 echo "==> direct Objective-C methods nothing calls, beside late-installed IMPs (objcdirectentry.m, -O0 and -O1)"
 $CLANG -O0 -fobjc-arc -dynamiclib -framework Foundation objcdirectentry.m -o libObjCDirectEntry.O0.dylib
 $CLANG -O1 -fobjc-arc -dynamiclib -framework Foundation objcdirectentry.m -o libObjCDirectEntry.O1.dylib
+echo "==> a message that returns two integer words in x0 and x1 (objcpairresult.m, -O0 and -O1)"
+$CLANG -O0 -fobjc-arc -dynamiclib -framework Foundation objcpairresult.m -o libObjCPairResult.O0.dylib
+$CLANG -O1 -fobjc-arc -dynamiclib -framework Foundation objcpairresult.m -o libObjCPairResult.O1.dylib
 echo "==> direct Objective-C methods, no _cmd (objcdirect.m, -O0 and -O1)"
 $CLANG -O0 -fobjc-arc -dynamiclib -framework Foundation objcdirect.m -o libObjCDirect.O0.dylib
 $CLANG -O1 -fobjc-arc -dynamiclib -framework Foundation objcdirect.m -o libObjCDirect.dylib

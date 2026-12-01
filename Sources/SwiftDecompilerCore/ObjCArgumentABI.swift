@@ -193,6 +193,17 @@ enum ObjCArgumentABI {
         return shape.size <= maxRegisterCompositeBytes ? .composite(size: shape.size) : .byReference
     }
 
+    /// Whether a result type is a struct whose members are exactly two
+    /// 64-bit integers (`{Pair=qq}`), which AAPCS64 returns with its first
+    /// member in x0 and its second in x1. A nested struct has the same
+    /// words under other member names, and is left alone.
+    static func isTwoIntegerWords(_ type: String) -> Bool {
+        guard type.count(where: { $0 == "{" }) == 1 else { return false }
+        var parser = Parser(Array(type))
+        guard let shape = parser.flattenStruct(), parser.atEnd else { return false }
+        return shape.members.count == 2 && shape.members.allSatisfy { $0 == "q" || $0 == "Q" }
+    }
+
     /// Exact byte extents for the stack locations produced by `locations`.
     /// The final packed scalar may occupy fewer than eight bytes, so its upper
     /// bytes cannot be inferred merely because no later argument follows it.

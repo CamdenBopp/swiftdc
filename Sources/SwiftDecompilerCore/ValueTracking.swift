@@ -805,6 +805,14 @@ public struct ValueTracer: Sendable {
     /// never proof of its return convention.
     var voidCallSites = Set<UInt64>()
     var callReturnsVoid: (@Sendable (_ callee: String, CallSite) -> Bool)?
+    /// Whether the call's result is a struct of two 64-bit integers, its
+    /// first word in x0 and its second in x1.
+    var callReturnsTwoIntegerWords: (@Sendable (_ callee: String, CallSite) -> Bool)?
+    /// The names a two-word result's members get. An Objective-C method's
+    /// type encoding gives their types and order, never their names, and
+    /// the method's printed signature calls them `x0` and `x1`:
+    /// `- (struct { long long x0; long long x1; })pair`.
+    static let resultWordNames = ["x0", "x1"]
     /// Checks the selector and search-class provenance of an objc_super pair.
     var provesObjCSuperInitializer: (@Sendable (_ selectorSlot: UInt64, _ searchClass: AbstractValue) -> Bool)?
     var objcInitializerSelectors: [UInt64: String] = [:]
@@ -2580,6 +2588,12 @@ public struct ValueTracer: Sendable {
                 // that takes nothing after `_combine(Swift.UInt) -> ()`.
                 registers[.x(0)] = .unknown
                 registers[.v(0)] = nil
+            } else if callReturnsTwoIntegerWords?(call.callee, site) == true {
+                // Neither register is the struct: `[o pairFrom:x].b - 5` is
+                // `bl; sub x0, x1, #5`, and x0 read as the whole result
+                // made a sum of both words `([o pairFrom:x] + ?)`.
+                registers[.x(0)] = .unary(.resultField(Self.resultWordNames[0]), .callResult(insn.address))
+                registers[.x(1)] = .unary(.resultField(Self.resultWordNames[1]), .callResult(insn.address))
             } else if call.hasTupleResult {
                 // A register can be a tuple component, not the complete call
                 // expression. Project it only when its ABI layout is proven.

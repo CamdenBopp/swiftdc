@@ -63,7 +63,8 @@ private func analyzeObjCSendResult(_ types: [String], use: ObjCResultUse, preset
 @Test func objcAggregateSendResultsDoNotBecomeWholeScalarValues() async throws {
     // Integer pairs, one-word structs, HFA, complex, opaque aggregates,
     // indirect-sized structs and unions all differ from a scalar source value.
-    for type in ["{SDRange=qq}", "r{SDRange=qq}", "{SDOne=q}", "{Pair=dd}", "jd", "{Opaque}", "{Large=qqq}", "(Choice=qd)"] {
+    // `{SDRange=qq}` is read member by member (sprint F08-a, below).
+    for type in [ "{SDOne=q}", "{Pair=dd}", "jd", "{Opaque}", "{Large=qqq}", "(Choice=qd)"] {
         for preset in DemanglePreset.allCases {
             for use in ObjCResultUse.allCases {
                 let function = try await analyzeObjCSendResult([type], use: use, preset: preset)
@@ -83,6 +84,38 @@ private func analyzeObjCSendResult(_ types: [String], use: ObjCResultUse, preset
                     }
                 }
             }
+        }
+    }
+}
+
+/// A send to self whose one implementation returns two 64-bit integers:
+/// x0 is its first member and x1 its second, and neither is the struct.
+@Test func anObjCSendResultOfTwoIntegerWordsIsReadByMember() async throws {
+    let send = "[self abiRange:arg0]"
+    let expected: [(ObjCResultUse, [String])] = [
+        (.low, ["return \(send).x0"]), (.high, ["return \(send).x1"]), (.tail, ["return \(send).x0"]),
+        (.xorLow, ["return (\(send).x0 ^ 1)"]), (.andLow, ["return (\(send).x0 & 1)"]),
+        (.scalarArgument, ["let r0 = \(send)", "takeOne(r0.x0"]),
+        (.orderedScalarArgument, ["let r0 = \(send)", "sideEffect()", "takeOne(r0.x0)"]),
+    ]
+    for preset in DemanglePreset.allCases {
+        for (use, lines) in expected { for type in ["{SDRange=qq}", "r{SDRange=qq}"] {
+            let function = try await analyzeObjCSendResult([type], use: use, preset: preset)
+            for output in [function.renderPseudo(), function.renderStructured()] {
+                let context = Comment(rawValue: "\(use) \(preset)\n\(output)")
+                #expect(output.components(separatedBy: send).count == 2, context)
+                var from = output.startIndex
+                for line in lines {
+                    let found = try #require(output.range(of: line, range: from..<output.endIndex), context)
+                    from = found.upperBound
+                }
+            }
+        } }
+        // A tail send from a method whose result is not in x0 names no
+        // member as that result.
+        let floating = try await analyzeObjCSendResult(["{SDRange=qq}"], use: .tail, preset: preset, callerReturn: "d")
+        for output in [floating.renderPseudo(), floating.renderStructured()] {
+            #expect(!output.contains("return [self") && !output.contains(".x0"), Comment(rawValue: output))
         }
     }
 }
@@ -143,14 +176,16 @@ private func analyzeObjCSendResult(_ types: [String], use: ObjCResultUse, preset
             selector: "__derived_enum_equals")
         for output in [function.renderPseudo(), function.renderStructured()] {
             #expect(!output.contains("self =="), Comment(rawValue: output))
+            // Its two words are members of the send, never a comparison.
+            let send = "[self __derived_enum_equals]"
             let expected = switch use {
-            case .low: "return ?"
-            case .xorLow: "(? ^ 1)"
-            case .andLow: "(? & 1)"
-            default: "takeOne(?)"
+            case .low: "return \(send).x0"
+            case .xorLow: "(\(send).x0 ^ 1)"
+            case .andLow: "(\(send).x0 & 1)"
+            default: "takeOne(r0.x0"
             }
             #expect(output.contains(expected), Comment(rawValue: output))
-            #expect(output.components(separatedBy: "[self __derived_enum_equals]").count == 2)
+            #expect(output.components(separatedBy: send).count == 2)
         }
     }
 }
@@ -189,11 +224,12 @@ private func analyzeObjCSendResult(_ types: [String], use: ObjCResultUse, preset
     func text(_ selector: String) throws -> String {
         try #require(functions.first { $0.displayName == "-[SDStructResultProbe \(selector)]" }).renderStructured()
     }
-    for (selector, send) in [("location:", "range"), ("length:", "range"), ("oneField:", "one")] {
-        let rendered = try text(selector)
-        #expect(rendered.contains("[self \(send):arg0]"), Comment(rawValue: rendered))
-        #expect(!rendered.contains("return [self"), Comment(rawValue: rendered))
-    }
-    #expect(try text("consumeLocation:").contains("consumeLong(?)"))
+    let oneField = try text("oneField:")
+    #expect(oneField.contains("[self one:arg0]") && !oneField.contains("return [self"), Comment(rawValue: oneField))
+    // An NSRange-shaped pair of longs is read by member (sprint F08-a):
+    // never the send alone.
+    #expect(try text("location:").contains("return [self range:arg0].x0\n"))
+    #expect(try text("length:").contains("return [self range:arg0].x1\n"))
+    #expect(try text("consumeLocation:").contains("consumeLong([self range:arg0].x0)"))
     #expect(try text("scalarForward:").contains("return [self scalar:arg0]"))
 }

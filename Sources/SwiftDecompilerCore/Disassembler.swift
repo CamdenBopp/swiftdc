@@ -10561,6 +10561,8 @@ public struct Disassembler: Sendable {
         // HFA, opaque aggregate or indirect result cannot be reassembled by
         // merely finding x0 and x1 beside each other.
         var nonScalarObjCResultSites = Set<UInt64>()
+        /// Sends whose result is two integer words, x0 and x1 each a member.
+        var twoWordObjCResultSites = Set<UInt64>()
         /// A multi-word result's x0 and x1 passed on side by side are that
         /// whole value, one argument: `UTF8View.count.getter(String.utf8.getter(…))`.
         func collapsingMultiWordResults(_ values: [AbstractValue]) -> [AbstractValue] {
@@ -10629,26 +10631,39 @@ public struct Disassembler: Sendable {
                 }
             }
         }
+        let selectors = resolver.selectors.bySelref
+        let method = function.objcMethod
+        /// The selector of a send and the class its receiver is proven
+        /// to be: `self`, or an ivar whose encoding names its class.
+        @Sendable func provenSend(_ callee: String, _ site: CallSite)
+            -> (selector: String, className: String, isClass: Bool)? {
+            guard callee.hasPrefix("objc_msgSend") else { return nil }
+            let selector: String?
+            if let marker = callee.firstIndex(of: "$") { selector = String(callee[callee.index(after: marker)...]) }
+            else if site.arguments.count > 1, case .loaded(let slot) = site.arguments[1] { selector = selectors[slot] }
+            else { selector = nil }
+            guard let selector, let receiver = site.arguments.first else { return nil }
+            let receiverClass: (String, Bool)?
+            if receiver == .selfPointer, let method { receiverClass = (method.className, method.isClassMethod) }
+            else if objcFieldSyntax, case .selfFieldValue(let offset) = receiver, let fieldMap,
+                    case .success(.whole(_, let encoding)) = fieldMap.lookup(offset: offset, bytes: 8),
+                    encoding.hasPrefix("@\""), encoding.hasSuffix("\"") {
+                let name = String(encoding.dropFirst(2).dropLast())
+                receiverClass = !name.isEmpty && !name.contains("<") && !name.contains("\"") ? (name, false) : nil
+            } else { receiverClass = nil }
+            guard let (name, isClass) = receiverClass else { return nil }
+            return (selector, name, isClass)
+        }
         if let objcIndex {
-            let selectors = resolver.selectors.bySelref
-            let method = function.objcMethod
             tracer.callReturnsVoid = { callee, site in
-                guard callee.hasPrefix("objc_msgSend") else { return false }
-                let selector: String?
-                if let marker = callee.firstIndex(of: "$") { selector = String(callee[callee.index(after: marker)...]) }
-                else if site.arguments.count > 1, case .loaded(let slot) = site.arguments[1] { selector = selectors[slot] }
-                else { selector = nil }
-                guard let selector, let receiver = site.arguments.first else { return false }
-                let receiverClass: (String, Bool)?
-                if receiver == .selfPointer, let method { receiverClass = (method.className, method.isClassMethod) }
-                else if objcFieldSyntax, case .selfFieldValue(let offset) = receiver, let fieldMap,
-                        case .success(.whole(_, let encoding)) = fieldMap.lookup(offset: offset, bytes: 8),
-                        encoding.hasPrefix("@\""), encoding.hasSuffix("\"") {
-                    let name = String(encoding.dropFirst(2).dropLast())
-                    receiverClass = !name.isEmpty && !name.contains("<") && !name.contains("\"") ? (name, false) : nil
-                } else { receiverClass = nil }
-                guard let (name, isClass) = receiverClass else { return false }
-                return objcIndex.outgoingReturnsVoid(selector: selector, className: name, isClassMethod: isClass)
+                guard let send = provenSend(callee, site) else { return false }
+                return objcIndex.outgoingReturnsVoid(
+                    selector: send.selector, className: send.className, isClassMethod: send.isClass)
+            }
+            tracer.callReturnsTwoIntegerWords = { callee, site in
+                guard let send = provenSend(callee, site) else { return false }
+                return objcIndex.outgoingReturnsTwoIntegerWords(
+                    selector: send.selector, className: send.className, isClassMethod: send.isClass)
             }
         }
         var callTargets: [UInt64: UInt64] = [:]
@@ -11673,6 +11688,12 @@ public struct Disassembler: Sendable {
                       let selector = selectorName(callee: callee, arguments: site.arguments),
                       objcIndex.selectorMayReturnAggregate(selector)
                 else { continue }
+                // Both words of this result are named where they are read.
+                if let send = provenSend(callee, site), objcIndex.outgoingReturnsTwoIntegerWords(
+                    selector: send.selector, className: send.className, isClassMethod: send.isClass) {
+                    twoWordObjCResultSites.insert(address)
+                    continue
+                }
                 // Keep the existing FP proof for a send to self: SDK `scale`
                 // is globally ambiguous, but self's own declarations may all
                 // prove one float. Do not override any indexed aggregate veto
@@ -13263,7 +13284,7 @@ public struct Disassembler: Sendable {
                 return "(\(l) \(effectiveOp.symbol) \(r))"
             case .callResult(let addr):
                 // `Enum.__derived_enum_equals(a, b)` is the synthesized `==`.
-                guard !nonScalarObjCResultSites.contains(addr), let callee = calleeByAddress[addr],
+                guard !nonScalarObjCResultSites.contains(addr), !twoWordObjCResultSites.contains(addr), let callee = calleeByAddress[addr],
                       callee.contains("__derived_enum_equals"),
                       let args = argumentsByAddress[addr], args.count == 2
                 else { return nil }
@@ -15480,7 +15501,9 @@ public struct Disassembler: Sendable {
                   // Rendered as `a == b` by renderBoolean before any binding is
                   // read: the synthesized equality is pure, and a `let` for it
                   // would never be used.
-                  !callee.contains("__derived_enum_equals")
+                  // A message of that spelling with a two-word result is
+                  // no comparison, and both its members read the binding.
+                  !callee.contains("__derived_enum_equals") || twoWordObjCResultSites.contains(site)
             else { return nil }
             // A literal-to-String conversion is pure compiler lowering. Keep
             // it visible to the interpolation folder; arbitrary String
@@ -15868,6 +15891,15 @@ public struct Disassembler: Sendable {
                         // Its declared nonvoid exit remains a value exit even
                         // when the forwarded object is unknown or absent.
                         noteExit(.normal("?"))
+                    } else if twoWordObjCResultSites.contains(insn.address) {
+                        // A tail send hands this method's caller the
+                        // send's x0, its first member, never the struct:
+                        // `b objc_msgSend$range:` in a method returning a
+                        // long read `return [self range:arg0]`.
+                        if objcReturnsInX0, let values = argumentsByAddress[insn.address] {
+                            let send = callExpression(callee: callee, values: values, site: insn.address)
+                            noteExit(.normal("\(send).\(ValueTracer.resultWordNames[0])"))
+                        }
                     } else if analysis.exitValues[insn.address] != nil,
                               !isRuntimeNoise(callee, at: insn.address),
                               !nonScalarObjCResultSites.contains(insn.address),
