@@ -25,6 +25,10 @@ public struct VTableIndex: Sendable {
     /// typeName → where a top-level generic class's generic arguments start
     /// in its metadata (bytes) and how many there are.
     private let genericArguments: [String: (offset: Int, count: Int)]
+    /// How many type parameters a generic struct has, for a struct whose
+    /// generic signature is those parameters and nothing else
+    /// (`valueGenericParameters`).
+    private let valueGenericArguments: [String: Int]
     /// typeName → the witness tables that follow its parameters' metadata
     /// among its generic arguments, one per key conformance requirement in
     /// generic-signature order: the parameter it is for, and the address of
@@ -42,12 +46,34 @@ public struct VTableIndex: Sendable {
 
     public init(
         methods: [String: [Int: UInt64]] = [:], genericArguments: [String: (offset: Int, count: Int)] = [:],
-        witnessTables: [String: [WitnessTableArgument?]] = [:]
+        witnessTables: [String: [WitnessTableArgument?]] = [:], valueGenericArguments: [String: Int] = [:]
     ) {
         self.methods = methods
         self.genericArguments = genericArguments
         self.witnessTables = witnessTables
+        self.valueGenericArguments = valueGenericArguments
     }
+
+    /// A generic struct's type parameters by the byte offset of each one's
+    /// metadata in the struct's own metadata, named as its members'
+    /// signatures print them (`A`, `B`, …). A struct's metadata is its
+    /// kind and its descriptor, then its generic arguments
+    /// (`TargetStructMetadata::getGenericArgumentOffset`, two words in).
+    /// Nil unless the struct's signature is plain type parameters with no
+    /// requirement: a requirement adds witness tables after them, and a
+    /// class or layout constraint changes how a stored parameter is held.
+    public func valueGenericParameters(type: String) -> [Int: String]? {
+        guard let count = valueGenericArguments[type], count > 0, count <= 26 else { return nil }
+        var parameters: [Int: String] = [:]
+        for index in 0 ..< count {
+            guard let scalar = Unicode.Scalar(65 + index) else { return nil }
+            parameters[Self.valueGenericArgumentOffset + index * 8] = String(Character(scalar))
+        }
+        return parameters
+    }
+
+    /// Two words: a value type's metadata kind and its descriptor.
+    static let valueGenericArgumentOffset = 16
 
     /// The witness table at byte `offset` of a generic class's metadata:
     /// the parameter it is for, as its members' signatures print it, and
@@ -119,6 +145,30 @@ public struct VTableIndex: Sendable {
             else { continue }
             descriptorsByName[typeName, default: []].insert(model.descriptor.offset)
         }
+        // A struct's parameters, under the same collision guard: its simple
+        // name must be one struct's.
+        var valueGenericArguments: [String: Int] = [:]
+        var structsByName: [String: Set<Int>] = [:]
+        for type in UnrecordedTypes.all(in: machO) {
+            guard case .struct(let model) = type,
+                  let typeName = try? model.descriptor.name(in: machO.context)
+            else { continue }
+            structsByName[typeName, default: []].insert(model.descriptor.offset)
+        }
+        for type in UnrecordedTypes.all(in: machO) {
+            guard case .struct(let model) = type,
+                  let typeName = try? model.descriptor.name(in: machO.context),
+                  structsByName[typeName, default: []].count == 1,
+                  let generic = model.genericContext, !generic.parameters.isEmpty,
+                  generic.currentParameters.count == generic.parameters.count,
+                  generic.header.layout.flags.rawValue & 0xFFF8 == 0,
+                  generic.typePackHeader == nil, generic.valueHeader == nil,
+                  generic.parameters.allSatisfy({ $0.kind == .type && $0.hasKeyArgument }),
+                  generic.requirements.isEmpty,
+                  Int(generic.header.layout.numKeyArguments) == generic.parameters.count
+            else { continue }
+            valueGenericArguments[typeName] = generic.parameters.count
+        }
         for type in UnrecordedTypes.all(in: machO) {
             guard case .class(let model) = type,
                   let typeName = try? model.descriptor.name(in: machO.context),
@@ -165,7 +215,8 @@ public struct VTableIndex: Sendable {
                 }
             }
         }
-        return VTableIndex(methods: methods, genericArguments: genericArguments, witnessTables: witnessTables)
+        return VTableIndex(methods: methods, genericArguments: genericArguments, witnessTables: witnessTables,
+                           valueGenericArguments: valueGenericArguments)
     }
 
     /// The key witness tables of a top-level generic context whose

@@ -2410,7 +2410,11 @@ public struct Disassembler: Sendable {
                     fieldMaps: context.fieldMaps, isOpaqueExistential: isOpaqueExistential,
                     isClassBoundExistential: isClassBoundExistential)
                 return .swiftInstance(scalarArguments: arguments?.scalars ?? [:],
-                                      existentialTables: arguments?.existentialTables ?? [:])
+                                      existentialTables: arguments?.existentialTables ?? [:],
+                                      genericMetadata: Self.selfMetadataRegister(
+                                        of: function, selfType: classSelfTypeName, vtableIndex: context.vtableIndex,
+                                        enumCaseIndex: context.enumCaseIndex, classTypeIndex: context.classTypeIndex,
+                                        fieldMaps: context.fieldMaps))
             }()
         } else if let arguments = Self.swiftArgumentRegisters(of: function, enumCaseIndex: context.enumCaseIndex, classTypeIndex: context.classTypeIndex, fieldMaps: context.fieldMaps, isOpaqueExistential: isOpaqueExistential, isClassBoundExistential: isClassBoundExistential, keepingProvenPrefix: true) {
             {
@@ -2677,7 +2681,7 @@ public struct Disassembler: Sendable {
         case .swiftFunction(let arguments, _, _, _, let fields):
             return .swiftFunction(scalarArguments: arguments.filter { floating($0.key) },
                 argumentFields: fields.filter { floating($0.key) })
-        case .swiftInstance(let arguments, _):
+        case .swiftInstance(let arguments, _, _):
             return .swiftInstance(scalarArguments: arguments.filter { floating($0.key) })
         case .swiftValueInstance(let seeds):
             return .swiftValueInstance(seededRegisters: seeds.filter { floating($0.key) || $0.key == "x20" })
@@ -7636,6 +7640,63 @@ public struct Disassembler: Sendable {
     /// tracked separately. Nil for any signature with an aggregate, generic,
     /// `inout`, `String`, or otherwise multi-register parameter (or none), so a
     /// register is never mislabeled `arg k` when the real layout differs.
+    /// The register a method of a generic struct receives its own type's
+    /// metadata in, keyed as `Self`. A struct that stores a value of one
+    /// of its type parameters is address-only, so `self` arrives by
+    /// address in x20 whether or not the method mutates it, and IRGen adds
+    /// the type's metadata as an extra source right after the formals
+    /// (GenProto.cpp, the `GenericLValueMetadata` source of an indirect
+    /// self): `Holder<T>.replace(_ x: T)` is `(ptr %x, ptr %"Holder<T>",
+    /// ptr swiftself)`, the metadata in x1.
+    ///
+    /// Empty unless the struct's signature is plain parameters with no
+    /// requirement (`valueGenericParameters`), one of its stored
+    /// properties is exactly such a parameter, the symbol is a method of
+    /// that struct with no generic signature of its own that neither
+    /// throws nor is async, and each formal is a value of a type parameter
+    /// (its address), an integer scalar or a float, with a general
+    /// register left over.
+    static func selfMetadataRegister(
+        of function: DisassembledFunction, selfType: String?, vtableIndex: VTableIndex,
+        enumCaseIndex: EnumCaseIndex, classTypeIndex: ClassTypeIndex, fieldMaps: [String: FieldMap]
+    ) -> [String: String] {
+        guard let selfType, let parameters = vtableIndex.valueGenericParameters(type: selfType),
+              let map = selfFieldMap(of: function, simpleName: selfType, fieldMaps: fieldMaps),
+              map.fieldTypeNames.values.contains(where: { parameters.values.contains($0) }),
+              isPlainMethodOfStruct(symbol: function.symbol),
+              let name = function.analysisName, let signature = DisassembledFunction.splitSignature(name),
+              let list = DisassembledFunction.outermostArgumentListRange(of: signature.head)
+        else { return [:] }
+        // The general registers of the formals: an address for a value of
+        // a type parameter, one for an integer scalar, none for a float.
+        var integers = 0
+        for formal in DisassembledFunction.splitTopLevelArguments(signature.head[list]) {
+            if parameters.values.contains(formal) { integers += 1; continue }
+            switch SwiftLowering.of(formal, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex) {
+            case .oneInteger: integers += 1
+            case .oneFloat: break
+            default: return [:]
+            }
+        }
+        guard integers < generalArgumentRegisterCount else { return [:] }
+        return ["x\(integers)": ValueTracer.selfMetadataName]
+    }
+
+    /// Whether a symbol is a function declared in a struct itself, not an
+    /// extension, with no generic signature of its own, that is neither
+    /// async nor throwing.
+    static func isPlainMethodOfStruct(symbol: String) -> Bool {
+        var mangled = Substring(symbol)
+        if mangled.hasPrefix("_$s") { mangled = mangled.dropFirst() }
+        guard mangled.hasPrefix("$s"), let global = try? demangleAsNode(String(mangled)), global.kind == .global,
+              global.children.count == 1, let declaration = global.children.first, declaration.kind == .function,
+              declaration.children.first?.kind == .structure,
+              let typeNode = declaration.children.last, typeNode.kind == .type, typeNode.children.count == 1,
+              let type = typeNode.children.first, type.kind == .functionType
+        else { return false }
+        return type.children.allSatisfy { [.argumentTuple, .returnType].contains($0.kind) }
+    }
+
     /// The registers an unspecialized generic free function receives its
     /// type parameters' metadata in: the integer registers right after its
     /// formals, one per parameter it passes in order, before any witness table
@@ -9143,7 +9204,7 @@ public struct Disassembler: Sendable {
             values.compactMapValues(width).filter { $0.key.hasPrefix("v") && [16, 32, 64].contains($0.value) }
         }
         switch entry {
-        case .swiftInstance(let map, _):
+        case .swiftInstance(let map, _, _):
             return seeds(map.mapValues { .argument($0) })
         case .swiftFunction(let map, _, _, _, let fields):
             var values = map.mapValues { AbstractValue.argument($0) }
@@ -10202,6 +10263,9 @@ public struct Disassembler: Sendable {
             objcMethod: function.objcMethod, fieldMap: fieldMap, argumentFieldMaps: argumentFieldMaps)
         tracer.argumentObjectFields = classArgumentFieldMaps.mapValues(Self.wholeWordFieldWidths)
         tracer.inlinedPrefixes = inlinedPrefixes
+        if let selfTypeName, let parameters = vtableIndex.valueGenericParameters(type: selfTypeName) {
+            tracer.selfMetadataArguments = parameters
+        }
         tracer.callResultBank = { callee in
             Self.callResultBank(of: callee, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex, fieldMaps: typeFieldMaps, cache: callResultBanks)
         }
@@ -10911,7 +10975,7 @@ public struct Disassembler: Sendable {
         // inside another expression all name the same `self`.
         // The register each seeded parameter arrived in.
         let entryArgumentRegisters: [String: Int] = switch entry {
-        case .swiftFunction(let map, _, _, _, _)?, .swiftInstance(let map, _)?: map
+        case .swiftFunction(let map, _, _, _, _)?, .swiftInstance(let map, _, _)?: map
         default: [:]
         }
         /// `values`, the registers from x`first` on, without its trailing run

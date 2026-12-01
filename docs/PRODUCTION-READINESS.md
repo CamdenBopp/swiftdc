@@ -61,6 +61,54 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-01: sprint G01-d, a generic struct's method is handed its own metadata
+
+**FIXED (completeness).** A struct that stores a value of its type
+parameter is address-only: `self` arrives by address in x20 whether or
+not the method mutates it, and IRGen passes the struct's own metadata
+right after the formals as the source of its parameters (GenProto.cpp,
+the `GenericLValueMetadata` source of an indirect self). On
+`genericself.swift`, `Holder<T>.replace(_ x: T)` is `(ptr %x, ptr
+%"Holder<T>", ptr swiftself)`. That register was unseeded, so the body's
+`ldr x2, [x1, #0x10]` read nothing known and its assignment through T's
+value witnesses rendered `indirect_jump(?)`.
+
+`selfMetadataRegister` seeds the register after the formals as
+`.genericMetadata("Self")` in the instance convention, and the tracer
+reads a load through it at a parameter's offset as that parameter's
+metadata: a struct's generic arguments start two words into its metadata
+(`VTableIndex.valueGenericParameters`). The renders are `assignWithCopy
+value witness for A(self, ?)`, `initializeWithCopy value witness for
+A(&result, self)`, and for `Pair<T, U>.second()` `… for B(&result, ?)`.
+The LLVM signatures of all fourteen methods in the fixture agree with
+where each one is seeded or declined.
+
+It applies only where each piece is proven: the struct's generic
+signature is plain parameters with no requirement, one stored property
+is exactly a parameter (the address-only proof), its simple name is one
+struct's, the symbol is a member of the struct with no generic signature
+of its own that neither throws nor is async, and each formal is a
+parameter's value, an integer scalar or a float. Declined: `mapped<U>`,
+`tryReplace(_:) throws`, a member of `extension Holder where T:
+Equatable` (its witness table follows the metadata), `Tagged<T>` (stores
+no T, so self is direct), `Bound<T: AnyObject>`, `Keyed<T: Hashable>`,
+two nested structs both named `Slot`, and a class.
+
+Blast radius (`--real --perf`, 4,032 renders): 3 files, 36 lines in the
+structured view, all in the new fixture: ten value witness calls named,
+and eight merged bodies' calls that pass `type metadata for Self` where
+they passed `?`. Nothing in any other fixture or toolchain dylib moved:
+none has a method of this shape. Instructions +0.06%, footprint +0.11%.
+
+**OPEN (completeness).** The formal itself is not placed: the source of
+`replace`'s assignment is `?` where it is the address in x0. An
+accessor (`Holder.t.getter`), an enum, a constrained extension and a
+throwing method take the same metadata and are not read. A struct whose
+self is direct (`Tagged<T>.size()` is `(i64, ptr %T)`) passes the
+parameter's metadata itself, which is not seeded.
+
+Command: `swiftdc disasm Fixtures/Sample/libGenericSelf.opt.dylib --structured -f 'GenericSelf.Holder.replace('`.
+
 ## 2026-12-01: sprint L07-a, a one-field struct result is read as its field
 
 **FIXED (completeness).** A struct whose whole value is one scalar field

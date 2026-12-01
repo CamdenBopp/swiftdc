@@ -367,7 +367,11 @@ public enum MethodEntryConvention: Sendable, Equatable {
     /// (register key → source argument index — integers in x0…, floats in v0…).
     /// The map is empty when any parameter isn't provably single-register (they
     /// are left unseeded rather than mislabeled).
-    case swiftInstance(scalarArguments: [String: Int], existentialTables: [String: Int] = [:])
+    /// `genericMetadata` names a register holding type metadata the method
+    /// receives after its formals (register key -> name): `Self` for the
+    /// metadata of a generic struct whose `self` arrives by address.
+    case swiftInstance(scalarArguments: [String: Int], existentialTables: [String: Int] = [:],
+                       genericMetadata: [String: String] = [:])
     /// Objective-C class or instance method: `self` is x0, `_cmd` is x1, and
     /// explicit selector arguments begin in x2.
     case objectiveC(argumentCount: Int, scalarArguments: [String: Int]? = nil)
@@ -825,6 +829,13 @@ public struct ValueTracer: Sendable {
     /// alone, or neither one register (a struct's words, a payload enum, a
     /// generic value). `.unknown` claims nothing.
     var callResultBank: (@Sendable (_ callee: String) -> CallResultBank)?
+    /// The name `.genericMetadata` carries for the metadata of a method's
+    /// own generic `Self`.
+    static let selfMetadataName = "Self"
+    /// Self's type parameters by the byte offset of each one's metadata in
+    /// Self's metadata (`VTableIndex.valueGenericParameters`), for a load
+    /// through a seeded `Self`.
+    var selfMetadataArguments: [Int: String] = [:]
 
     public init(calleeConventions: [UInt64: CalleeResultConvention] = [:], asyncContextSlots: [Int: AbstractValue] = [:],
                 entryHasResultBuffer: Bool = true) {
@@ -1350,8 +1361,9 @@ public struct ValueTracer: Sendable {
         var state: State = [.sp: .frame(0)]
         if entryHasResultBuffer { state[.x(8)] = .indirectResultPointer }
         switch entry {
-        case .swiftInstance(let scalarArguments, let existentialTables):
+        case .swiftInstance(let scalarArguments, let existentialTables, let genericMetadata):
             state[.x(20)] = .selfPointer
+            for (register, name) in genericMetadata { if let location = Location(key: register) { state[location] = .genericMetadata(name) } }
             // Parameters occupy x0…/v0… independently of the `self` register
             // (x20), so an instance method's scalar arguments are seeded the same
             // way a free function's are.
@@ -4838,7 +4850,14 @@ public struct ValueTracer: Sendable {
             case .throughValue(let base, let offset):
                 let isPointerLoad = (detail.id == AARCH64_INS_LDR || detail.id == AARCH64_INS_LDUR)
                     && dest.kind == .gpr && dest.widthBits == 64
-                write(dest, isPointerLoad ? .loadedFrom(base, offset: offset) : .unknown, into: &registers)
+                if isPointerLoad, base == .genericMetadata(Self.selfMetadataName),
+                   let parameter = selfMetadataArguments[offset] {
+                    // A generic argument read out of Self's own metadata is
+                    // that parameter's metadata, which never changes.
+                    write(dest, .genericMetadata(parameter), into: &registers)
+                } else {
+                    write(dest, isPointerLoad ? .loadedFrom(base, offset: offset) : .unknown, into: &registers)
+                }
             case .vtableMethod(let offset):
                 // The dispatch loads the vtable slot only through a pointer-width
                 // read; a narrower load isn't a method pointer.
