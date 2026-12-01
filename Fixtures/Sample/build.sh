@@ -614,6 +614,9 @@ echo "==> a call's result stored to memory (storedresult.swift, -Onone, -O and -
 $SWIFTC -parse-as-library -Onone -emit-library -module-name StoredResult storedresult.swift -o libStoredResult.dylib
 $SWIFTC -parse-as-library -O -emit-library -module-name StoredResult storedresult.swift -o libStoredResult.opt.dylib
 $SWIFTC -parse-as-library -Osize -emit-library -module-name StoredResult storedresult.swift -o libStoredResult.size.dylib
+echo "==> an awaited two-word struct, one field per register (awaitedpair.swift, -Onone and -O)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name AwaitedPair awaitedpair.swift -o libAwaitedPair.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name AwaitedPair awaitedpair.swift -o libAwaitedPair.opt.dylib
 echo "==> a generic result sized by the metadata its caller passes, with an authored caller (genericresult.swift + genericresult.s, -Onone)"
 $CLANG -arch arm64 -c genericresult.s -o genericresult.o
 $SWIFTC -parse-as-library -Onone -emit-library -module-name GenericResult genericresult.swift genericresult.o -o libGenericResult.dylib

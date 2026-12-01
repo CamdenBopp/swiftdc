@@ -61,6 +61,51 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-01: sprint A05-c, an awaited pair of words is its two fields
+
+**FIXED (completeness).** An awaited call that returns a two-word struct
+resumes its caller with one field in x0 and the other in x1: the direct
+components of an async result are the continuation's parameters
+(`GenCall.cpp`). The resume funclet was seeded only for a result that
+is one register, so on `awaitedpair.swift`, `second(x)`, which returns
+`await pair(x).b`, rendered `await AwaitedPair.pair(?)` and `return ?`
+at -Onone and -O.
+
+`awaitedResultFields` now names the two registers where the callee's
+printed result type has a complete layout that lowers to exactly two
+general registers, each one whole eight-byte field. The resume's entry
+gets `awaited1.a` in x0 and `awaited1.b` in x1, and the suspension
+binds the name: `let awaited1 = await AwaitedPair.pair(?)`, then
+`return awaited1.b`, `return (awaited1.a + 1)`, `return (awaited1.b -
+awaited1.a)`. An untyped `throws` callee keeps its error in x20, so
+`secondOrThrow` at -O reads `if (x20 == 0) { return (awaited1.b ^ 1) }
+else { throw ? }`.
+
+Everything else stays unnamed, and the fixture has a control for each:
+three words (`Triple`, indirect), a general and a float register
+(`Mixed`, sprint A05-d), two fields in one word (`Halves`), a second
+word that is half padding (`Uneven`), `UInt64?` (a payload and a tag,
+not two fields) and a typed-throws callee, whose x0 is the result or
+the error. The guard on the awaited callee is shared with the
+one-register query through `awaitedDirectCallee`.
+
+Blast radius: 30 lines in each text view and 60 in JSON, all in the two
+new images: four `let awaited1 =` bindings and the three or four
+resumes that read a field, per image. At -Onone `spread`'s resume now
+writes `mem64[x9 + 0x8] = awaited1.b` where it wrote `x1`; its indirect
+jump was unresolved before and is unchanged. No other fixture and no
+swift-syntax dylib moved. Cost over 4,168 renders: instructions -0.05%,
+footprint -0.67%.
+
+Verified: `AwaitedPairTests` (2 tests) red under seven mutations
+(fields swapped, any register count, fields not seeded, the whole pair
+named in x0, the suspension not bound, a typed throw admitted, a float
+field named in x). Three checks no test could kill were redundant with
+the whole-field lookup and were removed. Suite: 2,527 tests.
+
+Open: a mixed-bank result (A05-d), and the argument of the awaited call
+itself (`pair(?)`, A05-g).
+
 ## 2026-12-01: sprint G02-b, a generic result bound to an Int is that call's value
 
 **FIXED (completeness).** A generic function writes its result through

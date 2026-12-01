@@ -2501,7 +2501,9 @@ public struct Disassembler: Sendable {
         // result) over the ordinary convention, and bring the context slots the
         // chain pass proved.
         let asyncEntry = Self.asyncConvention(
-            for: function, base: entry, index: context.asyncIndex, provenEntry: nonsendingEntry)
+            for: function, base: entry, index: context.asyncIndex, provenEntry: nonsendingEntry,
+            fieldMaps: context.fieldMaps, enumCaseIndex: context.enumCaseIndex,
+            classTypeIndex: context.classTypeIndex)
         let chainSlots = context.asyncChainSlots[function.startAddress] ?? [:]
         let classArguments: [Int: (type: String, map: FieldMap)] = if case .swiftFunction(let scalarArguments, _, _, _, _)? = entry {
             Self.classArguments(of: function, scalarArguments: scalarArguments, index: context.classParameterFields)
@@ -2580,7 +2582,9 @@ public struct Disassembler: Sendable {
                 goFunctions: context.goFunctions
             ),
             asyncContextSlots: chainSlots,
-            asyncSuspensions: Self.asyncSuspensionNotes(in: function, index: context.asyncIndex),
+            asyncSuspensions: Self.asyncSuspensionNotes(
+                in: function, index: context.asyncIndex, fieldMaps: context.fieldMaps,
+                enumCaseIndex: context.enumCaseIndex, classTypeIndex: context.classTypeIndex),
             asyncIndex: context.asyncIndex,
             goFunctions: context.goFunctions,
             objcIndex: context.objcIndex,
@@ -2774,7 +2778,8 @@ public struct Disassembler: Sendable {
     /// proven (`nonsendingAsyncEntry`), kept whole.
     static func asyncConvention(
         for function: DisassembledFunction, base: MethodEntryConvention?, index: AsyncFuncletIndex,
-        provenEntry: MethodEntryConvention? = nil
+        provenEntry: MethodEntryConvention? = nil, fieldMaps: [String: FieldMap] = [:],
+        enumCaseIndex: EnumCaseIndex = EnumCaseIndex(), classTypeIndex: ClassTypeIndex = ClassTypeIndex()
     ) -> MethodEntryConvention? {
         guard let info = function.asyncFunclet, info.parent != nil else { return nil }
         if info.isEntry {
@@ -2795,6 +2800,13 @@ public struct Disassembler: Sendable {
                 } else {
                     seeded[register] = result
                 }
+            } else if let fields = awaitedResultFields(
+                into: function.startAddress, index: index, fieldMaps: fieldMaps,
+                enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex) {
+                // A two-word struct: each register is one field of it.
+                for (register, field) in fields {
+                    seeded[register] = .unary(.resultField(field), .awaitResult(info.ordinal))
+                }
             }
             return .asyncFunclet(base: nil, seededRegisters: seeded)
         case .unknown, nil:
@@ -2806,6 +2818,50 @@ public struct Disassembler: Sendable {
     /// delivers its direct result in, or nil when the callee is unknown, void,
     /// or returns through several registers.
     static func awaitedResultRegister(into resume: UInt64, index: AsyncFuncletIndex) -> String? {
+        guard let callee = awaitedDirectCallee(into: resume, index: index) else { return nil }
+        switch swiftReturnRegister(forDemangledName: callee) {
+        case .integer?: return "x0"
+        case .floating?: return "v0"
+        case nil: return nil
+        }
+    }
+
+    /// The fields an awaited call delivers in x0 and x1, by register, where
+    /// its result is a struct this image lays out in full as exactly two
+    /// word-sized integer fields: `pair() async -> Pair`, with `Pair { a,
+    /// b: UInt64 }`, resumes its caller with a in x0 and b in x1 (the
+    /// direct components become the continuation's parameters,
+    /// swift/lib/IRGen/GenCall.cpp). Neither register alone is the Pair.
+    ///
+    /// Nil for any other shape: one register or more than two, a
+    /// floating-point or narrower field, fields that share a word, and
+    /// every callee `awaitedDirectCallee` does not admit.
+    static func awaitedResultFields(
+        into resume: UInt64, index: AsyncFuncletIndex, fieldMaps: [String: FieldMap],
+        enumCaseIndex: EnumCaseIndex, classTypeIndex: ClassTypeIndex
+    ) -> [String: String]? {
+        let word = 8
+        guard let callee = awaitedDirectCallee(into: resume, index: index),
+              let type = swiftReturnTypeName(forDemangledName: callee),
+              let map = completeValueLayout(of: type, fieldMaps: fieldMaps, classTypeIndex: classTypeIndex),
+              let registers = SwiftLowering.directValueRegisters(
+                  of: type, fieldMaps: fieldMaps, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex),
+              registers.count == 2
+        else { return nil }
+        var fields: [String: String] = [:]
+        for (position, register) in registers.enumerated() {
+            // The register is one whole field of eight bytes.
+            guard !register.isFloat,
+                  case .success(.whole(let name, _)) = map.lookup(offset: register.begin, bytes: word)
+            else { return nil }
+            fields["x\(position)"] = name
+        }
+        return fields
+    }
+
+    /// The callee an await-return funclet continues, where its direct
+    /// result is delivered as its signature says.
+    static func awaitedDirectCallee(into resume: UInt64, index: AsyncFuncletIndex) -> String? {
         guard let (_, suspension) = index.suspension(into: resume), !suspension.isExecutorHop,
               let callee = suspension.calleeName
         else { return nil }
@@ -2826,18 +2882,15 @@ public struct Disassembler: Sendable {
         // nothing of the Int in x0. The name's last arrow is also the
         // enclosing function's result, not the closure's.
         if callee.contains("closure #") { return nil }
-        switch swiftReturnRegister(forDemangledName: callee) {
-        case .integer?: return "x0"
-        case .floating?: return "v0"
-        case nil: return nil
-        }
+        return callee
     }
 
     /// What to say at each suspension instruction of `function`: an executor
     /// hop, or an awaited call with the name its result gets (empty when the
     /// result is not provable, so the call renders as a bare `await`).
     static func asyncSuspensionNotes(
-        in function: DisassembledFunction, index: AsyncFuncletIndex
+        in function: DisassembledFunction, index: AsyncFuncletIndex, fieldMaps: [String: FieldMap] = [:],
+        enumCaseIndex: EnumCaseIndex = EnumCaseIndex(), classTypeIndex: ClassTypeIndex = ClassTypeIndex()
     ) -> [UInt64: AsyncSuspensionNote] {
         guard function.asyncFunclet != nil else { return [:] }
         var notes: [UInt64: AsyncSuspensionNote] = [:]
@@ -2847,8 +2900,11 @@ public struct Disassembler: Sendable {
                 notes[insn.address] = .executorHop
             } else {
                 let ordinal = index.funclets[suspension.resume]?.ordinal
-                let binding = awaitedResultRegister(into: suspension.resume, index: index) != nil
-                    ? ordinal.map(awaitResultName) : nil
+                let delivered = awaitedResultRegister(into: suspension.resume, index: index) != nil
+                    || awaitedResultFields(
+                        into: suspension.resume, index: index, fieldMaps: fieldMaps,
+                        enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex) != nil
+                let binding = delivered ? ordinal.map(awaitResultName) : nil
                 notes[insn.address] = .awaitedCall(binding: binding)
             }
         }
