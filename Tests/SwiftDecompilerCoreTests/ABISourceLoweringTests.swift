@@ -1137,7 +1137,9 @@ private func namesARequirementWitness(_ text: String) -> Bool {
 /// no formal or requirement supplies or removes one. Counting parameters
 /// otherwise names the wrong one: `keep<A, B>(Box<A>, B)` has B's metadata
 /// in x2, and copying its `u` read `initializeWithCopy value witness for A`
-/// (metadatasource.swift, each register read from the listing).
+/// (metadatasource.swift, each register read from the listing). A class
+/// formal supplies the parameters among its arguments, so the rest keep
+/// their order: declining all of them left keep's copy unnamed.
 @Test func aGenericFunctionsMetadataIsNotCountedPastASourceIfPresent() async throws {
     let path = "Fixtures/Sample/libMetadataSource.dylib"
     guard FileManager.default.fileExists(atPath: path) else { return }
@@ -1145,24 +1147,34 @@ private func namesARequirementWitness(_ text: String) -> Bool {
     func function(_ name: String) throws -> DisassembledFunction {
         try #require(functions.first { $0.displayName.hasPrefix("MetadataSource.\(name)<") })
     }
-    // Nothing is missing: the name is the parameter's.
+    func passed(_ name: String) throws -> [Int]? {
+        try Disassembler.passedGenericMetadata(symbol: function(name).symbol)
+    }
+    // Nothing is missing, or a class formal supplies A and B's follows the
+    // formals: the name is the parameter's.
     for (name, parameter) in [("plain", "B"), ("optional", "B"), ("inoutBox", "B"), ("array", "B"),
-                              ("plainBound", "B"), ("sameMember", "C")] {
+                              ("plainBound", "B"), ("sameMember", "C"),
+                              ("keep", "B"), ("nested", "B"), ("owned", "B")] {
         let text = try function(name).renderStructured()
         #expect(text.contains("initializeWithCopy value witness for \(parameter)("), Comment(rawValue: text))
+        #expect(!text.contains(" value witness for A("), Comment(rawValue: text))
     }
-    // A parameter's metadata is not passed: no name by position.
-    for name in ["keep", "nested", "owned", "bound", "sameParam", "sameConcrete"] {
+    #expect(try passed("plain") == [0, 1] && passed("optional") == [0, 1] && passed("inoutBox") == [0, 1])
+    #expect(try passed("keep") == [1] && passed("nested") == [1] && passed("owned") == [1])
+    // A class's metatype and a class in a tuple are sources too; their
+    // formals are not laid out today.
+    #expect(try passed("classType") == [1] && passed("tupled") == [1])
+    // A parameter's metadata is not passed, by a path not followed: no
+    // name by position. A struct's or an array's metatype is thin and no
+    // source, but is declined all the same.
+    for name in ["bound", "sameParam", "sameConcrete", "structType", "arrayType"] {
+        #expect(try passed(name) == nil, Comment(rawValue: name))
         let text = try function(name).renderStructured()
         #expect(!text.contains(" value witness for "), Comment(rawValue: text))
     }
-    // Declined by the layout today, and by the signature whatever it does.
-    for name in ["classType", "tupled"] {
-        #expect(try !Disassembler.passesEveryGenericMetadata(symbol: function(name).symbol), Comment(rawValue: name))
-    }
     // A closure, escaping or not, supplies nothing.
     for name in ["closure", "escaping"] {
-        #expect(try Disassembler.passesEveryGenericMetadata(symbol: function(name).symbol), Comment(rawValue: name))
+        #expect(try passed(name) == [0, 1], Comment(rawValue: name))
     }
 }
 

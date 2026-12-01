@@ -1421,6 +1421,10 @@ $SWIFTC -parse-as-library -O -enable-library-evolution -emit-library -module-nam
 
 echo "==> generic functions that pass fewer metadata arguments than parameters (metadatasource.swift, -O)"
 $SWIFTC -parse-as-library -O -emit-library -module-name MetadataSource metadatasource.swift -o libMetadataSource.dylib
+echo "==> the metadata arguments left when a class formal supplies some (classfulfill.swift, -Onone, -O and -Osize)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name ClassFulfill classfulfill.swift -o libClassFulfill.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name ClassFulfill classfulfill.swift -o libClassFulfill.opt.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name ClassFulfill classfulfill.swift -o libClassFulfill.size.dylib
 echo "==> two selects on one load with memory written between them (selectstore.swift, select_store.s, -O)"
 $CLANG -arch arm64 -c select_store.s -o select_store.o
 $SWIFTC -parse-as-library -O -emit-library -module-name SelectStore selectstore.swift select_store.o -o libSelectStore.dylib

@@ -61,6 +61,42 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-11-30: sprint G01-c, a class formal leaves the other metadata in order
+
+**FIXED (completeness).** A class formal built from a type parameter
+supplies that parameter's metadata, and IRGen passes only the rest, in
+parameter order after the formals (`PolymorphicConvention`,
+`FulfillmentMap::searchNominalTypeMetadata`). `passesEveryGenericMetadata`
+answered yes or no, so one such formal declined every metadata argument:
+on `classfulfill.swift`, `afterCrate<A, B>(Crate<A>, B) -> B` copied its
+result through `indirect_call(?, recovered_args: [&result, arg1, …])` at
+-Onone and `indirect_jump(?)` at -O, with B's metadata sitting in x2.
+
+`passedGenericMetadata` returns the parameters a signature passes, by
+index. A Swift class instance or class metatype, declared at the top of
+its module, supplies the parameters among its generic arguments, through
+the arguments of a struct, enum or class nested in them (`Crate<Slip<A>>`
+supplies A). A tuple argument leads to nothing (`Crate<(A, Int)>` passes
+A in x2 and B in x3). The renders are `initializeWithCopy value witness
+for B(&result, arg1)`, and `for A(&result, arg0)` when the class is the
+second formal.
+
+Still declined, every metadata argument: an Objective-C class
+(`NSCache<A, A>`, whose generics are erased), a class nested in another
+type (`Outer<A>.Inner`), a generic superclass bound (`A: Box<B>`), and a
+metatype of anything but a class or a bare parameter. At -Osize the copy
+is outlined and nothing names it, though the entry registers are seeded
+the same at all three levels.
+
+Blast radius: 3 files, 34 lines in the structured view, each an unnamed
+indirect call or jump that is now `initializeWithCopy value witness for`
+the remaining parameter: seven in libClassFulfill, seven in
+libClassFulfill.opt, and `keep`, `nested` and `owned` in
+libMetadataSource. Nothing in the toolchain dylibs moved. Cost:
+instructions +0.03% over 3,968 renders.
+
+Command: `swiftdc disasm Fixtures/Sample/libClassFulfill.opt.dylib --structured -f 'ClassFulfill.afterCrate<'`.
+
 ## 2026-11-30: the formals before an overflow keep their registers
 
 **FIXED (completeness).** A function with more formals than argument

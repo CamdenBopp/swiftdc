@@ -7512,13 +7512,13 @@ public struct Disassembler: Sendable {
     /// register is never mislabeled `arg k` when the real layout differs.
     /// The registers an unspecialized generic free function receives its
     /// type parameters' metadata in: the integer registers right after its
-    /// formals, one per parameter in order, before any witness table
+    /// formals, one per parameter it passes in order, before any witness table
     /// (swift/docs/ABI/CallingConvention.rst; `pick<T>(Int, T, T) -> T` is
     /// `(sret, i64, ptr, ptr, ptr %T)`, T's metadata in x3). Empty for
     /// anything whose formals are not laid out in full, a method (its `self`
     /// and Self metadata have other places), an async function, or a
-    /// signature that does not pass one metadata argument per parameter
-    /// (`passesEveryGenericMetadata`).
+    /// signature whose passed metadata arguments are not known
+    /// (`passedGenericMetadata`).
     static func genericMetadataRegisters(
         of function: DisassembledFunction, enumCaseIndex: EnumCaseIndex, classTypeIndex: ClassTypeIndex,
         fieldMaps: [String: FieldMap]
@@ -7540,7 +7540,8 @@ public struct Disassembler: Sendable {
         guard !names.isEmpty, names.allSatisfy({ $0.wholeMatch(of: #/[A-Z][0-9]*/#) != nil }),
               let layout = swiftCallArgumentLayout(callee: name, enumCaseIndex: enumCaseIndex,
                                                    classTypeIndex: classTypeIndex, fieldMaps: fieldMaps),
-              layout.stack.isEmpty, passesEveryGenericMetadata(symbol: function.symbol)
+              layout.stack.isEmpty, let passed = passedGenericMetadata(symbol: function.symbol),
+              passed.allSatisfy({ $0 < names.count })
         else { return [:] }
         let integers = layout.slots.reduce(0) { total, slot in
             switch slot.kind {
@@ -7550,82 +7551,147 @@ public struct Disassembler: Sendable {
             }
         }
         var registers: [String: String] = [:]
-        for (index, parameter) in names.enumerated() where integers + index < 8 {
-            registers["x\(integers + index)"] = parameter
+        for (index, parameter) in passed.enumerated() where integers + index < 8 {
+            registers["x\(integers + index)"] = names[parameter]
         }
         return registers
     }
 
-    /// Whether a generic function's signature passes one metadata argument
-    /// for each of its type parameters, read from its mangled nodes. IRGen
-    /// passes fewer in two cases, and the arguments after a missing one move
-    /// down a register: `keep<A, B>(Box<A>, B)` has B's metadata in x2,
-    /// where counting parameters puts A's.
+    /// The type parameters a generic function's signature passes a metadata
+    /// argument for, by index and in order, read from its mangled nodes.
+    /// IRGen passes fewer than one each in two cases, and the arguments
+    /// after a missing one move down a register: `keep<A, B>(Box<A>, B)` has
+    /// B's metadata in x2, where counting parameters puts A's.
     /// - A parameter that is not canonical has no argument
     ///   (GenProto.cpp, enumerateGenericSignatureRequirements): one made
     ///   equal to another parameter or to a concrete type. One made equal
     ///   to a member type (`B == A.Item`) stays canonical.
     /// - A parameter a formal can supply is fulfilled from it
-    ///   (PolymorphicConvention::considerParameter): see `isMetadataSource`.
-    ///   So is the argument of a generic superclass bound (`A: Box<B>`),
-    ///   whose instance is a source.
-    /// False for any requirement or parameter this does not know.
-    static func passesEveryGenericMetadata(symbol: String) -> Bool {
+    ///   (PolymorphicConvention::considerParameter): see
+    ///   `parametersFulfilled(by:)`. So is the argument of a generic
+    ///   superclass bound (`A: Box<B>`), whose instance is a source by a
+    ///   path this does not follow.
+    /// Nil for any requirement or formal this does not know.
+    static func passedGenericMetadata(symbol: String) -> [Int]? {
         var mangled = Substring(symbol)
         if mangled.hasPrefix("_$s") { mangled = mangled.dropFirst() }
         guard mangled.hasPrefix("$s"), let global = try? demangleAsNode(String(mangled)), global.kind == .global,
               global.children.count == 1, let declaration = global.children.first, declaration.kind == .function,
               let type = declaration.children.last, type.kind == .type,
               let generic = type.children.first, generic.kind == .dependentGenericType
-        else { return false }
+        else { return nil }
         let parts = Array(generic.children)
         guard parts.count == 2, parts[0].kind == .dependentGenericSignature, parts[1].kind == .type,
               let function = parts[1].children.first, function.kind == .functionType,
               let arguments = function.children.first(where: { $0.kind == .argumentTuple })
-        else { return false }
+        else { return nil }
+        var count: Int?
         for entry in parts[0].children {
             let sides = Array(entry.children)
             switch entry.kind {
-            case .dependentGenericParamCount, .dependentGenericLayoutRequirement:
+            case .dependentGenericParamCount:
+                // A second count is a second depth, which a free function
+                // does not have.
+                guard count == nil, let parameters = entry.index else { return nil }
+                count = Int(parameters)
+            case .dependentGenericLayoutRequirement:
                 continue
             case .dependentGenericConformanceRequirement:
                 guard sides.count == 2, let constraint = sides[1].children.first,
                       constraint.kind == .protocol || constraint.kind == .class
-                else { return false }
+                else { return nil }
             case .dependentGenericSameTypeRequirement:
-                guard sides.count == 2, sides[1].children.first?.kind == .dependentMemberType else { return false }
+                guard sides.count == 2, sides[1].children.first?.kind == .dependentMemberType else { return nil }
             default:
-                return false
+                return nil
             }
         }
-        return !isMetadataSource(arguments)
+        guard let count, let fulfilled = parametersFulfilled(by: arguments),
+              fulfilled.allSatisfy({ $0 < count })
+        else { return nil }
+        return (0 ..< count).filter { !fulfilled.contains($0) }
     }
 
-    /// Whether a formal's type node can supply a type parameter's metadata,
-    /// as PolymorphicConvention::considerParameter reads one: a class built
-    /// from a parameter (its instance leads to its metadata), or a metatype
-    /// of anything but a bare parameter (a bare one is inexact, and
-    /// fulfills nothing). A tuple's elements are parameters of their own. An
-    /// `inout` is an address, and a struct, an enum or a function supplies
-    /// nothing. A type this does not know counts if it mentions a parameter.
-    private static func isMetadataSource(_ node: Node) -> Bool {
+    /// The type parameters (depth 0, by index) whose metadata a formal's
+    /// type node supplies, as PolymorphicConvention::considerParameter
+    /// reads one. A class instance and a class's metatype are sources: the
+    /// parameters among the class's generic arguments are read from its
+    /// metadata, through the arguments of any struct, enum or class nested
+    /// in them (FulfillmentMap::searchNominalTypeMetadata; `Box<A>`,
+    /// `Box<[A]>`). The class may be a subclass of the one named, which
+    /// keeps its superclass's arguments where they were. A tuple's elements
+    /// are parameters of their own. An `inout` is an address, and a bare
+    /// parameter, its metatype (inexact), a struct, an enum or a function
+    /// supplies nothing.
+    ///
+    /// Nil, declining every metadata argument, for a formal that mentions a
+    /// parameter in a type this does not know, a metatype of anything but a
+    /// class or a bare parameter, and a class this cannot place: an
+    /// Objective-C one (its generics are erased, and fulfill nothing) or
+    /// one nested in another type.
+    private static func parametersFulfilled(by node: Node) -> Set<Int>? {
         func mentionsParameter(_ node: Node) -> Bool {
             node.contains { $0.kind == .dependentGenericParamType }
         }
         switch node.kind {
         case .argumentTuple, .type, .tuple, .tupleElement, .owned, .shared:
-            return node.children.contains(where: isMetadataSource)
+            var fulfilled: Set<Int> = []
+            for child in node.children {
+                guard let found = parametersFulfilled(by: child) else { return nil }
+                fulfilled.formUnion(found)
+            }
+            return fulfilled
         case .inOut, .dependentGenericParamType, .dependentMemberType, .structure, .enum,
              .boundGenericStructure, .boundGenericEnum, .functionType, .noEscapeFunctionType:
-            return false
+            return []
+        case .boundGenericClass:
+            return parametersInNominalArguments(of: node)
         case .metatype:
-            guard let instance = node.children.last, instance.kind == .type, instance.children.count == 1
-            else { return true }
-            return instance.children.first?.kind != .dependentGenericParamType && mentionsParameter(instance)
+            guard let instance = node.children.last, instance.kind == .type, instance.children.count == 1,
+                  let type = instance.children.first
+            else { return nil }
+            if type.kind == .dependentGenericParamType { return [] }
+            if type.kind == .boundGenericClass { return parametersInNominalArguments(of: type) }
+            return mentionsParameter(type) ? nil : []
         default:
-            return mentionsParameter(node)
+            return mentionsParameter(node) ? nil : []
         }
     }
+
+    /// The type parameters a bound generic type's metadata leads to: each
+    /// argument that is a parameter, and those of an argument that is
+    /// itself a bound generic type. Any other argument (a tuple, a
+    /// function, a metatype, a member type) leads to none. Nil for a type
+    /// that is not a Swift nominal declared at the top of its module.
+    private static func parametersInNominalArguments(of node: Node) -> Set<Int>? {
+        let parts = Array(node.children)
+        guard parts.count == 2, parts[0].kind == .type, parts[1].kind == .typeList,
+              let nominal = parts[0].children.first,
+              [.class, .structure, .enum].contains(nominal.kind),
+              let module = nominal.children.first, module.kind == .module,
+              let moduleName = module.text, !objectiveCModuleNames.contains(moduleName)
+        else { return nil }
+        var fulfilled: Set<Int> = []
+        for argument in parts[1].children {
+            guard argument.kind == .type, argument.children.count == 1, let type = argument.children.first
+            else { return nil }
+            switch type.kind {
+            case .dependentGenericParamType:
+                let indices = Array(type.children)
+                guard indices.count == 2, indices[0].index == 0, let index = indices[1].index else { return nil }
+                fulfilled.insert(Int(index))
+            case .boundGenericClass, .boundGenericStructure, .boundGenericEnum:
+                guard let found = parametersInNominalArguments(of: type) else { return nil }
+                fulfilled.formUnion(found)
+            default:
+                continue
+            }
+        }
+        return fulfilled
+    }
+
+    /// The modules an imported Objective-C or C declaration is mangled in.
+    private static let objectiveCModuleNames: Set<String> = ["__C", "__C_Synthesized"]
 
     /// The registers holding a generic free function's witness tables
     /// (register key -> index among `genericProtocolRequirements`), when
