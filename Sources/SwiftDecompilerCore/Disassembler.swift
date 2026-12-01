@@ -2362,8 +2362,11 @@ public struct Disassembler: Sendable {
         var symbolEntry = objcMethod == nil ? Self.objcEntryFromSymbol(function.symbol) : nil
         // A direct method takes no `_cmd`: its arguments start at x1. Seeded
         // from x2, `-[DMBox mix:with:]` named its second argument `arg0`.
+        // One no branch reaches is direct on its own entry's evidence.
         if case .objectiveC(let count, nil)? = symbolEntry,
-           Self.isDirectObjCMethod(function.symbol, at: function.startAddress, in: context.objcIndex) {
+           Self.isDirectObjCMethod(function.symbol, at: function.startAddress, in: context.objcIndex)
+            || (Self.isUnlistedObjCMethod(function.symbol, at: function.startAddress, in: context.objcIndex)
+                && ObjCDirectEntryProof.nilReceiverReturnsZero(function)) {
             symbolEntry = .objectiveC(argumentCount: count, scalarArguments: Dictionary(
                 uniqueKeysWithValues: (0 ..< min(count, 7)).map { ("x\($0 + 1)", $0) }))
         }
@@ -6954,10 +6957,16 @@ public struct Disassembler: Sendable {
     /// and takes `_cmd`: read as direct, its arguments were one register
     /// early. Nothing branches to that one; its address is only data.
     static func isDirectObjCMethod(_ symbol: String, at address: UInt64, in objcIndex: ObjCMetadataIndex) -> Bool {
+        isUnlistedObjCMethod(symbol, at: address, in: objcIndex) && objcIndex.isBranchedToDirectly(address)
+    }
+
+    /// A method by its symbol, of a class this image defines, whose IMP is
+    /// in no method list: a direct method, or an ordinary IMP installed
+    /// at runtime. Which one takes more evidence.
+    static func isUnlistedObjCMethod(_ symbol: String, at address: UInt64, in objcIndex: ObjCMetadataIndex) -> Bool {
         guard objcIndex.binding(for: address) == nil,
-              let className = objcClassName(fromSymbol: symbol),
-              objcIndex.classObjectNames.values.contains(className) else { return false }
-        return objcIndex.isBranchedToDirectly(address)
+              let className = objcClassName(fromSymbol: symbol) else { return false }
+        return objcIndex.classObjectNames.values.contains(className)
     }
 
     private static func objcEntryFromSymbol(_ symbol: String) -> MethodEntryConvention? {

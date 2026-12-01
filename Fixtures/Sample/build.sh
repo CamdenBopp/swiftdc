@@ -954,6 +954,9 @@ $SWIFTC -parse-as-library -O -emit-library -module-name ValueSelfWords valueself
 echo "==> the platform register across a call (platformregister.s)"
 $CLANG -arch arm64 -dynamiclib -undefined dynamic_lookup platformregister.s -o libPlatformRegister.dylib
 
+echo "==> direct Objective-C methods nothing calls, beside late-installed IMPs (objcdirectentry.m, -O0 and -O1)"
+$CLANG -O0 -fobjc-arc -dynamiclib -framework Foundation objcdirectentry.m -o libObjCDirectEntry.O0.dylib
+$CLANG -O1 -fobjc-arc -dynamiclib -framework Foundation objcdirectentry.m -o libObjCDirectEntry.O1.dylib
 echo "==> direct Objective-C methods, no _cmd (objcdirect.m, -O0 and -O1)"
 $CLANG -O0 -fobjc-arc -dynamiclib -framework Foundation objcdirect.m -o libObjCDirect.O0.dylib
 $CLANG -O1 -fobjc-arc -dynamiclib -framework Foundation objcdirect.m -o libObjCDirect.dylib

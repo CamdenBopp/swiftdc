@@ -61,6 +61,73 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-01: sprint F06-b, a direct method nothing calls is proven by its own entry
+
+**FIXED (soundness and completeness).** A direct method
+(`objc_direct`) takes no `_cmd`: its first keyword argument is in x1.
+Since F06-a a method by its symbol, in no method list, is direct only
+where some instruction branches to it. One that no call in the image
+reaches (inlined into every caller, or unused) fell back to the ordinary
+convention, one register late. On `objcdirectentry.m`, `relay:to:`
+sends `[self listed:b of:a]` and rendered `[self listed:arg0 of:?]`: the
+wrong formal in the first slot, and nothing in the second. `poke:`
+rendered `[self note:?]` and `half:` `[self listed:? of:?]`.
+
+The entry is the evidence. A direct method is called without
+`objc_msgSend`, so nothing filters a nil receiver for it, and clang
+opens every direct instance method with that test itself: `if (self ==
+nil) return 0`. It is `cbz x0, <ret>` at -O1, `cmp x0, #0; csel x0,
+xzr, x2, eq` in a branchless body, and a spill, a reload and `cbnz x8`
+at -O0. An ordinary IMP is reached only with a receiver the runtime
+already tested.
+
+`ObjCDirectEntryProof.nilReceiverReturnsZero` walks the one path a nil
+receiver takes, with x0 zero and everything else unknown. It holds
+where that path reaches a `ret` with x0 still zero, having decided at
+least one branch or select on the receiver, with no call, no store
+outside the frame and no branch it cannot decide, inside 64
+instructions. Frame words are followed by their offset from sp, through
+x29 once it is set from sp. An unlisted method of a class the image
+defines that passes is seeded as direct. The renders are `[self
+listed:arg1 of:arg0]`, `[self note:arg0]` and `[self listed:arg0
+of:(arg0 + 1)]`, at -O0 and -O1.
+
+Controls, each an ordinary IMP named like a method and installed with
+`class_addMethod`, keep `listed:arg0 of:arg1`: no test of self, a test
+of an argument, a nil path that returns 7, calls, writes a global, or
+meets a test of an unknown value, and one on `NSObject` whose entry is
+the direct prologue exactly (a direct method belongs to a class its own
+image defines). An empty direct method is one `ret` at -O1, which tests
+nothing: it stays unproven.
+
+**OPEN:** an ordinary IMP on a class the image defines that opens with
+`if (self == nil) return 0` and is never branched to reads as direct.
+The runtime never sends it nil, so that test is dead code there; no
+fixture or app shows one. A direct class method has no nil test (it
+calls `objc_opt_self`) and is not recovered. The whole-file array API
+still names a local method symbol `sub_…`, so this applies to the CLI
+views and filtered runs, as F06-a's rule does.
+
+Blast radius (fixtures and the toolchain dylibs, four views): the two
+images of the new fixture, 12 lines each in the structured and pseudo
+views, which are the three sends above at each level. The listing and
+JSON views go through the array path and are unchanged, and no other
+fixture moved. Cost: 10457.3G to 10458.2G instructions over 4,144
+renders (+0.01%), footprint -0.17%.
+
+Verified: `ObjCDirectEntryTests` (5 tests: the renders, the proof on
+each method, the six late IMPs, the foreign class, and 50 authored
+bodies for the walk's rules); 34 mutations each seen red under
+`Tools/mutate.py` (the proof not asked, any class, no decision needed,
+any result, a call allowed, each branch and select polarity, a decision
+on any register or flags, an undecided branch fallen through, the
+caller's x29, any base, overlap, odd stores, writeback, the pair's
+second word, copies, both frame deltas, load width, the compare's
+source and result, stale flags, the increment, any select condition,
+register and slot invalidation, both narrowings, the step limit, the
+zero register); the enforcing suite, 2,518 tests, green.
+
+
 ## 2026-12-01: sprint E05-b, a typed throw handed on through two selects is one forward
 
 **FIXED (completeness).** `forward(_ x: Int) throws(Fault) -> Int { try
