@@ -87,9 +87,10 @@ private let importedReceiverFixtures = [
             })
             // The value receiver is the method's self (dev renders its words
             // as `self:`); the formal stays positional. -Onone materializes
-            // Meter through a separate constructor whose result this IR cannot
-            // yet recover; keep that receiver unknown.
-            let receiver = path == importedReceiverFixtures[0] ? "?" : "arg1"
+            // Meter through a separate constructor: a one-field struct's
+            // result is one register (sprint L07-a), which that constructor
+            // leaves as it found it, so the receiver is the formal there too.
+            let receiver = "arg1"
             #expect(call.callSelf == receiver, Comment(rawValue: function.renderPseudo()))
             #expect(call.callArguments == ["arg0"], Comment(rawValue: function.renderPseudo()))
         }

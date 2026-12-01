@@ -1309,15 +1309,17 @@ struct ControlFlowStructure {
                let number = Int(register.dropFirst()), number <= 17 {
                 if register == "x0" {
                     if case .selfInitialization? = instruction.statement { return "self" }
+                    // A one-field struct result: x0 is the field of it.
+                    let field = instruction.facts.resultField.map { ".\($0)" } ?? ""
                     // A result bound because it has several uses is tested by
                     // its name; inlining the call would show it run again.
-                    if let binding = instruction.binding { return binding.name }
+                    if let binding = instruction.binding { return binding.name + field }
                     // The branch tests the value this call returned. Inline the
                     // send so the condition reads as source (`[x isKindOfClass:…]`),
                     // and record the call so the body drops its now-dead statement.
                     if let send = Self.callValueExpression(instruction) {
                         consumed.insert(instruction.address)
-                        return send
+                        return send + field
                     }
                     // ARC identity wrappers (objc_retain / …AutoreleasedReturnValue)
                     // return x0 unchanged, so the real producer is one call back —

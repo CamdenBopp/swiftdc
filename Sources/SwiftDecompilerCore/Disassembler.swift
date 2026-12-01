@@ -179,6 +179,10 @@ public struct Instruction: Sendable {
         public var loopEntryDeclarations: [String] = []
         /// For a read of a field of self: the field's path (`self.x`).
         public var fieldRead: String?
+        /// For a call whose struct result is one integer field in x0: the
+        /// field's path (`u`, `i.u`). x0 after the call is that field of
+        /// the result, never the call itself.
+        public var resultField: String?
         /// For a call through self's own vtable slot (`dispatch=self`): an
         /// override in a subclass runs instead when self is one.
         public var isSelfDispatch: Bool
@@ -7298,10 +7302,11 @@ public struct Disassembler: Sendable {
     /// apart).
     static func callResultBank(
         of callee: String, enumCaseIndex: EnumCaseIndex, classTypeIndex: ClassTypeIndex,
-        cache: CallResultBankCache
+        fieldMaps: [String: FieldMap], cache: CallResultBankCache
     ) -> ValueTracer.CallResultBank {
         cache.bank(for: callee) {
-            callResultBank(of: callee, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex)
+            callResultBank(of: callee, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex,
+                           fieldMaps: fieldMaps)
         }
     }
 
@@ -7340,7 +7345,8 @@ public struct Disassembler: Sendable {
     }
 
     static func callResultBank(
-        of callee: String, enumCaseIndex: EnumCaseIndex, classTypeIndex: ClassTypeIndex
+        of callee: String, enumCaseIndex: EnumCaseIndex, classTypeIndex: ClassTypeIndex,
+        fieldMaps: [String: FieldMap] = [:]
     ) -> ValueTracer.CallResultBank {
         guard !callee.hasPrefix("objc_msgSend") else { return .unknown }
         if let signature = DisassembledFunction.splitSignature(callee) {
@@ -7364,7 +7370,35 @@ public struct Disassembler: Sendable {
         case .integer?: return .integer
         case .floating?:
             return scalarFloatingWidth(type).map { .scalarFloating(bits: $0) } ?? .floating
-        case nil: return .notOneRegister
+        case nil:
+            return oneFieldResultBank(type, fieldMaps: fieldMaps, enumCaseIndex: enumCaseIndex,
+                                      classTypeIndex: classTypeIndex) ?? .notOneRegister
+        }
+    }
+
+    /// The register of a struct result whose whole value is one scalar
+    /// field: `struct D { var d: Double }` comes back in v0 and `struct U
+    /// { var u: UInt64 }` in x0 (GenCall.cpp, the native result schema
+    /// enumerates the one component), and the register is that field of
+    /// the result, never a scalar the callee returns. Only a struct of
+    /// this image with a non-generic layout whose one field covers its
+    /// bytes, down a path of such wrappers, to an 8-byte integer or a
+    /// float. A narrower integer leaves the rest of x0 undefined. Nil for
+    /// anything else.
+    static func oneFieldResultBank(
+        _ type: String, fieldMaps: [String: FieldMap], enumCaseIndex: EnumCaseIndex, classTypeIndex: ClassTypeIndex
+    ) -> ValueTracer.CallResultBank? {
+        guard let map = fieldMaps[type], map.isStruct == true, map.isGeneric == false, !map.mayBeResilient,
+              let leaf = SwiftLowering.scalarFieldLeaf(
+                in: map, offset: 0, bytes: map.instanceSize, fieldMaps: fieldMaps,
+                enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex)
+        else { return nil }
+        let path = leaf.path.joined(separator: ".")
+        switch SwiftLowering.of(leaf.type, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex) {
+        case .oneInteger where map.instanceSize == 8: return .integerField(path: path)
+        case .oneFloat:
+            return scalarFloatingWidth(leaf.type).map { .floatingField(path: path, bits: $0) }
+        default: return nil
         }
     }
 
@@ -10169,7 +10203,7 @@ public struct Disassembler: Sendable {
         tracer.argumentObjectFields = classArgumentFieldMaps.mapValues(Self.wholeWordFieldWidths)
         tracer.inlinedPrefixes = inlinedPrefixes
         tracer.callResultBank = { callee in
-            Self.callResultBank(of: callee, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex, cache: callResultBanks)
+            Self.callResultBank(of: callee, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex, fieldMaps: typeFieldMaps, cache: callResultBanks)
         }
         if let method = function.objcMethod, entry?.isObjectiveCInitializer == true, !method.isClassMethod,
            let classObjects = objcIndex?.classObjectNames,
@@ -10585,7 +10619,7 @@ public struct Disassembler: Sendable {
         })
         for insn in function.instructions where insn.controlFlow == .call || insn.controlFlow == .branch {
             guard let callee = DisassembledFunction.calleeName(of: insn),
-                  Self.callResultBank(of: callee, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex, cache: callResultBanks) == .notOneRegister
+                  Self.callResultBank(of: callee, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex, fieldMaps: typeFieldMaps, cache: callResultBanks) == .notOneRegister
             else { continue }
             switch sites[insn.address]?.indirectResult {
             case .frame?, .indirectResultField?: continue
@@ -11431,7 +11465,7 @@ public struct Disassembler: Sendable {
             switch value {
             case .callResult(let site):
                 return calleeByAddress[site].map {
-                    Self.callResultBank(of: $0, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex, cache: callResultBanks) == .integer
+                    Self.callResultBank(of: $0, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex, fieldMaps: typeFieldMaps, cache: callResultBanks) == .integer
                 } ?? false
             case .callResultHigh, .aggregate, .arrayLiteral, .indirectCallResultWord:
                 return false
@@ -13174,6 +13208,7 @@ public struct Disassembler: Sendable {
                     guard case .immediate(let pattern) = operand else { return unknownRenderedValue() }
                     return Self.renderFloatingConstant(bits: pattern, width: bits, explicitWidth: true) ?? unknownRenderedValue()
                 case .floatResult: return inner
+                case .resultField(let path): return "\(inner).\(path)"
                 }
             case .aggregate(let values):
                 // A multi-word result's two words together: the call.
@@ -13775,7 +13810,7 @@ public struct Disassembler: Sendable {
                   !multiWordResultSites.contains(site), !nonScalarObjCResultSites.contains(site),
                   let callee = calleeByAddress[site],
                   Self.callResultBank(of: callee, enumCaseIndex: enumCaseIndex,
-                      classTypeIndex: classTypeIndex, cache: callResultBanks) == .integer,
+                      classTypeIndex: classTypeIndex, fieldMaps: typeFieldMaps, cache: callResultBanks) == .integer,
                   let type = Self.swiftReturnTypeName(forDemangledName: callee)
             else { return nil }
             let classified = TypeInference.classify(type)
@@ -15573,6 +15608,15 @@ public struct Disassembler: Sendable {
                let callee,
                let values = argumentsByAddress[insn.address] {
                 noteStatement(.selfInitialization(callExpression(callee: callee, values: values)))
+            }
+
+            // What x0 is after a call that returns a one-field struct, for
+            // the structurer, which reads a tested x0 as the call before it.
+            if insn.controlFlow == .call, let callee,
+               case .integerField(let path) = Self.callResultBank(
+                of: callee, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex,
+                fieldMaps: typeFieldMaps, cache: callResultBanks) {
+                facts.resultField = path
             }
 
             // The one place a call bound for its field reads is spelled out.

@@ -264,6 +264,10 @@ so nested FP calls add no renderer frame for their metadata.
 This metadata does not consume the semantic expression-depth budget, while
 the bounded probe exporter still counts every exported node.
 
+The unary `result-field` operator records the `path` of the one scalar
+field a call's struct result is made of (`d`, `i.u`); its operand is that
+call's result.
+
 ```json
 {"schema":"swiftdc-value/1","expression":{"kind":"binary","operator":"unsigned-less",
  "lhs":{"kind":"argument","index":0},"rhs":{"kind":"immediate","bits":"0xffffffffffffffff"}}}

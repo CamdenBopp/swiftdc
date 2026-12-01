@@ -586,6 +586,11 @@ echo "==> a suspension-free async function's scalar return (asyncreturn.swift, -
 $SWIFTC -parse-as-library -Onone -emit-library -module-name AsyncReturn asyncreturn.swift -o libAsyncReturn.dylib
 $SWIFTC -parse-as-library -O -emit-library -module-name AsyncReturn asyncreturn.swift -o libAsyncReturn.opt.dylib
 $SWIFTC -parse-as-library -Osize -emit-library -module-name AsyncReturn asyncreturn.swift -o libAsyncReturn.size.dylib
+echo "==> a struct result that is one scalar field, with and without reflection metadata (onefieldresult.swift, -Onone, -O, -Osize, and -O without reflection)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name OneFieldResult onefieldresult.swift -o libOneFieldResult.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name OneFieldResult onefieldresult.swift -o libOneFieldResult.opt.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name OneFieldResult onefieldresult.swift -o libOneFieldResult.size.dylib
+$SWIFTC -parse-as-library -O -disable-reflection-metadata -emit-library -module-name OneFieldResult onefieldresult.swift -o libOneFieldResult.noreflection.dylib
 echo "==> a class's destroying and deallocating destructor entries (destroyingdeinit.swift, -Onone, -O and -Osize)"
 $SWIFTC -parse-as-library -Onone -emit-library -module-name DestroyingDeinit destroyingdeinit.swift -o libDestroyingDeinit.dylib
 $SWIFTC -parse-as-library -O -emit-library -module-name DestroyingDeinit destroyingdeinit.swift -o libDestroyingDeinit.opt.dylib

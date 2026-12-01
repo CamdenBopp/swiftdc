@@ -47,6 +47,7 @@ public extension ProbeValue {
                     fields["operator"] = .label("float-result"); fields["bits"] = .int(bits); fields["upperZero"] = .bool(zero)
                 case .toInteger(let signed, let bits):
                     fields["operator"] = .label("to-integer"); fields["bits"] = .int(bits); fields["signed"] = .bool(signed)
+                case .resultField(let path): fields["operator"] = .label("result-field"); fields["path"] = .name(path)
                 }
                 return leaf("unary", fields)
             case .select(let condition, let whenTrue, let whenFalse):

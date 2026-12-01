@@ -156,6 +156,10 @@ public enum AbstractUnaryOperator: Equatable, Sendable {
     /// that the rest of its low 64-bit register word is zero in every FPCR
     /// merging mode; it makes no claim about the high 64 bits of Vn.
     case floatResult(bits: Int, upperZero: Bool)
+    /// The one stored scalar a call's nominal result is made of, by its
+    /// field path (`d`, `i.n`): the operand is the call's result, and the
+    /// register holds this field of it, not a scalar the callee returns.
+    case resultField(String)
 }
 
 /// A small abstract-value lattice for CFG-aware data-flow. Alongside constants
@@ -780,16 +784,34 @@ public struct ValueTracer: Sendable {
     /// Where a Swift callee's printed result type puts the whole result.
     enum CallResultBank: Sendable, Equatable {
         case integer, floating, scalarFloating(bits: Int), notOneRegister, unknown
+        /// A struct whose whole value is one 8-byte integer field, down a
+        /// path of such wrappers: x0 is that field of the result.
+        case integerField(path: String)
+        /// The same for one floating-point field of `bits`, in v0.
+        case floatingField(path: String, bits: Int)
 
         var isFloating: Bool {
             switch self {
-            case .floating, .scalarFloating: true
+            case .floating, .scalarFloating, .floatingField: true
             default: false
+            }
+        }
+
+        /// What x0 holds after the call at `site`.
+        func integerValue(at site: UInt64) -> AbstractValue {
+            switch self {
+            case .floating, .scalarFloating, .floatingField: .unknown
+            case .integerField(let path): .unary(.resultField(path), .callResult(site))
+            case .integer, .notOneRegister, .unknown: .callResult(site)
             }
         }
 
         func floatingValue(at site: UInt64) -> AbstractValue? {
             switch self {
+            case .floatingField(let path, let bits):
+                guard [16, 32, 64].contains(bits) else { return .unknown }
+                return .unary(.floatResult(bits: bits, upperZero: bits == 64),
+                              .unary(.resultField(path), .callResult(site)))
             case .scalarFloating(let bits):
                 guard [16, 32, 64].contains(bits) else { return .unknown }
                 // The ABI promises the scalar, not zeroes in unused upper bits.
@@ -2530,7 +2552,7 @@ public struct ValueTracer: Sendable {
                 // A result that is not one register keeps x0 and x1 as this
                 // call's words, as a String's are: passed on together they
                 // are the value; x0 alone is one part, which renders `?`.
-                registers[.x(0)] = bank.isFloating ? .unknown : .callResult(insn.address)
+                registers[.x(0)] = bank.integerValue(at: insn.address)
                 registers[.v(0)] = bank.floatingValue(at: insn.address)
                 if bank == .notOneRegister { registers[.x(1)] = .callResultHigh(insn.address) }
             } else {

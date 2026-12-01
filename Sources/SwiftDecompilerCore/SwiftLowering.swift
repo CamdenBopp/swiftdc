@@ -396,20 +396,29 @@ extension SwiftLowering {
         in map: FieldMap, offset: Int, bytes: Int, fieldMaps: [String: FieldMap],
         enumCaseIndex: EnumCaseIndex, classTypeIndex: ClassTypeIndex, depth: Int = 0
     ) -> [String]? {
+        scalarFieldLeaf(in: map, offset: offset, bytes: bytes, fieldMaps: fieldMaps,
+                        enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex, depth: depth)?.path
+    }
+
+    /// `scalarFieldPath` with the printed type of the scalar it ends at.
+    static func scalarFieldLeaf(
+        in map: FieldMap, offset: Int, bytes: Int, fieldMaps: [String: FieldMap],
+        enumCaseIndex: EnumCaseIndex, classTypeIndex: ClassTypeIndex, depth: Int = 0
+    ) -> (path: [String], type: String)? {
         guard depth < maximumFieldPathDepth,
               let field = map.fields.first(where: { $0.offset == offset && $0.bytes == bytes }),
               let type = map.fieldTypeNames[field.name]
         else { return nil }
         switch of(type, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex) {
-        case .oneInteger, .oneFloat: return [field.name]
+        case .oneInteger, .oneFloat: return ([field.name], type)
         default: break
         }
         guard let inner = fieldMaps[type], inner.isGeneric == false,
-              let rest = scalarFieldPath(
+              let rest = scalarFieldLeaf(
                 in: inner, offset: 0, bytes: bytes, fieldMaps: fieldMaps, enumCaseIndex: enumCaseIndex,
                 classTypeIndex: classTypeIndex, depth: depth + 1)
         else { return nil }
-        return [field.name] + rest
+        return ([field.name] + rest.path, rest.type)
     }
 
     /// How far a field path is followed: a recursive layout ends here.

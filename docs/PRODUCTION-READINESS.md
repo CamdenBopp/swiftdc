@@ -61,6 +61,71 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-01: sprint L07-a, a one-field struct result is read as its field
+
+**FIXED (completeness).** A struct whose whole value is one scalar field
+comes back in that field's register: `struct D { var d: Double }` in v0,
+`struct U { var u: UInt64 }` in x0 (GenCall.cpp, one component in the
+native result schema). `callResultBank` called every struct result "not
+one register", so on `onefieldresult.swift`, `use(_ x: Double) -> Double
+{ make(x).d * 2 }` rendered `make(arg0)` and `return ?` at all three
+levels.
+
+`oneFieldResultBank` gives such a result a bank of its own: a struct of
+this image, not generic and not resilient, whose one field covers its
+bytes, down a path of such wrappers (`SwiftLowering.scalarFieldLeaf`), to
+an 8-byte integer or a float. The register holds
+`.unary(.resultField(path), .callResult(site))`: the field of the
+result, never the call. The renders are `return (make(arg0).d * 2.0)`,
+`(3 * makeU(arg0).u)`, `(makeWrap(arg0).i.u ^ 6)`, and for two calls
+`let r0 = make(arg0)`, `return (r0.d - make(arg1).d)`.
+
+A branch needed a second change. The structurer reads a tested x0 as the
+call before it, from the instruction text, and rendered `if (makeU(arg0)
+<ᵁ 5)`: the piece taken for the whole call. The call now carries its
+field path as a fact (`Instruction.Facts.resultField`), and the
+condition is `if (makeU(arg0).u <ᵁ 5)`. The first full-suite run of this
+sprint caught that, in the blast radius of a toolchain dylib.
+
+Declined: one word of a two-word result, the integer of a mixed pair, an
+indirect result, a field narrower than its register (`Narrow { var n:
+UInt32 }`: the rest of x0 is not the field), a generic layout, and
+every result in the image built with `-disable-reflection-metadata`,
+where no layout is known. The emulator sweep of the three images agrees
+on every statement it checks (88 returns, no mismatch), but it checks a
+return past a call only eight times, all at -Onone: it is a weak oracle
+for these renders.
+
+Blast radius (`--real --perf`, 4,020 renders): 16 files, 119 lines in the
+structured view. Besides the new fixture:
+
+- `DroppedArgs.keyed(…).v` and `StructFamily.make_Wrap1(?).a` were `?`.
+- One toolchain condition is `hostCapability.getter(self: self)
+  .protocolVersion >= 5` where it was `? >= 5`.
+- A one-field struct built at -Onone by a call to its initializer is now
+  one register, and the initializer leaves x0 as it found it, so the
+  existing unwritten-register proof carries the value through: four
+  receivers in libSwiftReceiverTypeList.Onone and one in
+  libImportedReceiver are the formal (`self: arg1`), as their -O builds
+  already said, and five stores into an error box name what was thrown
+  (`throw One(code: x &+ 7)` stores `(arg0 + 7)`, was `x0`).
+  `SwiftReceiverTypeListTests` and `ImportedReceiverTests` pinned `?`
+  there and now expect the formal.
+- One store lost detail: `mem8[&result + 0x18] = ((? < 5) ? 2 : 1)` is
+  `= w8`. A store whose value holds a call's result is spelled by its
+  register, as for any scalar result (`storeP` in the same shape renders
+  `arg0.tag = w8`).
+
+Instructions +0.12%, footprint -0.26%.
+
+**OPEN (completeness).** A float field in a condition is still `?`. A
+result stored to memory is its register, and at -Onone a result reused
+after a spill is tested as raw `x0`: both are how a plain scalar result
+renders today. The constructor side (`make` itself is `return ?`) has no
+sprint of its own yet.
+
+Command: `swiftdc disasm Fixtures/Sample/libOneFieldResult.dylib --structured -f 'OneFieldResult.use('`.
+
 ## 2026-11-30: sprint F03-e, a destroying deinit hands its receiver back
 
 **FIXED (completeness).** A destroying destructor returns the object it
