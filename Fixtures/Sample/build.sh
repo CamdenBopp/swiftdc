@@ -586,6 +586,10 @@ echo "==> a suspension-free async function's scalar return (asyncreturn.swift, -
 $SWIFTC -parse-as-library -Onone -emit-library -module-name AsyncReturn asyncreturn.swift -o libAsyncReturn.dylib
 $SWIFTC -parse-as-library -O -emit-library -module-name AsyncReturn asyncreturn.swift -o libAsyncReturn.opt.dylib
 $SWIFTC -parse-as-library -Osize -emit-library -module-name AsyncReturn asyncreturn.swift -o libAsyncReturn.size.dylib
+echo "==> a class's destroying and deallocating destructor entries (destroyingdeinit.swift, -Onone, -O and -Osize)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name DestroyingDeinit destroyingdeinit.swift -o libDestroyingDeinit.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name DestroyingDeinit destroyingdeinit.swift -o libDestroyingDeinit.opt.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name DestroyingDeinit destroyingdeinit.swift -o libDestroyingDeinit.size.dylib
 echo "==> an async body that proves its leading isolation words, and its @concurrent twin (nonsendingprefix.swift, -Onone, -O and -Osize)"
 NONSENDING_PREFIX_TMP=$(mktemp -d)
 sed 's/nonisolated(nonsending)/@concurrent/' nonsendingprefix.swift > "$NONSENDING_PREFIX_TMP/nonsendingprefix.swift"

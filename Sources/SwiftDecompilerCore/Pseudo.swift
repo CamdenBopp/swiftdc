@@ -1399,6 +1399,19 @@ public extension DisassembledFunction {
         return argumentIdentityRuntimeNames.contains(name)
     }
 
+    /// Whether a callee's name is a class's destroying destructor, the
+    /// entity that demangles as a bare `M.C.deinit`. It takes the object
+    /// in x20 and returns the same object for its caller to deallocate or
+    /// to go on destroying (SILGenDestructor.cpp, emitDestroyingDestructor:
+    /// `-> @owned Builtin.NativeObject`). The deallocating entry
+    /// (`__deallocating_deinit`) and an isolated one return nothing. A
+    /// name with words before it (a merged body, a specialization, an
+    /// `@objc` thunk) is some other function, and so is a method spelled
+    /// `deinit`, whose signature has spaces of its own.
+    static func isDestroyingDeinit(_ callee: String) -> Bool {
+        callee.hasSuffix(".deinit") && !callee.prefix(while: { $0 != "<" }).contains(" ")
+    }
+
     // Shared immutable storage: the per-call contract checks do not rebuild a
     // Set, or hash a long unrelated Swift signature, on each tracer visit.
     private static let argumentIdentityRuntimeNames: Set<String> = [

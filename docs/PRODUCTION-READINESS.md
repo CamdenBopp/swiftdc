@@ -61,6 +61,45 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-11-30: sprint F03-c, a destroying deinit returns its object
+
+**FIXED (completeness).** A class has two destructor entries. The
+destroying one (`M.C.deinit`) takes the object in x20, runs the body,
+releases the stored properties and returns the same object in x0; the
+deallocating one (`M.C.__deallocating_deinit`) calls it, frees the object
+and returns nothing (SILGenDestructor.cpp). Neither name prints a
+signature, so a result was rendered only where a caller in the image was
+seen to read x0 (`callerProvenResults`). On `destroyingdeinit.swift` at
+-Onone, `Logged.deinit` ended in `return self` because its subclass
+stores the result, `Plain.deinit` and `Reads.deinit` did not, and
+`Logged.deinit` rendered alone with `-f` lost its return: the same
+function, two renders.
+
+A Swift symbol whose name is a bare `M.C.deinit` now has an x0 result of
+its own (`destroyingDeinitResult`, `isDestroyingDeinit`). Every destroying
+entry ends in `return self` where its instructions leave the object in
+x0, filtered or not. The LLVM signatures agree: `ptr @"…Cfd"(ptr returned
+swiftself)` and `void @"…CfD"(ptr swiftself)`. The emulator sweep checks
+no return here (`returns=0`), so it is no oracle for this.
+
+Blast radius (`--real --perf`, 4,004 renders): 172 files, 533 lines in
+the structured view, every one in a destroying `deinit`. 275 added
+`return self`, 205 of them replacing `// no statement recovered` and 10 a
+bare `return`. Fifteen tail calls of a superclass's destructor became
+`return Base.deinit()`, and two bound calls `let r0 = Base.deinit()`,
+`return r0` (`sample.Dog.deinit`, whose whole body had been hidden). Two
+-Osize bodies whose tail is outlined are `return ?` where they were
+`return`: there is a result and this does not know it. One is `return
+OUTLINED_FUNCTION_3()`. Four toolchain dylibs changed the same way.
+Instructions -0.06%, footprint -0.22%.
+
+**OPEN (completeness).** The result of a call to a destroying entry is
+still opaque (sprint F03-e): a subclass's release of its own field
+after `super`'s destructor reads `[r0 + 32]`. An isolated `deinit` and
+an Objective-C class's `dealloc` path are unchanged and unexamined.
+
+Command: `swiftdc disasm Fixtures/Sample/libDestroyingDeinit.dylib --structured -f 'DestroyingDeinit.Plain.deinit'`.
+
 ## 2026-11-30: sprint A05-b, a nonsending body proves where its formals are
 
 **FIXED (completeness).** `nonisolated(nonsending)` puts two isolation

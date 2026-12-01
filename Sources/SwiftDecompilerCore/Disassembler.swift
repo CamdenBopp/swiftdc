@@ -2531,7 +2531,11 @@ public struct Disassembler: Sendable {
         let callerProvenResult = objcMethod == nil && symbolEntry == nil && asyncEntry == nil
             && function.asyncFunclet == nil
             && !DisassembledFunction.signatureKnown(displayName: function.analysisDisplayName, objcSignature: nil)
-            ? context.callerProvenResults[function.startAddress] : nil
+            ? context.callerProvenResults[function.startAddress]
+                // A destroying destructor returns its object whether or not
+                // a caller in the image is seen to read it.
+                ?? Self.destroyingDeinitResult(symbol: function.symbol, displayName: function.analysisDisplayName)
+            : nil
         var enriched = enrichCallArguments(
             in: function, cfg: cfg, resolver: context.resolver, swiftTargets: context.swiftTargets,
             entry: asyncEntry ?? entry,
@@ -7068,6 +7072,13 @@ public struct Disassembler: Sendable {
 
     /// The value register a Swift function returns in.
     enum SwiftReturnRegister { case integer, floating }
+
+    /// The result of a class's destroying destructor: the object, in x0.
+    /// Its name prints no signature to read that from. Nil for any other
+    /// entry, and for a name that is not a Swift symbol's.
+    static func destroyingDeinitResult(symbol: String, displayName: String) -> SwiftReturnRegister? {
+        isSwiftMangled(symbol) && DisassembledFunction.isDestroyingDeinit(displayName) ? .integer : nil
+    }
 
     /// The demangled result type of a Swift function or property getter, or nil
     /// when it is `Void`, has no demangled signature, or the signature shape
