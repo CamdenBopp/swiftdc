@@ -61,6 +61,52 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-01: sprint F03-d, a stored call result is named at its store
+
+**FIXED (completeness).** A store to a raw address spelled any call
+result in its value by its register, because spelled out it would read
+as a second call. On `storedresult.swift`, `out.pointee = c.me()`
+rendered `Node.me(self: arg0)` and then `mem64[arg1] = x8` at -Onone,
+and `out.pointee = plain(k)` rendered `plain(arg0)` and `mem64[arg1] =
+x0` at all three levels: the store said nothing of where its value came
+from.
+
+The call is now bound where it runs and the store names it: `let r0 =
+StoredResult.Node.me(self: arg0)`, `mem64[arg1] = r0`. One result
+stored twice is one binding, two results are `(r0 - r1)`, and arithmetic
+on a result is `((5 * r0) + 1)`. It is the result that is named,
+whichever instance the method turns out to return.
+
+Three limits keep this to what is proven and to what was missing:
+
+- Only a callee whose own Swift signature says which register its whole
+  result is in. A runtime entry point's, a metadata accessor's or an
+  unnamed body's is not bound for a store: `out.pointee = Node.self`
+  stays `mem64[arg0] = x0`.
+- Only a store to a raw address. A store into `self` names its field
+  and spells its call in place (`self.count = plain(arg0)`).
+- Only the value. A store's address still reads as its register
+  (`mem64[x0 + 0x10] = 0` after `let r0 = swift_allocObject(…)`).
+
+The first full run of this sprint had none of the three: 36,285 changed
+lines in 408 files and 17 failing tests, because a restriction whose
+mutation survived was removed where it needed a test.
+
+Blast radius (`--real --perf`, 4,056 renders): 70 files, 1,483 lines in
+the structured view. 389 stores of a bare register name a result
+instead (`= r0`, `= (r0 & 0xffffffff)`, `= ((r0 + 17) - r0)` for the
+offset of a field from its object's address). 141 calls gained a
+binding; the remaining lines are `r` numbers shifting in the functions
+that gained one. Two of the files are the Go fixtures, which are not a
+target: their stores name results that were already bound. Instructions
++0.07%, footprint -0.47%.
+
+**OPEN (completeness).** A store's address is its register where a
+bound name exists for it. A result of a callee with no Swift signature
+is still stored as its register.
+
+Command: `swiftdc disasm Fixtures/Sample/libStoredResult.dylib --structured -f 'StoredResult.keepMe('`.
+
 ## 2026-12-01: sprint E03-b, a typed throw into the return's tail names its case
 
 **FIXED (completeness).** The card's own case was already right: an enum

@@ -15084,8 +15084,35 @@ public struct Disassembler: Sendable {
                UInt64(literal.utf8.count) == count { return nil }
             return site
         }
+        // A result stored to memory is named at the store, so its call is
+        // bound: spelled out there it would read as a second call, and
+        // spelled as its register (`mem64[arg1] = x0`) it said nothing.
+        var storedCalls = Set<UInt64>()
+        // Only a store to a raw address. A store into `self` names its
+        // field and spells its call in place (`self.count = plain(arg0)`),
+        // and a spill is no statement at all.
+        for write in analysis.memoryWrites.values where write.kind == "address" {
+            switch write.base {
+            case .selfPointer, .selfField: continue
+            default: break
+            }
+            for value in write.values { collectCallResults(in: sanitizeValue(value), into: &storedCalls) }
+        }
+        // Only a callee whose own Swift signature says which register its
+        // whole result is in: a runtime entry point's or an unnamed body's
+        // x0 is whatever the store happens to read.
+        storedCalls = storedCalls.filter { site in
+            guard let callee = calleeByAddress[site] else { return false }
+            switch Self.callResultBank(of: callee, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex,
+                                       fieldMaps: typeFieldMaps, cache: callResultBanks) {
+            case .integer, .floating, .scalarFloating, .integerField, .floatingField: return true
+            case .notOneRegister, .unknown: return false
+            }
+        }
         reusedResultSites = Set(reusedCalls).subtracting(wordSites)
-        for (index, site) in wordSites.union(reusedCalls).sorted().enumerated() { boundResultSites[site] = "r\(index)" }
+        for (index, site) in wordSites.union(reusedCalls).union(storedCalls).sorted().enumerated() {
+            boundResultSites[site] = "r\(index)"
+        }
 
         var consumedCallResults = Set<UInt64>()
         for insn in function.instructions where insn.controlFlow == .branch && insn.branchTarget == nil
@@ -15255,12 +15282,16 @@ public struct Disassembler: Sendable {
 
         /// value at the store); an indexed address is `base[?]`.
         func memoryWriteStatement(_ write: MemoryWrite) -> String {
-            func rendered(_ value: AbstractValue, register: String?) -> String {
+            func rendered(_ value: AbstractValue, register: String?, stored: Bool = false) -> String {
                 // A call's result is named by its register here: spelled out,
                 // `mem64[r0 + 0x28] = makeBox()` read as a second call.
+                // The value stored is the exception where every result in
+                // it is bound: its name is no second call.
                 var calls = Set<UInt64>()
                 collectCallResults(in: value, into: &calls)
-                if !calls.isEmpty { return register ?? "?" }
+                if !calls.isEmpty, !(stored && calls.allSatisfy({ boundResultSites[$0] != nil })) {
+                    return register ?? "?"
+                }
                 let text = renderValue(sanitizeValue(value), depth: 0)
                 return text == "?" || text.isEmpty ? (register ?? "?") : text
             }
@@ -15277,7 +15308,7 @@ public struct Disassembler: Sendable {
                 }
                 let address = offset == 0 ? base
                     : offset > 0 ? "\(base) + 0x\(String(offset, radix: 16))" : "\(base) - 0x\(String(-offset, radix: 16))"
-                return "mem\(write.bytes * 8)[\(address)] = \(rendered(value, register: register))"
+                return "mem\(write.bytes * 8)[\(address)] = \(rendered(value, register: register, stored: true))"
             }.joined(separator: "; ")
         }
 
