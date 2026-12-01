@@ -61,6 +61,51 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-01: sprint E04-a, a typed error stored through its buffer names the throw
+
+**FIXED (completeness).** Beside a result too large for registers a
+typed error cannot share them. The caller passes a buffer for it in the
+general register after the formals, and a throw stores the error
+through it before returning with x21 set (GenCall.cpp, the opaque
+pointer parameter after the error result). That register was unseeded:
+on `typederrorbuffer.swift`, `one(_ k: Int) throws(Fault) -> Big`, with
+a five-word Big, rendered `mem8[x19] = 2` and then `throw ?` at -O and
+-Osize, and `mem8[x9] = 2`, `throw ?` at -Onone.
+
+`typedErrorBufferRegister` seeds that register as
+`AbstractValue.typedErrorBuffer`, which follows it through its
+callee-saved copy and its spill. A throw is then named by the last
+store in its own block, when that is one byte at the buffer's start
+with a known value and no call or other store follows it:
+`throw Fault.high`. The buffer is x1 behind one formal, x2 behind two,
+x0 with none, and x1 behind a Double and an Int: a float formal takes
+no general register. A throw that joins the return's tail is named the
+same way (sprint E03-b's `wideTail`, which was `throw ?`, is `throw
+Fault.high`: the tag it stores, not the 1 its tail leaves in x0).
+
+Proven only where every piece is: the result is five UInt64s by its
+layout (`hasIndirectFiveWordTypedThrowResult`), the error is a
+no-payload enum of this image, and every formal is one register of its
+own. Declined, each `throw ?`: `two`, whose two throws store one
+register in a shared block; and five authored bodies in
+`typederrorbuffer.s`, with a call after the store, another store after
+it, a four-byte store, a store one byte in, and a store at an index
+register. The emulator sweep checks no throw.
+
+Blast radius (`--real --perf`, 4,092 renders): 6 files, 30 lines in the
+structured view: four throws named in the new fixture at each of three
+levels, and `wideTail` at each. Nothing else moved. Instructions +0.20%,
+footprint +0.24%. The predicate reads the printed signature before it
+demangles a symbol, which halved a first +0.39%; the rest is not
+attributed, and the value enum gained a case.
+
+**OPEN (completeness).** Two throws through one shared store. An
+indirect result that is not five UInt64s (`ErrorCarrier.wide`'s Quint
+is still `throw ?`), a generic or address-only result, and an error
+with a payload. The store itself still prints above the throw.
+
+Command: `swiftdc disasm Fixtures/Sample/libTypedErrorBuffer.opt.dylib --structured -f 'TypedErrorBuffer.one('`.
+
 ## 2026-12-01: sprint G01-e, a witness table past the registers is read from the stack
 
 **FIXED (completeness).** A generic function's polymorphic arguments

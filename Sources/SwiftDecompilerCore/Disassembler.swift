@@ -9611,6 +9611,47 @@ public struct Disassembler: Sendable {
         }
     }
 
+    /// The general register a typed-throwing function receives its error
+    /// buffer in: the one after its formals, where the error cannot share
+    /// the result's registers and goes through memory instead
+    /// (`AbstractValue.typedErrorBuffer`). `one(_ k: Int) throws(E) -> Big`,
+    /// with a five-word Big, is `(sret x8, i64 k, …, ptr error)`: the
+    /// buffer in x1.
+    ///
+    /// Nil unless the result is proven indirect
+    /// (`hasIndirectFiveWordTypedThrowResult`, which also requires a
+    /// synchronous function that is not generic, named by its own symbol),
+    /// the error is a no-payload enum of this image, whose tag is one
+    /// byte, and every formal is one register of its own, general or
+    /// floating-point: a float formal takes none of the general ones.
+    static func typedErrorBufferRegister(
+        of function: DisassembledFunction, entry: MethodEntryConvention?, fieldMaps: [String: FieldMap],
+        enumCaseIndex: EnumCaseIndex
+    ) -> Int? {
+        // The printed signature first: nearly no function throws a typed
+        // error, and the layout proof demangles the symbol.
+        guard let errorType = function.analysisName.flatMap(DisassembledFunction.splitSignature)?.thrownType,
+              hasIndirectFiveWordTypedThrowResult(function, fieldMaps: fieldMaps),
+              enumCaseIndex.isNoPayloadEnum(errorType), !enumCaseIndex.isResilient(errorType),
+              let formals = formalCount(of: function)
+        else { return nil }
+        // The general registers of the formals: every formal is one
+        // register of either bank, and the general ones are x0 on.
+        var scalars: [String: Int] = [:]
+        switch entry {
+        case nil where formals == 0: break
+        case .swiftFunction(let registers, let metadata, let tables, let existentials, let fields)?
+            where metadata.isEmpty && tables.isEmpty && existentials.isEmpty && fields.isEmpty:
+            scalars = registers
+        default: return nil
+        }
+        let general = scalars.keys.filter { $0.hasPrefix("x") }.count
+        guard scalars.count == formals, general < generalArgumentRegisterCount,
+              (0 ..< general).allSatisfy({ scalars["x\($0)"] != nil })
+        else { return nil }
+        return general
+    }
+
     /// Whether a thrown typed error is proven to travel in x0, beside a flag
     /// in x21. IRGen returns the error in the result's registers only when
     /// the result is direct too; an indirect SIL result, a result of more
@@ -10294,6 +10335,9 @@ public struct Disassembler: Sendable {
         if let selfTypeName, let parameters = vtableIndex.valueGenericParameters(type: selfTypeName) {
             tracer.selfMetadataArguments = parameters
         }
+        let typedErrorBufferRegister = Self.typedErrorBufferRegister(
+            of: function, entry: entry, fieldMaps: typeFieldMaps, enumCaseIndex: enumCaseIndex)
+        tracer.typedErrorBufferRegister = typedErrorBufferRegister
         tracer.callResultBank = { callee in
             Self.callResultBank(of: callee, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex, fieldMaps: typeFieldMaps, cache: callResultBanks)
         }
@@ -13116,6 +13160,9 @@ public struct Disassembler: Sendable {
                 return argumentFieldName(argument: argument, offset: offset)
             case .arrayLiteral(let site, let count):
                 return renderArrayLiteral(site: site, count: count, depth: depth)
+            case .typedErrorBuffer:
+                // A pointer no source value names.
+                return unknownRenderedValue()
             case .indirectResultPointer:
                 // The caller-owned buffer this function returns into.
                 return "&result"
@@ -15337,6 +15384,28 @@ public struct Disassembler: Sendable {
             }.joined(separator: "; ")
         }
 
+        /// The tag a throwing path stored through the typed-error buffer:
+        /// the last store before `address` in its own block, when that is
+        /// one byte at the buffer's start with a known value and nothing
+        /// after it can have changed it. A call or any other store in
+        /// between declines.
+        let errorBufferBlocks = typedErrorBufferRegister == nil ? []
+            : cfg.basicBlocks(of: function, consumer: "typed-error-buffer")
+        func typedErrorBufferTag(before address: UInt64) -> Int? {
+            guard let block = errorBufferBlocks.first(where: { $0.instructions.contains { $0.address == address } })
+            else { return nil }
+            for insn in block.instructions.reversed() where insn.address <= address {
+                if insn.controlFlow == .call { return nil }
+                guard let write = analysis.memoryWrites[insn.address] else { continue }
+                guard write.base == .typedErrorBuffer, write.displacement == 0, write.bytes == 1,
+                      !write.indexed, write.indexRegister == nil, write.values.count == 1,
+                      case .immediate(let bits) = write.values[0], let tag = Int(exactly: bits)
+                else { return nil }
+                return tag
+            }
+            return nil
+        }
+
         let signatureKnown = DisassembledFunction.signatureKnown(
             displayName: function.analysisDisplayName, objcSignature: function.objcMethod?.signature)
         // Whether each exit's indirect result renders as its return value.
@@ -15496,6 +15565,10 @@ public struct Disassembler: Sendable {
                    tag <= UInt64(Int.max),
                    let caseName = enumCaseIndex.caseName(ofEnum: errorType, tag: Int(tag)) {
                     facts.thrownValue = "\(errorType).\(caseName)"
+                } else if let errorType = throwsSignature?.thrownType, typedErrorBufferRegister != nil,
+                          let tag = typedErrorBufferTag(before: insn.address),
+                          let caseName = enumCaseIndex.caseName(ofEnum: errorType, tag: tag) {
+                    facts.thrownValue = "\(errorType).\(caseName)"
                 }
                 sourceNotes.append(DisassembledFunction.thenThrowPrefix + (facts.thrownValue ?? "?"))
             }
@@ -15514,6 +15587,11 @@ public struct Disassembler: Sendable {
                    case .immediate(let tag)? = analysis.exitValues[insn.address].map(sanitizeValue),
                    tag <= UInt64(Int.max),
                    let caseName = enumCaseIndex.caseName(ofEnum: errorType, tag: Int(tag)) {
+                    thrown = "\(errorType).\(caseName)"
+                } else if let errorType = throwsSignature?.thrownType, typedErrorBufferRegister != nil,
+                          let tag = typedErrorBufferTag(before: insn.address),
+                          let caseName = enumCaseIndex.caseName(ofEnum: errorType, tag: tag) {
+                    // The other schema: the error went through its buffer.
                     thrown = "\(errorType).\(caseName)"
                 } else if throwsSignature?.thrownType == nil,
                           let error = analysis.exitErrorValues[insn.address].map(sanitizeValue),

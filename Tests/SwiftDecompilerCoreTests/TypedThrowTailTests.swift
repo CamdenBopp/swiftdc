@@ -42,10 +42,13 @@ func aTypedThrowIntoTheReturnsTailNamesItsCaseIfPresent(image: String) async thr
             ["throw ?", "throw TypedThrowTail.Fault.low", "throw TypedThrowTail.Fault.high"].contains($0)
         })
     }
-    // An untyped error is a box in x21, a payload is no tag, a path end
-    // that reaches two tails throws neither tail's tag for certain, and
-    // beside a five-word result the tail's x0 is not the error.
-    for name in ["untyped", "coded", "forked", "wideTail"] {
+    // Beside a five-word result the error goes through its buffer: the
+    // tag stored there is the case (sprint E04-a), and the tail's x0,
+    // another case's tag, is not.
+    #expect(try thrown("wideTail", in: functions) == ["throw TypedThrowTail.Fault.high"])
+    // An untyped error is a box in x21, a payload is no tag, and a path
+    // end that reaches two tails throws neither tail's tag for certain.
+    for name in ["untyped", "coded", "forked"] {
         let throwLines = try thrown(name, in: functions)
         #expect(!throwLines.isEmpty && throwLines.allSatisfy { $0 == "throw ?" }, "\(image) \(name): \(throwLines)")
     }
@@ -65,7 +68,7 @@ func aTypedThrowIntoTheReturnsTailNamesItsCaseIfPresent(image: String) async thr
     let forked = try merged("forked")
     #expect(forked.map(\.facts.thrownValue) == [nil])
     #expect(forked.first?.annotation?.contains("then throw ?") == true)
-    #expect(try merged("wideTail").map(\.facts.thrownValue) == [nil])
+    #expect(try merged("wideTail").map(\.facts.thrownValue) == ["TypedThrowTail.Fault.high"])
 }
 
 /// The flat statement of a path that throws after its instruction.

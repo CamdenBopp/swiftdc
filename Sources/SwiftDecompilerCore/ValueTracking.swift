@@ -299,6 +299,13 @@ public indirect enum AbstractValue: Equatable, Sendable {
     /// use x8 as data. It matters only once read; a body that writes x8 first
     /// simply overwrites the seed.
     case indirectResultPointer
+    /// The buffer a typed-throwing function's caller passes for the error,
+    /// where the error does not travel in the result's registers: beside
+    /// an indirect result it is a pointer after the formals, and a throw
+    /// stores the error through it (swift/lib/IRGen/GenCall.cpp, the
+    /// `addOpaquePointerParameter` after the error result). Unknown as a
+    /// value; a store through it is the error thrown.
+    case typedErrorBuffer
     /// `x8 + constant`: the address of a byte offset inside the result buffer.
     case indirectResultField(offset: Int)
     /// The eight bytes at `offset` of the value the call at `site` returned
@@ -836,6 +843,16 @@ public struct ValueTracer: Sendable {
     /// Self's metadata (`VTableIndex.valueGenericParameters`), for a load
     /// through a seeded `Self`.
     var selfMetadataArguments: [Int: String] = [:]
+    /// The general register an entry receives its typed-error buffer in
+    /// (`AbstractValue.typedErrorBuffer`), where that is proven.
+    var typedErrorBufferRegister: Int?
+
+    private func seedingTypedErrorBuffer(_ state: State) -> State {
+        guard let register = typedErrorBufferRegister else { return state }
+        var state = state
+        state[.x(register)] = .typedErrorBuffer
+        return state
+    }
 
     public init(calleeConventions: [UInt64: CalleeResultConvention] = [:], asyncContextSlots: [Int: AbstractValue] = [:],
                 entryHasResultBuffer: Bool = true) {
@@ -1573,7 +1590,7 @@ public struct ValueTracer: Sendable {
                 incoming = preds.compactMap { pred in
                     outState[pred].map { Self.refined($0, along: zeroEdges[pred], error: errorEdges[pred], to: addr) }
                 }
-                if addr == function.startAddress { incoming.append(Self.initialState(entry: entry, asyncContextSlots: asyncContextSlots, floatWidths: entryFloatWidths, entryHasResultBuffer: entryHasResultBuffer)) }
+                if addr == function.startAddress { incoming.append(seedingTypedErrorBuffer(Self.initialState(entry: entry, asyncContextSlots: asyncContextSlots, floatWidths: entryFloatWidths, entryHasResultBuffer: entryHasResultBuffer))) }
                 // None of its predecessors has run: not reached yet, so its
                 // entry is unconstrained, not empty. Run from nothing, it
                 // gained facts once a predecessor ran, entry states grew
@@ -3451,7 +3468,7 @@ public struct ValueTracer: Sendable {
                 var inputs = (predecessors[address] ?? []).compactMap { pred in
                     forwarded[pred].map { Self.refined($0, along: zeroEdges[pred], error: errorEdges[pred], to: address) }
                 }
-                if address == blocks.first?.startAddress { inputs.append(Self.initialState(entry: entry, asyncContextSlots: asyncContextSlots, floatWidths: entryFloatWidths)) }
+                if address == blocks.first?.startAddress { inputs.append(seedingTypedErrorBuffer(Self.initialState(entry: entry, asyncContextSlots: asyncContextSlots, floatWidths: entryFloatWidths))) }
                 let prior = rawInState[address]
                 inState[address] = Self.meet(inputs)
                 resolveDiamondSelects(blocks: [block], entryAddress: entryAddress, predecessors: predecessors,
