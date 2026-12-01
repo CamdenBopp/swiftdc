@@ -96,6 +96,12 @@ private let unresolved = DisassembledFunction.unresolvedSwiftExitStatement
     #expect(result("LateIMP late-5-9") == 5 && result("LateIMP listed-5-9") == 5)
     // selectorstubshape.s: the "send" adds 7 to its argument.
     #expect(result("SelectorStubShape calls_branching_stub-5") == 12)
+    // bankspill.swift: k * 7 + 11 with k = 6, p * 3 - q with 5 and 4, and
+    // x * 4 with x = 2.25 (times 100), each behind nine scalars of the
+    // other bank. BankSpillTests holds the renders to these formulas.
+    #expect(result("BankSpill leafDoublesThenInt-6") == 53)
+    #expect(result("BankSpill leafTwoInts-5-4") == 11)
+    #expect(result("BankSpill leafIntsThenDouble-2.25-x100") == 900)
 }
 
 /// A function the oracle saw return is not rendered as throwing, and one

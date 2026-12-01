@@ -61,6 +61,54 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-01: sprint L08-a, a full register bank does not stop the other
+
+**FIXED (completeness).** The general and the floating-point registers
+are assigned independently (swift/docs/ABI/CallingConventionSummary.rst),
+so a scalar that goes to the stack because its own bank is full does not
+move a later scalar of the other bank. The entry layout
+(`swiftArgumentRegisters`) stopped at the first formal that did not fit
+and kept only the formals before it: on `bankspill.swift`,
+`nineIntsThenDouble(…, _ i: Int, _ x: Double) -> Double { x + 0.5 }`
+rendered `return ?` at -Onone, -O and -Osize with x in v0, and
+`nineDoublesThenInt(…, _ k: Int) -> Int { k &+ 3 }` the same with k in
+x0.
+
+A scalar that does not fit is now skipped, unplaced, and the scalars
+after it take the next register of their own bank: `return (arg9 +
+0.5)`, `(arg9 + 3)`, `(arg10 - arg11)` behind two stack Ints, and `(arg9
+* arg11)` with a stack Int between the two Doubles. The registers of the
+full bank are where they were (`Double(arg7) + arg9`).
+
+This one has a machine oracle. `sprintnative.c` calls three call-free
+bodies of the fixture as C would, since C assigns the two banks the same
+way: `leafDoublesThenInt` returns 53 for k = 6 (`(7 * arg9) + 11`),
+`leafTwoInts` 11 for 5 and 4 (`(3 * arg9) - arg10`), and
+`leafIntsThenDouble` 9.0 for 2.25 (`arg9 * 4.0`). The emulator sweep
+checks no return that names a formal past the eighth.
+
+Declined: the scalar on the stack itself (`ninth` is `return ?`), and
+anything past a spill that is not a scalar: `Pair { k, d }`, a Double
+after it, and `Vec { x, y }`, two Doubles that would fit v0 and v1. How
+a composite splits or is placed against a full bank is not read here. A
+call's layout must still be whole and is unchanged.
+
+Blast radius (`--real --perf`, 4,068 renders): 4 files, 50 lines in the
+structured view. All but two lines are the new fixture's eight results
+at three levels. The other is `StructFamily.quadQuadInt(Quad, Quad,
+Int)` at -Osize: two four-Int structs fill x0 to x7 as fields and the
+Int goes to the stack, and its outlined call now passes `arg0[0x0]` to
+`arg1[0x18]` where it passed eight `?`. The layout used to be dropped
+there because no formal was a scalar register of its own. Instructions
+-0.01%, footprint +0.52%.
+
+**OPEN (completeness).** A call's arguments (sprint L08-e):
+`nineIntsThenDouble(1, …, 9, x * 2)` still renders its last argument
+`?`. The scalar on the stack is not named (sprint L08-c), and a
+composite past a spill is not placed.
+
+Command: `swiftdc disasm Fixtures/Sample/libBankSpill.opt.dylib --structured -f 'BankSpill.nineIntsThenDouble('`.
+
 ## 2026-12-01: sprint F03-d, a stored call result is named at its store
 
 **FIXED (completeness).** A store to a raw address spelled any call

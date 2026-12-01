@@ -198,6 +198,19 @@ int main(int argc, char **argv) {
     plain("LateIMP", "late-5-9", send(crate, sel_registerName("late:with:"), 5, 9));
     plain("LateIMP", "listed-5-9", send(crate, sel_registerName("listed:with:"), 5, 9));
 
+    // bankspill: a scalar of the other bank behind nine of a full one. C
+    // assigns the two banks the same way, so these are called as C would.
+    void *banks = image("libBankSpill.opt.dylib");
+    long (*doublesThenInt)(double, double, double, double, double, double, double, double, double, long) =
+        symbol(banks, "$s9BankSpill18leafDoublesThenIntySiSd_S8dSitF");
+    long (*twoInts)(double, double, double, double, double, double, double, double, double, long, long) =
+        symbol(banks, "$s9BankSpill11leafTwoIntsySiSd_S8dS2itF");
+    double (*intsThenDouble)(long, long, long, long, long, long, long, long, long, double) =
+        symbol(banks, "$s9BankSpill18leafIntsThenDoubleySdSi_S8iSdtF");
+    plain("BankSpill", "leafDoublesThenInt-6", doublesThenInt(1, 2, 3, 4, 5, 6, 7, 8, 9, 6));
+    plain("BankSpill", "leafTwoInts-5-4", twoInts(1, 2, 3, 4, 5, 6, 7, 8, 9, 5, 4));
+    plain("BankSpill", "leafIntsThenDouble-2.25-x100", (long)(intsThenDouble(1, 2, 3, 4, 5, 6, 7, 8, 9, 2.25) * 100));
+
     printf("PASS sprint native: %d observations\n", observations);
     return 0;
 }

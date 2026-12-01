@@ -586,6 +586,10 @@ echo "==> a suspension-free async function's scalar return (asyncreturn.swift, -
 $SWIFTC -parse-as-library -Onone -emit-library -module-name AsyncReturn asyncreturn.swift -o libAsyncReturn.dylib
 $SWIFTC -parse-as-library -O -emit-library -module-name AsyncReturn asyncreturn.swift -o libAsyncReturn.opt.dylib
 $SWIFTC -parse-as-library -Osize -emit-library -module-name AsyncReturn asyncreturn.swift -o libAsyncReturn.size.dylib
+echo "==> one register bank full while the other still fills (bankspill.swift, -Onone, -O and -Osize)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name BankSpill bankspill.swift -o libBankSpill.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name BankSpill bankspill.swift -o libBankSpill.opt.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name BankSpill bankspill.swift -o libBankSpill.size.dylib
 echo "==> a call's result stored to memory (storedresult.swift, -Onone, -O and -Osize)"
 $SWIFTC -parse-as-library -Onone -emit-library -module-name StoredResult storedresult.swift -o libStoredResult.dylib
 $SWIFTC -parse-as-library -O -emit-library -module-name StoredResult storedresult.swift -o libStoredResult.opt.dylib

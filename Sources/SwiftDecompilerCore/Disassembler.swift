@@ -8037,11 +8037,17 @@ public struct Disassembler: Sendable {
         var registers: [String: Int] = [:], tables: [String: Int] = [:]
         var fields: [String: (argument: Int, offset: Int)] = [:], argumentMaps: [Int: FieldMap] = [:]
         var integerIndex = 0, floatIndex = 0
-        // A formal that no longer fits its register bank goes on the
-        // stack, and places nothing after it here. The formals before it
-        // are where they were found: a register is assigned from the
-        // parameters ahead of it alone. With nine integers the first eight
-        // are still x0 to x7.
+        // A scalar that no longer fits its register bank goes on the
+        // stack, and the two banks fill independently
+        // (swift/docs/ABI/CallingConventionSummary.rst): nine Ints and
+        // then a Double has the Double in v0. The scalar on the stack is
+        // not seeded, and scalars after it take the next register of
+        // their own bank.
+        var spilled = false
+        // Any other formal that no longer fits places nothing after it
+        // here. The formals before it are where they were found: a
+        // register is assigned from the parameters ahead of it alone.
+        // With nine integers the first eight are still x0 to x7.
         func provenPrefix() -> (scalars: [String: Int], existentialTables: [String: Int],
                                 fields: [String: (argument: Int, offset: Int)], fieldMaps: [Int: FieldMap])? {
             guard keepingProvenPrefix, !registers.isEmpty else { return nil }
@@ -8051,17 +8057,29 @@ public struct Disassembler: Sendable {
             switch Self.scalarParameterClass(parameter, enumCaseIndex: enumCaseIndex,
                                              classTypeIndex: classTypeIndex) {
             case .integer:
-                guard integerIndex < 8 else { return provenPrefix() }
+                guard integerIndex < 8 else {
+                    guard keepingProvenPrefix else { return nil }
+                    spilled = true
+                    continue
+                }
                 registers["x\(integerIndex)"] = index
                 integerIndex += 1
             case .floating:
-                guard floatIndex < 8 else { return provenPrefix() }
+                guard floatIndex < 8 else {
+                    guard keepingProvenPrefix else { return nil }
+                    spilled = true
+                    continue
+                }
                 registers["v\(floatIndex)"] = index
                 floatIndex += 1
             case .aggregate?:
                 // `scalarParameterClass` classifies scalars only.
                 return nil
             case nil:
+                // Past a scalar that went to the stack, only a scalar is
+                // placed: how a composite splits across a full bank is not
+                // read here.
+                if spilled { return provenPrefix() }
                 // A footprint the ABI fixes (a String's two words, an
                 // Optional scalar's payload and tag, a StaticString's three
                 // words) is left unseeded, since no one register is the
