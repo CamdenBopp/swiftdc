@@ -61,6 +61,44 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-01: sprint L08-b, a narrow stack argument is read where it is packed
+
+**FIXED (completeness).** Apple arm64 packs each stack argument at the
+next offset its own size aligns, where AAPCS64 gives each eight bytes
+(swift/docs/ABI/CallingConventionSummary.rst). Behind eight Ints in x0
+to x7, a UInt8, a UInt16, a UInt32 and a UInt8 are at sp, sp + 2, sp + 4
+and sp + 8. A call's stack arguments were captured only at multiples of
+eight, and `stackParameterWords` declined any word at another offset: on
+`packedstackargs.swift`, `packed(1, …, 8, p, q, r, s)` rendered `(…,
+(arg0 & 255), ?, ?, ?)` at -Onone, -O and -Osize.
+
+The call site now also records the stores that begin inside one of its
+slots, each with the bytes it wrote (`CallSite.packedStackArguments`),
+and a word that begins inside a slot is read from the store at its own
+offset when that store is its own width. The renders are `(…, (arg0 &
+255), (arg1 & 0xffff), (arg2 & 0xffffffff), (arg3 & 255))`, an Int
+behind the narrow three still read at sp + 8, and with a hole between
+sp + 1 and sp + 4 the UInt32 after it.
+
+A store of another width is no argument: optimized, two constant UInt16s
+side by side are written by one four-byte store at sp + 4, and
+`halves(…, w, 0x1111, 0x2222)` renders its last two `?, ?` at -O and
+-Osize, where -Onone, with a store each, renders them. A word that is
+not read ends the reading: the offsets after it are no longer proven.
+The frame model already forgets a stored word that a later store
+overlaps, so a stale store is not read.
+
+Blast radius (`--real --perf`, 4,108 renders): 3 files, 20 lines in the
+structured view, all the new fixture's four calls. Nothing else has a
+narrow Swift stack argument behind a full register bank. Instructions
++0.05%, footprint +0.22%.
+
+**OPEN (completeness).** One store that writes two arguments is not
+split into them. A floating-point or composite stack argument is not
+read. The entry's own stack formals are sprint L08-c.
+
+Command: `swiftdc disasm Fixtures/Sample/libPackedStackArgs.opt.dylib --structured -f 'PackedStackArgs.callPacked('`.
+
 ## 2026-12-01: sprint F05-b, a send takes the declaration its receiver inherits
 
 **FIXED (completeness).** A send's arguments are passed as the

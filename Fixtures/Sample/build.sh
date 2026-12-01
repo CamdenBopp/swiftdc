@@ -588,6 +588,10 @@ echo "==> a suspension-free async function's scalar return (asyncreturn.swift, -
 $SWIFTC -parse-as-library -Onone -emit-library -module-name AsyncReturn asyncreturn.swift -o libAsyncReturn.dylib
 $SWIFTC -parse-as-library -O -emit-library -module-name AsyncReturn asyncreturn.swift -o libAsyncReturn.opt.dylib
 $SWIFTC -parse-as-library -Osize -emit-library -module-name AsyncReturn asyncreturn.swift -o libAsyncReturn.size.dylib
+echo "==> narrow stack arguments packed to their own alignment (packedstackargs.swift, -Onone, -O and -Osize)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name PackedStackArgs packedstackargs.swift -o libPackedStackArgs.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name PackedStackArgs packedstackargs.swift -o libPackedStackArgs.opt.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name PackedStackArgs packedstackargs.swift -o libPackedStackArgs.size.dylib
 echo "==> a typed error stored through its buffer beside an indirect result, with authored controls (typederrorbuffer.swift + typederrorbuffer.s, -Onone, -O and -Osize)"
 $CLANG -arch arm64 -c typederrorbuffer.s -o typederrorbuffer.o
 $SWIFTC -parse-as-library -Onone -emit-library -module-name TypedErrorBuffer typederrorbuffer.swift typederrorbuffer.o -o libTypedErrorBuffer.dylib

@@ -436,6 +436,11 @@ public struct CallSite: Equatable, Sendable {
     /// merges their stores into one: a slot is one argument only where its
     /// store matches it.
     public var stackArgumentWidths: [Int] = []
+    /// The stores that begin inside one of those slots and not at its
+    /// start, by byte offset from sp, each with the bytes it wrote: a
+    /// UInt16 at sp + 2 behind a UInt8 at sp. Only within the slots
+    /// `stackArguments` holds.
+    public var packedStackArguments: [Int: PackedStackArgument] = [:]
     /// x20 — `self` under the Swift calling convention. Meaningless for a
     /// non-Swift callee, where x20 is just another callee-saved register, so
     /// only render it once the callee is known to be Swift.
@@ -474,6 +479,13 @@ public struct CallSite: Equatable, Sendable {
 /// `displacement + index * bytes`. A register index makes the address
 /// unknown, recorded as `indexed`. The register names are the instruction's,
 /// for a value the tracer did not prove.
+/// One store into the outgoing stack area: what it wrote, and how many
+/// bytes.
+public struct PackedStackArgument: Sendable, Equatable {
+    public var value: AbstractValue
+    public var bytes: Int
+}
+
 public struct MemoryWrite: Sendable, Equatable {
     /// What the tracer proved the address is: `frame` (sp, or a register it
     /// followed from sp), `context` (an async context), `array` (an array
@@ -2724,6 +2736,7 @@ public struct ValueTracer: Sendable {
         let args = (0...7).map { registers[.x($0)] ?? .unknown }
         var stackArguments: [AbstractValue] = []
         var stackArgumentWidths: [Int] = []
+        var packedStackArguments: [Int: PackedStackArgument] = [:]
         if case .frame(let stackBase)? = registers[.sp] {
             for slot in 0..<16 {
                 let offset = stackBase + Int64(slot * 8)
@@ -2735,6 +2748,15 @@ public struct ValueTracer: Sendable {
                     stackArgumentWidths.append(0)
                 }
             }
+            // Apple arm64 packs stack arguments to their own alignment, so
+            // a narrow one can begin inside a slot.
+            for byte in 0 ..< stackArguments.count * 8 where byte % 8 != 0 {
+                let offset = stackBase + Int64(byte)
+                guard let value = registers.frame[offset, .outgoing],
+                      case .immediate(let bytes)? = registers.frame[offset, .width], bytes > 0, bytes < 8
+                else { continue }
+                packedStackArguments[byte] = PackedStackArgument(value: value, bytes: Int(bytes))
+            }
         }
         return CallSite(
             arguments: trimTrailingUnknown(args) ?? [],
@@ -2743,6 +2765,7 @@ public struct ValueTracer: Sendable {
             floatArguments: (0...7).map { scalarView(registers[.v($0)] ?? .unknown, bits: 64, interpretResult: false) },
             stackArguments: stackArguments,
             stackArgumentWidths: stackArgumentWidths,
+            packedStackArguments: packedStackArguments,
             // Only when freshly set for *this* Swift call — see selfFreshKey.
             // The result pointer parked in callee-saved x20 (`mov x20, x8`) is
             // never a receiver, however fresh the write.

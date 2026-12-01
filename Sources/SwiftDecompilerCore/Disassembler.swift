@@ -8706,14 +8706,20 @@ public struct Disassembler: Sendable {
     /// its width. The first parameter that cannot be read stops the
     /// reading: it and every later one are nil.
     static func stackParameterWords(
-        _ layout: SwiftArgumentLayout, stackArguments: [AbstractValue], widths: [Int]
+        _ layout: SwiftArgumentLayout, stackArguments: [AbstractValue], widths: [Int],
+        packed: [Int: PackedStackArgument] = [:]
     ) -> [[AbstractValue]?] {
         var offset = 0
         var readable = true
         func read(_ size: Int) -> AbstractValue? {
             offset = (offset + size - 1) / size * size
             defer { offset += size }
-            guard offset % 8 == 0 else { return nil }
+            // A word that begins inside a slot: the store that begins at
+            // its own offset with its own width, or nothing.
+            guard offset % 8 == 0 else {
+                guard let store = packed[offset], store.bytes == size else { return nil }
+                return store.value
+            }
             let slot = offset / 8
             guard slot < stackArguments.count, slot < widths.count, widths[slot] == size else { return nil }
             return stackArguments[slot]
@@ -11942,7 +11948,8 @@ public struct Disassembler: Sendable {
                 var unplacedTypes = Array(repeating: "", count: unplaced.count)
                 if !hasAsyncIsolationPrefix, cLayout == nil, let swiftLayout, !swiftLayout.stack.isEmpty {
                     let stackWords = Self.stackParameterWords(
-                        swiftLayout, stackArguments: site.stackArguments, widths: site.stackArgumentWidths)
+                        swiftLayout, stackArguments: site.stackArguments, widths: site.stackArgumentWidths,
+                        packed: site.packedStackArguments)
                     unplaced = zip(swiftLayout.stack, stackWords).map { parameter, words in
                         guard let words = words?.map(sanitizeValue) else { return .unknown }
                         switch parameter.type {
