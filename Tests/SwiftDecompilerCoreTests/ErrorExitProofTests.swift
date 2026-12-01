@@ -144,7 +144,8 @@ import Ccapstone
 
 /// `try typedPick(x) + 1` at -O selects the error branchlessly
 /// (`cmp x21, #0; csel x21, x21, x8, eq; cinc x0, x0, eq`): its one `ret`
-/// both returns and throws, so it is not a normal `return`.
+/// both returns and throws, so it is not a normal `return`. Since sprint
+/// E05-b it is the callee's outcome handed on.
 @Test func aBranchlessErrorSelectIsNotANormalReturnIfPresent() async throws {
     for path in ["Fixtures/Sample/libReconstruction.opt.dylib", "Fixtures/Sample/libReconstruction.osize.dylib"] {
         guard FileManager.default.fileExists(atPath: path) else { continue }
@@ -154,8 +155,8 @@ import Ccapstone
         let function = try #require(functions.first)
         #expect(function.instructions.contains { $0.detail?.id == AARCH64_INS_CSEL }, "\(path)")
         for text in [function.renderStructured(), function.renderPseudo()] {
-            #expect(text.contains("machine_return()"), "\(path): \(text)")
-            #expect(!text.contains("return ?"), "\(path): \(text)")
+            #expect(text.contains("return try (Reconstruction.typedPick(arg0) + 1)"), "\(path): \(text)")
+            #expect(!text.contains("return ?") && !text.contains("machine_return()"), "\(path): \(text)")
         }
     }
 }

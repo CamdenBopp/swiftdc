@@ -61,6 +61,87 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-01: sprint E05-b, a typed throw handed on through two selects is one forward
+
+**FIXED (completeness).** `forward(_ x: Int) throws(Fault) -> Int { try
+pick(x) &+ 1 }` keeps one `ret` when optimized. Under typed throws x21
+is only a flag and the error travels in x0, so both outcomes leave
+through two selects on the flag: `cmp x21, #0; csel x21, x21, x8, eq;
+csinc x0, x9, x0, ne`. Nothing tied the selects to the call, because a
+typed call left x21 unknown, and the exit rendered `pick(arg0)` then
+`machine_return() /* unresolved Swift success/error exit */`. -Onone,
+which keeps a branch on x21, already read `if (error == nil) { return
+(r0 + 1) } else { throw ? }`.
+
+A typed-throwing call now leaves x21 as a flag token of that call
+(`AbstractValue.callThrew`), over an x21 that may be the zero it is
+armed with. The token is no value: `sanitizeValue` drops anything built
+on it, so no render prints it. Only the exit proof reads it. An exit is
+the callee's outcome handed on (`return try (pick(arg0) + 1)`) where
+every half holds:
+
+- this function's error is proven to travel in x0 (the existing
+  `provesDirectTypedErrorCarrier`) and its result is in x0 too;
+- x21 was proven zero going into the call;
+- the exit's x21 is non-zero exactly where that call threw: the flag
+  untouched, or a select on it that keeps or sets non-zero where it
+  threw and keeps or sets zero where it returned;
+- x0 where it threw is the callee's x0 whole: unmasked, or a run of low
+  bits every tag of the error enum fits in;
+- the callee is a plain synchronous declaration that throws the same
+  type with a result in registers, so its x0 at a throw is its error;
+- x0 where it returned is built from the call's result.
+
+`typedselectforward.swift` renders `forward`, `forwardPlain` and
+`forwardSide` that way at -O and -Osize, and three authored bodies
+(`typedselectforward.s`) at every level: x21 left as the callee set it,
+x0 handed on unmasked, and a one-bit mask over a two-case error.
+`Reconstruction.typedForward`, the baseline decline this sprint was
+written against, is `return try (Reconstruction.typedPick(arg0) + 1)` in
+the four optimized Reconstruction images.
+
+Fifteen controls keep the unresolved exit, each missing one half:
+selects on different conditions, a second compare before the selects, a
+path that skips the call, another call's result on the thrown lane, a
+one-bit mask over three cases, a mask with a gap, a callee that throws
+another type, returns five words, is async or is a merged function, an
+x21 no test cleared before the call, a flag set on both lanes or
+cleared where the call threw, a Double result, and a returned lane that
+is a constant. With library evolution the errors are resilient and go
+through a buffer: the authored bodies that select on x0 stay unresolved
+in that image.
+
+A select on the flag also exists now at the `ret` of a catch that
+returns one of two values (`catchTOne`). It still renders `return ?`,
+and the calls inside it are not bound for a value nothing prints.
+Rendering it is the split-off sprint E05-c: the thrown lane's x0 is the
+error, not the call's result, and must be named as that.
+
+Guards removed because no mutation of them could be killed: forgetting
+the flag when its call runs again (the loop head's meet already drops
+it), the checks that the exit is not already classified, and the
+objc, async, indirect-result and opaque-transfer tests the direct
+carrier proof and the integer result register already imply.
+
+Blast radius (fixtures and the toolchain dylibs, four views): seven
+files, 57 structured lines. Four are the optimized Reconstruction images
+(plain and stripped), where `typedForward` changes as above; three are
+the new fixture's -Onone, -O and -Osize images, where fifteen forwards
+replace their unresolved exits. Nothing else moved, and the toolchain
+dylibs are unchanged. Cost: 10448.9G to 10453.3G instructions over 4,136
+renders (+0.04%), footprint +0.34%.
+
+Verified: `TypedSelectForwardTests` (10 tests) with the updated
+`onlyAnUntypedThrowingCalleeLeavesAnErrorToken` and
+`aBranchlessErrorSelectIsNotANormalReturnIfPresent`; 28 mutations each
+seen red under `Tools/mutate.py` (no token, a token over a set x21,
+either lane order, any operator, the flag unchecked or of another site,
+either flag lane, the armed call, the thrown lane, each mask rule, the
+callee's type, result, head and async, the returned lane, the function's
+own carrier and result register, the token rendered as a value, and both
+binding guards); the enforcing suite, 2,513 tests, green.
+
+
 ## 2026-12-01: sprint G02-a, a generic value bound to AnyObject is returned in x0
 
 **FIXED (completeness).** A value of a type parameter bound to

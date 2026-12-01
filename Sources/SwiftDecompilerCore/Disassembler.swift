@@ -10010,6 +10010,75 @@ public struct Disassembler: Sendable {
         return DisassembledFunction.splitTopLevelArguments(split.head[list]).count
     }
 
+    /// The two lanes of a value selected on one typed-throwing call's
+    /// flag: what it is where the call at `site` threw and where it
+    /// returned. Nil for anything but a select whose condition is that
+    /// flag against zero.
+    static func typedOutcomeLanes(
+        _ value: AbstractValue
+    ) -> (site: UInt64, threw: AbstractValue, returned: AbstractValue)? {
+        guard case .select(.binary(let op, let lhs, let rhs), let whenTrue, let whenFalse) = value else { return nil }
+        let site: UInt64
+        switch (lhs, rhs) {
+        case (.callThrew(let flagged), .immediate(0)), (.immediate(0), .callThrew(let flagged)): site = flagged
+        default: return nil
+        }
+        switch op {
+        case .notEqual: return (site, whenTrue, whenFalse)
+        case .equal: return (site, whenFalse, whenTrue)
+        default: return nil
+        }
+    }
+
+    /// Whether a value is, or is built from, a typed-throwing call's flag.
+    static func mentionsTypedFlag(_ value: AbstractValue) -> Bool {
+        switch value {
+        case .callThrew: true
+        case .loadedFrom(let base, _): mentionsTypedFlag(base)
+        case .unary(_, let operand): mentionsTypedFlag(operand)
+        case .binary(_, let lhs, let rhs): mentionsTypedFlag(lhs) || mentionsTypedFlag(rhs)
+        case .select(let condition, let whenTrue, let whenFalse):
+            mentionsTypedFlag(condition) || mentionsTypedFlag(whenTrue) || mentionsTypedFlag(whenFalse)
+        case .aggregate(let parts): parts.contains(where: mentionsTypedFlag)
+        default: false
+        }
+    }
+
+    /// Whether an exit's x21 is non-zero exactly where the typed-throwing
+    /// call at `site` threw: that call's flag untouched, or a select on it
+    /// that keeps or sets a non-zero where it threw and keeps or sets
+    /// zero where it returned (`csel x21, x21, x8, eq` with x8 = 1).
+    static func isTypedOutcomeFlag(_ value: AbstractValue, ofCallAt site: UInt64) -> Bool {
+        if value == .callThrew(site) { return true }
+        guard let lanes = typedOutcomeLanes(value), lanes.site == site else { return false }
+        let threw: Bool
+        switch lanes.threw {
+        case .immediate(let flag): threw = flag != 0
+        default: threw = lanes.threw == .callThrew(site)
+        }
+        return threw && (lanes.returned == .immediate(0) || lanes.returned == .callThrew(site))
+    }
+
+    /// Whether a value is the x0 the call at `site` returned, whole: that
+    /// register, or its low bits where every tag of the no-payload enum
+    /// `errorType` fits in them (`and x9, x0, #0xff` re-extends the byte
+    /// an error travels as). A narrower mask can turn one case into
+    /// another, which is a different error.
+    static func isWholeTypedError(
+        _ value: AbstractValue, ofCallAt site: UInt64, errorType: String, enumCaseIndex: EnumCaseIndex
+    ) -> Bool {
+        if value == .callResult(site) { return true }
+        guard case .binary(.bitAnd, let lhs, let rhs) = value else { return false }
+        let mask: UInt64
+        switch (lhs, rhs) {
+        case (.callResult(site), .immediate(let bits)), (.immediate(let bits), .callResult(site)): mask = bits
+        default: return false
+        }
+        // A run of low ones: 2^k - 1.
+        guard mask != 0, mask & (mask &+ 1) == 0 else { return false }
+        return enumCaseIndex.tagsFit(errorType, unsignedBits: UInt64.bitWidth - mask.leadingZeroBitCount)
+    }
+
     /// `error == nil` or `error != nil` of one call's error token.
     static func isCallErrorTest(_ condition: AbstractValue) -> Bool {
         guard case .binary(let op, let lhs, let rhs) = condition, op == .equal || op == .notEqual else { return false }
@@ -10288,6 +10357,10 @@ public struct Disassembler: Sendable {
             case .asyncContext, .asyncCalleeContext, .asyncResumeParent, .asyncContextSlot:
                 // Async plumbing: the context pointer, the continuation, and an
                 // unproven context slot are not source values.
+                return .unknown
+            case .callThrew:
+                // A typed call's x21 flag is no value: only the forwarding
+                // exit reads it, from the tracer's own facts.
                 return .unknown
             case .selfIsaSnapshot where entryHoldsClassMetatype:
                 // The class metadata a `static` method or an allocating
@@ -13135,6 +13208,9 @@ public struct Disassembler: Sendable {
                 return "arg\(index)"
             case .callError(let site):
                 return Self.callErrorName(site, among: analysis.callErrorSites)
+            case .callThrew:
+                // A flag, never a value (`sanitizeValue` drops it first).
+                return unknownRenderedValue()
             case .local(let id):
                 return Self.inductionVariableName(id)
             case .awaitResult(let ordinal):
@@ -14896,12 +14972,58 @@ public struct Disassembler: Sendable {
             return calls
         }()
 
+        // The same hand-on of a typed error, which the optimizer merges
+        // into one `ret`: x21 is only a flag and the error travels in x0,
+        // so both outcomes leave through two selects on the flag
+        // (`cmp x21, #0; csel x21, x21, x8, eq; csinc x0, x9, x0, ne`).
+        // Read as one outcome only where every half is proven: this
+        // function's error travels in x0 and its result in x0 too, x21 was
+        // zero going into the call, the exit's x21 is non-zero exactly
+        // where that call threw, x0 where it threw is the callee's x0
+        // whole, the callee throws the same type with a result in
+        // registers (so its x0 at a throw is its error), and x0 where it
+        // returned is built from its result. The value is that last lane.
+        let typedForwards: [UInt64: (site: UInt64, value: AbstractValue)] = {
+            // `typedErrorIsInX0` holds only for a synchronous Swift
+            // declaration, and an integer result register only for a
+            // direct result.
+            guard let errorType = throwsSignature?.thrownType, typedErrorIsInX0,
+                  functionReturnRegister == .integer
+            else { return [:] }
+            var forwards: [UInt64: (site: UInt64, value: AbstractValue)] = [:]
+            for insn in function.instructions where insn.controlFlow == .return {
+                let exit = insn.address
+                guard let flag = analysis.exitErrorValues[exit], let result = analysis.exitValues[exit],
+                      let lanes = Self.typedOutcomeLanes(result),
+                      Self.isTypedOutcomeFlag(flag, ofCallAt: lanes.site),
+                      syncNoErrorPoints.contains(lanes.site),
+                      Self.isWholeTypedError(
+                          lanes.threw, ofCallAt: lanes.site, errorType: errorType, enumCaseIndex: enumCaseIndex),
+                      let call = function.instructions.first(where: { $0.address == lanes.site }),
+                      let callee = DisassembledFunction.calleeName(of: call),
+                      let calleeSignature = DisassembledFunction.splitSignature(callee),
+                      calleeSignature.isThrowing, !calleeSignature.isAsync,
+                      calleeSignature.thrownType == errorType,
+                      Self.isPlainDeclarationHead(calleeSignature.head),
+                      Self.resultIsProvenDirect(
+                          calleeSignature.result, fieldMaps: typeFieldMaps,
+                          enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex)
+                else { continue }
+                var calls = Set<UInt64>()
+                collectCallResults(in: sanitizeValue(lanes.returned), into: &calls)
+                guard calls.contains(lanes.site) else { continue }
+                forwards[exit] = (lanes.site, lanes.returned)
+            }
+            return forwards
+        }()
+
         /// What a forwarding `ret` returns when the callee did not throw,
         /// as a value: the caller's result register built from the call's
         /// result (`count() + 1`), or a String's two words that are the
         /// call's whole String result. Nil when the value is not the call's
         /// (`mov x0, #7`), or the result does not travel in those registers.
         func throwingForwardValue(at address: UInt64) -> AbstractValue? {
+            if let typed = typedForwards[address] { return typed.value }
             guard let site = throwingForwardCalls[address] else { return nil }
             // A result through x8 is not read here.
             guard returnsDirectly else { return nil }
@@ -14930,6 +15052,8 @@ public struct Disassembler: Sendable {
         // renders: a return value, a call argument, a condition, a field store,
         // or a field-wise indirect return. Each such call is bound once.
         func collectWordSites(in value: AbstractValue, into sites: inout Set<UInt64>) {
+            // Built on a typed call's flag, it renders as none.
+            guard !Self.mentionsTypedFlag(value) else { return }
             switch value {
             case .indirectCallResultWord(let site, _):
                 sites.insert(site)
@@ -15030,16 +15154,24 @@ public struct Disassembler: Sendable {
         var directUses: [UInt64: Int] = [:]
         var directConsumers: [UInt64: Set<UInt64>] = [:]
         func countDirectUses(_ value: AbstractValue, at consumer: UInt64) {
+            // A value built on a typed call's flag renders as none
+            // (`sanitizeValue`), so the calls in it are not read here:
+            // counted, `catchTOne` bound a result nothing printed
+            // (`let r0 = tOneInt(arg0)` over `return ?`).
+            guard !Self.mentionsTypedFlag(value) else { return }
+            countRenderedUses(value, at: consumer)
+        }
+        func countRenderedUses(_ value: AbstractValue, at consumer: UInt64) {
             switch value {
             case .callResult(let site):
                 guard !nonScalarObjCResultSites.contains(site), !adoptedObjCSuperResults.contains(site) else { return }
                 directUses[site, default: 0] += 1
                 directConsumers[site, default: []].insert(consumer)
-            case .binary(_, let lhs, let rhs): countDirectUses(lhs, at: consumer); countDirectUses(rhs, at: consumer)
-            case .unary(_, let operand): countDirectUses(operand, at: consumer)
+            case .binary(_, let lhs, let rhs): countRenderedUses(lhs, at: consumer); countRenderedUses(rhs, at: consumer)
+            case .unary(_, let operand): countRenderedUses(operand, at: consumer)
             case .select(let condition, let whenTrue, let whenFalse):
-                countDirectUses(condition, at: consumer); countDirectUses(whenTrue, at: consumer); countDirectUses(whenFalse, at: consumer)
-            case .aggregate(let values): values.forEach { countDirectUses($0, at: consumer) }
+                countRenderedUses(condition, at: consumer); countRenderedUses(whenTrue, at: consumer); countRenderedUses(whenFalse, at: consumer)
+            case .aggregate(let values): values.forEach { countRenderedUses($0, at: consumer) }
             default: break
             }
         }

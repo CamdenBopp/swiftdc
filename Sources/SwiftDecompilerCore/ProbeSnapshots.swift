@@ -24,6 +24,7 @@ public extension ProbeValue {
             case .callResult(let site): return leaf("call-result", ["site": .address(site)])
             case .callResultHigh(let site): return leaf("call-result-high", ["site": .address(site)])
             case .callError(let site): return leaf("call-error", ["site": .address(site)])
+            case .callThrew(let site): return leaf("call-threw", ["site": .address(site)])
             case .argument(let index): return leaf("argument", ["index": .int(index)])
             case .binary(let op, let lhs, let rhs):
                 return leaf("binary", ["operator": .label(op.probeID), "lhs": child(lhs), "rhs": child(rhs)])

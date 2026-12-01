@@ -181,6 +181,13 @@ public indirect enum AbstractValue: Equatable, Sendable {
     /// x21 (swifterror): that call's error, or nil when it returned. Nothing
     /// is known of the error itself.
     case callError(UInt64)
+    /// What the typed-throwing call at this instruction address left in
+    /// x21: non-zero where it threw, zero where it returned. A flag and
+    /// nothing else: the error itself travels in the result's registers
+    /// or through a buffer, so this names no value and renders as none.
+    /// It exists so two selects on the same flag can be read as one
+    /// outcome (`forward`: `csel x21, …; csinc x0, …` on `cmp x21, #0`).
+    case callThrew(UInt64)
     /// A named source-level method argument. Objective-C's explicit arguments
     /// begin in x2 (after `self` and `_cmd`), so metadata can seed these without
     /// guessing and keep `arg0` alive through register moves and stack spills.
@@ -2024,7 +2031,7 @@ public struct ValueTracer: Sendable {
     /// register afterwards is not the call's error alone.
     static func mayBeArmed(_ value: AbstractValue?) -> Bool {
         switch value {
-        case nil, .unknown?, .immediate(0)?, .callError?: true
+        case nil, .unknown?, .immediate(0)?, .callError?, .callThrew?: true
         // Where two paths meet: the catch's re-armed zero and the error
         // register of the call that returned.
         case .select(_, let whenTrue, let whenFalse)?: mayBeArmed(whenTrue) && mayBeArmed(whenFalse)
@@ -2513,6 +2520,9 @@ public struct ValueTracer: Sendable {
                 if Self.leavesCallError(call), Self.mayBeArmed(registers[.x(21)]) {
                     Self.forgetCallError(of: insn.address, in: &registers)
                     registers[.x(21)] = .callError(insn.address)
+                } else if call.throwsTypedError, Self.mayBeArmed(registers[.x(21)]) {
+                    // A typed error leaves x21 a flag of this call alone.
+                    registers[.x(21)] = .callThrew(insn.address)
                 } else {
                     registers[.x(21)] = .unknown
                 }

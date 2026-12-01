@@ -99,7 +99,8 @@ private func decoded(_ words: [UInt32], annotations: [UInt64: String]) -> Disass
     }
     #expect(try exit("M.f() throws -> ()") == .callError(0x04))
     #expect(try exit("M.f(Swift.Int) throws -> Swift.Int") == .callError(0x04))
-    #expect(try exit("M.f() throws(M.E) -> ()") == nil)
+    // A typed error leaves a flag, which is no error value (sprint E05-b).
+    #expect(try exit("M.f() throws(M.E) -> ()") == .callThrew(0x04))
     #expect(try exit("M.f() async throws -> ()") == nil)
     #expect(try exit("M.f(() throws -> ()) -> ()") == .immediate(0))
     #expect(try exit("M.f() -> ()") == .immediate(0))

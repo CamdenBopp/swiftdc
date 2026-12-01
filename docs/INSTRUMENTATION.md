@@ -268,6 +268,10 @@ The unary `result-field` operator records the `path` of the one scalar
 field a call's struct result is made of (`d`, `i.u`); its operand is that
 call's result.
 
+The `call-threw` leaf is x21 after a typed-throwing call at `site`:
+non-zero where it threw. It is a flag, not the error, and no render
+prints it; `call-error` is the untyped call's error value.
+
 ```json
 {"schema":"swiftdc-value/1","expression":{"kind":"binary","operator":"unsigned-less",
  "lhs":{"kind":"argument","index":0},"rhs":{"kind":"immediate","bits":"0xffffffffffffffff"}}}

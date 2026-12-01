@@ -614,6 +614,13 @@ echo "==> a call's result stored to memory (storedresult.swift, -Onone, -O and -
 $SWIFTC -parse-as-library -Onone -emit-library -module-name StoredResult storedresult.swift -o libStoredResult.dylib
 $SWIFTC -parse-as-library -O -emit-library -module-name StoredResult storedresult.swift -o libStoredResult.opt.dylib
 $SWIFTC -parse-as-library -Osize -emit-library -module-name StoredResult storedresult.swift -o libStoredResult.size.dylib
+echo "==> a typed throw handed on through two selects on the flag, with authored controls (typedselectforward.swift + typedselectforward.s, -Onone, -O, -Osize, and -O with library evolution)"
+$CLANG -arch arm64 -c typedselectforward.s -o typedselectforward.o
+$SWIFTC -parse-as-library -Onone -emit-library -module-name TypedSelectForward typedselectforward.swift typedselectforward.o -o libTypedSelectForward.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name TypedSelectForward typedselectforward.swift typedselectforward.o -o libTypedSelectForward.opt.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name TypedSelectForward typedselectforward.swift typedselectforward.o -o libTypedSelectForward.size.dylib
+$SWIFTC -parse-as-library -O -enable-library-evolution -emit-library -module-name TypedSelectForward typedselectforward.swift typedselectforward.o -o libTypedSelectForward.evolution.dylib
+rm -f typedselectforward.o
 echo "==> a typed throw that joins the return's tail, with two authored bodies (typedthrowtail.swift + typedthrowtail.s, -Onone, -O and -Osize)"
 $CLANG -arch arm64 -c typedthrowtail.s -o typedthrowtail.o
 $SWIFTC -parse-as-library -Onone -emit-library -module-name TypedThrowTail typedthrowtail.swift typedthrowtail.o -o libTypedThrowTail.dylib
