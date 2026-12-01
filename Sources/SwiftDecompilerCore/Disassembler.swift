@@ -7163,8 +7163,38 @@ public struct Disassembler: Sendable {
             || name.contains("resume partial function for ") {
             return nil
         }
+        // A value of a type parameter bound to AnyObject is one reference,
+        // returned in x0 like any class instance, where an unconstrained
+        // one is returned by address (`identity<T: AnyObject>(_ x: T) -> T`
+        // is `ptr (ptr, ptr %T)`).
+        if let name = function.analysisName, Self.classBoundGenericParameters(of: name).contains(returnType) {
+            return .integer
+        }
         return swiftReturnRegister(forReturnType: returnType, enumCaseIndex: enumCaseIndex,
                                    classTypeIndex: classTypeIndex)
+    }
+
+    /// The type parameters a function's own generic clause binds to
+    /// `AnyObject`, by the names its signature prints (`<A, B where A:
+    /// AnyObject>` gives A). Only that requirement, spelled whole: a
+    /// superclass bound, a protocol that happens to be class-only, and a
+    /// member type are not read as one. Empty for a specialization, whose
+    /// own clause comes first and names no parameter.
+    static func classBoundGenericParameters(of name: String) -> Set<String> {
+        guard let signature = DisassembledFunction.splitSignature(name),
+              let range = DisassembledFunction.outermostArgumentListRange(of: signature.head)
+        else { return [] }
+        let declaration = signature.head[..<range.lowerBound].dropLast()
+        guard let open = declaration.firstIndex(of: "<"), declaration.hasSuffix(">") else { return [] }
+        let clause = declaration[declaration.index(after: open) ..< declaration.index(before: declaration.endIndex)]
+        guard let requirements = clause.range(of: " where ") else { return [] }
+        let parameters = genericParameterNames(in: signature.head)
+        var bound: Set<String> = []
+        for requirement in clause[requirements.upperBound...].components(separatedBy: ", ") {
+            let sides = requirement.components(separatedBy: ": ")
+            if sides.count == 2, sides[1] == "AnyObject", parameters.contains(sides[0]) { bound.insert(sides[0]) }
+        }
+        return bound
     }
 
     /// `swiftReturnRegister(of:)` for an awaited callee known only by name.

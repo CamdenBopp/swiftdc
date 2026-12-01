@@ -61,6 +61,43 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-01: sprint G02-a, a generic value bound to AnyObject is returned in x0
+
+**FIXED (completeness).** A value of a type parameter bound to
+`AnyObject` is one reference: it is passed and returned in a register
+like any class instance, where a value of an unconstrained parameter
+travels by address. `identityObject<T: AnyObject>(_ x: T) -> T` is `ptr
+(ptr, ptr %T)` and `identityAny<T>` is `void (ptr sret, ptr, ptr %T)`.
+Every result whose printed type is a type parameter was taken for the
+second kind: on `classarchetype.swift` at -Onone, `identityObject`
+rendered `return ?`, and `pick<T: AnyObject>(a, b, first)` too.
+
+`swiftReturnRegister(of:)` now returns x0 for a result that is exactly a
+parameter the function's own generic clause binds to `AnyObject`
+(`classBoundGenericParameters`). The renders are `return arg0`, `return
+(!arg2 ? arg1 : arg0)`, and with two parameters of which one is bound,
+`return arg0` for that one. Optimized, the body is a specialization and
+the entry returns what it hands back: `return
+swift_unknownObjectRetain(function signature specialization <…> of
+…(arg0))`.
+
+Only that requirement, spelled whole. Declined, each `return ?` at
+-Onone: an unconstrained parameter, the unbound parameter of a clause
+that binds another, a superclass bound (`T: Node`), a class-only
+protocol (`T: ClassOnly`) and a member type. The last three are
+references too, and are not proven here.
+
+Blast radius (`--real --perf`, 4,120 renders): 3 files, 13 lines in the
+structured view, all the new fixture: three results at -Onone, three at
+-O, and `pick` at -Osize. Instructions +0.03%, footprint -0.23%.
+
+**OPEN (completeness).** The formal is still seeded as an address: a
+field read through a class-bound value is not named. A superclass bound
+and a class-only protocol. A call's result of such a type is modelled
+in both registers, as any generic result is.
+
+Command: `swiftdc disasm Fixtures/Sample/libClassArchetype.dylib --structured -f 'ClassArchetype.identityObject'`.
+
 ## 2026-12-01: sprint L08-b, a narrow stack argument is read where it is packed
 
 **FIXED (completeness).** Apple arm64 packs each stack argument at the

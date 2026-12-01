@@ -588,6 +588,10 @@ echo "==> a suspension-free async function's scalar return (asyncreturn.swift, -
 $SWIFTC -parse-as-library -Onone -emit-library -module-name AsyncReturn asyncreturn.swift -o libAsyncReturn.dylib
 $SWIFTC -parse-as-library -O -emit-library -module-name AsyncReturn asyncreturn.swift -o libAsyncReturn.opt.dylib
 $SWIFTC -parse-as-library -Osize -emit-library -module-name AsyncReturn asyncreturn.swift -o libAsyncReturn.size.dylib
+echo "==> a generic value bound to AnyObject is a reference in a register (classarchetype.swift, -Onone, -O and -Osize)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name ClassArchetype classarchetype.swift -o libClassArchetype.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name ClassArchetype classarchetype.swift -o libClassArchetype.opt.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name ClassArchetype classarchetype.swift -o libClassArchetype.size.dylib
 echo "==> narrow stack arguments packed to their own alignment (packedstackargs.swift, -Onone, -O and -Osize)"
 $SWIFTC -parse-as-library -Onone -emit-library -module-name PackedStackArgs packedstackargs.swift -o libPackedStackArgs.dylib
 $SWIFTC -parse-as-library -O -emit-library -module-name PackedStackArgs packedstackargs.swift -o libPackedStackArgs.opt.dylib
