@@ -63,10 +63,19 @@ func aScalarOfTheOtherBankKeepsItsRegisterPastASpillIfPresent(image: String) asy
     // and one of the full bank takes none.
     #expect(registers(ints + ["Swift.Double", "Swift.Int", "Swift.Double"], result: "Swift.Double")
         == bank("x", 8).merging(["v0": 9, "v1": 11, "stack@0": 8, "stack@8": 10]) { a, _ in a })
-    // A formal that is not a scalar ends the layout there.
+    // A String past the spill is two stack words (sprint L08-d), and the
+    // Double after it is still v0.
     #expect(registers(ints + ["Swift.String", "Swift.Double"], result: "Swift.Double")
+        == bank("x", 8).merging(["stack@0": 8, "v0": 10]) { a, _ in a })
+    // After seven Ints it is x7 and the first stack word: the Int after
+    // it is the second.
+    #expect(registers(Array(ints.prefix(7)) + ["Swift.String", "Swift.Int"], result: "Swift.Int")
+        == bank("x", 7).merging(["stack@8": 8]) { a, _ in a })
+    // Any other formal that is not a scalar ends the layout there.
+    #expect(registers(ints + ["Swift.Int?", "Swift.Double"], result: "Swift.Double")
         == bank("x", 8).merging(["stack@0": 8]) { a, _ in a })
     // A call's layout is whole or nothing.
     #expect(registers(ints + ["Swift.Double"], result: "Swift.Double", entry: false) == nil)
     #expect(registers(doubles + ["Swift.Int"], result: "Swift.Int", entry: false) == nil)
+    #expect(registers(Array(ints.prefix(7)) + ["Swift.String"], result: "Swift.Int", entry: false) == nil)
 }

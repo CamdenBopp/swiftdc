@@ -93,7 +93,7 @@ struct ValueMethodArgumentTests {
     /// its parameter is not that parameter.
     @Test func stackWordsAreReadOnlyWhereTheirStoresMatch() {
         func layout(_ types: [String], split: Int = 0) -> Disassembler.SwiftArgumentLayout {
-            Disassembler.SwiftArgumentLayout(slots: [], stack: types.map { ($0, .integer) }, splitStackWords: split)
+            Disassembler.SwiftArgumentLayout(slots: [], stack: types.map { ($0, .integer) }, splitStackSizes: [8, 8, 1].suffix(split))
         }
         let line = AbstractValue.immediate(14), flags = AbstractValue.immediate(0)
         let read = Disassembler.stackParameterWords(

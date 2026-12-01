@@ -8265,6 +8265,20 @@ public struct Disassembler: Sendable {
                 // Past a scalar that went to the stack, only a scalar is
                 // placed: how a composite splits across a full bank is not
                 // read here.
+                let type = Self.parameterType(parameter)
+                // A String is two lowered words, placed one at a time: with
+                // one integer register left its first word is x7 and its
+                // second the first stack word, and with none both are on
+                // the stack, after whatever is there already: past a ninth
+                // Double at [sp] the second word is [sp, #8]. Neither word
+                // is the parameter, and the formals after it are found
+                // past its words.
+                if keepingProvenPrefix, split.thrownType == nil, Self.twoWordStringTypes.contains(type),
+                   let offset = stackOffset, integerIndex >= 7 {
+                    stackOffset = offset + 8 * (integerIndex - 6)
+                    integerIndex = 8
+                    continue
+                }
                 if spilled { return provenPrefix() }
                 // A footprint the ABI fixes (a String's two words, an
                 // Optional scalar's payload and tag, a StaticString's three
@@ -8272,7 +8286,6 @@ public struct Disassembler: Sendable {
                 // parameter, but the parameters after it
                 // still have proven registers: `afterString(_:_:)`'s Int is
                 // x2. Anything else is not provably laid out: seed nothing.
-                let type = Self.parameterType(parameter)
                 // A one-case enum is zero-sized: it takes no register. A
                 // resilient one is still passed by address.
                 if enumCaseIndex.isSingleCaseEnum(type), !enumCaseIndex.isResilient(type) { continue }
@@ -8757,7 +8770,7 @@ public struct Disassembler: Sendable {
         var layout: [(kind: ScalarParameterClass, registers: Int, type: String)] = []
         var integers = 0, floats = 0, spilled = false
         var stack: [(type: String, kind: ScalarParameterClass)] = []
-        var splitStackWords = 0
+        var splitStackSizes: [Int] = []
         for parameter in parameters {
             let type = parameterType(parameter)
             let kind: ScalarParameterClass, registers: Int
@@ -8814,7 +8827,14 @@ public struct Disassembler: Sendable {
                 // StaticString message starts in x6.
                 if !spilled, kind == .integer, type == "Swift.StaticString", integers - registers < 8 {
                     layout.append((kind, 8 - (integers - registers), type))
-                    splitStackWords = integers - 8
+                    splitStackSizes = [8, 8, 1].suffix(integers - 8)
+                } else if !spilled, kind == .integer, twoWordStringTypes.contains(type), integers == 9 {
+                    // A String is two lowered words, placed one at a time
+                    // (GenCall.cpp, the exploded operands): after seven
+                    // integers its first is x7 and its second the first
+                    // stack word, `mov x1, x7; ldr x2, [sp]` in the callee.
+                    layout.append((kind, 1, type))
+                    splitStackSizes = [8]
                 } else {
                     stack.append((type, kind))
                 }
@@ -8823,16 +8843,16 @@ public struct Disassembler: Sendable {
                 layout.append((kind, registers, type))
             }
         }
-        return SwiftArgumentLayout(slots: layout, stack: stack, splitStackWords: splitStackWords)
+        return SwiftArgumentLayout(slots: layout, stack: stack, splitStackSizes: splitStackSizes)
     }
 
     /// A Swift call's parameters: those in registers, then those on the
-    /// stack, in order, after the last `splitStackWords` words of a
-    /// StaticString that began in registers.
+    /// stack, in order, after the last words (`splitStackSizes`, in bytes)
+    /// of a StaticString or String that began in registers.
     struct SwiftArgumentLayout {
         let slots: [(kind: ScalarParameterClass, registers: Int, type: String)]
         let stack: [(type: String, kind: ScalarParameterClass)]
-        let splitStackWords: Int
+        let splitStackSizes: [Int]
         var unplaced: Int { stack.count }
     }
 
@@ -8903,7 +8923,7 @@ public struct Disassembler: Sendable {
             guard slot < stackArguments.count, slot < widths.count, widths[slot] == size else { return nil }
             return stackArguments[slot]
         }
-        for size in [8, 8, 1].suffix(layout.splitStackWords) where read(size) == nil { readable = false }
+        for size in layout.splitStackSizes where read(size) == nil { readable = false }
         return layout.stack.map { parameter in
             guard readable, parameter.kind == .integer,
                   let sizes = stackWordSizes(ofParameterType: parameter.type)
@@ -12188,8 +12208,13 @@ public struct Disassembler: Sendable {
                     switch slot.kind {
                     case .integer:
                         defer { integer += slot.registers }
-                        let raw = (integer ..< integer + slot.registers).map {
+                        var raw = (integer ..< integer + slot.registers).map {
                             $0 < values.count ? values[$0] : AbstractValue.unknown
+                        }
+                        // A String that began in x7: its second word is
+                        // the first stack word.
+                        if slot.registers == 1, Self.twoWordStringTypes.contains(slot.type) {
+                            raw.append(site.stackArguments.first ?? .unknown)
                         }
                         let words = raw.map(sanitizeValue)
                         if let payload = Self.optionalScalarPayload(ofParameterType: slot.type) {

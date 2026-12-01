@@ -61,6 +61,58 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-01: sprint L08-d, a String split at x7 keeps its place, and so does what follows
+
+**FIXED (completeness).** A String is two lowered words, and each takes
+the next integer place on its own (`GenCall.cpp`, the exploded
+operands). After seven Ints its first word is x7 and its second the
+first stack word: `mov x1, x7; ldr x2, [sp]` in the callee. Nothing
+placed that, so the String and every formal after it were lost on both
+sides of the call. On `splitstring.swift`, `split(a, …, g, s, z)`
+rendered `SplitString.sink(?)` then `return ?`, and its caller read
+`split(1, 2, 3, 4, 5, 6, 7, ?, ?)`, with the literal a stray `"split"`
+statement at -Onone.
+
+At an entry (`swiftArgumentRegisters`) a String with one integer
+register left takes x7 and the next stack word, and one with none
+takes two stack words, after whatever is on the stack already. The
+formals after it are found past its words: z is `arg8` at `[sp, #8]`
+in `split`, `arg9` at `[sp, #16]` in `whole` (eight Ints first),
+`arg10` at `[sp, #24]` in `deep` (nine), and `arg17` at `[sp, #16]`
+after nine Doubles put one at `[sp]`. The String itself stays opaque,
+as one in registers does.
+
+At a call (`swiftCallArgumentLayout`) the String's slot is x7 and the
+first stack word, read together: `split(1, 2, 3, 4, 5, 6, 7, "split",
+(arg0 + 40))` at -O, the `String.init(_builtinStringLiteral:…)` call
+at -Onone, and `split(arg1, 2, 3, 4, 5, 6, 7, ?, (arg1 - 41))` for the
+caller's own String. `SwiftArgumentLayout.splitStackWords` became
+`splitStackSizes`, the bytes of each word the split value leaves on
+the stack, so a StaticString and a String share the skip.
+
+Unplaced, each with a control: a typed-throws signature, an `Int?` at
+the edge (a payload and a tag), a method (seeded whole or not at all),
+a call's layout that must be whole, and a String after a parameter
+whose registers are unknown.
+
+Blast radius: 33 lines in structured and pseudo, 30 in the listing, 75
+in JSON, all in the two new images: the four entries and two callers
+above, per image. No other fixture and no swift-syntax dylib moved.
+Cost over 4,184 renders: instructions +0.06%, footprint +0.14%.
+
+Verified: `SplitStringTests` (4 tests) and the updated
+`BankSpillTests`, red under 10 mutations (the split skipping two stack
+words, the whole String skipping one, any register count, a typed
+throw admitted, the split without a proven prefix, any overflow split
+at a call, the split word not skipped, the String not split, its
+second word not read, a split after an unplaced parameter). Three
+checks no test could kill were removed. Suite: 2,536 tests.
+
+Open: a String wholly on the stack is not read as its literal at a
+call: `whole(1, …, 8, (0x656c6f6877, 0xe500000000000000), (arg0 +
+42))` at -O, a stray `"whole"` and `?` at -Onone (L08-f). A call's
+layout after a ninth Double still places nothing.
+
 ## 2026-12-01: sprint F08-a, a message that returns two longs is read by member
 
 **FIXED (completeness).** A message whose result is a struct of two

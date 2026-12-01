@@ -36,7 +36,7 @@ func aNarrowStackArgumentIsReadFromItsOwnStoreIfPresent(image: String) async thr
 /// begin inside one.
 @Test func aPackedWordNeedsAStoreAtItsOffsetOfItsWidth() {
     func layout(_ types: [String]) -> Disassembler.SwiftArgumentLayout {
-        Disassembler.SwiftArgumentLayout(slots: [], stack: types.map { ($0, .integer) }, splitStackWords: 0)
+        Disassembler.SwiftArgumentLayout(slots: [], stack: types.map { ($0, .integer) }, splitStackSizes: [])
     }
     func value(_ n: UInt64) -> AbstractValue { .immediate(n) }
     func packed(_ entries: [Int: (UInt64, Int)]) -> [Int: PackedStackArgument] {
