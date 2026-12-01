@@ -28,9 +28,11 @@ func aScalarOfTheOtherBankKeepsItsRegisterPastASpillIfPresent(image: String) asy
     #expect(try result("doubleIntDouble") == "return (arg9 * arg11)")
     // The full bank's own registers are where they were.
     #expect(try ["return (Double(arg7) + arg9)", "return (arg9 + Double(arg7))"].contains(result("lastRegisterAndOther")))
-    // The scalar on the stack, and a composite past the spill, one that
-    // would fit the other bank included, with the Double after it.
-    for name in ["ninth", "nineIntsThenPair", "nineIntsPairDouble", "nineIntsThenVec"] {
+    // The Int on the stack is its word at the entry sp (sprint L08-c).
+    #expect(try result("ninth") == "return arg8")
+    // A composite past the spill, one that would fit the other bank
+    // included, with the Double after it.
+    for name in ["nineIntsThenPair", "nineIntsPairDouble", "nineIntsThenVec"] {
         #expect(try result(name) == "return ?", "\(image) \(name)")
     }
     // Nothing spills.
@@ -55,14 +57,15 @@ func aScalarOfTheOtherBankKeepsItsRegisterPastASpillIfPresent(image: String) asy
     func bank(_ prefix: String, _ count: Int) -> [String: Int] {
         Dictionary(uniqueKeysWithValues: (0 ..< count).map { ("\(prefix)\($0)", $0) })
     }
-    #expect(registers(ints + ["Swift.Double"], result: "Swift.Double") == bank("x", 8).merging(["v0": 9]) { a, _ in a })
+    #expect(registers(ints + ["Swift.Double"], result: "Swift.Double") == bank("x", 8).merging(["v0": 9, "stack@0": 8]) { a, _ in a })
     #expect(registers(doubles + ["Swift.Int"], result: "Swift.Int") == bank("v", 8).merging(["x0": 9]) { a, _ in a })
     // Each scalar past the spill takes the next register of its own bank,
     // and one of the full bank takes none.
     #expect(registers(ints + ["Swift.Double", "Swift.Int", "Swift.Double"], result: "Swift.Double")
-        == bank("x", 8).merging(["v0": 9, "v1": 11]) { a, _ in a })
+        == bank("x", 8).merging(["v0": 9, "v1": 11, "stack@0": 8, "stack@8": 10]) { a, _ in a })
     // A formal that is not a scalar ends the layout there.
-    #expect(registers(ints + ["Swift.String", "Swift.Double"], result: "Swift.Double") == bank("x", 8))
+    #expect(registers(ints + ["Swift.String", "Swift.Double"], result: "Swift.Double")
+        == bank("x", 8).merging(["stack@0": 8]) { a, _ in a })
     // A call's layout is whole or nothing.
     #expect(registers(ints + ["Swift.Double"], result: "Swift.Double", entry: false) == nil)
     #expect(registers(doubles + ["Swift.Int"], result: "Swift.Int", entry: false) == nil)

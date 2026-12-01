@@ -8044,6 +8044,11 @@ public struct Disassembler: Sendable {
     /// before it.
     /// For async declarations this is the no-isolation-prefix candidate;
     /// asyncEntryParameterConvention retains only bank-independent facts.
+    /// The scalars that take one whole eight-byte word on the stack.
+    static let wordSizedStackScalars: Set<String> = [
+        "Swift.Int", "Swift.UInt", "Swift.Int64", "Swift.UInt64", "Swift.Double",
+    ]
+
     static func swiftArgumentRegisters(
         of function: DisassembledFunction, enumCaseIndex: EnumCaseIndex = EnumCaseIndex(),
         classTypeIndex: ClassTypeIndex = ClassTypeIndex(), fieldMaps: [String: FieldMap] = [:],
@@ -8090,6 +8095,24 @@ public struct Disassembler: Sendable {
         // not seeded, and scalars after it take the next register of
         // their own bank.
         var spilled = false
+        // Where the next stack argument begins, in bytes above the entry
+        // sp, while every one so far is a whole word: arguments on the
+        // stack are packed by their own size (`…Summary.rst`, "the
+        // stack"), so past one of another size the offset is not read.
+        var stackOffset: Int? = 0
+        /// Places a scalar that went to the stack: seeded where it is a
+        /// word-sized integer at a known offset, counted where it is a
+        /// Double, and otherwise the end of what is known.
+        func spill(_ parameter: String, index: Int) {
+            spilled = true
+            let type = Self.parameterType(parameter)
+            guard let offset = stackOffset, Self.wordSizedStackScalars.contains(type) else {
+                stackOffset = nil
+                return
+            }
+            if type != "Swift.Double" { registers["stack@\(offset)"] = index }
+            stackOffset = offset + 8
+        }
         // Any other formal that no longer fits places nothing after it
         // here. The formals before it are where they were found: a
         // register is assigned from the parameters ahead of it alone.
@@ -8105,7 +8128,7 @@ public struct Disassembler: Sendable {
             case .integer:
                 guard integerIndex < 8 else {
                     guard keepingProvenPrefix else { return nil }
-                    spilled = true
+                    spill(parameter, index: index)
                     continue
                 }
                 registers["x\(integerIndex)"] = index
@@ -8113,7 +8136,7 @@ public struct Disassembler: Sendable {
             case .floating:
                 guard floatIndex < 8 else {
                     guard keepingProvenPrefix else { return nil }
-                    spilled = true
+                    spill(parameter, index: index)
                     continue
                 }
                 registers["v\(floatIndex)"] = index

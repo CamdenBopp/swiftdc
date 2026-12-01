@@ -614,6 +614,12 @@ echo "==> a call's result stored to memory (storedresult.swift, -Onone, -O and -
 $SWIFTC -parse-as-library -Onone -emit-library -module-name StoredResult storedresult.swift -o libStoredResult.dylib
 $SWIFTC -parse-as-library -O -emit-library -module-name StoredResult storedresult.swift -o libStoredResult.opt.dylib
 $SWIFTC -parse-as-library -Osize -emit-library -module-name StoredResult storedresult.swift -o libStoredResult.size.dylib
+echo "==> a word-sized integer formal on the stack, with authored frame-word controls (stackscalar.swift + stackscalar.s, -Onone, -O and -Osize)"
+$CLANG -arch arm64 -c stackscalar.s -o stackscalar.o
+$SWIFTC -parse-as-library -Onone -emit-library -module-name StackScalar stackscalar.swift stackscalar.o -o libStackScalar.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name StackScalar stackscalar.swift stackscalar.o -o libStackScalar.opt.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name StackScalar stackscalar.swift stackscalar.o -o libStackScalar.size.dylib
+rm -f stackscalar.o
 echo "==> a typed throw handed on through two selects on the flag, with authored controls (typedselectforward.swift + typedselectforward.s, -Onone, -O, -Osize, and -O with library evolution)"
 $CLANG -arch arm64 -c typedselectforward.s -o typedselectforward.o
 $SWIFTC -parse-as-library -Onone -emit-library -module-name TypedSelectForward typedselectforward.swift typedselectforward.o -o libTypedSelectForward.dylib

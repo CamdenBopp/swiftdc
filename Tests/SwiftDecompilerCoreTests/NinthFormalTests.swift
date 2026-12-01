@@ -35,13 +35,12 @@ func theFormalsBeforeAnOverflowKeepTheirRegistersIfPresent(image: String) async 
     #expect(try await text("eight", in: image) == (image.contains("size") ? "return (arg6 ^ arg2)" : "return (arg2 ^ arg6)"))
 }
 
-/// The formal on the stack is not named: nothing here reads the caller's
-/// outgoing area, and no register holds it.
+/// The formal on the stack was not named until sprint L08-c: a
+/// word-sized integer is the eight bytes at the entry sp.
 @Test(arguments: images)
-func aStackFormalIsNotNamedIfPresent(image: String) async throws {
+func aStackFormalIsNamedIfPresent(image: String) async throws {
     guard let ninth = try await text("ninth", in: image) else { return }
-    #expect(ninth == "return ?")
-    #expect(!ninth.contains("arg8"))
+    #expect(["return (arg0 + arg8)", "return (arg8 + arg0)"].contains(ninth), Comment(rawValue: ninth))
 }
 
 /// A call's layout must be whole: only an entry keeps a prefix.
@@ -51,6 +50,7 @@ func aStackFormalIsNotNamedIfPresent(image: String) async throws {
         demangledName: "M.nine(Swift.Int, Swift.Int, Swift.Int, Swift.Int, Swift.Int, Swift.Int, Swift.Int, Swift.Int, Swift.Int) -> Swift.Int",
         startAddress: 0, instructions: [], source: .symbol)
     let kept = Disassembler.swiftArgumentRegisters(of: function, keepingProvenPrefix: true)
-    #expect(kept?.scalars == Dictionary(uniqueKeysWithValues: (0 ..< 8).map { ("x\($0)", $0) }))
+    #expect(kept?.scalars == Dictionary(uniqueKeysWithValues: (0 ..< 8).map { ("x\($0)", $0) })
+        .merging(["stack@0": 8]) { a, _ in a })
     #expect(Disassembler.swiftArgumentRegisters(of: function, keepingProvenPrefix: false) == nil)
 }

@@ -61,6 +61,63 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-01: sprint L08-c, a word-sized integer formal is read from the stack
+
+**FIXED (completeness).** The ninth integer formal of a Swift function
+is on the stack, and nothing named it. On `stackscalar.swift`,
+`ninth(a, …, h, i)`, which returns i after a call, rendered `return ?`
+at -Onone, -O and -Osize; `passNinth` rendered `note(?)` and
+`ninthTenth`, a leaf, `return ?`.
+
+The entry layout (`swiftArgumentRegisters`) now places a scalar that
+went to the stack: a word-sized integer (`Int`, `UInt`, `Int64`,
+`UInt64`) is the eight bytes at its offset above the entry sp
+(`stack@0`, `stack@8`), the key the tracer already seeds an Objective-C
+method's stack arguments under. A `Double` on the stack takes its word
+and is not named. Stack arguments are packed by their own size
+(swift/docs/ABI/CallingConventionSummary.rst), so past one of any other
+size, such as an `Int8`, two `Int32` sharing a word, a `Float` or a
+generic value's address, the offset of the next is not read and nothing
+more is placed.
+
+The renders are `return arg8`, `note(arg8)`, `return (arg8 - arg9)`,
+and with a ninth Double between two stack Ints, `return (arg18 -
+arg8)`. A throwing function and one with a generic value after the
+Int read the same.
+
+The frame words are the tracer's, in entry-sp coordinates, and five
+authored bodies (`stackscalar.s`) pin them: the slot overwritten before
+it is read returns what was stored (`return arg1`), the function's own
+word below the entry sp is not the formal (`return arg2`), the formal
+is found past a frame record pushed with writeback (`return arg8`), a
+saved register's word is that register (`return arg3`), and after sp
+moves by an unknown amount the load is `return ?`.
+
+**OPEN:** a narrow or floating-point formal on the stack, anything
+after one, and a method's formals past its registers are still unnamed.
+At -Osize three of the fixture's functions read their stack word in an
+outlined function and keep `return ?`.
+
+Blast radius (fixtures and the toolchain dylibs, four views): twelve
+files, 60 structured lines. The new fixture's three images;
+`BankSpill.ninth` in three images (`return ?` to `return arg8`);
+`NinthFormal.ninth` in two (`return (arg0 + arg8)`); `F4.invoke9` in
+three, whose call through a closure now lists the two arguments it
+loads from the stack (`recovered_args: […, arg7, arg8, …]`); and
+`SharedWitness.Laden.init`, whose seventeen stack fields were `?` and
+are `a7: arg8` through `c3: arg24`. Each matches its source. Cost:
+10468.9G to 10464.4G instructions over 4,156 renders (-0.04%),
+footprint +0.15%.
+
+Verified: `StackScalarTests` (4 tests), with `NinthFormalTests` and
+`BankSpillTests` updated where they pinned the decline; 13 mutations
+each seen red under `Tools/mutate.py` (a Double named, the offset not
+advanced, any scalar a word, the offset kept past another size, each
+word type dropped, Float a word, either bank's spill not placed, the
+first word at 8, the spill not marked); the enforcing suite, 2,522
+tests, green.
+
+
 ## 2026-12-01: sprint F06-b, a direct method nothing calls is proven by its own entry
 
 **FIXED (soundness and completeness).** A direct method
