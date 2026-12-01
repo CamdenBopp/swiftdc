@@ -61,6 +61,50 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-01: sprint E03-b, a typed throw into the return's tail names its case
+
+**FIXED (completeness).** The card's own case was already right: an enum
+error beside a `(Double, UInt64)` result pairs with the integer register,
+x0, and `mixed(_:) throws(Fault) -> (Double, UInt64)` has rendered `throw
+Fault.high` since sprint E03-a. `typedthrowtail.swift` pins it at
+-Onone, -O and -Osize.
+
+The gap was beside it. A typed thrower that returns nothing has no
+result to keep apart from the error's tag, so the optimizer folds the
+throw's `mov w0, #tag` into the tail it shares with the return: `mov w21,
+#1; b tail` … `tail: mov w0, #1; ret`. Such a path is marked at the end
+of its own block (`then throw`), and the note was the constant `then
+throw ?`: `midOrNote(_:) throws(Fault)` rendered `throw ?` at -O and
+-Osize, and `throw Fault.mid` at -Onone, which keeps the throw's own
+exit.
+
+The error of such a path is x0 at the `ret` it reaches, which the tracer
+already records per predecessor (`exitValuesByPredecessor`). It is named
+under the same proof as a throw at its own exit
+(`provesDirectTypedErrorCarrier`), and carried as a fact beside the note
+(`Instruction.Facts.thrownValue`, `then throw M.E.b`). The three levels
+now agree on every function of the fixture that -Onone names.
+
+Declined, all `throw ?`: an untyped throw (its error is a box in x21),
+an error with a payload, and two authored bodies in `typedthrowtail.s`:
+a path end that reaches two tails with different tags, and a five-word
+result, where the error goes through a buffer and the tail leaves
+another case's tag in x0. The emulator sweep checks no throw in these
+images.
+
+Blast radius (`--real --perf`, 4,044 renders): 3 files, 20 lines in the
+structured view. Eight are the fixture's at -O and -Osize. Two are
+`F3Errors.tPlainInt` at -O, whose `x < 0` and `x > 1000` paths are now
+`throw F3Errors.Plain.high` and `.low`, as its source says. Instructions
++0.12%, footprint -0.11%.
+
+**OPEN (completeness).** An error with a payload (sprint E03-c): `coded`
+throws `Code(code: k &+ 9)` in x0 and renders `throw ?`. A float payload
+beside an integer result is returned as its bits in x0. The caller's
+side, `catch` reading the error after a call, is not touched.
+
+Command: `swiftdc disasm Fixtures/Sample/libTypedThrowTail.opt.dylib --structured -f 'TypedThrowTail.midOrNote('`.
+
 ## 2026-12-01: sprint G01-d, a generic struct's method is handed its own metadata
 
 **FIXED (completeness).** A struct that stores a value of its type

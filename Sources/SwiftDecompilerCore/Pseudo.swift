@@ -149,9 +149,10 @@ public extension DisassembledFunction {
         // A path that throws after this instruction (a throw merged into the
         // shared epilogue): its own statement, then the throw.
         if insn.thenThrows {
+            let thrown = insn.facts.thrownValue ?? "?"
+            let note = Self.thenThrowPrefix + thrown
             let rest = insn.annotation.map {
-                $0.replacingOccurrences(of: "  " + Self.thenThrowNote, with: "")
-                    .replacingOccurrences(of: Self.thenThrowNote, with: "")
+                $0.replacingOccurrences(of: "  " + note, with: "").replacingOccurrences(of: note, with: "")
             }
             var facts = insn.facts
             facts.thenThrows = false
@@ -161,7 +162,7 @@ public extension DisassembledFunction {
                 callArguments: insn.callArguments, callSelf: insn.callSelf,
                 resultConsumed: insn.resultConsumed, sourceType: insn.sourceType, detail: insn.detail,
                 calleeDisplayName: insn.calleeDisplayName, callee: .kept(insn.callee), facts: facts)
-            return pseudoStatement(of: base, hideRuntime: hideRuntime).map { "\($0)\nthrow ?" } ?? "throw ?"
+            return pseudoStatement(of: base, hideRuntime: hideRuntime).map { "\($0)\nthrow \(thrown)" } ?? "throw \(thrown)"
         }
         if insn.isTrap { return "trap()" }
         // An unproved tail result still executes its call. Keep that typed
@@ -257,7 +258,9 @@ public extension DisassembledFunction {
 
     /// The note on the last instruction of a path that throws into a shared
     /// epilogue.
-    static let thenThrowNote = "then throw ?"
+    /// The note of a path that throws after its instruction: the prefix,
+    /// then the error or `?`.
+    static let thenThrowPrefix = "then throw "
 
     /// ARC runtime helpers that are exact lowerings of a source message send,
     /// rendered back as that send.
@@ -659,7 +662,7 @@ public extension DisassembledFunction {
         let base = stripNotes(annotation)
         if base.isEmpty || base.hasPrefix("args(") || base.hasPrefix("self=") || base.hasPrefix("→")
             || base.hasPrefix("await=") || base.hasPrefix(indirectJumpNote) || base.hasPrefix(functionValueNote) || base.hasPrefix(errorEdgeNote) || base.hasPrefix("swift-exit=")
-            || base.hasPrefix(thenThrowNote) || base == directObjCMethodNote
+            || base.hasPrefix(thenThrowPrefix) || base == directObjCMethodNote
             // A loop's counters declared on the `b` that enters it.
             || base.hasPrefix("loop-entry: ") {
             return nil

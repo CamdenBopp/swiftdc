@@ -586,6 +586,12 @@ echo "==> a suspension-free async function's scalar return (asyncreturn.swift, -
 $SWIFTC -parse-as-library -Onone -emit-library -module-name AsyncReturn asyncreturn.swift -o libAsyncReturn.dylib
 $SWIFTC -parse-as-library -O -emit-library -module-name AsyncReturn asyncreturn.swift -o libAsyncReturn.opt.dylib
 $SWIFTC -parse-as-library -Osize -emit-library -module-name AsyncReturn asyncreturn.swift -o libAsyncReturn.size.dylib
+echo "==> a typed throw that joins the return's tail, with two authored bodies (typedthrowtail.swift + typedthrowtail.s, -Onone, -O and -Osize)"
+$CLANG -arch arm64 -c typedthrowtail.s -o typedthrowtail.o
+$SWIFTC -parse-as-library -Onone -emit-library -module-name TypedThrowTail typedthrowtail.swift typedthrowtail.o -o libTypedThrowTail.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name TypedThrowTail typedthrowtail.swift typedthrowtail.o -o libTypedThrowTail.opt.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name TypedThrowTail typedthrowtail.swift typedthrowtail.o -o libTypedThrowTail.size.dylib
+rm -f typedthrowtail.o
 echo "==> the metadata a generic struct's method receives for its own type (genericself.swift, -Onone, -O and -Osize)"
 $SWIFTC -parse-as-library -Onone -emit-library -module-name GenericSelf genericself.swift -o libGenericSelf.dylib
 $SWIFTC -parse-as-library -O -emit-library -module-name GenericSelf genericself.swift -o libGenericSelf.opt.dylib

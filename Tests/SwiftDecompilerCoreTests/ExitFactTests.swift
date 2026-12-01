@@ -110,8 +110,9 @@ private func textStatement(of insn: Instruction) -> String? {
             calleeDisplayName: insn.calleeDisplayName, callee: .kept(insn.callee), facts: facts)
         return textStatement(of: base).map { "\(call)\n\($0)" }
     }
-    if let notes = notes(of: insn.annotation), notes.contains(DisassembledFunction.thenThrowNote) {
-        let rest = notes.filter { $0 != DisassembledFunction.thenThrowNote }.joined(separator: "  ")
+    if let notes = notes(of: insn.annotation),
+       let thrown = notes.first(where: { $0.hasPrefix(DisassembledFunction.thenThrowPrefix) }) {
+        let rest = notes.filter { $0 != thrown }.joined(separator: "  ")
         var facts = insn.facts
         facts.thenThrows = false
         let base = Instruction(
@@ -120,7 +121,8 @@ private func textStatement(of insn: Instruction) -> String? {
             callArguments: insn.callArguments, callSelf: insn.callSelf,
             resultConsumed: insn.resultConsumed, sourceType: insn.sourceType, detail: insn.detail,
             calleeDisplayName: insn.calleeDisplayName, callee: .kept(insn.callee), facts: facts)
-        return textStatement(of: base).map { "\($0)\nthrow ?" } ?? "throw ?"
+        let error = thrown.dropFirst(DisassembledFunction.thenThrowPrefix.count)
+        return textStatement(of: base).map { "\($0)\nthrow \(error)" } ?? "throw \(error)"
     }
     if insn.isTrap { return "trap()" }
     if let notes = notes(of: insn.annotation) {
@@ -159,8 +161,12 @@ private func textStatement(of insn: Instruction) -> String? {
                       parsedNote(annotation, after: "call-before-return: "), present: insn.callBeforeReturn != nil)
                 check("exit", insn.exit, parsedExit(annotation), present: insn.exit != nil)
                 check("binding", insn.binding, parsedBinding(annotation), present: insn.binding != nil)
-                check("thenThrows", insn.thenThrows,
-                      notes(of: annotation)?.contains(DisassembledFunction.thenThrowNote) == true, present: insn.thenThrows)
+                let thrownNote = notes(of: annotation)?.first { $0.hasPrefix(DisassembledFunction.thenThrowPrefix) }
+                check("thenThrows", insn.thenThrows, thrownNote != nil, present: insn.thenThrows)
+                // The error a merged throw names is the note's, or `?`.
+                check("thrownValue", insn.facts.thrownValue ?? "?",
+                      thrownNote.map { String($0.dropFirst(DisassembledFunction.thenThrowPrefix.count)) } ?? "?",
+                      present: insn.thenThrows)
                 check("statement", insn.statement?.text, notes(of: annotation)?.first(where: isStatementNote),
                       present: insn.statement != nil)
                 check("await", insn.awaitBinding, parsedNote(annotation, after: "await="), present: insn.awaitBinding != nil)

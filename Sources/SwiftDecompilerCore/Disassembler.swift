@@ -149,6 +149,9 @@ public struct Instruction: Sendable {
         /// the shared epilogue, so the statement is followed by `throw ?`
         /// (`then throw ?`).
         public var thenThrows: Bool
+        /// With `thenThrows`: the error that path throws, where it is
+        /// proven (`then throw M.E.b`). Nil renders `?`.
+        public var thrownValue: String?
         /// A statement this instruction performs that is not a call, an exit
         /// or a binding: an assignment to self's storage, `self = …`, a
         /// yield or an executor hop. The note is the statement.
@@ -14594,6 +14597,11 @@ public struct Disassembler: Sendable {
         // error makes that path end in a throw, at the end of its predecessor
         // block; when every path throws, the `ret` itself does.
         var mergedThrowEnds = Set<UInt64>()
+        // x0 at the shared `ret` along each of those paths: the typed error
+        // it throws, where x0 carries one. The shared block may be what
+        // writes it (`mov w21, #1; b tail` … `tail: mov w0, #1; ret`, the
+        // tag and a returned nothing folded into one instruction).
+        var mergedThrowValues: [UInt64: AbstractValue] = [:]
         var mergedThrowExits = Set<UInt64>()
         // A test's own error edge into an exit other paths share: the test
         // instruction, and the block that edge enters.
@@ -14634,6 +14642,12 @@ public struct Disassembler: Sendable {
                     continue
                 } else {
                     mergedThrowEnds.formUnion(throwing.filter { !onEdge.contains($0) })
+                    for end in throwing where !onEdge.contains(end) {
+                        let value = analysis.exitValuesByPredecessor[exit]?[end] ?? .unknown
+                        // One path end, one value: two exits that disagree
+                        // leave it unknown.
+                        mergedThrowValues[end] = mergedThrowValues[end].map { $0 == value ? value : .unknown } ?? value
+                    }
                     if let target = sharedExitBlocks.first(where: { $0.instructions.contains { $0.address == exit } })?.startAddress {
                         for end in onEdge { errorEdgeThrows[end] = target }
                     }
@@ -15420,7 +15434,14 @@ public struct Disassembler: Sendable {
             // stale register is never printed as a fabricated return.
             if mergedThrowEnds.contains(insn.address) {
                 facts.thenThrows = true
-                sourceNotes.append(DisassembledFunction.thenThrowNote)
+                // Named under the same proof as a throw at its own exit.
+                if let errorType = throwsSignature?.thrownType, typedErrorIsInX0, !typedErrorX0IsInactive,
+                   case .immediate(let tag)? = mergedThrowValues[insn.address].map(sanitizeValue),
+                   tag <= UInt64(Int.max),
+                   let caseName = enumCaseIndex.caseName(ofEnum: errorType, tag: Int(tag)) {
+                    facts.thrownValue = "\(errorType).\(caseName)"
+                }
+                sourceNotes.append(DisassembledFunction.thenThrowPrefix + (facts.thrownValue ?? "?"))
             }
             if let target = errorEdgeThrows[insn.address] {
                 facts.errorEdge = target
