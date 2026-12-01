@@ -597,6 +597,10 @@ public struct ObjCMetadataIndex: Sendable {
     /// that is one of these addresses is the class itself: `adrp x8, …; add
     /// x0, x8, #0x180` before `objc_alloc` is `[SDFactory alloc]`.
     private(set) var classObjectNames: [UInt64: String] = [:]
+    /// Each class of this image by name, with the superclass its metadata
+    /// names. The superclass may be one of another image, which has no
+    /// entry of its own here.
+    var superclasses: [String: String] = [:]
     /// Every binding of each selector, in implementation-address order. A send
     /// asks for its selector's implementations; scanning every method of the
     /// image per send was 2,521 of 8,875 analysis samples on Fiery Feeds
@@ -782,14 +786,27 @@ public struct ObjCMetadataIndex: Sendable {
     }
 
     /// The argument types a send of `selector` to an instance (or the class)
-    /// of `className` passes: that class's own declaration, provided every
+    /// of `className` passes: that class's own declaration, or the nearest
+    /// one it inherits through superclasses of this image, provided every
     /// indexed implementation of the selector agrees on the argument ABI
     /// (category aliases and subclass overrides included). An absent
     /// declaration is not an all-integer signature, and a disagreement
     /// declines. Recovered from the pre-merge stash (983aa25).
+    ///
+    /// The ancestry is the receiver's own: `Sub : Base` sends what `Base`
+    /// declares. A class that does not descend from a declaring one gets
+    /// nothing from the selector being declared somewhere, and a
+    /// superclass in another image ends the walk, since its declarations
+    /// are not indexed.
     func outgoingSignature(selector: String, className: String, isClassMethod: Bool) -> OutgoingSignature {
         let facts = sendFacts(selector, isClassMethod: isClassMethod)
-        guard let declared = facts.firstByClass[className] else { return .unavailable }
+        var declaring = className
+        var visited: Set<String> = [className]
+        while facts.firstByClass[declaring] == nil {
+            guard let parent = superclasses[declaring], visited.insert(parent).inserted else { return .unavailable }
+            declaring = parent
+        }
+        guard let declared = facts.firstByClass[declaring] else { return .unavailable }
         guard let types = facts.agreedTypes else { return .declined }
         return .known(encoding: declared.typeEncoding, types: types)
     }
@@ -952,6 +969,10 @@ public struct ObjCMetadataIndex: Sendable {
             fieldMaps: buildFieldMaps(classes: snapshot.classes)
         )
         index.classObjectNames = snapshot.classObjects
+        // One record per class: the linker refuses two classes of a name.
+        index.superclasses = Dictionary(
+            snapshot.classes.compactMap { cls in cls.superClassName.map { (cls.name, $0) } },
+            uniquingKeysWith: { first, _ in first })
         index.directBranches = DirectBranchTargets(machO)
         return index
     }

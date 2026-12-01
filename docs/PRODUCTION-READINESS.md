@@ -61,6 +61,46 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-01: sprint F05-b, a send takes the declaration its receiver inherits
+
+**FIXED (completeness).** A send's arguments are passed as the
+declaration the compiler found says (GenObjC.cpp uses the declaration's
+encoding), and for an inherited selector that declaration is a
+superclass's. `outgoingSignature` looked on the receiver's own class
+alone: on `inheritedsend.m`, `-[ISSub run]`, which is `[self take:2.5
+tail:17]` with `take:(double) tail:(long)` declared on `ISBase`, rendered
+`[self take:? tail:?]`.
+
+The lookup now walks the receiver's superclasses within the image
+(`ObjCMetadataIndex.superclasses`) to the nearest class that declares
+the selector on the same side, and takes that declaration under the
+same agreement rule as before. The renders are `[self take:2.5
+tail:17]`, `[self classTake:3.5 tail:19]` from a class method, `[self
+take:4.5 tail:23]` two levels down, and `[self->_sub take:5.5 tail:29]`
+through a typed ivar.
+
+The ancestry is the receiver's own, not the selector's. Declined:
+`ISOther`, which does not descend from a declaring class (that the
+selector is declared somewhere is no proof of what this receiver
+takes); an instance send of a selector only the class side declares; a
+superclass in another image, whose declarations are not indexed; and a
+subclass override that disagrees on the argument ABI.
+
+Blast radius (`--real --perf`, 4,096 renders): 3 files, 12 lines in the
+structured view: the four sends of the new fixture, and
+`-[SDUntypedStructLeaf sendInheritedSpan]` in both libObjCUntypedStruct
+builds, `[self span:? count:?]` to `[self span:? count:5]`. Its source
+is `[self span:NSMakeRange(3, 4) count:5]`: the inherited declaration
+puts the range in x2 and x3, still no one value, and the count in x4.
+`ObjCUntypedStructTests` pinned the decline and now expects the count.
+Instructions -0.02%, footprint -0.53%.
+
+**OPEN (completeness).** A receiver's class is known only for `self` and
+a typed ivar: `[[ISSub new] take:3.5 tail:19]` and a send to a formal
+are still `?`. A protocol's declaration is not consulted.
+
+Command: `swiftdc disasm Fixtures/Sample/libInheritedSend.dylib --structured -f 'ISSub run'`.
+
 ## 2026-12-01: sprint E04-a, a typed error stored through its buffer names the throw
 
 **FIXED (completeness).** Beside a result too large for registers a

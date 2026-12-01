@@ -387,6 +387,8 @@ $CLANG -dynamiclib hookpath.s -L"$(xcrun --show-sdk-path)/usr/lib/swift" -lswift
 echo "==> stubs shaped like selector stubs that do not send (selectorstubshape.s)"
 $CLANG -arch arm64 -dynamiclib selectorstubshape.s -o libSelectorStubShape.dylib
 
+echo "==> a message whose selector the receiver's class inherits (inheritedsend.m, -O1)"
+$CLANG -arch arm64 -O1 -fobjc-arc -dynamiclib -framework Foundation inheritedsend.m -o libInheritedSend.dylib
 echo "==> an ordinary IMP with a method's symbol name and no method-list record (lateimp.m, -O1)"
 $CLANG -O1 -fobjc-arc -dynamiclib -framework Foundation lateimp.m -o libLateIMP.dylib
 
