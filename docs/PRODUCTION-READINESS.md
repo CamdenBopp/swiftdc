@@ -61,6 +61,45 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-01: sprint G01-e, a witness table past the registers is read from the stack
+
+**FIXED (completeness).** A generic function's polymorphic arguments
+follow its formals in order, each one pointer: every parameter's
+metadata, then a table for each conformance requirement
+(GenProto.cpp, `enumerateGenericSignatureRequirements`).
+`genericWitnessTableRegisters` placed a table only while a general
+register was left, so on `witnessstack.swift`, `six<T: Weigh>(six Ints,
+_ x: Float, _ t: T)`, with t's address in x6 and T's metadata in x7,
+read its table from `[x29, #0x10]` as nothing known and rendered
+`t.weight()` as `indirect_call(?, recovered_args: [type metadata for A,
+…])`.
+
+A table past x7 is now the next eight-byte slot above the entry sp, in
+order, seeded as an incoming stack word of the entry convention
+(`ValueTracer.incomingStackKey`, the mechanism an Objective-C entry
+already uses for its seventh argument on). The renders are `Weigh
+requirement 0 (method) witness for A(self: arg7, …)`; with two
+requirements, `Tag`'s table and then `Weigh`'s in the signature's own
+order, each call is named through its own slot, and with one table in
+x7 the other is at sp. The Float formal is in v0 in every one: the
+other bank does not move.
+
+Only behind formals and metadata that are all in registers, so nothing
+else is on the stack ahead of the tables. Declined: `seven`, whose
+metadata is on the stack, and `eight`, whose value is too. At -Osize
+these bodies are outlined and render as before.
+
+Blast radius (`--real --perf`, 4,080 renders): 2 files, 24 lines in the
+structured view, all the new fixture at -Onone and -O: four unresolved
+calls and their `return (? + arg0)` named at each level. Nothing else
+moved. Instructions -0.00%, footprint -0.16%.
+
+**OPEN (completeness).** Metadata on the stack, and a table behind it. A
+formal on the stack ahead of the polymorphic arguments, which needs the
+stack formals placed first (sprint L08-c).
+
+Command: `swiftdc disasm Fixtures/Sample/libWitnessStack.opt.dylib --structured -f 'WitnessStack.six<'`.
+
 ## 2026-12-01: sprint L08-a, a full register bank does not stop the other
 
 **FIXED (completeness).** The general and the floating-point registers

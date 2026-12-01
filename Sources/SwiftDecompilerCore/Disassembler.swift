@@ -7922,8 +7922,15 @@ public struct Disassembler: Sendable {
             else { return [:] }
         }
         var tables: [String: Int] = [:]
-        for index in requirements.indices where first + metadata.count + index < 8 {
-            tables["x\(first + metadata.count + index)"] = index
+        for index in requirements.indices {
+            // The general registers in order, then the stack: a table is
+            // one pointer, so past x7 each is the next eight-byte slot
+            // above the entry sp (`ValueTracer.incomingStackKey`). The
+            // formals and the metadata are all in registers here, so
+            // nothing else is on the stack ahead of them.
+            let position = first + metadata.count + index
+            tables[position < generalArgumentRegisterCount
+                ? "x\(position)" : ValueTracer.incomingStackKey(slot: position - generalArgumentRegisterCount)] = index
         }
         return tables
     }

@@ -1411,7 +1411,9 @@ public struct ValueTracer: Sendable {
             for (register, argument) in scalarArguments { if let location = Location(key: register) { state[location] = .argument(argument) } }
             for (register, name) in genericMetadata { if let location = Location(key: register) { state[location] = .genericMetadata(name) } }
             for (register, index) in genericWitnessTables {
-                if let location = Location(key: register) { state[location] = .genericWitnessTable(index) }
+                if let location = Location(key: register) ?? Self.incomingStackLocation(key: register) {
+                    state[location] = .genericWitnessTable(index)
+                }
             }
             for (register, argument) in existentialTables {
                 if let location = Location(key: register) { state[location] = .existentialWitnessTable(argument: argument) }
@@ -6945,6 +6947,15 @@ public struct ValueTracer: Sendable {
 
     /// Stack slots share the register map, under a key no register can collide with.
     private static func stackKey(_ frameOffset: Int64) -> Location { .stack(frameOffset) }
+
+    /// The key an entry convention gives an argument word on the stack:
+    /// `stack0` for the eight bytes at the entry sp, `stack1` the next.
+    static func incomingStackKey(slot: Int) -> String { "stack\(slot)" }
+    /// The slot such a key names, as a location in entry-sp coordinates.
+    static func incomingStackLocation(key: String) -> Location? {
+        guard key.hasPrefix("stack"), let slot = Int(key.dropFirst("stack".count)), slot >= 0 else { return nil }
+        return stackKey(Int64(slot) * 8)
+    }
     private static func stackWidthKey(_ frameOffset: Int64) -> Location { .stackWidth(frameOffset) }
     private static func stackFileKey(_ frameOffset: Int64) -> Location { .stackFile(frameOffset) }
 

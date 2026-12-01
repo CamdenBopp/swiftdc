@@ -586,6 +586,10 @@ echo "==> a suspension-free async function's scalar return (asyncreturn.swift, -
 $SWIFTC -parse-as-library -Onone -emit-library -module-name AsyncReturn asyncreturn.swift -o libAsyncReturn.dylib
 $SWIFTC -parse-as-library -O -emit-library -module-name AsyncReturn asyncreturn.swift -o libAsyncReturn.opt.dylib
 $SWIFTC -parse-as-library -Osize -emit-library -module-name AsyncReturn asyncreturn.swift -o libAsyncReturn.size.dylib
+echo "==> a generic function's witness table past the general registers (witnessstack.swift, -Onone, -O and -Osize)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name WitnessStack witnessstack.swift -o libWitnessStack.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name WitnessStack witnessstack.swift -o libWitnessStack.opt.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name WitnessStack witnessstack.swift -o libWitnessStack.size.dylib
 echo "==> one register bank full while the other still fills (bankspill.swift, -Onone, -O and -Osize)"
 $SWIFTC -parse-as-library -Onone -emit-library -module-name BankSpill bankspill.swift -o libBankSpill.dylib
 $SWIFTC -parse-as-library -O -emit-library -module-name BankSpill bankspill.swift -o libBankSpill.opt.dylib
