@@ -3841,6 +3841,13 @@ public struct ValueTracer: Sendable {
                 header: header, backFrom: backFrom,
                 predecessors: predecessors, blockByStart: blockByStart
             ) else { continue }
+            // A loop that is also entered past its header has no single
+            // starting value: `for i in stride(from: n - 1, through: 0,
+            // by: -1)` at -O jumps into the middle with the counter at
+            // n - 1 and enters at the top with 0, and read `var i = 0`.
+            guard Self.isEnteredOnlyAtHeader(
+                body: body, header: header, entry: blocks.first?.startAddress, predecessors: predecessors
+            ) else { continue }
             let headerIn = inState[header] ?? [:]
             // Candidate slots (deterministic by key): a constant value on loop
             // entry that `meet` dropped at the header (loop-carried / divergent).
@@ -4117,6 +4124,18 @@ public struct ValueTracer: Sendable {
 
     /// The natural loop of back-edge `backFrom → header`: `{header}` plus every
     /// node that can reach `backFrom` without passing through `header`.
+    /// Whether control reaches the body's blocks only through the header:
+    /// no other block of the body has a predecessor outside it, and the
+    /// function does not start inside it.
+    static func isEnteredOnlyAtHeader(
+        body: Set<UInt64>, header: UInt64, entry: UInt64?, predecessors: [UInt64: [UInt64]]
+    ) -> Bool {
+        if let entry, entry != header, body.contains(entry) { return false }
+        return body.allSatisfy { block in
+            block == header || (predecessors[block] ?? []).allSatisfy(body.contains)
+        }
+    }
+
     private static func naturalLoopBody(
         header: UInt64, backFrom: UInt64,
         predecessors: [UInt64: [UInt64]], blockByStart: [UInt64: BasicBlock]

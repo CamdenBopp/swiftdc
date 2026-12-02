@@ -1880,3 +1880,6 @@ python3 build-swift-receiver-type-list.py
 # Prove outlined async context header setup without disabling the outliner.
 echo "==> outlined async context headers (own source, -Onone/-O/-Osize)"
 python3 build-async-outlined-context.py
+
+echo "==> a loop entered at two blocks has no single counter start (sideentry.swift, -O)"
+$SWIFTC -parse-as-library -O -emit-library -module-name SideEntry sideentry.swift -o libSideEntry.opt.dylib

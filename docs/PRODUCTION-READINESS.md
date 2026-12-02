@@ -61,6 +61,27 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-02: a loop entered at two blocks names no counter
+
+**FIXED** (this commit). `resolveLoopInductions` took the value a slot
+holds on the way into the header as the start of the counter, and did
+not check that the header is the only way in. `rsum` in sideentry.swift
+is `for i in stride(from: a.count - 1, through: 0, by: -1)`. At -O the
+entry jumps into the middle of the loop with the counter at count - 1,
+and the path for count - 1 <= 0 enters at the top with 0. It rendered
+`var i = 0` and `i -= 1`: read as written, a loop that runs once. A
+review agent reported it and it reproduced on this reduction.
+
+A counter is now named only when no block of the body other than the
+header has a predecessor outside the body, and the function does not
+start inside the body. `rsum` shows the register (`if (x12 > 0)`).
+
+Measured with `Tools/blast-radius.sh <b9cfa19> <new> <out> --real
+--perf`: 4 structured lines, 2 listing lines and 1 JSON line, all in
+the new image. No other fixture and none of the toolchain's
+swift-syntax libraries has a counter on such a loop. Cost over 4,272
+renders: instructions -0.10%, footprint -0.29%.
+
 ## 2026-12-02: a loop of one block is tested at the bottom
 
 **FIXED** (this commit). A block that branches back to itself does its
