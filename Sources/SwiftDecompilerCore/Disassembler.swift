@@ -8282,6 +8282,34 @@ public struct Disassembler: Sendable {
                 // Past a scalar that went to the stack, only a scalar is
                 // placed: how a composite splits across a full bank is not
                 // read here.
+                // A tuple formal is expanded: each element is its own lowered
+                // argument, in order, in the next register of its bank
+                // (SILFunctionType.cpp, the tuple case of the formal
+                // parameter visitor). `pairThen(_ p: (a: Int, b: Int), _ k:
+                // Int)` has p.a in x0, p.b in x1 and k in x2.
+                if let elements = Self.tupleElements(ofParameter: parameter) {
+                    let integers = elements.count(where: { Self.wordSizedIntegers.contains($0.type) })
+                    let doubles = elements.count(where: { $0.type == "Swift.Double" })
+                    // An element of any other type (a String, a nested
+                    // tuple, a closure) has a footprint this does not read.
+                    guard integers + doubles == elements.count,
+                          integerIndex + integers <= Self.generalArgumentRegisterCount,
+                          floatIndex + doubles <= Self.generalArgumentRegisterCount
+                    else { return provenPrefix() }
+                    for (position, element) in elements.enumerated() {
+                        if element.type == "Swift.Double" {
+                            fields["v\(floatIndex)"] = (index, position * 8)
+                            floatIndex += 1
+                        } else {
+                            fields["x\(integerIndex)"] = (index, position * 8)
+                            integerIndex += 1
+                        }
+                    }
+                    argumentMaps[index] = FieldMap(
+                        typeName: parameter, instanceSize: elements.count * 8,
+                        fields: elements.enumerated().map { (offset: $0.offset * 8, bytes: 8, name: $0.element.label, typeEncoding: "") })
+                    continue
+                }
                 let type = Self.parameterType(parameter)
                 if Self.wideIntegerParameterTypes.contains(type) {
                     // Limit this to ordinary synchronous Swift free function entries.
@@ -9852,6 +9880,36 @@ public struct Disassembler: Sendable {
     }
 
     /// A demangled parameter's type, with any `label:` prefix removed.
+    /// The elements of a tuple formal, each with the name its field has in
+    /// source: its label, or its position. Nil for anything that is not a
+    /// tuple of two or more elements: a function type, a parenthesized
+    /// type, or an `inout` tuple (an address).
+    static func tupleElements(ofParameter parameter: String) -> [(label: String, type: String)]? {
+        var text = Substring(withoutOwnership(parameter))
+        // An argument label before the tuple: `p: (a: Swift.Int, b: Swift.Int)`.
+        if let label = text.firstMatch(of: #/^[A-Za-z_][A-Za-z0-9_]*: (?=\()/#) { text = text[label.range.upperBound...] }
+        // One group that spans the whole text: `(A) -> B` and `(A)(B)` end
+        // in a group that does not start at the first parenthesis.
+        let whole = String(text)
+        guard whole.hasPrefix("("), whole.hasSuffix(")"),
+              let group = DisassembledFunction.outermostArgumentListRange(of: whole),
+              group.lowerBound == whole.index(after: whole.startIndex),
+              group.upperBound == whole.index(before: whole.endIndex)
+        else { return nil }
+        let parts = DisassembledFunction.splitTopLevelArguments(whole[group])
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+        guard parts.count >= 2 else { return nil }
+        var elements: [(label: String, type: String)] = []
+        for (position, part) in parts.enumerated() {
+            if let label = part.firstMatch(of: #/^([A-Za-z_][A-Za-z0-9_]*): /#) {
+                elements.append((String(label.1), String(part[label.range.upperBound...])))
+            } else {
+                elements.append((String(position), part))
+            }
+        }
+        return elements
+    }
+
     static func parameterType(_ parameter: String) -> String {
         if let colon = parameter.range(of: ": ", options: .backwards) {
             return withoutOwnership(String(parameter[colon.upperBound...]))

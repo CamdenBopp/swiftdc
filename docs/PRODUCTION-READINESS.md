@@ -61,6 +61,52 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-02: sprint L04-a, a tuple formal is one register per element
+
+**FIXED (completeness).** A tuple formal is expanded: each element is
+its own lowered argument, in order, in the next register of its bank
+(`SILFunctionType.cpp`, the tuple case of the formal parameter
+visitor). swiftdc read the parameter's type as the text after its last
+colon, which for `(a: Swift.Int, b: Swift.Int)` is `Swift.Int)`, so
+the tuple and every formal after it were lost. On `tupleformal.swift`,
+`pairThen(_ p: (a: Int, b: Int), _ k: Int)`, which returns `sink(p.a)
++ p.b + k`, rendered `sink(?)` and `return ?`.
+
+The entry now gives each element of a tuple of word-sized integers and
+Doubles its register, named by its label or, with no label, by its
+position:
+
+| function | render |
+|---|---|
+| `pairThen((a, b), k)` | `return ((TupleFormal.sink(arg0.a) + arg0.b) + arg1)` |
+| `thenPair(k, (a, b))` | `return ((TupleFormal.sink(arg0) + arg1.a) - arg1.b)` |
+| `plainPair((Int, Int), k)` | `return ((TupleFormal.sink(arg0.1) ^ arg0.0) ^ arg1)` |
+| `mixedThen((n, d), k)` | `TupleFormal.note(arg0.d)`, `return (TupleFormal.sink(arg0.n) - arg1)` |
+| `fiveThen` (five elements) | `sink(arg0.e)`, `arg0.a` to `arg0.d`, `arg1` |
+
+Five elements take five registers: the four-word limit on one direct
+value does not apply to separate arguments.
+
+Not placed, each with a control: an `inout` tuple (one address), a
+tuple with a String element, a tuple with a nested tuple element, and
+a tuple whose elements do not all fit in the registers left. A call's
+arguments are unchanged.
+
+Blast radius: 34 lines in structured and pseudo, 40 in the listing and
+94 in JSON, all in the two new images: the five functions per image.
+No other fixture and no swift-syntax dylib moved. Cost over 4,256
+renders: instructions +0.21%, footprint +0.30%.
+
+Verified: `TupleFormalTests` (4 tests) red under nine mutations (every
+element at offset zero, a Double in an x register, any element type,
+no register limit, labels ignored, one element taken as a tuple, the
+last group of a function type, an argument label not stripped, the
+field names not recorded). Three checks that no test could detect
+were removed. Suite: 2,564 tests.
+
+Open: an `inout` tuple still loses the formals after it, and a call
+that passes a tuple still shows `?` for it.
+
 ## 2026-12-02: sprint L01-f, the formals after an Int128 are placed
 
 **FIXED (completeness).** A `Swift.Int128` or `UInt128` is one native
