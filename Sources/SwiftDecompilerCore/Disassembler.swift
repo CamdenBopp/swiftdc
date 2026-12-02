@@ -10629,6 +10629,8 @@ public struct Disassembler: Sendable {
         var nonScalarObjCResultSites = Set<UInt64>()
         /// Sends whose result is two integer words, x0 and x1 each a member.
         var twoWordObjCResultSites = Set<UInt64>()
+        /// Those of them whose members are doubles, in d0 and d1.
+        var twoDoubleObjCResultSites = Set<UInt64>()
         /// A multi-word result's x0 and x1 passed on side by side are that
         /// whole value, one argument: `UTF8View.count.getter(String.utf8.getter(…))`.
         func collapsingMultiWordResults(_ values: [AbstractValue]) -> [AbstractValue] {
@@ -10730,6 +10732,11 @@ public struct Disassembler: Sendable {
             tracer.callReturnsVoid = { callee, site in
                 guard let send = provenSend(callee, site) else { return false }
                 return objcIndex.outgoingReturnsVoid(
+                    selector: send.selector, className: send.className, isClassMethod: send.isClass)
+            }
+            tracer.callReturnsTwoDoubles = { callee, site in
+                guard let send = provenSend(callee, site) else { return false }
+                return objcIndex.outgoingReturnsTwoDoubles(
                     selector: send.selector, className: send.className, isClassMethod: send.isClass)
             }
             tracer.callReturnsTwoIntegerWords = { callee, site in
@@ -11764,6 +11771,12 @@ public struct Disassembler: Sendable {
                 if let send = provenSend(callee, site), objcIndex.outgoingReturnsTwoIntegerWords(
                     selector: send.selector, className: send.className, isClassMethod: send.isClass) {
                     twoWordObjCResultSites.insert(address)
+                    continue
+                }
+                if let send = provenSend(callee, site), objcIndex.outgoingReturnsTwoDoubles(
+                    selector: send.selector, className: send.className, isClassMethod: send.isClass) {
+                    twoWordObjCResultSites.insert(address)
+                    twoDoubleObjCResultSites.insert(address)
                     continue
                 }
                 // Keep the existing FP proof for a send to self: SDK `scale`
@@ -15975,7 +15988,9 @@ public struct Disassembler: Sendable {
                         // send's x0, its first member, never the struct:
                         // `b objc_msgSend$range:` in a method returning a
                         // long read `return [self range:arg0]`.
-                        if objcReturnsInX0, let values = argumentsByAddress[insn.address] {
+                        let inTheSameBank = twoDoubleObjCResultSites.contains(insn.address)
+                            ? objcReturnType == "d" : objcReturnsInX0
+                        if inTheSameBank, let values = argumentsByAddress[insn.address] {
                             let send = callExpression(callee: callee, values: values, site: insn.address)
                             noteExit(.normal("\(send).\(ValueTracer.resultWordNames[0])"))
                         }

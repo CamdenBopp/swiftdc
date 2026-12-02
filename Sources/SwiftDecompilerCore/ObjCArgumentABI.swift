@@ -204,6 +204,16 @@ enum ObjCArgumentABI {
         return shape.members.count == 2 && shape.members.allSatisfy { $0 == "q" || $0 == "Q" }
     }
 
+    /// Whether a result type is a struct whose members are exactly two
+    /// doubles (`{Point=dd}`), a homogeneous aggregate AAPCS64 returns
+    /// with its first member in d0 and its second in d1.
+    static func isTwoDoubles(_ type: String) -> Bool {
+        guard type.count(where: { $0 == "{" }) == 1 else { return false }
+        var parser = Parser(Array(type))
+        guard let shape = parser.flattenStruct(), parser.atEnd else { return false }
+        return shape.members == ["d", "d"]
+    }
+
     /// Exact byte extents for the stack locations produced by `locations`.
     /// The final packed scalar may occupy fewer than eight bytes, so its upper
     /// bytes cannot be inferred merely because no later argument follows it.

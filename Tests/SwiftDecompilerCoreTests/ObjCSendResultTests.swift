@@ -64,7 +64,7 @@ private func analyzeObjCSendResult(_ types: [String], use: ObjCResultUse, preset
     // Integer pairs, one-word structs, HFA, complex, opaque aggregates,
     // indirect-sized structs and unions all differ from a scalar source value.
     // `{SDRange=qq}` is read member by member (sprint F08-a, below).
-    for type in [ "{SDOne=q}", "{Pair=dd}", "jd", "{Opaque}", "{Large=qqq}", "(Choice=qd)"] {
+    for type in [ "{SDOne=q}", "{Trio=ddd}", "jd", "{Opaque}", "{Large=qqq}", "(Choice=qd)"] {
         for preset in DemanglePreset.allCases {
             for use in ObjCResultUse.allCases {
                 let function = try await analyzeObjCSendResult([type], use: use, preset: preset)
@@ -116,6 +116,28 @@ private func analyzeObjCSendResult(_ types: [String], use: ObjCResultUse, preset
         let floating = try await analyzeObjCSendResult(["{SDRange=qq}"], use: .tail, preset: preset, callerReturn: "d")
         for output in [floating.renderPseudo(), floating.renderStructured()] {
             #expect(!output.contains("return [self") && !output.contains(".x0"), Comment(rawValue: output))
+        }
+    }
+}
+
+/// A send to self whose one implementation returns two doubles: d0 is
+/// its first member and d1 its second (sprint F08-b). x0 is no part of it.
+@Test func anObjCSendResultOfTwoDoublesIsReadByMember() async throws {
+    let send = "[self abiRange:arg0]"
+    for preset in DemanglePreset.allCases {
+        for use in [ObjCResultUse.low, .tail] {
+            let double = try await analyzeObjCSendResult(["{Pair=dd}"], use: use, preset: preset, callerReturn: "d")
+            for output in [double.renderPseudo(), double.renderStructured()] {
+                #expect(output.contains("return \(send).x0"), Comment(rawValue: "\(use)\n\(output)"))
+                #expect(output.components(separatedBy: send).count == 2, Comment(rawValue: output))
+            }
+            // Into a result that is not in d0, no member is that result.
+            let long = try await analyzeObjCSendResult(["{Pair=dd}"], use: use, preset: preset, callerReturn: "q")
+            for output in [long.renderPseudo(), long.renderStructured()] {
+                #expect(!output.contains(".x0") && !output.contains("return [self") && !output.contains("return self"),
+                        Comment(rawValue: "\(use)\n\(output)"))
+                #expect(output.components(separatedBy: send).count == 2, Comment(rawValue: output))
+            }
         }
     }
 }

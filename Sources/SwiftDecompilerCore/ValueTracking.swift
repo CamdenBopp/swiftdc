@@ -813,6 +813,9 @@ public struct ValueTracer: Sendable {
     /// Whether the call's result is a struct of two 64-bit integers, its
     /// first word in x0 and its second in x1.
     var callReturnsTwoIntegerWords: (@Sendable (_ callee: String, CallSite) -> Bool)?
+    /// Whether the call's result is a struct of two doubles, its first
+    /// member in d0 and its second in d1.
+    var callReturnsTwoDoubles: (@Sendable (_ callee: String, CallSite) -> Bool)?
     /// The names a two-word result's members get. An Objective-C method's
     /// type encoding gives their types and order, never their names, and
     /// the method's printed signature calls them `x0` and `x1`:
@@ -2596,6 +2599,14 @@ public struct ValueTracer: Sendable {
                 // that takes nothing after `_combine(Swift.UInt) -> ()`.
                 registers[.x(0)] = .unknown
                 registers[.v(0)] = nil
+            } else if callReturnsTwoDoubles?(call.callee, site) == true {
+                // `[self pointFrom:x].y` is `bl; fmov d0, d1`: d0 alone is
+                // one member, and x0 is no part of the result.
+                registers[.x(0)] = .unknown
+                for (index, name) in Self.resultWordNames.enumerated() {
+                    registers[.v(index)] = .unary(.floatResult(bits: 64, upperZero: true),
+                                                  .unary(.resultField(name), .callResult(insn.address)))
+                }
             } else if callReturnsTwoIntegerWords?(call.callee, site) == true {
                 // Neither register is the struct: `[o pairFrom:x].b - 5` is
                 // `bl; sub x0, x1, #5`, and x0 read as the whole result

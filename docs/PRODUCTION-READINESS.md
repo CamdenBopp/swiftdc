@@ -61,6 +61,47 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-01: sprint F08-b, a message that returns two doubles is read by member
+
+**FIXED (completeness).** A message whose result is a struct of two
+doubles comes back with its first member in d0 and its second in d1 (a
+homogeneous floating-point aggregate, through the ordinary
+`objc_msgSend`). The send was vetoed whole, so on `objchfaresult.m`,
+`[self pointFrom:k].y` (`bl; fmov d0, d1`) rendered `[self
+pointFrom:arg0]` then `return ?`, at -O0 and -O1.
+
+Under the proof sprint F08-a uses (the receiver's class proven, that
+class implementing the selector, every implementation in the image
+returning the shape, here `{?=dd}`), the tracer gives d0 and d1 one
+member each, as a 64-bit float result, and x0 nothing. `yOf:` reads
+`return [self pointFrom:arg0].x1`, `tripleX:` `return ([self
+pointFrom:arg0].x0 * 3.0)`, both members of one send bind `let r0`,
+and a tail send from a method that returns a double is `return [self
+pointFrom:(arg0 + 2)].x0`. A tail send into a result that is not in d0
+names no member.
+
+Unnamed, each with a control: an `id` receiver, two implementations
+that disagree, a subclass that only inherits the method, two floats,
+three doubles, a double and a long, and the whole point handed on.
+
+Blast radius: 39 lines in structured and pseudo, 32 in the listing, 71
+in JSON, in four images. The two new images carry the renders above.
+In `libObjCPairResult` (both levels) `pointY:`, sprint F08-a's control
+for this shape, is now `return [self pointFrom:arg0].x1`. No other
+fixture and no swift-syntax dylib moved. Cost over 4,208 renders:
+instructions -0.05%, footprint +0.29%.
+
+Verified: `ObjCHFAResultTests` (4 tests) and the updated
+`ObjCSendResultTests` and `ObjCPairResultTests`, red under 12 mutations
+(members swapped, x0 kept as the receiver, the float width erased, the
+site still vetoed, the double site not recorded, a tail send into any
+bank, the receiver's class not required, a disagreement admitted, any
+member count, any member type, float members admitted, a nested pair
+admitted). Suite: 2,547 tests.
+
+Open: two to four floats, three or four doubles, and the shapes F08-a
+left (the members' names, other receivers, the whole value handed on).
+
 ## 2026-12-01: sprint A05-d, an awaited integer and Double are x0 and d0
 
 **FIXED (completeness).** An awaited struct of one integer word and one

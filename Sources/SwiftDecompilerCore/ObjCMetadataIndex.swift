@@ -701,6 +701,8 @@ public struct ObjCMetadataIndex: Sendable {
         let allReturnVoid: Bool
         let classesReturningTwoWords: Set<String>
         let allReturnTwoWords: Bool
+        let classesReturningTwoDoubles: Set<String>
+        let allReturnTwoDoubles: Bool
     }
 
     private final class SelectorSendFacts: @unchecked Sendable {
@@ -736,13 +738,18 @@ public struct ObjCMetadataIndex: Sendable {
             let twoWords = matching.filter {
                 ObjCArgumentABI.returnType(encoding: $0.typeEncoding).map(ObjCArgumentABI.isTwoIntegerWords) == true
             }
+            let twoDoubles = matching.filter {
+                ObjCArgumentABI.returnType(encoding: $0.typeEncoding).map(ObjCArgumentABI.isTwoDoubles) == true
+            }
             return SendFacts(
                 firstByClass: Dictionary(matching.map { ($0.className, $0) }, uniquingKeysWith: { first, _ in first }),
                 agreedTypes: types.first.flatMap { first in types.allSatisfy { $0 == first } ? first : nil },
                 classesReturningVoid: Set(matching.filter(\.returnsVoid).map(\.className)),
                 allReturnVoid: matching.allSatisfy(\.returnsVoid),
                 classesReturningTwoWords: Set(twoWords.map(\.className)),
-                allReturnTwoWords: twoWords.count == matching.count)
+                allReturnTwoWords: twoWords.count == matching.count,
+                classesReturningTwoDoubles: Set(twoDoubles.map(\.className)),
+                allReturnTwoDoubles: twoDoubles.count == matching.count)
         }
     }
 
@@ -871,6 +878,12 @@ public struct ObjCMetadataIndex: Sendable {
     func outgoingReturnsTwoIntegerWords(selector: String, className: String, isClassMethod: Bool) -> Bool {
         let facts = sendFacts(selector, isClassMethod: isClassMethod)
         return facts.classesReturningTwoWords.contains(className) && facts.allReturnTwoWords
+    }
+
+    /// The same for a struct of two doubles, one in d0 and one in d1.
+    func outgoingReturnsTwoDoubles(selector: String, className: String, isClassMethod: Bool) -> Bool {
+        let facts = sendFacts(selector, isClassMethod: isClassMethod)
+        return facts.classesReturningTwoDoubles.contains(className) && facts.allReturnTwoDoubles
     }
 
     /// With no receiver identity, the explicit arguments are read one x

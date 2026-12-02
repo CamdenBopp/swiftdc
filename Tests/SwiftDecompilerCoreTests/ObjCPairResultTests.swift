@@ -32,6 +32,8 @@ func aTwoWordMessageResultIsItsTwoMembersIfPresent(image: String) async throws {
         "-[PRBox wideHigh:]": ["return ([self wideFrom:arg0].x1 + 11)"],
         // A tail send at -O1.
         "-[PRBox tailFirst:]": ["return [self pairFrom:(arg0 + 2)].x0"],
+        // Two doubles are d0 and d1 (sprint F08-b).
+        "-[PRBox pointY:]": ["return [self pointFrom:arg0].x1"],
     ]
     for (name, lines) in expected {
         for body in try #require(bodies[name], "\(name)") {
@@ -47,7 +49,7 @@ func aMessageResultOfAnotherShapeOrReceiverIsNotNamedIfPresent(image: String) as
         ("-[PRBox anySecond:at:]", "pairFrom:arg1]"), ("-[PRBox splitSecond:]", "[self splitFrom:arg0]"),
         ("-[PRBox tripleThird:]", "[self tripleFrom:arg0]"), ("-[PRBox mixedCount:]", "[self mixedFrom:arg0]"),
         ("-[PRBox halvesHigh:]", "[self halvesFrom:arg0]"), ("-[PRBox nestedSecond:]", "[self nestedFrom:arg0]"),
-        ("-[PRBox taggedCount:]", "[self taggedFrom:arg0]"), ("-[PRBox pointY:]", "[self pointFrom:arg0]"),
+        ("-[PRBox taggedCount:]", "[self taggedFrom:arg0]"),
         ("-[PRSub inheritedSecond:]", "[self pairFrom:arg0]"),
         // The whole pair handed on is neither member.
         ("-[PRBox forward:]", "[self pairFrom:(arg0 + 6)]"),
