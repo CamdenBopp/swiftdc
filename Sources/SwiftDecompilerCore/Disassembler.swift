@@ -2394,7 +2394,12 @@ public struct Disassembler: Sendable {
             : nil
         let instanceSelfTypeName = classSelfTypeName ?? valueSelf?.typeName
         let resolver = context.resolver
-        let isOpaqueExistential: (String) -> Bool = { resolver.opaqueExistentialDescriptor(named: $0) != nil }
+        // A struct that the library defining it shows to be too large for
+        // registers is one address register as well (`ProviderEvidence`).
+        let importedByAddressTypes = ProviderEvidence.byAddressTypes(for: resolver.machO)
+        let isOpaqueExistential: (String) -> Bool = {
+            resolver.opaqueExistentialDescriptor(named: $0) != nil || importedByAddressTypes.contains($0)
+        }
         let isClassBoundExistential: (String) -> Bool = { resolver.classBoundExistentialDescriptor(named: $0) != nil }
         let ordinaryEntry: MethodEntryConvention? = if isResumeFunclet {
             nil
@@ -11535,6 +11540,9 @@ public struct Disassembler: Sendable {
         var importedStringReceiverSites: Set<UInt64> = []
         /// The calls bound to a function of a library the system does not
         /// ship, whose build this image holds no record of.
+        // The imported structs whose defining library shows them passed by
+        // address: an instance member of one takes `self` in x20.
+        let importedByAddressTypes = ProviderEvidence.byAddressTypes(for: resolver.machO)
         var programLibrarySites: Set<UInt64> = []
         for insn in function.instructions where calleeByAddress[insn.address] != nil {
             let imported: ImportedFunctionReference?
@@ -11837,7 +11845,8 @@ public struct Disassembler: Sendable {
                let callee = calleeByAddress[insn.address],
                // A static's name yields no owner here, so it gets none.
                let owner = Self.qualifiedSelfTypeFromDemangledName(callee), classTypeIndex.isValueType(owner),
-               indirectlyReturnedTypes.contains(owner) || soleContextConsumerCallees.contains(callee) {
+               indirectlyReturnedTypes.contains(owner) || soleContextConsumerCallees.contains(callee)
+                || importedByAddressTypes.contains(owner) {
                 selfValueBySite[insn.address] = .unknown
                 continue
             }
@@ -11870,6 +11879,7 @@ public struct Disassembler: Sendable {
                    let owner = Self.qualifiedSelfTypeFromDemangledName(callee),
                    classTypeIndex.isValueType(owner),
                    !indirectlyReturnedTypes.contains(owner),
+                   !importedByAddressTypes.contains(owner),
                    !soleContextConsumerCallees.contains(callee),
                    !byValueSelfIsRuledOut(callee: callee, at: insn.address) {
                     selfValueBySite[insn.address] = .unknown

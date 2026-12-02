@@ -110,6 +110,12 @@ private func callSite(to member: String, in image: String) async throws -> (Inst
                     if let receiver = site.callSelf, receiver != "?" {
                         #expect(receiver == "arg2" || receiver.hasPrefix("local_"), comment)
                     }
+                    // A parameter of a type its library shows passed by
+                    // address is the receiver itself, where the caller
+                    // moves x2 to x20 and calls: no copy, no other name.
+                    if ["Five.sum", "Opaque.sum"].contains(member), level != ".size" {
+                        #expect(site.callSelf == "arg2", comment)
+                    }
                 }
             }
         }
@@ -145,25 +151,36 @@ private func callSite(to member: String, in image: String) async throws -> (Inst
         "libReceiverUseResilient Counter.sum", "libReceiverUseResilient.opt Counter.sum",
         "libReceiverUseResilient.size Counter.sum",
         "libReceiverUse.opt One.bump", "libReceiverUseResilient.opt One.bump",
+        // The library that defines Five and Opaque shows them too large or
+        // address-only, so the caller's third parameter is one address
+        // (`ProviderEvidence`). x20 at each of these calls was observed
+        // under a debugger to be that address.
+        "libReceiverUse Five.sum", "libReceiverUse Opaque.sum",
+        "libReceiverUse.opt Five.sum", "libReceiverUse.opt Opaque.sum",
+        "libReceiverUseResilient Five.sum", "libReceiverUseResilient Opaque.sum",
+        "libReceiverUseResilient.opt Five.sum", "libReceiverUseResilient.opt Opaque.sum",
     ]
     // At -O every by-address member whose caller proves its type passed by
     // address says so, the receiver's value unknown.
     let expectedDeclined: Set<String> = [
         "libReceiverUse One.bump", "libReceiverUseResilient One.bump",
-        "libReceiverUse.opt Five.sum", "libReceiverUse.opt Opaque.sum",
         "libReceiverUseResilient.opt One.sum", "libReceiverUseResilient.opt One.twice",
         "libReceiverUseResilient.opt Two.sum", "libReceiverUseResilient.opt Four.sum",
-        "libReceiverUseResilient.opt Five.sum", "libReceiverUseResilient.opt Holder.sum",
-        "libReceiverUseResilient.opt Opaque.sum", "libReceiverUseResilient.opt Flag.sum",
+        "libReceiverUseResilient.opt Holder.sum", "libReceiverUseResilient.opt Flag.sum",
         "libReceiverUseResilient.size One.twice",
+        // At -Osize an outlined function sets x20: the member is known to
+        // take a receiver, and its value is not followed.
+        "libReceiverUse.size Five.sum", "libReceiverUse.size Opaque.sum",
+        "libReceiverUseResilient.size Five.sum", "libReceiverUseResilient.size Opaque.sum",
     ]
     #expect(named == expectedNamed, Comment(rawValue: "named: \(named.sorted())"))
     #expect(declined == expectedDeclined, Comment(rawValue: "declined: \(declined.sorted())"))
-    // Of the 42 calls whose receiver the machine passed in x20: 8 named,
-    // 13 declined, and 21 that print no receiver, all at -Onone and
+    // Of the 42 calls whose receiver the machine passed in x20: 16 named,
+    // 13 declined, and 13 that print no receiver, all at -Onone and
     // -Osize, where the caller copies the value or sets x20 in an outlined
     // function and no proof here reaches it.
-    #expect(absent.count == 21, Comment(rawValue: "absent: \(absent.count) \(absent.sorted())"))
+    #expect(named.count + declined.count + absent.count == 42)
+    #expect(absent.count == 13, Comment(rawValue: "absent: \(absent.count) \(absent.sorted())"))
 }
 
 /// A parameter of no proven footprint places nothing after it, but those
@@ -184,9 +201,11 @@ func theParametersBeforeAnUnprovenOneAreSeededIfPresent(image: String) async thr
         #expect(text.contains("mem64[arg0] = "), Comment(rawValue: text))
         #expect(text.contains("mem64[arg1] = "), Comment(rawValue: text))
         #expect(!text.contains("mem64[x21]"), Comment(rawValue: text))
-        // The third parameter is still not placed.
-        #expect(!text.contains("arg2"), Comment(rawValue: text))
+        // The third parameter is placed by what its library shows: the
+        // address of a Five, which is the receiver.
+        #expect(text.contains("Five.sum(self: arg2, 3)"), Comment(rawValue: text))
     }
+    // From the client's own image alone, the third parameter is not placed.
     #expect(Disassembler.swiftArgumentRegisters(of: function) == nil)
     let prefix = try #require(Disassembler.swiftArgumentRegisters(of: function, keepingProvenPrefix: true))
     #expect(prefix.scalars == ["x0": 0, "x1": 1])

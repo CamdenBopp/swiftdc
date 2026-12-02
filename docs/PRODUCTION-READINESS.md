@@ -61,6 +61,73 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-02: sprint X20-d, the defining library proves a parameter passed by address
+
+**FIXED (completeness).** How an imported struct is passed is not in
+the caller's image. `useFiveSum(_ total: inout Int, _ count: inout Int,
+_ o: Five)` in a client of ReceiverKit is `mov x20, x2; bl Five.sum`:
+the receiver is whatever arrived in x2. Naming x2 as the third
+parameter needs proof that a `Five` is passed by address. From the
+client alone that is not provable: a small struct whose first field is
+a pointer to itself, followed by a call to a mutating member through
+that pointer, is the same two instructions with another receiver. So
+the call rendered `Five.sum(self: ?, 3)`.
+
+The library that defines the type settles it. `ProviderEvidence` opens
+each non-system library the image links against, found as the loader
+finds it (an `@rpath/` name under each run path, `@loader_path` for
+the image's directory), and reads its field metadata. A struct is
+taken as passed by address only where its layout needs more than four
+registers, or it stores an `Any`, which is address-only
+(`TypeLowering.cpp` 836 to 844). Both hold whether or not the library
+was built with library evolution, so the layout is read as if frozen,
+and "by value" is never concluded. A provider over 64 MB is not
+opened.
+
+The evidence is used twice: a formal of such a type is one address
+register, and an instance member of such a type takes `self` in x20.
+
+Fixed receiver audit (`Tools/receiver-audit.py <swiftdc>`: 14 members,
+two providers, three levels, 84 identities, 28 classifications from
+the native oracle, 42 cases and 42 controls; it exits with an error if
+any is missing):
+
+| build | named | `self: ?` | omitted |
+|---|---|---|---|
+| `2e746df` (baseline) | 8 | 13 | 21 |
+| `7bfcfc5` (before this change) | 8 | 13 | 21 |
+| this change | 16 | 13 | 13 |
+
+The eight gains are `Five.sum` and `Opaque.sum` at -Onone and -O, for
+both providers. Each renders `self: arg2`. For each, `mov x20, x2` is
+the only write to x20 before the call, there is no copy, and under a
+debugger x20 at the `bl` equalled the address of the object passed as
+the third argument (a C driver with a breakpoint at the call; totals
+1168 and 1053, as the oracle expects). The four -Osize cases of the
+same members moved from no receiver to `self: ?`: an outlined function
+sets x20 there. No baseline name changed, and none of the 42 controls
+names a receiver, as before.
+
+Blast radius against C07-b: 108 lines in structured and pseudo, 118 in
+the listing and 254 in JSON, in 10 images: the six ReceiverUse images,
+`Wide.total()` in libForeignValueSelf (now `self: ?`), and the getters
+of the five-word `Big5` in the three resilient x8-entry oracle images
+(now `self: ?`, and `self: buffer5` at two calls). Cost over 4,260
+renders: instructions +0.19%, footprint +0.88%. The three libGenExUse
+images, which link a library of their own, cost up to 9.8% more
+instructions each, inside the 10% limit.
+
+Verified: `ProviderEvidenceTests` and the updated
+`ReceiverNativeOracleTests`, red under eight mutations (every struct
+by address, a layout that fits not excluded, bare names admitted, an
+`Any` field ignored, resilience declining the layout, the formal not
+placed, the member not proven to take x20, the receiver declined
+despite the proof). Suite: 2,568 tests.
+
+Open: `One.bump` at -Onone (a one-word type, so the proof has to come
+from the callee's body in the library), and the 13 cases with no
+receiver and 13 with `self: ?`.
+
 ## 2026-12-02: sprint C07-b, a clone without a dead formal keeps the source numbers
 
 **FIXED (completeness).** When a function never reads one of its
