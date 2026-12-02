@@ -61,6 +61,40 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-02: a noncopyable struct's deinit returns nothing
+
+**FIXED (soundness).** Sprint F03-e (`35cb667`, 2026-11-30) taught the
+return path that a class's destroying destructor hands its object back
+in x0, and read that from the printed name, a bare `T.deinit`. A
+noncopyable struct's or enum's `deinit` prints the same name and
+returns nothing. On `valuedeinit.swift` at -Onone, `Small.deinit`,
+whose source is `deinit { _ = bump() }`, rendered `return
+ValueDeinit.bump()`: a value the function does not return. A review
+agent found it with a probe; it is confirmed here.
+
+The mangled symbols differ: a class's destroying destructor ends
+`Cfd`, a value type's deinit `VfD` or `OfD`. `destroyingDeinitResult`
+now requires the class suffix. At a call, where only the callee's
+printed name is at hand, the tracer is given the call sites proven to
+reach a class's destructor: an import by its symbol, a callee of the
+image by its owner being a class in the image's metadata.
+
+`Small.deinit` and `Wide.deinit` now read `ValueDeinit.bump()` with no
+return. `Held.deinit`, a class's, still reads `return self`.
+
+Blast radius: 4 lines in each text view and 6 in JSON, in the one new
+image (the two struct deinits). No other fixture has a value type's
+deinit. Cost over 4,268 renders: instructions +0.03%, footprint
++0.04%.
+
+Verified: `ValueDeinitTests` (4 tests) red under five mutations (any
+deinit returning its receiver, a value suffix counted as a class's,
+the call-site proof ignored, every local deinit call taken as a
+class's, an import's symbol not checked). Suite: 2,572 tests.
+
+Open: a struct's deinit is still seeded with `self` in x20, while the
+value arrives in x0 or by address, so its field reads are not named.
+
 ## 2026-12-02: sprint X20-d, the defining library proves a parameter passed by address
 
 **FIXED (completeness).** How an imported struct is passed is not in

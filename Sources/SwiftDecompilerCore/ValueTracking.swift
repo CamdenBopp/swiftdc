@@ -813,6 +813,10 @@ public struct ValueTracer: Sendable {
     /// Objective-C receiver's declared signature. A selector name alone is
     /// never proof of its return convention.
     var voidCallSites = Set<UInt64>()
+    /// The calls proven to reach a class's destroying destructor, which
+    /// returns its receiver. Nil where no image says (a bare tracer): the
+    /// printed name then decides.
+    var classDeinitCallSites: Set<UInt64>?
     var callReturnsVoid: (@Sendable (_ callee: String, CallSite) -> Bool)?
     /// Whether the call's result is a struct of two 64-bit integers, its
     /// first word in x0 and its second in x1.
@@ -2574,7 +2578,8 @@ public struct ValueTracer: Sendable {
                 // x0: an `@objc` thunk passed the wrong receiver and `self`.
                 let copied = beforeCall.registerFacts.snapshotForCopy(.x(source))
                 registers.registerFacts.installCopy(copied, at: .x(0), fallback: .unknown)
-            } else if call.returnsReceiver, beforeCall[.x(20)] ?? .unknown != .unknown {
+            } else if call.returnsReceiver, classDeinitCallSites?.contains(insn.address) ?? true,
+                      beforeCall[.x(20)] ?? .unknown != .unknown {
                 // A destroying destructor hands back the object it was
                 // given. Taken as an opaque result, a subclass's release of
                 // its own field after `super`'s destructor read

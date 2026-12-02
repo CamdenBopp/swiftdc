@@ -7169,9 +7169,28 @@ public struct Disassembler: Sendable {
     /// The result of a class's destroying destructor: the object, in x0.
     /// Its name prints no signature to read that from. Nil for any other
     /// entry, and for a name that is not a Swift symbol's.
+    ///
+    /// A noncopyable struct's or enum's `deinit` prints the same bare
+    /// `T.deinit` and returns nothing. The symbols differ: a class's
+    /// destroying destructor is mangled `…Cfd`, a value type's deinit
+    /// `…VfD` or `…OfD` (docs/ABI/Mangling.rst, the `fd` and `fD`
+    /// entities). Read as a class's, `deinit { _ = bump() }` of a struct
+    /// rendered `return bump()`.
     static func destroyingDeinitResult(symbol: String, displayName: String) -> SwiftReturnRegister? {
-        isSwiftMangled(symbol) && DisassembledFunction.isDestroyingDeinit(displayName) ? .integer : nil
+        isSwiftMangled(symbol) && isClassDestroyingDeinit(symbol: symbol)
+            && DisassembledFunction.isDestroyingDeinit(displayName) ? .integer : nil
     }
+
+    /// Whether a call named `T.deinit` reaches a class's destroying
+    /// destructor: an import by its symbol, a callee of this image by its
+    /// owner being a class here.
+    static func reachesClassDeinit(callee: String, importedSymbol: String?, classTypeIndex: ClassTypeIndex) -> Bool {
+        if let importedSymbol { return isClassDestroyingDeinit(symbol: importedSymbol) }
+        return classTypeIndex.isClass(String(callee.dropLast(".deinit".count)))
+    }
+
+    /// Whether a mangled symbol is a class's destroying destructor.
+    static func isClassDestroyingDeinit(symbol: String) -> Bool { symbol.hasSuffix("Cfd") }
 
     /// The demangled result type of a Swift function or property getter, or nil
     /// when it is `Void`, has no demangled signature, or the signature shape
@@ -10822,6 +10841,19 @@ public struct Disassembler: Sendable {
         } else {
             tupleResultBufferElement = nil
         }
+        // The calls to a class's destroying destructor: an import by its
+        // symbol, a callee of this image by its owner being a class here.
+        // A value type's deinit has the same printed name and returns
+        // nothing.
+        tracer.classDeinitCallSites = Set(function.instructions.compactMap { insn -> UInt64? in
+            guard insn.controlFlow == .call || insn.controlFlow == .branch,
+                  let callee = DisassembledFunction.calleeName(of: insn),
+                  DisassembledFunction.isDestroyingDeinit(callee)
+            else { return nil }
+            let imported = insn.branchTarget.flatMap { resolver.importedFunction(at: $0) }?.rawSymbol
+            return Self.reachesClassDeinit(callee: callee, importedSymbol: imported, classTypeIndex: classTypeIndex)
+                ? insn.address : nil
+        })
         tracer.callResultBank = { callee in
             Self.callResultBank(of: callee, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex, fieldMaps: typeFieldMaps, cache: callResultBanks)
         }
