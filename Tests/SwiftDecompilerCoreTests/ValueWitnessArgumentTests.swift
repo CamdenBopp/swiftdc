@@ -34,8 +34,8 @@ private func structured(_ path: String) async throws -> [String: String] {
     let graph = CallGraph(functions: functions)
     #expect(graph.unresolvedCallSites == 3 && graph.externalCallSites == 1)
     #expect(all.contains("destroy value witness for arg2(arg0, arg2)"))
-    #expect(all.contains("initializeWithCopy value witness for arg2(?, arg0, arg2)"))
-    #expect(all.contains("initializeWithTake value witness for arg2(arg1, ?, arg2)"))
+    #expect(all.contains("initializeWithCopy value witness for arg2(buffer0, arg0, arg2)"))
+    #expect(all.contains("initializeWithTake value witness for arg2(arg1, buffer0, arg2)"))
 }
 
 /// An enum's three witnesses follow its size, stride, flags and extra

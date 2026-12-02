@@ -76,6 +76,7 @@ public extension ProbeValue {
             case .frame(let offset): return leaf("frame", ["offset": .int(Int(offset))])
             case .local(let index): return leaf("local", ["index": .int(index)])
             case .indirectResultPointer: return leaf("indirect-result-pointer")
+            case .stackBuffer(let site): return leaf("stack-buffer", ["site": .int(Int(site))])
             case .typedErrorBuffer: return leaf("typed-error-buffer")
             case .tupleResultBuffer(let element): return leaf("tuple-result-buffer", ["element": .int(element)])
             case .indirectResultField(let offset): return leaf("indirect-result-field", ["offset": .int(offset)])

@@ -22,3 +22,7 @@
 // The iterator lives in a buffer sized at run time: its address is in
 // x20 for makeIterator and next, and is not a named value.
 @inline(never) public func count<S: Sequence>(_ s: S) -> Int { var n = 0; for _ in s { n &+= 1 }; return n }
+// An existential sequence. Unoptimized, the address in x20 at
+// makeIterator is one this analysis does not follow: the receiver is
+// there, and unknown.
+@inline(never) public func sumAny(_ s: any Sequence<Int>) -> Int { var t = 0; for x in s { t &+= x }; return t }

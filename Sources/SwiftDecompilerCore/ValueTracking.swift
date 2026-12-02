@@ -318,6 +318,11 @@ public indirect enum AbstractValue: Equatable, Sendable {
     /// element: `split<A>(A, Int) -> (A, Int)` writes its A through x0 and
     /// returns the Int in x0.
     case tupleResultBuffer(element: Int)
+    /// The address of a stack buffer whose size is computed at run time:
+    /// what a register holds when sp is moved to it after a
+    /// `___chkstk_darwin` probe (`sub x22, x9, x8; mov sp, x22`). Named by
+    /// the address of that move.
+    case stackBuffer(UInt64)
     /// `x8 + constant`: the address of a byte offset inside the result buffer.
     case indirectResultField(offset: Int)
     /// The eight bytes at `offset` of the value the call at `site` returned
@@ -7376,6 +7381,20 @@ public struct ValueTracer: Sendable {
         // 0x100858518 makes seven, one per keyed container). A deep chain
         // is rebased to "some amount below its base", which names no size
         // and keeps the base the proof needs.
+        // The register sp was moved from holds the buffer's address, and
+        // the function reaches the buffer through it from here on. sp
+        // keeps its arithmetic, which the next allocation is proven from.
+        // Unoptimized code spills the address first (`stur x4, [x29,
+        // #-0xb0]; mov sp, x4`), so a frame word that holds it is renamed
+        // with the registers.
+        if let allocated = sp {
+            for (location, value) in registers where value == allocated {
+                switch location {
+                case .x, .stack: registers[location] = .stackBuffer(insn.address)
+                default: break
+                }
+            }
+        }
         guard let current = sp, let base = chainBase(current) else {
             registers[.probedAllocation] = sp
             return

@@ -816,9 +816,10 @@ struct ABISourceLoweringTests {
     let decode = try #require(functions.first { $0.displayName.contains("of ChkstkWitness.Message.init(from:") }).renderStructured()
     #expect(decode.contains("destroy value witness for Swift.KeyedDecodingContainer<ChkstkWitness.Message.(PingCodingKeys"),
             Comment(rawValue: decode))
-    // The allocation's address is no source value.
+    // The allocation's address is no arithmetic on sp: it is the buffer
+    // that the move into sp allocated, by its number in the function.
     #expect(!decode.contains("& -16"), Comment(rawValue: decode))
-    #expect(decode.contains("allKeys.getter(self: ?)"), Comment(rawValue: decode))
+    #expect(decode.contains("allKeys.getter(self: buffer3)"), Comment(rawValue: decode))
 }
 
 /// A result-buffer store is shown by the return that renders it; when no

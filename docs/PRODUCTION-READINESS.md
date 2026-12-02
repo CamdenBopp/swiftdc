@@ -61,6 +61,77 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-01: sprint X20-b, a stack buffer that is sized at run time has a name
+
+**FIXED (completeness).** Generic code keeps a value of unknown size
+in a stack buffer that it allocates at run time: it probes with
+`___chkstk_darwin`, computes `sub x22, x9, x8`, and moves sp there with
+`mov sp, x22`. The tracer held that address as "the frame minus a
+size", which has no source name, so every use of the buffer rendered
+`?`. On `thunkreceiver.swift`, `count<S: Sequence>` read
+`initializeWithCopy value witness for A(?, arg0)`,
+`makeIterator(self: ?)` and `next(self: ?)`.
+
+When a probed allocation moves sp, each register that holds the new
+address, and each frame word that unoptimized code spilled it to, now
+holds a named value (`AbstractValue.stackBuffer`). It renders
+`buffer<n>`, where n counts the moves of a register into sp in the
+function, in address order. A number is used because an address would
+name the same buffer differently in an image that is loaded elsewhere
+(`SlidSegmentTests` caught that). sp itself keeps its arithmetic,
+which the proof of the next allocation reads.
+
+`count` now reads, at -O:
+
+    initializeWithCopy value witness for A(buffer1, arg0)
+    dispatch thunk of Swift.Sequence.makeIterator(self: buffer1)
+    dispatch thunk of Swift.IteratorProtocol.next(self: buffer2)
+    …
+    destroy value witness for A.Iterator(buffer2)
+
+The copy of the sequence is the receiver of `makeIterator`, and the
+iterator is the receiver of `next`.
+
+Receiver audit of the comparison corpus
+(`Tools/ghidra-compare/corpus/packs`, 43 calls through a dispatch
+thunk that take an instance), counted the same way at each step:
+
+| build | no receiver | `self: ?` | named |
+|---|---|---|---|
+| before X20-a | 17 | 12 | 14 |
+| after X20-a and X20-c | 0 | 29 | 14 |
+| after this change | 0 | 6 | 37 |
+
+"Named" means that the call shows a value in the receiver's place. The
+37 have not been checked one by one against the disassembly.
+
+Blast radius against X20-c: 2,649 lines in structured, 2,644 in
+pseudo, 2,792 in the listing and 7,942 in JSON, in 60 images. With
+result names normalized, 1,312 structured lines changed. 1,300 of them
+name a buffer, and in 306 of those a buffer is the receiver of a call.
+The other 12 follow from the address no longer counting as a pointer
+into the fixed frame: six array headers that read `q0` are the
+constants they hold (`mem128[x0 + 0x10] = (5, 10)`), five lines in one swift-syntax function
+changed where value-witness calls are named that were unresolved, and in `x8-entry-O-resilient-oracle` the getter of the
+resilient struct `Small2` shows `self: ?`, as the getter of `Big5`
+beside it already did. Cost over 4,216 renders: instructions +0.08%,
+footprint +0.28%.
+
+Three tests expected `?` for such a buffer and now expect its name:
+`allKeys.getter(self: buffer3)` in libChkstkWitness, `(buffer0 as?
+Swift.Int)` in libDynamicCast, and the two value-witness calls in
+libArgumentWitness.stripped.
+
+Verified: `aReceiverInARunTimeSizedBufferIsNamedIfPresent` red under
+five mutations (the buffer not named, the spilled copy not named, the
+registers not named, every location renamed, one name for every
+buffer). One line that no test could reach was removed. Suite: 2,552
+tests.
+
+Open: six receivers in the corpus read `self: ?`. Three are set by an
+outlined helper at -Osize. A buffer is a location, and the value in it
+is still not named.
+
 ## 2026-12-01: sprint X20-c, a dispatch thunk call shows its receiver when x20 is not followed
 
 **FIXED (completeness).** A dispatch thunk is always entered with

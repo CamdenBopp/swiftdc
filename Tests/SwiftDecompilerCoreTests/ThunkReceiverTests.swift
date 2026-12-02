@@ -58,6 +58,11 @@ func aDispatchThunkWithAnUnnamedReceiverShowsTheSlotIfPresent(image: String) asy
         #expect(body.contains("dispatch thunk of Swift.Sequence.makeIterator(self: "), "\(image):\n\(body)")
         #expect(body.contains("dispatch thunk of Swift.IteratorProtocol.next(self: "), "\(image):\n\(body)")
     }
+    // An x20 this analysis does not follow is still a receiver.
+    for body in try #require(bodies["sumAny"]) {
+        #expect(body.contains("dispatch thunk of Swift.Sequence.makeIterator(self: "), "\(image):\n\(body)")
+        #expect(body.contains("dispatch thunk of Swift.IteratorProtocol.next(self: "), "\(image):\n\(body)")
+    }
     // A function that is no thunk keeps the rule it had: sink takes none.
     for body in try #require(bodies["after"]) {
         #expect(body.contains("ThunkReceiver.sink(arg1)") || body.contains("ThunkReceiver.sink("), "\(image):\n\(body)")
@@ -78,6 +83,35 @@ func aDispatchThunkWithAnUnnamedReceiverShowsTheSlotIfPresent(image: String) asy
     let renders = functions.map { $0.renderStructured() }
     #expect(renders.contains { $0.contains("ABIOneWord.a.getter(") })
     #expect(!renders.contains { $0.contains("ABIOneWord.a.getter(self: ") })
+}
+
+/// A stack buffer that is sized at run time (`sub x22, x9, x8; mov sp,
+/// x22` after the stack probe) is named by a number in the function, in
+/// registers and in the frame words that unoptimized code spills it to.
+/// The iterator's buffer was `self: ?` for `makeIterator` and `next`.
+@Test(arguments: images)
+func aReceiverInARunTimeSizedBufferIsNamedIfPresent(image: String) async throws {
+    guard let bodies = try await bodies(in: image) else { return }
+    for body in try #require(bodies["count"]) {
+        func buffer(after prefix: String) throws -> Substring {
+            let start = try #require(body.range(of: prefix + "buffer"), "\(prefix)\n\(body)").upperBound
+            return body[start...].prefix { $0.isNumber }
+        }
+        // The sequence is copied into one buffer, and that copy is the
+        // receiver of makeIterator.
+        let copied = try buffer(after: "initializeWithCopy value witness for A(")
+        #expect(try buffer(after: "makeIterator(self: ") == copied, "\(image):\n\(body)")
+        // The iterator is another buffer: the receiver of next, destroyed
+        // at the end.
+        let iterator = try buffer(after: "next(self: ")
+        #expect(iterator != copied && !iterator.isEmpty, "\(image):\n\(body)")
+        #expect(try buffer(after: "destroy value witness for A.Iterator(") == iterator, "\(image):\n\(body)")
+        #expect(!body.contains("self: ?"), "\(image):\n\(body)")
+    }
+    // A function that makes no such allocation names no buffer.
+    for name in ["after", "twice", "both", "differ", "sink"] {
+        for body in try #require(bodies[name]) { #expect(!body.contains("buffer"), "\(name):\n\(body)") }
+    }
 }
 
 /// Size-optimized code sets x20 in an outlined helper, which this

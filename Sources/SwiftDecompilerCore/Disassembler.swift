@@ -11454,6 +11454,19 @@ public struct Disassembler: Sendable {
         }
         let instructionIndexByAddress = Dictionary(
             function.instructions.enumerated().map { ($0.element.address, $0.offset) }, uniquingKeysWith: { first, _ in first })
+        // Each move of a register into sp, numbered in address order: the
+        // number names the stack buffer that move allocates. An address
+        // would name the same buffer differently in a slid image.
+        let stackBufferNumbers: [UInt64: Int] = {
+            let moves = function.instructions.filter { insn in
+                guard let operands = insn.detail?.operands, operands.count == 2,
+                      insn.text.hasPrefix("mov"), operands[0].operand.register?.kind == .stackPointer,
+                      let source = operands[1].operand.register
+                else { return false }
+                return source.kind == .gpr && source.key != "x29"
+            }
+            return Dictionary(moves.enumerated().map { ($0.element.address, $0.offset) }, uniquingKeysWith: { first, _ in first })
+        }()
         let branchTargetAddresses = Set(function.instructions.compactMap { insn in
             insn.controlFlow == .call ? nil : insn.branchTarget
         })
@@ -13573,6 +13586,9 @@ public struct Disassembler: Sendable {
                 return unknownRenderedValue()
             case .tupleResultBuffer(let element):
                 return "&result.\(element)"
+            case .stackBuffer(let site):
+                guard let number = stackBufferNumbers[site] else { return unknownRenderedValue() }
+                return "buffer\(number)"
             case .indirectResultPointer:
                 // The caller-owned buffer this function returns into.
                 return "&result"
