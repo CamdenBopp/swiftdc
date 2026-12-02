@@ -61,6 +61,35 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-02: a class-bound existential's witness call lists no metadata
+
+**FIXED** (this commit). A witness called on a class-bound existential
+argument takes its formals, then `swift_getObjectType(object)` and the
+argument's witness table. The call was laid out by position, so the
+metadata printed as a source argument: `p.name()` in
+libExistentialWitness.resilient read `Named.name() witness for
+arg0(swift_getObjectType(arg0))`, an argument for a requirement that
+takes none. A review agent reported it.
+
+The registers before that pair are now the formals and the pair is not
+shown. A getter, or a requirement whose name has an empty parameter
+list, takes nothing more (`witness for arg0()`). Any other ends in `…`,
+because it may take floating-point formals that no general register
+counts. `swift_getObjectType(arg0)` is now a statement of its own above
+the call.
+
+Measured with `Tools/blast-radius.sh <27772d2> <new> <out> --real
+--perf`: 6 files in each view (47 structured, 47 pseudo, 50 listing,
+130 JSON lines): libExistentialWitness and libGenExLib at three
+levels, each line one of these calls or the `swift_getObjectType`
+statement beside it. Cost over 4,284 renders: instructions +0.16%,
+footprint +0.04%.
+
+Open: the receiver of such a call is the object in x20 and is shown
+only through the name (`witness for arg0`). A witness of a generic
+parameter that is named by its requirement (`G.Shape.area() witness
+for A()`) still shows no receiver.
+
 ## 2026-12-02: a module named like a generic parameter keeps its result types
 
 **FIXED** (this commit). `callResultBank` leaves a result whose printed

@@ -58,9 +58,13 @@ private let existentialFixtures = [
         }
         // A class-bound existential is the object and its table: the call
         // passes swift_getObjectType(object) and the table, and `k` is x2.
-        let name = resilient ? "ExistentialWitness.Named.name() witness for arg0("
-            : "ExistentialWitness.Named requirement 0 (method) witness for arg0("
-        for text in try views("callName") { #expect(text.contains("return \(name)"), "\(path): \(text)") }
+        // Neither is a source argument: `name()` takes none, and a
+        // requirement named by index may take floating-point formals.
+        let name = resilient ? "ExistentialWitness.Named.name() witness for arg0()"
+            : "ExistentialWitness.Named requirement 0 (method) witness for arg0(…)"
+        for text in try views("callName") {
+            #expect(text.contains("return \(name)") && !text.contains("(swift_getObjectType("), "\(path): \(text)")
+        }
         for text in try views("callNameThen") {
             #expect(text.contains(name) && text.contains(" + arg1)"), "\(path): \(text)")
         }
@@ -110,4 +114,18 @@ private let existentialFixtures = [
             #expect(text.contains("unresolved call") && !text.contains("value witness"), "\(path): \(text)")
         }
     }
+}
+
+@Test func anExistentialWitnessNameGivesItsArgument() throws {
+    let named = try #require(Disassembler.existentialWitnessSubject("M.Named.name() witness for arg2"))
+    #expect(named.argument == 2 && named.takesNoMore)
+    let getter = try #require(Disassembler.existentialWitnessSubject("M.Named requirement 1 (getter) witness for arg0"))
+    #expect(getter.argument == 0 && getter.takesNoMore)
+    let method = try #require(Disassembler.existentialWitnessSubject("M.Named requirement 0 (method) witness for arg0"))
+    #expect(!method.takesNoMore)
+    let scale = try #require(Disassembler.existentialWitnessSubject("M.Shape.scale(_:) witness for arg1"))
+    #expect(scale.argument == 1 && !scale.takesNoMore)
+    // A generic parameter's witness, and a member of an argument's type.
+    #expect(Disassembler.existentialWitnessSubject("M.P requirement 0 (method) witness for B") == nil)
+    #expect(Disassembler.existentialWitnessSubject("destroy value witness for arg1.Element") == nil)
 }

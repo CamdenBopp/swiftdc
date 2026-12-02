@@ -10499,6 +10499,17 @@ public struct Disassembler: Sendable {
         }
     }
 
+    /// The argument a class-bound existential's witness call is named
+    /// for (`… witness for arg2` gives 2), and whether its name proves
+    /// that it takes no formal: a getter named by shape, or a requirement
+    /// named with an empty parameter list.
+    static func existentialWitnessSubject(_ callee: String) -> (argument: Int, takesNoMore: Bool)? {
+        guard let marker = callee.range(of: " witness for arg", options: .backwards),
+              let argument = Int(callee[marker.upperBound...]) else { return nil }
+        let head = callee[..<marker.lowerBound]
+        return (argument, head.hasSuffix("(getter)") || head.hasSuffix("()"))
+    }
+
     /// The generic parameter and requirement kind in a witness call named
     /// by shape alone: `M.P requirement 0 (method) witness for B` gives
     /// (B, method). Nil for a witness named by its requirement, a value
@@ -12740,6 +12751,26 @@ public struct Disassembler: Sendable {
                 argumentsByAddress[address] = pair.map { values[..<$0].map(sanitizeValue) } ?? []
                 if pair == nil || shape.kind != "getter" { unprovenVariadicSites.insert(address) }
                 strategy = pair == nil ? "witness-unplaced" : "witness-shape"
+                continue
+            }
+            // A witness of a class-bound existential argument is named only
+            // where the call passes `swift_getObjectType(object)` and the
+            // argument's table last (`classBoundExistentialWitnessCall`):
+            // Self's metadata and Self's witness table, as above, and no
+            // source argument. `p.name()` read `Named.name() witness for
+            // arg0(swift_getObjectType(arg0))`, an argument for a
+            // requirement that takes none. The registers before the pair
+            // are the formals. A getter, or a requirement whose name shows
+            // an empty parameter list, takes nothing more; any other may
+            // take floating-point formals no register here counts.
+            if let callee = calleeByAddress[address],
+               let subject = Self.existentialWitnessSubject(callee),
+               let table = values.lastIndex(of: .existentialWitnessTable(argument: subject.argument)), table > 0 {
+                // The name is given only when the metadata is directly
+                // before the table.
+                argumentsByAddress[address] = values[..<(table - 1)].map(sanitizeValue)
+                if !subject.takesNoMore { unprovenVariadicSites.insert(address) }
+                strategy = "witness-existential"
                 continue
             }
             // A runtime entry point of known C arity takes exactly its
