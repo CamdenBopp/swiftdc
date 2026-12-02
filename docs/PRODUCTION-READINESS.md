@@ -61,6 +61,27 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-02: no `break` follows an `if` whose arms both leave the loop
+
+**FIXED** (this commit). When the join of an `if` was the exit of the
+loop around it, the structurer wrote the exit's transfer after the `if`
+even when both arms had already left. `each_bit` in writtenflags.c
+rendered `if (?) { continue } else { break }` and then a second
+`break` that nothing reaches. The transfer is now left out when both
+arms end in a transfer. An arm that ends in an `if` with no `else`
+runs on to the exit, and its transfer stays.
+
+Measured with `Tools/blast-radius.sh <d3e6891> <new> <out> --real
+--perf`: the structured view changes in 82 files, 1,387 lines, every
+one a removed line: 1,244 `break`, 140 `goto`, and 3 labels that no
+`goto` names any more. The other three views are unchanged. Cost over
+4,268 renders: instructions +0.07%, footprint -0.20%.
+
+Removing the check on the arms was measured too: it drops 4 `goto`
+lines in the toolchain's libSwiftIfConfig that are reachable, and
+nothing in `Fixtures/Sample`. The test for the arm that runs on
+therefore reads that library.
+
 ## 2026-12-02: a noncopyable struct's deinit returns nothing
 
 **FIXED (soundness).** Sprint F03-e (`35cb667`, 2026-11-30) taught the

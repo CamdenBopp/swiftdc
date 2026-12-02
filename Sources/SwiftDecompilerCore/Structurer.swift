@@ -698,6 +698,11 @@ struct ControlFlowStructure {
                 }
                 lastArms = (thenLines, elseLines)
                 if merge == exit { break }
+                // Both arms left: nothing reaches the loop's exit from here,
+                // and the `break` written for it followed `continue` and
+                // `break` arms.
+                if let loop, merge == loop.exitNode,
+                   [thenLines, elseLines].allSatisfy(Self.endsInTransfer) { break }
                 if let loop, loop.boundsBody, !loop.body.contains(merge),
                    !isTrivialTail(merge) {
                     gotoTargets.insert(merge)
