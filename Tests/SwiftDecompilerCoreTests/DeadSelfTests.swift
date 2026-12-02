@@ -37,11 +37,14 @@ private func body(_ prefix: String, in functions: [DisassembledFunction]) throws
     #expect(!thunk.contains("self"))
 }
 
-/// A dead formal moves the ones after it: those entries stay declined.
-@Test func aSpecializationThatDropsAFormalStaysDeclinedIfPresent() async throws {
+/// A dead formal moves the ones after it. A free function's clone is
+/// placed without it (sprint C07-b): `helper(a, b)` returns b * 23, and b
+/// is still arg1. A method's clone, whose `self` is among the arguments
+/// counted, stays declined.
+@Test func aSpecializationThatDropsAFormalKeepsTheSourceNumbersIfPresent() async throws {
     guard let functions = try await functions() else { return }
     #expect(try body("function signature specialization <Arg[0] = Dead, Arg[2] = Dead> of DeadSelf.Pair.skip(", in: functions) == "return ?")
-    #expect(try body("function signature specialization <Arg[0] = Dead> of DeadSelf.helper(", in: functions) == "return ?")
+    #expect(try body("function signature specialization <Arg[0] = Dead> of DeadSelf.helper(", in: functions) == "return (arg1 * 23)")
 }
 
 /// The rule on the names themselves.

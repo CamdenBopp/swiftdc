@@ -626,6 +626,8 @@ $SWIFTC -parse-as-library -O -emit-library -module-name TupleBuffer tuplebuffer.
 echo "==> a String split between x7 and the stack, and the formals after it (splitstring.swift, -Onone and -O)"
 $SWIFTC -parse-as-library -Onone -emit-library -module-name SplitString splitstring.swift -o libSplitString.dylib
 $SWIFTC -parse-as-library -O -emit-library -module-name SplitString splitstring.swift -o libSplitString.opt.dylib
+echo "==> clones that drop an unused formal, and where the others land (deadformal.swift, -O)"
+$SWIFTC -parse-as-library -O -emit-library -module-name DeadFormal deadformal.swift -o libDeadFormal.dylib
 echo "==> a tuple formal, one register per element (tupleformal.swift, -Onone and -O)"
 $SWIFTC -parse-as-library -Onone -emit-library -module-name TupleFormal tupleformal.swift -o libTupleFormal.dylib
 $SWIFTC -parse-as-library -O -emit-library -module-name TupleFormal tupleformal.swift -o libTupleFormal.opt.dylib

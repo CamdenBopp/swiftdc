@@ -61,6 +61,55 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-02: sprint C07-b, a clone without a dead formal keeps the source numbers
+
+**FIXED (completeness).** When a function never reads one of its
+formals, the optimizer makes a clone without it and names the clone
+`function signature specialization <Arg[n] = Dead> of …`. The name
+still prints the original's signature. The clone has no register for
+the dead formal, so each one after it moves down. Calls to such a
+clone were already laid out from its body. The clone's own entry was
+declined, so its body rendered `return ?`: on `deadformal.swift`,
+`<Arg[0] = Dead> of f(Int, Int)`, whose source is `live &* 23`.
+
+The entry now skips each dead formal and gives the others the next
+register of their bank, under their numbers in the printed signature:
+`return (arg1 * 23)`, `return (arg0 - arg2)` with the dead formal in
+the middle, `return (arg2 ^ 9)` with two dead, and `return (arg1 +
+31)` after a dead String, which gives up both of its registers. An
+ownership change in the same clause moves nothing.
+
+The rule holds for one specialization of an ordinary function whose
+`Arg[n]` count its formals alone: no tuple formal, no indirect result,
+no typed error, no clone of a clone. `formalCountWhenArgumentsAreItsFormals`
+did not recognize a labeled tuple formal, because it read the type as
+the text after the last colon. It now uses the tuple parser from
+sprint L04-a.
+
+Blast radius: 42 lines in each text view and 84 in JSON, in 12 images.
+Besides the new image, 15 clones in 11 older fixtures read their
+bodies where they read `return ?`. Each was checked against its
+source: `helperI` (`b &* 23`) and `helperS` (`i &* 19`) in libDeadArgs,
+`helper` in libDeadSelf, `pass` (`k &+ 1`) in libAnyObjectMeta, `after`
+and `between` in libEmptyStruct and libUnmanagedPiece, `afterOptional`
+(`k &+ 11`), `foreignDuration` (`k &* 5`) in libEntrySeed, `gen` (`n
+&* 3`) in libGenericCalls, `afterCharacter` (`k &* 17`), the two
+`Empty` functions of libStructFamily, and `same` (`x`) in libTrapTail.
+In libCallerFrameAlias, `entryPointerABIReference`, whose source is
+`entry.address.pointee = 99`, reads `mem64[arg0.address] = 99` where
+it read `mem64[x0] = 99`. Cost over 4,260 renders: instructions
++0.07%, footprint -0.33%.
+
+`DeadSelfTests` expected the clone of `helper` to stay `return ?` and
+now expects `return (arg1 * 23)`.
+
+Verified: `DeadFormalTests` (2 tests) red under seven mutations (a
+dead formal keeping its register, an ownership change counted as dead,
+a clone of a clone admitted, an index past the formals admitted, no
+dead clause admitted, the formal count ignored, a labeled tuple
+counted as one formal). Suite: 2,566 tests, with the one expectation
+above updated after the run.
+
 ## 2026-12-02: sprint L04-a, a tuple formal is one register per element
 
 **FIXED (completeness).** A tuple formal is expanded: each element is

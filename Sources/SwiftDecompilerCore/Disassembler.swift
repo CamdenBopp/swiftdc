@@ -7717,6 +7717,28 @@ public struct Disassembler: Sendable {
         return signatureSpecializationKeepsLayout(rest)
     }
 
+    /// The formals that a function signature specialization drops, by
+    /// their position in the signature it prints: `<Arg[0] = Dead> of
+    /// f(Swift.Int, Swift.Int)` is the clone of `f` without its first
+    /// formal, so its second arrives in x0 (FunctionSignatureOpts removes
+    /// the dead parameter from the clone's lowered signature). An
+    /// ownership change beside it moves nothing. Nil unless the name is
+    /// one specialization of an ordinary function, every clause is `Dead`
+    /// or an ownership change, and its `Arg[n]` count the formals alone.
+    static func deadFormals(ofSpecialization name: String) -> Set<Int>? {
+        let prefix = "function signature specialization <"
+        guard name.hasPrefix(prefix), let end = name.range(of: "> of ") else { return nil }
+        let clause = name[name.index(name.startIndex, offsetBy: prefix.count) ..< end.lowerBound]
+        let rest = String(name[end.upperBound...])
+        guard clause.wholeMatch(of: /Arg\[\d+\] = (Owned To Guaranteed|Guaranteed To Owned|Dead)(, Arg\[\d+\] = (Owned To Guaranteed|Guaranteed To Owned|Dead))*/) != nil,
+              withoutSpecializationClauses(rest) == rest,
+              let formals = formalCountWhenArgumentsAreItsFormals(rest)
+        else { return nil }
+        let dead = Set(clause.matches(of: /Arg\[(\d+)\] = Dead/).compactMap { Int($0.output.1) })
+        guard !dead.isEmpty, dead.allSatisfy({ $0 < formals }) else { return nil }
+        return dead
+    }
+
     /// Whether any clause of a function signature specialization, at any
     /// depth of the name, removes an argument (`Arg[n] = Dead`).
     static func signatureSpecializationDropsAnArgument(_ name: String) -> Bool {
@@ -7739,7 +7761,10 @@ public struct Disassembler: Sendable {
               let list = DisassembledFunction.outermostArgumentListRange(of: signature.head)
         else { return nil }
         let formals = DisassembledFunction.splitTopLevelArguments(signature.head[list])
-        guard !formals.contains(where: { Self.parameterType($0).hasPrefix("(") }) else { return nil }
+        // A labeled tuple's type is not the text after its last colon.
+        guard !formals.contains(where: {
+            Self.tupleElements(ofParameter: $0) != nil || Self.parameterType($0).hasPrefix("(")
+        }) else { return nil }
         return formals.count
     }
 
@@ -8197,7 +8222,10 @@ public struct Disassembler: Sendable {
               // lowering: `define … @"…fA0_"()`); the list in its name is
               // the function's it supplies a default for.
               !name.hasPrefix("default argument "),
-              Self.signatureSpecializationKeepsLayout(name),
+              // A specialization that only drops unused formals keeps the
+              // others in order, each in the next register.
+              let deadFormals = Self.signatureSpecializationKeepsLayout(name)
+                  ? Set<Int>() : Self.deadFormals(ofSpecialization: name),
               // A getter/setter/accessor or a name without a call signature has no
               // ordinary parameter list to seed.
               let split = DisassembledFunction.splitSignature(name),
@@ -8257,6 +8285,9 @@ public struct Disassembler: Sendable {
             return (registers, tables, fields, argumentMaps)
         }
         for (index, parameter) in parameters.enumerated() {
+            // The clone has no register for a dead formal, whatever its
+            // type: the whole argument is gone from the lowered signature.
+            if deadFormals.contains(index) { continue }
             switch Self.scalarParameterClass(parameter, enumCaseIndex: enumCaseIndex,
                                              classTypeIndex: classTypeIndex) {
             case .integer:
