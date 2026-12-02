@@ -61,6 +61,34 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-02: a loop of one block is tested at the bottom
+
+**FIXED** (this commit). A block that branches back to itself does its
+work and then tests, on every pass, the first included. The structurer
+lifted that test into a `while`, which tests first. `s155_loop_down` in
+cfa.swift at -O ends `subs x0, x0, #1; b.hi` and rendered `while (i >ᵁ
+1) { i -= 1 }`: two passes for a count of three, where the code makes
+three. A review agent reported it and it reproduced here.
+
+Such a loop now renders `do { … } while (…)`, with the block's
+statements inside. A loop with a named step (`i -= 1`) keeps its test
+inside `while (true)`, because the step is written for the value that
+the test read and has to follow the test.
+
+Measured with `Tools/blast-radius.sh <ab711bc> <new> <out> --real
+--perf`: the structured view changes in 38 files, 7,842 lines; the
+other three views are unchanged. 1,480 loops become `do`/`while`:
+1,113 that had been lifted into a `while`, and 367 that were `while
+(true)` with `if (…) { continue } else { break }` at the end because
+the block has a statement. 9 loops with a named step move from a
+lifted `while` to `while (true)`. 6 exits written as a `goto` to a
+label right after the loop are gone with their labels. Cost over 4,268
+renders: instructions +0.02%, footprint +0.11%.
+
+Open: the arithmetic of a loop body is still not rendered, so most of
+these loops have an empty body. `s156_loop_step2` renders `while (!(x8
+overflow -2))`, which is not what the code tests.
+
 ## 2026-12-02: no `break` follows an `if` whose arms both leave the loop
 
 **FIXED** (this commit). When the join of an `if` was the exit of the

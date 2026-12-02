@@ -18,7 +18,9 @@ func aCompareThatWritesItsOperandIsReadByItsResultIfPresent(path: String) async 
     let down = try structured("_down2")
     #expect(!down.contains("w19 >") && down.contains("if (?)"), Comment(rawValue: down))
     let sum = try structured("_sum")
-    #expect(sum.contains("while (x9 != 0)"), Comment(rawValue: sum))
+    // The block branches back to itself, so the test is at the bottom.
+    #expect(sum.contains("do {\n") && sum.contains("} while (x9 != 0)\n"), Comment(rawValue: sum))
+    #expect(!sum.contains("while (x9 != 0) {"), Comment(rawValue: sum))
     #expect(!sum.contains("!= 1)") && !sum.contains("!= 0x10)") && !sum.contains("!= -4)"), Comment(rawValue: sum))
 }
 

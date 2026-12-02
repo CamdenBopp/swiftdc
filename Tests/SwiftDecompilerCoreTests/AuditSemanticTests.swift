@@ -36,10 +36,16 @@ import Testing
 func structuredLoops(_ text: String) -> [(header: String, body: [String], after: String?)] {
     let lines = text.components(separatedBy: "\n")
     var loops: [(String, [String], String?)] = []
-    for (index, line) in lines.enumerated() where line.trimmingCharacters(in: .whitespaces).hasPrefix("while (") {
+    for (index, line) in lines.enumerated() {
+        let opening = line.trimmingCharacters(in: .whitespaces)
+        // A loop tested at the bottom closes on its test: `} while (…)`.
+        let testedAtBottom = opening == "do {"
+        guard opening.hasPrefix("while (") || testedAtBottom else { continue }
         let indent = line.prefix { $0 == " " }.count
         guard let close = lines[(index + 1)...].firstIndex(where: {
-            $0.prefix { $0 == " " }.count == indent && $0.trimmingCharacters(in: .whitespaces) == "}"
+            let closing = $0.trimmingCharacters(in: .whitespaces)
+            return $0.prefix { $0 == " " }.count == indent
+                && (testedAtBottom ? closing.hasPrefix("} while (") : closing == "}")
         }) else { continue }
         loops.append((line, Array(lines[(index + 1)..<close]), close + 1 < lines.count ? lines[close + 1] : nil))
     }

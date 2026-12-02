@@ -457,7 +457,7 @@ struct ControlFlowStructure {
     /// into `while (i < n) { … }`. Returns nil (keep `while (true)`) for anything
     /// not provably this shape: a header that does real work, a multi-exit or
     /// mid-body exit, a `do/while` (exit at the back-edge), etc.
-    private func whileCondition(header: Int, info: LoopInfo) -> (text: String, bodyStart: Int, exit: Int)? {
+    private func whileCondition(header: Int, info: LoopInfo) -> (text: String, bodyStart: Int, exit: Int, consumed: Set<UInt64>)? {
         let block = blocks[header]
         let succs = block.successors.compactMap { index(of: $0) }
         guard succs.count == 2 else { return nil }
@@ -468,11 +468,13 @@ struct ControlFlowStructure {
         guard branch.text != "?" else { return nil }
         // The header must carry the loop test only: a statement that must run each
         // iteration would be lost by moving the test into the `while`.
+        // A block that branches back to itself keeps its statements: they
+        // render inside the `do`, ahead of the test.
         let hasStatement = block.instructions.contains { insn in
             !branch.consumed.contains(insn.address)
                 && DisassembledFunction.pseudoStatement(of: insn, hideRuntime: true) != nil
         }
-        guard !hasStatement else { return nil }
+        guard !hasStatement || succs.contains(header) else { return nil }
         // Exactly one successor continues the loop (in the body); the other leaves.
         let takenInBody = info.body.contains(succs[0])
         let fallInBody = info.body.contains(succs[1])
@@ -488,10 +490,23 @@ struct ControlFlowStructure {
                 || (isTrivialTail(exitSucc) && (info.exit == nil || info.exit == exitSucc))
         else { return nil }
         let bodyStart = takenInBody ? succs[0] : succs[1]
+        // A block that branches back to itself is tested at the bottom: its
+        // work runs before the test, every time, the first included. Lifted
+        // into a `while`, `subs x0, x0, #1; b.hi` (run again while the old
+        // count was above one) read `while (i >ᵁ 1) { i -= 1 }`, one pass
+        // short of the three that a count of three makes. The caller
+        // renders it `do { … } while (…)`.
+        // A named step (`i -= 1`) is written for the value the test read,
+        // so it belongs after the test and before the next pass, a place
+        // `do { … } while (…)` does not have: that loop keeps its test
+        // inside a `while (true)`.
+        if bodyStart == header {
+            guard Self.bakedLoopUpdate(block.instructions.last).isEmpty else { return nil }
+        }
         // `succs[0]` is the branch-taken target. If taking the branch stays in the
         // loop, that condition keeps it running; otherwise invert the exit test.
         let text = takenInBody ? branch.text : Self.inverted(branch.text)
-        return (text, bodyStart, exitSucc)
+        return (text, bodyStart, exitSucc, branch.consumed)
     }
 
     func emit(from start: Int, until stop: Int, indent: Int, visited: inout Set<Int>, gotoTargets: inout Set<Int>, loop: LoopContext?, depth: Int) -> [String] {
@@ -553,7 +568,19 @@ struct ControlFlowStructure {
                     context.breakLandsElsewhere = true
                 }
                 if stop != exit, !info.body.contains(stop) { context.leavesAt = stop }
-                if let rotated = whileCondition(header: current, info: info) {
+                if let rotated = whileCondition(header: current, info: info), rotated.bodyStart == current {
+                    // The whole loop is this one block: its statements, then
+                    // the test that runs it again.
+                    visited.insert(current)
+                    lines.append("\(pad)do {")
+                    for insn in blocks[current].instructions where !rotated.consumed.contains(insn.address) {
+                        guard let statement = DisassembledFunction.pseudoStatement(of: insn, hideRuntime: true)
+                        else { continue }
+                        lines += statement.components(separatedBy: "\n").map { "\(pad)    \($0)" }
+                    }
+                    lines.append("\(pad)} while (\(rotated.text))")
+                    current = rotated.exit
+                } else if let rotated = whileCondition(header: current, info: info) {
                     visited.insert(current)   // header consumed as the loop condition
                     lines.append("\(pad)while (\(rotated.text)) {")
                     var body = emit(from: rotated.bodyStart, until: stop, indent: indent + 1, visited: &visited, gotoTargets: &gotoTargets, loop: context, depth: depth + 1)
