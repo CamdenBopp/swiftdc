@@ -61,6 +61,35 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-02: a witness named by its requirement shows its receiver
+
+**FIXED** (this commit). A witness is entered with `self` in x20. A
+witness named only by its requirement's index and kind got that
+receiver, and so did a dispatch thunk. A witness named from the
+requirement's own descriptor did not: its signature lays out the
+formals and nothing took x20. `s.put(v)` in funcprotowitness.swift read
+`Sink.put(_:) witness for A(arg1)`, a call with no receiver, while the
+tracer held `x20 = arg0`. A review agent reported it.
+
+Such a call now takes x20 as its receiver: `Sink.put(_:) witness for
+A(self: arg0, arg1)`. Where x20 was not followed it reads `self: ?`.
+A static requirement's receiver is the metatype: `static
+Sink.unit.getter witness for A(self: arg0)` in `unitOf<T: Sink>(_ t:
+T.Type)`.
+
+Measured with `Tools/blast-radius.sh <606cfc8> <new> <out> --real
+--perf`: 6 files in each view (54 structured, 54 pseudo, 58 listing,
+112 JSON lines), 27 calls: 11 receive an argument, 7 a stack buffer
+that holds a copy of a generic field (`self: buffer0`), 1 a local, and
+8 in the toolchain's libSwiftCompilerPluginMessageHandling read `self:
+(self + ?)`, a generic class's field at an offset computed at run
+time. Cost over 4,284 renders: instructions +0.06%, footprint
+-0.12%.
+
+Open: a vtable call keeps its receiver only when the body of the
+declared class's implementation reads x20, and that body is one of
+several the call can reach.
+
 ## 2026-12-02: a class-bound existential's witness call lists no metadata
 
 **FIXED** (this commit). A witness called on a class-bound existential
@@ -86,9 +115,7 @@ statement beside it. Cost over 4,284 renders: instructions +0.16%,
 footprint +0.04%.
 
 Open: the receiver of such a call is the object in x20 and is shown
-only through the name (`witness for arg0`). A witness of a generic
-parameter that is named by its requirement (`G.Shape.area() witness
-for A()`) still shows no receiver.
+only through the name (`witness for arg0`).
 
 ## 2026-12-02: a module named like a generic parameter keeps its result types
 

@@ -11869,6 +11869,15 @@ public struct Disassembler: Sendable {
                 if site.x20Value != .unknown { selfValueBySite[insn.address] = site.x20Value }
                 continue
             }
+            // A witness named from its requirement is entered the same
+            // way, and its signature lays out only the formals: `x.area()`
+            // read `G.Shape.area() witness for A()`, a call with no
+            // receiver. Where x20 was not followed the receiver is still
+            // there, and reads `self: ?`.
+            if let site = sites[insn.address], insn.facts.witnessRequirement != nil {
+                selfValueBySite[insn.address] = site.x20Value
+                continue
+            }
             guard var site = sites[insn.address], Self.isSwiftCall(insn, swiftTargets: swiftTargets),
                   !importedStringReceiverSites.contains(insn.address)
             else { continue }

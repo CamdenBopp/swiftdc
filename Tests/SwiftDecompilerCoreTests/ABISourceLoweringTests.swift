@@ -890,23 +890,23 @@ struct ABISourceLoweringTests {
         try #require(functions.first { $0.displayName.hasPrefix("ClassProtoWitness.\(name)(") }).renderStructured()
     }
     let reading = try text("Gauge.reading")
-    #expect(reading.contains("ClassProtoWitness.Meter.reading() witness for A()"), Comment(rawValue: reading))
+    #expect(reading.contains("ClassProtoWitness.Meter.reading() witness for A(self: buffer0)"), Comment(rawValue: reading))
     let scaled = try text("Gauge.scaled")
-    #expect(scaled.contains("ClassProtoWitness.Meter.scaled(by:) witness for A(arg0)"), Comment(rawValue: scaled))
+    #expect(scaled.contains("ClassProtoWitness.Meter.scaled(by:) witness for A(self: buffer0, arg0)"), Comment(rawValue: scaled))
     let label = try text("Gauge.label")
-    #expect(label.contains("ClassProtoWitness.Meter.label.getter witness for A()"), Comment(rawValue: label))
+    #expect(label.contains("ClassProtoWitness.Meter.label.getter witness for A(self: buffer0)"), Comment(rawValue: label))
     // `m.level += 1` calls level.modify, a coroutine, through word 7.
     let bump = try text("Gauge.bump")
     #expect(!namesARequirementWitness(bump), Comment(rawValue: bump))
     // A requirement whose parameters are not placed reads none by position.
     let split = try text("Gauge.split")
-    #expect(split.contains("ClassProtoWitness.Meter.split(_:) witness for A(…)"), Comment(rawValue: split))
+    #expect(split.contains("ClassProtoWitness.Meter.split(_:) witness for A(self: buffer0, …)"), Comment(rawValue: split))
     // B's table follows A's and B's metadata.
     let pair = try text("Pair.reading")
-    #expect(pair.contains("ClassProtoWitness.Meter.reading() witness for B()"), Comment(rawValue: pair))
+    #expect(pair.contains("ClassProtoWitness.Meter.reading() witness for B(self: buffer0)"), Comment(rawValue: pair))
     // Precise's requirement 1 (requirement 0 is its base protocol).
     let error = try text("Lab.error")
-    #expect(error.contains("ClassProtoWitness.Precise.error() witness for A()"), Comment(rawValue: error))
+    #expect(error.contains("ClassProtoWitness.Precise.error() witness for A(self: buffer0)"), Comment(rawValue: error))
     // Meter's requirement reached through Precise's base-protocol slot.
     let labReading = try text("Lab.reading")
     #expect(!namesARequirementWitness(labReading), Comment(rawValue: labReading))
@@ -1017,7 +1017,7 @@ private func namesARequirementWitness(_ text: String) -> Bool {
     let run = try #require(functions.first { $0.displayName.hasPrefix("LoopIsa.Listener.run(") }).renderStructured()
     // The witness call may decline when the loop's calls may clobber x29
     // and the frame escapes; it never names another witness.
-    #expect(!run.contains("witness for A()") || run.contains("LoopIsa.Link.close() witness for A()"), Comment(rawValue: run))
+    #expect(!run.contains(" witness for A(") || run.contains("LoopIsa.Link.close() witness for A("), Comment(rawValue: run))
 }
 
 /// The same join, as machine code: `ldr x22, [x20]; loop: bl; mov x?, x0;
@@ -1077,23 +1077,23 @@ private func namesARequirementWitness(_ text: String) -> Bool {
         try #require(functions.first { $0.displayName.hasPrefix("FuncProtoWitness.\(name)<") }).renderStructured()
     }
     let feed = try text("feed")
-    #expect(feed.contains("FuncProtoWitness.Sink.put(_:) witness for A(arg1)"), Comment(rawValue: feed))
-    #expect(feed.contains("return FuncProtoWitness.Sink.level.getter witness for A()"), Comment(rawValue: feed))
+    #expect(feed.contains("FuncProtoWitness.Sink.put(_:) witness for A(self: arg0, arg1)"), Comment(rawValue: feed))
+    #expect(feed.contains("return FuncProtoWitness.Sink.level.getter witness for A(self: arg0)"), Comment(rawValue: feed))
     let pair = try text("pair")
-    #expect(pair.contains("FuncProtoWitness.Sink.put(_:) witness for A(1)")
-            && pair.contains("FuncProtoWitness.Sink.put(_:) witness for B(2)"), Comment(rawValue: pair))
+    #expect(pair.contains("FuncProtoWitness.Sink.put(_:) witness for A(self: arg0, 1)")
+            && pair.contains("FuncProtoWitness.Sink.put(_:) witness for B(self: arg1, 2)"), Comment(rawValue: pair))
     let both = try text("both")
-    #expect(both.contains("FuncProtoWitness.Tap.tap() witness for A()")
-            && both.contains("FuncProtoWitness.Sink.put(_:) witness for A(3)"), Comment(rawValue: both))
+    #expect(both.contains("FuncProtoWitness.Tap.tap() witness for A(self: arg0)")
+            && both.contains("FuncProtoWitness.Sink.put(_:) witness for A(self: arg0, 3)"), Comment(rawValue: both))
     let unit = try text("unitOf")
-    #expect(unit.contains("static FuncProtoWitness.Sink.unit.getter witness for A()"), Comment(rawValue: unit))
+    #expect(unit.contains("static FuncProtoWitness.Sink.unit.getter witness for A(self: arg0)"), Comment(rawValue: unit))
     let hashed = try text("hashed")
-    #expect(hashed.contains("FuncProtoWitness.Sink.put(_:) witness for A(4)"), Comment(rawValue: hashed))
+    #expect(hashed.contains("FuncProtoWitness.Sink.put(_:) witness for A(self: arg0, 4)"), Comment(rawValue: hashed))
     let anyObject = try text("anyObject")
-    #expect(anyObject.contains("FuncProtoWitness.Sink.put(_:) witness for A(8)"), Comment(rawValue: anyObject))
+    #expect(anyObject.contains("FuncProtoWitness.Sink.put(_:) witness for A(self: local_28, 8)"), Comment(rawValue: anyObject))
     // A.Item's Sink table is not a parameter's.
     let deep = try text("deep")
-    #expect(deep.contains("FuncProtoWitness.Holder.item.getter witness for A()")
+    #expect(deep.contains("FuncProtoWitness.Holder.item.getter witness for A(self: arg0)")
             && !deep.contains("Sink.put"), Comment(rawValue: deep))
     for name in ["mixed", "mixedTap", "feedBox", "based"] {
         let declined = try text(name)
