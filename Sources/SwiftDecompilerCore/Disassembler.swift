@@ -8283,6 +8283,25 @@ public struct Disassembler: Sendable {
                 // placed: how a composite splits across a full bank is not
                 // read here.
                 let type = Self.parameterType(parameter)
+                if Self.wideIntegerParameterTypes.contains(type) {
+                    // Limit this to ordinary synchronous Swift free function entries.
+                    let declaration = signature[..<paramsRange.lowerBound].dropLast()
+                    guard keepingProvenPrefix, function.source == .symbol, function.analysisName == name, !split.isAsync, !split.isThrowing,
+                          declaration.wholeMatch(of: #/[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*/#) != nil
+                    else { return provenPrefix() }
+                    // Darwin PCS does not align the register pair to an even index.
+                    // If only x7 remains, both halves go to the stack and x7 is reserved.
+                    if integerIndex + Self.wideIntegerRegisterWords <= Self.generalArgumentRegisterCount {
+                        integerIndex += Self.wideIntegerRegisterWords
+                    } else {
+                        guard let offset = stackOffset else { return provenPrefix() }
+                        let alignment = Self.wideIntegerStackAlignment
+                        let start = (offset + alignment - 1) / alignment * alignment
+                        stackOffset = start + Self.wideIntegerStackAlignment
+                        integerIndex = Self.generalArgumentRegisterCount
+                    }
+                    continue
+                }
                 // A String is two lowered words, placed one at a time: with
                 // one integer register left its first word is x7 and its
                 // second the first stack word, and with none both are on
@@ -9083,6 +9102,12 @@ public struct Disassembler: Sendable {
                                                   "Swift._StringGuts"]
     /// The same types as a field record's mangled names spell them.
     static let twoWordStringMangledTypes: Set<String> = ["SS", "SSSg"]
+
+    /// A single native i128, not two independent Swift operands. See the
+    /// Darwin PCS's split-i64 rules in AArch64CallingConvention.td.
+    private static let wideIntegerParameterTypes: Set<String> = ["Swift.Int128", "Swift.UInt128"]
+    private static let wideIntegerRegisterWords = 2
+    private static let wideIntegerStackAlignment = 16
 
     /// The integer registers a parameter that is not a scalar takes, for the
     /// shapes whose footprint the Swift ABI fixes whatever the image holds:

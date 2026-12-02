@@ -626,6 +626,9 @@ $SWIFTC -parse-as-library -O -emit-library -module-name TupleBuffer tuplebuffer.
 echo "==> a String split between x7 and the stack, and the formals after it (splitstring.swift, -Onone and -O)"
 $SWIFTC -parse-as-library -Onone -emit-library -module-name SplitString splitstring.swift -o libSplitString.dylib
 $SWIFTC -parse-as-library -O -emit-library -module-name SplitString splitstring.swift -o libSplitString.opt.dylib
+echo "==> integer formals after a native wide integer (wideinteger.swift, -Onone and -O)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name WideInteger wideinteger.swift -o libWideInteger.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name WideInteger wideinteger.swift -o libWideInteger.opt.dylib
 echo "==> an awaited struct of an integer and a Double, x0 and d0 (awaitedmixed.swift, -Onone and -O)"
 $SWIFTC -parse-as-library -Onone -emit-library -module-name AwaitedMixed awaitedmixed.swift -o libAwaitedMixed.dylib
 $SWIFTC -parse-as-library -O -emit-library -module-name AwaitedMixed awaitedmixed.swift -o libAwaitedMixed.opt.dylib

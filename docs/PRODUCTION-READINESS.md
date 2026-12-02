@@ -61,6 +61,54 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-02: sprint L01-f, the formals after an Int128 are placed
+
+**FIXED (completeness).** A `Swift.Int128` or `UInt128` is one native
+128-bit integer (`Int128.swift` 15 to 41, `GenType.cpp` 2489 to 2498).
+On arm64 it takes two consecutive integer registers, and the pair may
+start at an odd register. When only x7 is left, neither half goes
+there: the whole value goes to the stack at a 16-byte boundary, and x7
+stays unused (`AArch64CallingConvention.td` 358 to 371 and 404 to 414,
+read in an LLVM checkout at `fb5f84d`). swiftdc had no rule for the
+type, so every formal after one was lost. On `wideinteger.swift`,
+`early(n, k)`, which returns k + 1, rendered `return ?`.
+
+The entry now counts the two words and places what follows:
+
+| function | where n is | where k is | render |
+|---|---|---|---|
+| `early(n, k)` | x0, x1 | x2 | `return (arg1 + 1)` |
+| `odd(a, n, k)` | x1, x2 | x3 | `return (arg2 + arg0)` |
+| `fits` (six words first) | x6, x7 | `[sp]` | `arg7 ^ …` |
+| `edge` (seven words first) | `[sp]`, `[sp, #8]` | `[sp, #16]` | `arg8 - …` |
+| `deep` (nine words first) | `[sp, #16]`, `[sp, #24]` | `[sp, #32]` | `(3 * arg10) + arg8 + …` |
+
+The LLVM checkout is not proven to be the installed compiler's, so
+each placement was also read from the instructions that the installed
+compiler emits for a probe. All five match.
+
+The wide value itself stays opaque: neither half is named. The rule
+holds at the entry of an ordinary free function that is named by its
+own symbol and neither throws nor is async. A call's layout, a method,
+a wide result (`identity` still reads `return ?`) and a value after a
+one-byte stack argument (`afterNarrow`) stay as they were.
+
+A GPT 6.2 agent read the compiler source and drafted the change
+without running anything. All 36 of its source excerpts match the
+checkouts line for line. Its fixture did not survive -O, because each
+function read one argument and the optimizer merged or specialized
+them, so the fixture and the expected lines were rewritten here. One
+line that no test could detect was removed.
+
+Blast radius: 20 lines in each text view and 40 in JSON, in the two
+new images: the five returns per image. Cost over 4,248 renders:
+instructions -0.06%, footprint -0.30%.
+
+Verified: `WideIntegerTests` (2 tests) red under seven mutations (one
+register, an even start required, x7 not reserved, eight-byte
+alignment, one stack word, an unknown offset taken as zero, any
+entry). Suite: 2,560 tests.
+
 ## 2026-12-02: sprint G02-d, two tuple result buffers keep their elements apart
 
 **FIXED (completeness).** A generic function that returns a pair of
