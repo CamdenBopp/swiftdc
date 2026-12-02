@@ -988,6 +988,10 @@ $CLANG -O1 -fobjc-arc -dynamiclib -framework Foundation objchfaresult.m -o libOb
 echo "==> a message that returns two integer words in x0 and x1 (objcpairresult.m, -O0 and -O1)"
 $CLANG -O0 -fobjc-arc -dynamiclib -framework Foundation objcpairresult.m -o libObjCPairResult.O0.dylib
 $CLANG -O1 -fobjc-arc -dynamiclib -framework Foundation objcpairresult.m -o libObjCPairResult.O1.dylib
+echo "==> a nil message's indirect result, with authored byte coverage controls (objcnilbuffer.m and .s, -O0, -O and -Os)"
+$CLANG -arch arm64 -O0 -fobjc-arc -dynamiclib -framework Foundation objcnilbuffer.m objcnilbuffer.s -o libObjCNilBuffer.O0.dylib
+$CLANG -arch arm64 -O -fobjc-arc -dynamiclib -framework Foundation objcnilbuffer.m objcnilbuffer.s -o libObjCNilBuffer.O.dylib
+$CLANG -arch arm64 -Os -fobjc-arc -dynamiclib -framework Foundation objcnilbuffer.m objcnilbuffer.s -o libObjCNilBuffer.Os.dylib
 echo "==> direct Objective-C methods, no _cmd (objcdirect.m, -O0 and -O1)"
 $CLANG -O0 -fobjc-arc -dynamiclib -framework Foundation objcdirect.m -o libObjCDirect.O0.dylib
 $CLANG -O1 -fobjc-arc -dynamiclib -framework Foundation objcdirect.m -o libObjCDirect.dylib

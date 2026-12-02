@@ -4898,6 +4898,18 @@ public struct ValueTracer: Sendable {
                     }
                 }
                 if dest.kind == .gpr {
+                    // A word load can read the upper half of an eight-byte
+                    // zero store. Require its stored width as well as its
+                    // value. The stack state has already forgotten stores
+                    // that a call or an overlapping write could clobber.
+                    if value == .unknown, let offset,
+                       bytes == MemoryLayout<UInt32>.size,
+                       detail.id == AARCH64_INS_LDR || detail.id == AARCH64_INS_LDUR,
+                       case let (start, overflow) = offset.subtractingReportingOverflow(Int64(bytes)), !overflow,
+                       registers.frame[start] == .immediate(0),
+                       registers.frame[start, .width] == .immediate(UInt64(MemoryLayout<UInt64>.size)) {
+                        value = .immediate(0)
+                    }
                     value = Self.integerRegisterValue(value, bits: min(bytes * 8, 64))
                     switch detail.id {
                     case AARCH64_INS_LDRSB, AARCH64_INS_LDURSB,

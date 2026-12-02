@@ -61,6 +61,53 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-02: sprint F08-c, the upper half of a zeroed stack word reads as zero
+
+**FIXED (completeness), narrow.** An Objective-C message that returns a
+large struct returns it through the buffer whose address is in x8.
+When the receiver is nil, `objc_msgSend` returns without writing that
+buffer. Clang makes the result defined on that path itself: it tests
+the receiver, skips the send, and zero-initializes the result
+(`CGObjCMac.cpp` 2102 to 2147 and 1659 to 1748, `CodeGenFunction.cpp`
+2279 to 2308, read in an LLVM checkout at `fb5f84d`). Swift's IRGen
+adds no such test for a Swift caller (`GenCall.cpp` 3728 to 3765). No
+selector or messenger name proves that the zero stores ran, so only
+the instructions can.
+
+The tracer now reads one more load from those instructions: a
+four-byte load of the upper half of a stack word is zero when the word
+holds an eight-byte zero store that is still current. In
+`objcnilbuffer.s`, `f08c_exact` stores `xzr` over the buffer on the
+nil path and loads `[sp, #4]`: its nil exit read `return ?` and reads
+`return 0`. The path through the send is unchanged, because the send
+may write the buffer.
+
+Not read, each with a control function: a four-byte zero at the base
+(`partial`), a zero in the next word (`other`), a later byte store
+over the zero (`overlap`), no zero store (`no_zero`), a messenger
+named `_stret` (`suffix`), and an eight-byte load of the word after
+the zero (`next`). A native check, `f08c_check`, confirms each
+function's stated result at -O0, -O and -Os.
+
+The compiler-generated wrapper that returns all five words already
+rendered its nil path as stores of zero into `&result`. The wrapper
+that reads one field after the send, `f08c_compiler_high`, still reads
+`return ?`.
+
+A GPT 6.2 agent read the compiler source and drafted this change
+without running anything. Verification here: all 19 of its source
+excerpts match the checkouts line for line; its test file needed a
+missing brace; a width check that no test covered got the `next`
+control.
+
+Blast radius: 6 lines in each text view and 12 in JSON, in the three
+new images, all the nil exit of `f08c_exact`. Cost over 4,240 renders:
+instructions -0.04%, footprint +0.01%.
+
+Verified: `ObjCNilBufferTests` (2 tests) red under four mutations (the
+rule removed, the stored width ignored, an adjacent zero accepted, any
+load width). Suite: 2,555 tests.
+
 ## 2026-12-01: sprint X20-b, a stack buffer that is sized at run time has a name
 
 **FIXED (completeness).** Generic code keeps a value of unknown size

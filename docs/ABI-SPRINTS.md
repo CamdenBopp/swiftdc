@@ -178,7 +178,7 @@ moves up and the move is recorded here.
 | 85 | [L01-f](research/abi-sprints-2026-11-23/01-lowering-machine.md) | Place Int128 as a wide piece, not a scalar whitelist entry | completeness | M | open |
 | 86 | [G02-d](research/abi-sprints-2026-11-23/02-generics-closures.md) | Keep two indirect result destinations distinct | completeness | M | open |
 | 87 | [A05-e](research/abi-sprints-2026-11-23/03-async-errors.md) | Name a by-address awaited result after proven initialization | completeness | M | open |
-| 88 | [F08-c](research/abi-sprints-2026-11-23/04-foreign-ownership.md) | Preserve machine-proved nil-path indirect result initialization | completeness | M | open |
+| 88 | [F08-c](research/abi-sprints-2026-11-23/04-foreign-ownership.md) | Preserve machine-proved nil-path indirect result initialization | completeness | M | fixed for one load: a four-byte load of the upper half of a stack word that holds a current eight-byte zero reads 0, so the nil exit of the authored `f08c_exact` reads `return 0`; a partial, adjacent, overwritten or absent zero and a `_stret` name prove nothing; the compiler's own one-field wrapper still reads `return ?` ([entry](PRODUCTION-READINESS.md#2026-12-02-sprint-f08-c-the-upper-half-of-a-zeroed-stack-word-reads-as-zero)) |
 | 89 | [L04-a](research/abi-sprints-2026-11-23/01-lowering-machine.md) | Place an ordinary labeled tuple formal by its SIL abstraction | completeness | M | open |
 | 90 | [C07-b](research/abi-sprints-2026-11-23/02-generics-closures.md) | Recover one scalar Dead-argument transformation | completeness | M | open |
 | 91 | [E09-a](research/abi-sprints-2026-11-23/03-async-errors.md) | Separate direct typed outcomes across an await | completeness | M | open |
