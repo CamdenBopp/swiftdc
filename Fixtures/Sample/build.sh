@@ -629,6 +629,10 @@ $SWIFTC -parse-as-library -O -emit-library -module-name SplitString splitstring.
 echo "==> an awaited struct of an integer and a Double, x0 and d0 (awaitedmixed.swift, -Onone and -O)"
 $SWIFTC -parse-as-library -Onone -emit-library -module-name AwaitedMixed awaitedmixed.swift -o libAwaitedMixed.dylib
 $SWIFTC -parse-as-library -O -emit-library -module-name AwaitedMixed awaitedmixed.swift -o libAwaitedMixed.opt.dylib
+echo "==> an awaited result passed by address (awaitedindirectbuffer.swift, -Onone, -O and -Osize)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name AwaitedIndirectBuffer awaitedindirectbuffer.swift -o libAwaitedIndirectBuffer.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name AwaitedIndirectBuffer awaitedindirectbuffer.swift -o libAwaitedIndirectBuffer.opt.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name AwaitedIndirectBuffer awaitedindirectbuffer.swift -o libAwaitedIndirectBuffer.size.dylib
 echo "==> a generic result sized by the metadata its caller passes, with an authored caller (genericresult.swift + genericresult.s, -Onone)"
 $CLANG -arch arm64 -c genericresult.s -o genericresult.o
 $SWIFTC -parse-as-library -Onone -emit-library -module-name GenericResult genericresult.swift genericresult.o -o libGenericResult.dylib

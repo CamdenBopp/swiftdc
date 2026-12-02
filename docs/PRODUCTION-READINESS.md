@@ -61,6 +61,38 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-02: sprint A05-e, an awaited result in a buffer stays unnamed, and a test says so
+
+**OPEN, with a guard (tests).** An awaited call whose result does not
+fit in registers writes it through a buffer. For an async callee that
+buffer's address is an ordinary leading argument in x0, not x8: IRGen
+turns the x8 convention off for async entries and adds the indirect
+result pointers before the context and the formals (`GenCall.cpp` 2282
+to 2314 and 3658 to 3680). The callee initializes the buffer before it
+returns normally (`IRGenSIL.cpp` 4597 to 4617) and promises nothing
+about it when it throws (4754 to 4809). Nothing fixes where the caller
+keeps the buffer or its address across the suspension.
+
+So naming such a result needs proofs that swiftdc does not have: the
+x0 pointer bound to one live allocation and to the exact continuation,
+success on every path to the load, and no write or reuse in between.
+`AsyncFuncletIndex` states that it proves neither storage survival nor
+complete ingress. No source changed.
+
+`awaitedindirectbuffer.swift` has the shapes: a five-word result read
+after the await, the same after a throwing callee inside `do`/`catch`,
+a closure callee, a generic callee, and another object's field held
+across the suspension. `AwaitedIndirectBufferTests` requires that none
+of them binds `awaited1` or reads a field of it, at -Onone, -O and
+-Osize.
+
+A GPT 6.2 agent read the compiler source and wrote the fixture and the
+test without running anything. All 28 of its source excerpts match the
+checkouts line for line.
+
+Verified: the test is red when every awaited call is given a binding,
+and when a wide result's x0 is given a field name. Suite: 2,555 tests.
+
 ## 2026-12-02: sprint F08-c, the upper half of a zeroed stack word reads as zero
 
 **FIXED (completeness), narrow.** An Objective-C message that returns a
