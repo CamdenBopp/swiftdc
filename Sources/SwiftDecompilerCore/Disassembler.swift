@@ -2803,9 +2803,12 @@ public struct Disassembler: Sendable {
             } else if let fields = awaitedResultFields(
                 into: function.startAddress, index: index, fieldMaps: fieldMaps,
                 enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex) {
-                // A two-word struct: each register is one field of it.
+                // A two-word struct: each register is one field of it. A
+                // Double's register promises its 64 bits and no more.
                 for (register, field) in fields {
-                    seeded[register] = .unary(.resultField(field), .awaitResult(info.ordinal))
+                    let value = AbstractValue.unary(.resultField(field), .awaitResult(info.ordinal))
+                    seeded[register] = register.hasPrefix("v")
+                        ? .unary(.floatResult(bits: 64, upperZero: true), value) : value
                 }
             }
             return .asyncFunclet(base: nil, seededRegisters: seeded)
@@ -2826,16 +2829,17 @@ public struct Disassembler: Sendable {
         }
     }
 
-    /// The fields an awaited call delivers in x0 and x1, by register, where
-    /// its result is a struct this image lays out in full as exactly two
-    /// word-sized integer fields: `pair() async -> Pair`, with `Pair { a,
-    /// b: UInt64 }`, resumes its caller with a in x0 and b in x1 (the
+    /// The fields an awaited call delivers, by register (`x0`, `x1`, `v0`,
+    /// `v1`), where its result is a struct this image lays out in full as
+    /// exactly two eight-byte fields: `pair() async -> Pair`, with `Pair {
+    /// a, b: UInt64 }`, resumes its caller with a in x0 and b in x1 (the
     /// direct components become the continuation's parameters,
-    /// swift/lib/IRGen/GenCall.cpp). Neither register alone is the Pair.
+    /// swift/lib/IRGen/GenCall.cpp). A Double takes the next v register,
+    /// on its own count. No register alone is the struct.
     ///
     /// Nil for any other shape: one register or more than two, a
-    /// floating-point or narrower field, fields that share a word, and
-    /// every callee `awaitedDirectCallee` does not admit.
+    /// narrower field, fields that share a word, and every callee
+    /// `awaitedDirectCallee` does not admit.
     static func awaitedResultFields(
         into resume: UInt64, index: AsyncFuncletIndex, fieldMaps: [String: FieldMap],
         enumCaseIndex: EnumCaseIndex, classTypeIndex: ClassTypeIndex
@@ -2849,12 +2853,20 @@ public struct Disassembler: Sendable {
               registers.count == 2
         else { return nil }
         var fields: [String: String] = [:]
-        for (position, register) in registers.enumerated() {
+        // The two banks fill independently, in field order: `Mixed { n:
+        // UInt64, d: Double }` is n in x0 and d in d0.
+        var integers = 0, floats = 0
+        for register in registers {
             // The register is one whole field of eight bytes.
-            guard !register.isFloat,
-                  case .success(.whole(let name, _)) = map.lookup(offset: register.begin, bytes: word)
+            guard case .success(.whole(let name, _)) = map.lookup(offset: register.begin, bytes: word)
             else { return nil }
-            fields["x\(position)"] = name
+            if register.isFloat {
+                fields["v\(floats)"] = name
+                floats += 1
+            } else {
+                fields["x\(integers)"] = name
+                integers += 1
+            }
         }
         return fields
     }

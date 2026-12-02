@@ -33,6 +33,9 @@ func anAwaitedPairIsItsTwoFieldsIfPresent(image: String) async throws {
     #expect(try chain("second", in: functions) == ["let awaited1 = await AwaitedPair.pair(?)", "return awaited1.b"])
     #expect(try chain("first", in: functions)
         == ["let awaited1 = await AwaitedPair.pair(?)", "return (awaited1.a + 1)"])
+    // An integer and a Double: x0 and d0 (sprint A05-d).
+    #expect(try chain("mixedCount", in: functions)
+        == ["let awaited1 = await AwaitedPair.mixed(?)", "return (awaited1.n + 2)"])
     guard image == "libAwaitedPair.opt.dylib" else { return }
     // Unoptimized, these two leave through the context and are not read.
     #expect(try chain("spread", in: functions)
@@ -44,12 +47,12 @@ func anAwaitedPairIsItsTwoFieldsIfPresent(image: String) async throws {
     ])
 }
 
-/// Each result is not two word-sized integer fields, or its callee
+/// Each result is not two eight-byte fields, or its callee
 /// does not deliver them as its signature says.
 @Test(arguments: images)
 func anAwaitedResultOfAnotherShapeIsNotNamedIfPresent(image: String) async throws {
     guard let functions = try await functions(in: image) else { return }
-    for name in ["third", "mixedCount", "upperHalf", "unevenFirst", "maybeValue", "typedSecond"] {
+    for name in ["third", "upperHalf", "unevenFirst", "maybeValue", "typedSecond"] {
         let lines = try chain(name, in: functions)
         #expect(!lines.contains { $0.contains("awaited1") }, "\(name): \(lines)")
         #expect(lines.first?.hasPrefix("await AwaitedPair.") == true, "\(name): \(lines)")

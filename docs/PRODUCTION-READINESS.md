@@ -61,6 +61,49 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-01: sprint A05-d, an awaited integer and Double are x0 and d0
+
+**FIXED (completeness).** An awaited struct of one integer word and one
+Double resumes its caller with the integer in x0 and the Double in d0:
+the direct components are the continuation's parameters in field order,
+and the two register banks fill independently. Sprint A05-c named two
+integer words only, so on `awaitedmixed.swift`, `await mixed(x).n &+ 2`
+rendered `await AwaitedMixed.mixed(?)` and `return ?`, at -Onone and
+-O.
+
+`awaitedResultFields` now counts the two banks apart: an eight-byte
+float field takes the next v register, an integer field the next x.
+The resume's v register is seeded with the field under the same
+64-bit float result the one-register path uses, so nothing wider is
+promised. `countOf` reads `let awaited1 = await AwaitedMixed.mixed(?)`
+/ `return (awaited1.n + 2)` and `realOf` `return (awaited1.d * 3.0)`.
+With the Double declared first (`Flipped`) the registers are the same
+and the fields still land: `return (awaited1.n ^ 5)`, `return
+(awaited1.d + -7.0)`. Two Doubles are d0 and d1: `return (awaited1.y -
+awaited1.x)` at -O.
+
+Unnamed, each with a control: a Float field (four bytes of its
+register), three registers, and a typed-throws callee.
+
+Blast radius: 48 lines in each text view and 96 in JSON, in four
+images. The two new images carry five bindings and their resumes each;
+at -Onone `spread`'s resume writes `mem64[x9 + 0x8] = awaited1.y`
+where it wrote `d1`, before the indirect jump that was unresolved
+already. In `libAwaitedPair` (both levels) `mixedCount`, sprint
+A05-c's control for this shape, is now `let awaited1 = await
+AwaitedPair.mixed(?)` / `return (awaited1.n + 2)`. No other fixture
+and no swift-syntax dylib moved. Cost over 4,200 renders: instructions
++0.05%, footprint +0.10%.
+
+Verified: `AwaitedMixedTests` (2 tests), the updated `AwaitedPairTests`
+and `anAwaitedDoubleFieldKeepsItsWidth`, red under six mutations (the
+float on the shared register count, the integer on it, the float width
+erased, a float field declined, a narrow field admitted, any register
+count). Suite: 2,542 tests.
+
+Open: a Float or Float16 field, three or four direct registers, and
+the awaited call's own arguments (A05-g).
+
 ## 2026-12-01: sprint G02-c, a tuple result's buffer in x0 is no formal
 
 **FIXED (completeness).** A tuple result with one generic element and
