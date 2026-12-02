@@ -8564,6 +8564,7 @@ public struct Disassembler: Sendable {
 
     static let dispatchThunkPrefix = "dispatch thunk of "
 
+
     /// Each source parameter's register bank, how many registers of it the
     /// parameter takes, and its demangled type. A scalar takes one; so does an
     /// `inout` parameter of any type, which is passed as its address. A
@@ -11651,6 +11652,18 @@ public struct Disassembler: Sendable {
             // A dispatch through self's vtable already renders as `self.m(…)`.
             if site.selfValue == .unknown, !insn.isSelfDispatch, let callee = calleeByAddress[insn.address],
                Self.isClassInstanceMember(callee, classTypeIndex: classTypeIndex) {
+                site.selfValue = site.x20Value
+            }
+            // A dispatch thunk is entered with `self` in x20: a class
+            // method's object or metatype, a protocol requirement's value
+            // address or Self metatype. Its caller cannot leave that out,
+            // because the implementation is another module's. x20 is
+            // callee-saved, so a receiver set before an earlier call is
+            // still the receiver: `makeShape(n).area()` keeps the result
+            // buffer in x20 across `swift_getOpaqueTypeConformance2`, and
+            // read `area()`.
+            let isThunk = calleeByAddress[insn.address]?.hasPrefix(Self.dispatchThunkPrefix) == true
+            if site.selfValue == .unknown, isThunk {
                 site.selfValue = site.x20Value
             }
             // A member of a type this function proves is passed by address

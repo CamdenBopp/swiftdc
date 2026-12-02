@@ -61,6 +61,62 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-01: sprint X20-a, a dispatch thunk keeps the receiver that x20 already holds
+
+**FIXED (completeness).** A dispatch thunk is entered with `self` in
+x20: the object or metatype for a class method, the address of the
+value or the Self metatype for a protocol requirement. The caller
+cannot leave it out, because the implementation belongs to another
+module. x20 is callee-saved, so a caller sets it once and makes
+several calls. swiftdc read x20 as the receiver only when the caller
+wrote it after the previous call. On `thunkreceiver.swift`, `after`
+calls `sink(n)` and then `x.hashValue`, and the getter rendered as
+`dispatch thunk of Swift.Hashable.hashValue.getter()`, a call with no
+receiver.
+
+A call whose callee is a dispatch thunk now takes the value that x20
+holds at the call, whenever the caller wrote it. `after` reads
+`hashValue.getter(self: arg0)`. `twice` reads the same receiver for
+both calls at -O. `differ` reads `== infix(self: type metadata for A,
+?, ?)` for both comparisons. A receiver that has no name still has its
+place in the call: `makeIterator(self: ?)` and `next(self: ?)` in
+`count`, where the iterator is in a stack buffer that is sized at run
+time.
+
+The rule applies to dispatch thunks only. For every callee, at every
+Swift call, the same change moved 5,061 pseudocode lines in 224
+fixtures and gave a one-word struct's getter a receiver that it does
+not take (`ABIOneWord.a.getter(self: ?, …)`), so
+`aCalleeThatIsNoThunkTakesNoStaleReceiverIfPresent` pins that getter.
+
+This is the first change for the receiver audit of the comparison
+corpus (`Tools/ghidra-compare/corpus/packs`). That corpus has 55 calls
+through dispatch thunks, and 43 of them take an instance. Before this
+change 17 of the 43 rendered with no receiver. Now all 43 show one: 14
+are named and 29 read `self: ?`.
+
+Blast radius: 1,574 lines in structured, 1,512 in pseudo, 1,702 in the
+listing and 3,630 in JSON, in 26 images. After result names are
+normalized, 502 structured lines are thunk calls that gained a
+receiver, 282 are unchanged text under a new result number or a new
+`let`, and 4 are a call that is now bound because a thunk call names
+it as the receiver (`let r1 = BasicFormat.init(…)(self: r0, ?, ?, ?)`,
+then `rewrite(_:detach:)(self: r1, local_78, true)`). Of the 502
+receivers, 354 are `type metadata accessor for Swift.AnyKeyPath(0)` in
+one swift-syntax function that compares key paths, 63 are projected
+existential boxes, 38 are call results, 18 are arguments, 14 are
+locals, 7 are `?`, and 8 are other metadata or `self`. Cost over 4,216
+renders: instructions +0.08%, footprint -0.09%.
+
+Verified: `ThunkReceiverTests` (3 tests) red under two mutations (x20
+from before an earlier call not read, and the rule applied to every
+callee). Two branches that no test could reach were removed. Suite:
+2,550 tests.
+
+Open: the 29 receivers that read `self: ?` in the corpus. Most are the
+address of a stack buffer that is sized at run time (`sub x20, x9, x8;
+mov sp, x20`), which has no name (X20-b).
+
 ## 2026-12-01: sprint F08-b, a message that returns two doubles is read by member
 
 **FIXED (completeness).** A message whose result is a struct of two

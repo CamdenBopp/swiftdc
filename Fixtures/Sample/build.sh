@@ -617,6 +617,9 @@ $SWIFTC -parse-as-library -Osize -emit-library -module-name StoredResult storedr
 echo "==> an awaited two-word struct, one field per register (awaitedpair.swift, -Onone and -O)"
 $SWIFTC -parse-as-library -Onone -emit-library -module-name AwaitedPair awaitedpair.swift -o libAwaitedPair.dylib
 $SWIFTC -parse-as-library -O -emit-library -module-name AwaitedPair awaitedpair.swift -o libAwaitedPair.opt.dylib
+echo "==> a dispatch thunk's receiver in x20, set before an earlier call (thunkreceiver.swift, -Onone and -O)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name ThunkReceiver thunkreceiver.swift -o libThunkReceiver.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name ThunkReceiver thunkreceiver.swift -o libThunkReceiver.opt.dylib
 echo "==> a generic tuple result: one element through a buffer in x0, one direct (tuplebuffer.swift, -Onone and -O)"
 $SWIFTC -parse-as-library -Onone -emit-library -module-name TupleBuffer tuplebuffer.swift -o libTupleBuffer.dylib
 $SWIFTC -parse-as-library -O -emit-library -module-name TupleBuffer tuplebuffer.swift -o libTupleBuffer.opt.dylib
