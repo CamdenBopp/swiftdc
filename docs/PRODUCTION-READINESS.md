@@ -61,6 +61,38 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-02: a module named like a generic parameter keeps its result types
+
+**FIXED** (this commit). `callResultBank` leaves a result whose printed
+type holds a generic parameter unclassified, and the caller then shows
+the call wherever x0 is read. The check for a parameter is a capital
+letter with optional digits as a whole token, which is also how
+`M.Pair` and `P3.Pair` begin. shortmodule.swift built as module M
+rendered `makePair(x, 1).a &+ 5` as `return (M.makePair(arg0, 1) + 5)`,
+and `makeDI(x, 1.5).b &+ 5` and `makeDI(x, 1.5).a + 5` with the same
+call text for two different fields. Built under a long name the same
+source declines: the call as a statement, then `return (? + 5)`. A
+review agent reported it and it reproduced on this reduction.
+
+The module's name is now set aside before the check when it is the
+name the callee's own name starts with, and no word of the callee's
+name is that name alone. A parameter is declared as a word of its own,
+so `A.proj<A where A: A.HasPair>(A) -> A.Pair` keeps both readings and
+stays unclassified.
+
+Measured with `Tools/blast-radius.sh <4bf2744> <new> <out> --real
+--perf`: 9 files in each view (140 structured, 140 pseudo, 188 listing,
+414 JSON lines). 51 structured lines are the three new images. The
+other 89 are libF4 and libF6Classes at three levels, whose modules are
+named F4 and F6 and so had this defect: a class result is now bound
+(`let r0 = F4.Cell.__allocating_init(arg0, arg1)` and `mem64[x0 +
+0x10] = r0`, where the store read `x20`); a `F4.Pair` result is a
+binding and no longer one register; and three reads of x0 after a call
+that returns a Pair or `any Node` show `x0` or `?` where they showed
+`arg0` or the whole call. Those three are declines of the kind every
+long module name already gets. Cost over 4,284 renders: instructions
+-0.00%, footprint +0.26%.
+
 ## 2026-12-02: a loop entered at two blocks names no counter
 
 **FIXED** (this commit). `resolveLoopInductions` took the value a slot

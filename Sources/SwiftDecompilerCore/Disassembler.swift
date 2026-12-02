@@ -7503,7 +7503,8 @@ public struct Disassembler: Sendable {
         if twoWordStringTypes.contains(type) || type == "()" || type == "Swift.Never" { return .unknown }
         // A generic parameter's layout is its substitution's: a
         // specialization's printed `A1` may be a UInt in x0.
-        if containsGenericParameterToken(type) { return .unknown }
+        if containsGenericParameterToken(type),
+           !isNominalResult(type, of: callee) { return .unknown }
         switch swiftReturnRegister(forReturnType: type, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex) {
         case .integer?: return .integer
         case .floating?:
@@ -7512,6 +7513,24 @@ public struct Disassembler: Sendable {
             return oneFieldResultBank(type, fieldMaps: fieldMaps, enumCaseIndex: enumCaseIndex,
                                       classTypeIndex: classTypeIndex) ?? .notOneRegister
         }
+    }
+
+    /// Whether a result type that prints like a generic parameter only
+    /// does so through its module's name. A module named `M` or `P3`
+    /// makes `M.Pair` start as a parameter does, and its result was then
+    /// taken for one register: `makePair(x, 1).a + 5` read
+    /// `M.makePair(arg0, 1) + 5`. The module is the one the callee's own
+    /// name starts with. A parameter stands alone as a word somewhere in
+    /// the callee's name, where it is declared, and the module is always
+    /// followed by a `.`: a callee that has the module's name as a word
+    /// of its own (`A.proj<A where A: A.HasPair>(A) -> A.Pair`) has both
+    /// readings, and is not one.
+    static func isNominalResult(_ type: String, of callee: String) -> Bool {
+        guard let dot = callee.firstIndex(of: ".") else { return false }
+        let module = callee[..<dot]
+        let words = callee.split { !($0.isLetter || $0.isNumber || $0 == "_" || $0 == ".") }
+        guard !words.contains(where: { $0 == module }) else { return false }
+        return !containsGenericParameterToken(type.replacingOccurrences(of: "\(module).", with: "m."))
     }
 
     /// The register of a struct result whose whole value is one scalar

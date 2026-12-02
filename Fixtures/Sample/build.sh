@@ -1883,3 +1883,8 @@ python3 build-async-outlined-context.py
 
 echo "==> a loop entered at two blocks has no single counter start (sideentry.swift, -O)"
 $SWIFTC -parse-as-library -O -emit-library -module-name SideEntry sideentry.swift -o libSideEntry.opt.dylib
+
+echo "==> a module named like a generic parameter (shortmodule.swift as M, P3 and A, -O)"
+for module in M P3 A; do
+  $SWIFTC -parse-as-library -O -emit-library -module-name $module shortmodule.swift -o libShortModule.$module.dylib
+done
