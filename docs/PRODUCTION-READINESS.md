@@ -61,6 +61,29 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-01: sprint X20-c, a dispatch thunk call shows its receiver when x20 is not followed
+
+**FIXED (completeness).** A dispatch thunk is always entered with
+`self` in x20. Where swiftdc does not know what x20 holds at the call,
+the call rendered with no receiver at all, which reads as a call that
+takes none. Size-optimized code is the common case: an outlined helper
+sets x20, and the analysis does not follow it. In the comparison
+corpus, `sumAny` in `packs/g_Osize.dylib` read `dispatch thunk of
+Swift.Sequence.makeIterator()`.
+
+Such a call now shows the receiver's place as unknown:
+`makeIterator(self: ?)`.
+
+Blast radius: 282 lines in structured and pseudo, 424 in the listing
+and 800 in JSON, in 34 images (45 for the listing and JSON). Every one
+of the 141 changed structured lines is a call through a dispatch thunk
+that gained `self: ?`. Cost over 4,216 renders: instructions -0.02%,
+footprint -0.21%.
+
+Verified: `aDispatchThunkWithAnUnknownX20StillHasAReceiver`, a
+hand-built `bl thunk; ret`, red when the rule is removed. Suite: 2,551
+tests.
+
 ## 2026-12-01: sprint X20-a, a dispatch thunk keeps the receiver that x20 already holds
 
 **FIXED (completeness).** A dispatch thunk is entered with `self` in

@@ -11664,6 +11664,12 @@ public struct Disassembler: Sendable {
             // read `area()`.
             let isThunk = calleeByAddress[insn.address]?.hasPrefix(Self.dispatchThunkPrefix) == true
             if site.selfValue == .unknown, isThunk {
+                // Size-optimized code sets x20 in an outlined helper, and
+                // nothing here follows it: the call still has a receiver.
+                guard site.x20Value != .unknown else {
+                    selfValueBySite[insn.address] = .unknown
+                    continue
+                }
                 site.selfValue = site.x20Value
             }
             // A member of a type this function proves is passed by address

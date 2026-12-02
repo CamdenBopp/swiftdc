@@ -79,3 +79,40 @@ func aDispatchThunkWithAnUnnamedReceiverShowsTheSlotIfPresent(image: String) asy
     #expect(renders.contains { $0.contains("ABIOneWord.a.getter(") })
     #expect(!renders.contains { $0.contains("ABIOneWord.a.getter(self: ") })
 }
+
+/// Size-optimized code sets x20 in an outlined helper, which this
+/// analysis does not follow. A thunk call with an unknown x20 still shows
+/// its receiver, unknown: `bl thunk; ret` in a function that never wrote
+/// x20 reads `f(self: ?)`, never `f()`.
+@Test func aDispatchThunkWithAnUnknownX20StillHasAReceiver() async throws {
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent("thunk-receiver-\(UUID().uuidString).o")
+    let header: [UInt32] = [0xfeedfacf, 0x0100000c, 0, 1, 0, 0, 0, 0]
+    var data = Data(header.flatMap { word in (0..<4).map { UInt8(truncatingIfNeeded: word >> ($0 * 8)) } })
+    data.append(Data(count: 1024 - data.count))
+    try data.write(to: file)
+    defer { try? FileManager.default.removeItem(at: file) }
+    let function = try await withStableDependencies {
+        let machO = try BinaryLoader.load(path: file.path)
+        let resolver = Disassembler.ReferenceResolver(names: [:], stringRanges: [], machO: machO, demangleSymbol: { _ in nil })
+        let context = Disassembler.PerFunctionContext(resolver: resolver, swiftTargets: [0x2000],
+            objcIndex: ObjCMetadataIndex(methods: [:], fieldMaps: [:]),
+            fieldMaps: [:], selfIndex: SelfTypeIndex(bindings: [:]), vtableIndex: VTableIndex(),
+            enumCaseIndex: EnumCaseIndex(), payloadEnumIndex: PayloadEnumCaseIndex(), classTypeIndex: ClassTypeIndex(),
+            classParameterFields: ClassParameterFieldIndex(), asyncIndex: .empty, asyncChainSlots: [:])
+        // bl 0x2000; ret
+        let words: [UInt32] = [0x94000400, 0xd65f03c0]
+        let code = Data(words.flatMap { word in (0..<4).map { UInt8(truncatingIfNeeded: word >> ($0 * 8)) } })
+        let engine = try #require(CapstoneEngine())
+        let instructions = engine.disassemble(code, address: 0x1000).map {
+            Instruction(address: $0.address, text: $0.text, controlFlow: $0.controlFlow,
+                branchTarget: $0.branchTarget, detail: $0.detail,
+                callee: .kept($0.controlFlow == .call ? "dispatch thunk of M.P.f() -> Swift.Int" : nil))
+        }
+        let raw = DisassembledFunction(symbol: "_caller", demangledName: nil, startAddress: 0x1000,
+                                       instructions: instructions, source: .symbol)
+        return Disassembler(preset: .default).analyzeFunction(raw, context: context)
+    }
+    for output in [function.renderStructured(), function.renderPseudo()] {
+        #expect(output.contains("M.P.f(self: ?)"), Comment(rawValue: output))
+    }
+}
