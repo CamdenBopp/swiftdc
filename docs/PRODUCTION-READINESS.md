@@ -61,6 +61,50 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-02: sprint G02-d, two tuple result buffers keep their elements apart
+
+**FIXED (completeness).** A generic function that returns a pair of
+its two type parameters, `both<A, B>(A, B) -> (A, B)`, returns nothing
+directly. Each element goes through its own buffer, and the two buffer
+addresses arrive in x0 and x1, ahead of the formals: IRGen turns the x8
+convention off when there are several indirect results and adds one
+pointer per result in tuple order (`GenCall.cpp` 685 to 762, 2135 to
+2158). The formals follow in x2 and x3, and the metadata for A and B
+in x4 and x5, in the order the parameters were declared (`GenProto.cpp`
+215 to 332). Sprint G02-c placed one buffer beside a direct integer
+and declined this shape, so `both` rendered two unresolved indirect
+calls.
+
+The entry now places both buffers. `both` reads `initializeWithCopy
+value witness for A(&result.0, arg0)` and `initializeWithCopy value
+witness for B(&result.1, arg1)`. `reversed<A, B>(A, B) -> (B, A)`
+reads `B(&result.0, arg1)` and `A(&result.1, arg0)`: the buffers
+follow the result's order and the formals keep theirs. No tuple return
+is written, because naming the two destinations does not prove that
+both were written on every path.
+
+The rule holds for an ordinary free function with two unconstrained
+type parameters, each one formal and one result, that is named by its
+own symbol and neither throws nor is async. Three buffers, a call's
+arguments, and the shapes G02-c already declined stay as they were.
+
+A GPT 6.2 agent read the compiler source and drafted the change
+without running anything. All 29 of its source excerpts match the
+checkout line for line, the registers it predicted match the fixture's
+instructions, and every render it predicted was observed. One guard
+that no test covered, the function's own symbol name, got a unit test.
+
+Blast radius: 16 lines in each text view and 66 in JSON, in the two
+fixture images: the four witness calls of `both` and `reversed` per
+image, named where they were unresolved. Cost over 4,240 renders:
+instructions +0.14%, footprint +0.03%.
+
+Verified: `TupleBufferTests` (6 tests) red under eight mutations (one
+buffer counted, the formals after one buffer, the metadata after one
+buffer, both registers the same element, the destinations swapped, a
+call's layout admitted, any function source, a throwing function
+admitted). Suite: 2,558 tests.
+
 ## 2026-12-02: sprint A05-e, an awaited result in a buffer stays unnamed, and a test says so
 
 **OPEN, with a guard (tests).** An awaited call whose result does not

@@ -44,9 +44,27 @@ func aTupleResultBufferIsNoFormalIfPresent(image: String) async throws {
 }
 
 @Test(arguments: images)
+func twoTupleResultBuffersKeepTheirElementsIfPresent(image: String) async throws {
+    guard let bodies = try await bodies(in: image) else { return }
+    // Predicted, not observed. Require each witness independently of call order.
+    let expected = [
+        ("both", ["initializeWithCopy value witness for A(&result.0, arg0)",
+                  "initializeWithCopy value witness for B(&result.1, arg1)"]),
+        ("reversed", ["initializeWithCopy value witness for B(&result.0, arg1)",
+                      "initializeWithCopy value witness for A(&result.1, arg0)"]),
+    ]
+    for (name, lines) in expected {
+        for body in try #require(bodies[name], "\(name)") {
+            for line in lines { #expect(body.contains(line), "\(image) \(name):\n\(body)") }
+            #expect(!body.contains("return ("), "\(image) \(name):\n\(body)")
+        }
+    }
+}
+
+@Test(arguments: images)
 func aTupleResultOfAnotherShapeIsNotPlacedIfPresent(image: String) async throws {
     guard let bodies = try await bodies(in: image) else { return }
-    for name in ["both", "real", "triple", "named"] {
+    for name in ["threeBuffers", "real", "triple", "named"] {
         for body in try #require(bodies[name], "\(name)") {
             #expect(!body.contains("result.") && !body.contains("arg0") && !body.contains("arg1"),
                     "\(image) \(name):\n\(body)")
@@ -72,4 +90,33 @@ func aTupleResultOfAnotherShapeIsNotPlacedIfPresent(image: String) async throws 
     #expect(Disassembler.leadingTupleResultBuffers(head + "(A, B)") == nil)
     #expect(Disassembler.leadingTupleResultBuffers(head + "(Swift.Int, Swift.Int)") == 0)
     #expect(Disassembler.leadingTupleResultBuffers(head + "A") == 0)
+}
+
+@Test func twoTupleResultBuffersRequireAnOrdinaryUnconstrainedPair() {
+    let pair = "M.f<A, B>(A, B) -> (A, B)"
+    #expect(Disassembler.leadingTupleResultBuffers(pair) == 2)
+    #expect(Disassembler.leadingTupleResultBuffers("M.f<A, B>(A, B) -> (B, A)") == 2)
+    #expect(Disassembler.tupleResultBufferElement(pair) == nil)
+    #expect(Disassembler.unconstrainedGenericMetadataRegisters(
+        callee: pair, enumCaseIndex: EnumCaseIndex(), classTypeIndex: ClassTypeIndex(), fieldMaps: [:]
+    ).isEmpty)
+    for name in ["M.f<A, B>(A, B) async -> (A, B)", "M.f<A, B>(A, B) throws -> (A, B)",
+                 "M.Box.f<A, B>(A, B) -> (A, B)", "static M.f<A, B>(A, B) -> (A, B)",
+                 "M.f<A, B where A: M.P>(A, B) -> (A, B)", "M.f<A, B>(A, B) -> (A, A)",
+                 "M.f<A, B>(A, B) -> (A, B, B)", "M.f<A, B>(B, A) -> (A, B)"] {
+        #expect(!Disassembler.hasTwoLeadingTupleResultBuffers(name), "\(name)")
+    }
+}
+
+/// The two destinations are placed only at an entry whose name is its
+/// own symbol's. A body named some other way gets no formal placed.
+@Test func twoTupleResultBuffersNeedTheFunctionsOwnSymbolName() {
+    func registers(source: RecoverySource) -> [String: Int]? {
+        let function = DisassembledFunction(
+            symbol: "_$s1M4pairyx_q_tx_q_tr0_lF", demangledName: "M.pair<A, B>(A, B) -> (A, B)",
+            startAddress: 0, instructions: [], source: source)
+        return Disassembler.swiftArgumentRegisters(of: function, keepingProvenPrefix: true)?.scalars
+    }
+    #expect(registers(source: .symbol) == ["x2": 0, "x3": 1])
+    #expect(registers(source: .address) == nil)
 }

@@ -313,10 +313,9 @@ public indirect enum AbstractValue: Equatable, Sendable {
     /// `addOpaquePointerParameter` after the error result). Unknown as a
     /// value; a store through it is the error thrown.
     case typedErrorBuffer
-    /// The buffer one element of this function's tuple result is returned
-    /// through, passed ahead of the formals from x0 beside a direct
-    /// element: `split<A>(A, Int) -> (A, Int)` writes its A through x0 and
-    /// returns the Int in x0.
+    /// The incoming destination for one tuple result element. It arrives
+    /// ahead of the formals, either alone beside a direct result or with
+    /// another destination in the following register.
     case tupleResultBuffer(element: Int)
     /// The address of a stack buffer whose size is computed at run time:
     /// what a register holds when sp is moved to it after a
@@ -890,12 +889,14 @@ public struct ValueTracer: Sendable {
     private func seedingTypedErrorBuffer(_ state: State) -> State {
         var state = state
         if let register = typedErrorBufferRegister { state[.x(register)] = .typedErrorBuffer }
-        if let element = tupleResultBufferElement { state[.x(0)] = .tupleResultBuffer(element: element) }
+        for (register, element) in tupleResultBufferElements.enumerated() {
+            state[.x(register)] = .tupleResultBuffer(element: element)
+        }
         return state
     }
-    /// The element of this function's tuple result whose buffer arrives
-    /// in x0, ahead of the formals, where that is proven.
-    var tupleResultBufferElement: Int?
+    /// The tuple element for each proven leading destination register,
+    /// starting at x0. The element index need not equal the register index.
+    var tupleResultBufferElements: [Int] = []
 
     public init(calleeConventions: [UInt64: CalleeResultConvention] = [:], asyncContextSlots: [Int: AbstractValue] = [:],
                 entryHasResultBuffer: Bool = true) {

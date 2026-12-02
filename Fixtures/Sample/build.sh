@@ -620,7 +620,7 @@ $SWIFTC -parse-as-library -O -emit-library -module-name AwaitedPair awaitedpair.
 echo "==> a dispatch thunk's receiver in x20, set before an earlier call (thunkreceiver.swift, -Onone and -O)"
 $SWIFTC -parse-as-library -Onone -emit-library -module-name ThunkReceiver thunkreceiver.swift -o libThunkReceiver.dylib
 $SWIFTC -parse-as-library -O -emit-library -module-name ThunkReceiver thunkreceiver.swift -o libThunkReceiver.opt.dylib
-echo "==> a generic tuple result: one element through a buffer in x0, one direct (tuplebuffer.swift, -Onone and -O)"
+echo "==> generic tuple results with one or two leading buffers (tuplebuffer.swift, -Onone and -O)"
 $SWIFTC -parse-as-library -Onone -emit-library -module-name TupleBuffer tuplebuffer.swift -o libTupleBuffer.dylib
 $SWIFTC -parse-as-library -O -emit-library -module-name TupleBuffer tuplebuffer.swift -o libTupleBuffer.opt.dylib
 echo "==> a String split between x7 and the stack, and the formals after it (splitstring.swift, -Onone and -O)"

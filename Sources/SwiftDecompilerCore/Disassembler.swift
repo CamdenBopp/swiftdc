@@ -7837,7 +7837,9 @@ public struct Disassembler: Sendable {
         callee name: String, enumCaseIndex: EnumCaseIndex, classTypeIndex: ClassTypeIndex,
         fieldMaps: [String: FieldMap]
     ) -> [String: String] {
-        genericMetadataRegisters(
+        // Only the declaration's entry places these two destinations.
+        guard !hasTwoLeadingTupleResultBuffers(name) else { return [:] }
+        return genericMetadataRegisters(
             named: name, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex, fieldMaps: fieldMaps
         ) { names in
             guard !name.contains(" where "),
@@ -8211,6 +8213,7 @@ public struct Disassembler: Sendable {
         // A tuple result with a generic element takes its buffers first,
         // from x0 (`dup<A>(A) -> (A, A)` receives its A in x2).
         guard let resultBuffers = Self.leadingTupleResultBuffers(name),
+              resultBuffers < 2 || (function.source == .symbol && function.analysisName == name),
               let paramsRange = DisassembledFunction.outermostArgumentListRange(of: signature)
         else { return nil }
         let parameters = DisassembledFunction.splitTopLevelArguments(signature[paramsRange])
@@ -8601,17 +8604,40 @@ public struct Disassembler: Sendable {
         return result.hasPrefix("(") && !result.hasPrefix("()") && mentionsGenericParameter(result, Set(names))
     }
 
-    /// How many buffers a function's result puts ahead of its formals, from
-    /// x0. A tuple result with a generic element returns that element
-    /// through a buffer passed as a leading argument and the rest directly
-    /// (GenCall.cpp, the indirect results of a native signature): `split<A>(
-    /// A, Int) -> (A, Int)` is `i64 (ptr %0, ptr %x, i64 %n, ptr %T)`, the Int
-    /// back in x0. Zero for any other result; one for a pair of a bare type
-    /// parameter and a word-sized integer; nil for a tuple this does not
-    /// place.
+    /// The count of leading result buffers, not including any result in x8.
+    /// A supported pair has one buffer beside a direct integer, or two
+    /// buffers with no direct result. An unsupported generic tuple is nil.
     static func leadingTupleResultBuffers(_ callee: String) -> Int? {
         guard returnsGenericTupleFromX0(callee) else { return 0 }
+        if hasTwoLeadingTupleResultBuffers(callee) { return 2 }
         return tupleResultBufferElement(callee) == nil ? nil : 1
+    }
+
+    /// An ordinary free function with two unconstrained type parameters,
+    /// each used as one formal and one result. IRGen disables sret when
+    /// there are two indirect results and appends both pointers in tuple
+    /// order before the formals (GenCall.cpp, `expandIndirectResults`).
+    static func hasTwoLeadingTupleResultBuffers(_ callee: String) -> Bool {
+        guard let signature = DisassembledFunction.splitSignature(callee),
+              !signature.isAsync, !signature.isThrowing,
+              let range = DisassembledFunction.outermostArgumentListRange(of: signature.head),
+              range.upperBound < signature.head.endIndex,
+              signature.head.index(after: range.upperBound) == signature.head.endIndex
+        else { return false }
+        let head = signature.head[..<range.lowerBound].dropLast()
+        guard let open = head.firstIndex(of: "<"), head.hasSuffix(">"),
+              head[..<open].wholeMatch(of: #/[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*/#) != nil
+        else { return false }
+        let names = head[head.index(after: open)..<head.index(before: head.endIndex)]
+            .split(separator: ",", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces) }
+        let result = signature.result.trimmingCharacters(in: .whitespaces)
+        guard names.count == 2, Set(names).count == names.count,
+              names.allSatisfy({ $0.wholeMatch(of: #/[A-Z][0-9]*/#) != nil }),
+              DisassembledFunction.splitTopLevelArguments(signature.head[range]) == names,
+              result.hasPrefix("("), result.hasSuffix(")"), result.count > 2
+        else { return false }
+        let elements = DisassembledFunction.splitTopLevelArguments(result.dropFirst().dropLast())
+        return elements == names || elements == Array(names.reversed())
     }
 
     /// The element of such a pair that is returned through the buffer in
@@ -10667,12 +10693,16 @@ public struct Disassembler: Sendable {
         let typedErrorBufferRegister = Self.typedErrorBufferRegister(
             of: function, entry: entry, fieldMaps: typeFieldMaps, enumCaseIndex: enumCaseIndex)
         tracer.typedErrorBufferRegister = typedErrorBufferRegister
-        // The entry's formals were placed past this buffer
-        // (`swiftArgumentRegisters`), under the same name.
-        let tupleResultBufferElement: Int? = if case .swiftFunction? = entry, let name = function.layoutName {
-            Self.tupleResultBufferElement(name)
-        } else { nil }
-        tracer.tupleResultBufferElement = tupleResultBufferElement
+        // Only the mixed pair has a direct value for the return renderer.
+        // Naming the two destinations does not prove any writes to them.
+        let tupleResultBufferElement: Int?
+        if case .swiftFunction? = entry, let name = function.layoutName {
+            tupleResultBufferElement = Self.tupleResultBufferElement(name)
+            tracer.tupleResultBufferElements = Self.hasTwoLeadingTupleResultBuffers(name)
+                ? [0, 1] : tupleResultBufferElement.map { [$0] } ?? []
+        } else {
+            tupleResultBufferElement = nil
+        }
         tracer.callResultBank = { callee in
             Self.callResultBank(of: callee, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex, fieldMaps: typeFieldMaps, cache: callResultBanks)
         }

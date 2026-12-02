@@ -19,9 +19,16 @@ extension Int: Marked { public var mark: Int { self &+ 1 } }
 // Two formals after the buffer and a UInt beside it: returns m ^ n.
 @inline(never) public func wide<T>(_ x: T, _ m: UInt, _ n: UInt) -> (T, UInt) { (x, m ^ n) }
 
-// Controls: none of these is placed.
-// Two buffers, x0 and x1 (sprint G02-d).
+// IRGen places two indirect result pointers in tuple order, before the
+// formals and metadata. This copies t into result.0 and u into result.1.
 @inline(never) public func both<T, U>(_ t: T, _ u: U) -> (T, U) { (t, u) }
+// The destinations are reversed by type, but the formals and metadata are
+// in the same order as in both. This copies u into result.0 and t into result.1.
+@inline(never) public func reversed<T, U>(_ t: T, _ u: U) -> (U, T) { (u, t) }
+
+// The following controls are not placed by the tuple buffer rule.
+// This copies t, u and v into three distinct destinations in that order.
+@inline(never) public func threeBuffers<T, U, V>(_ t: T, _ u: U, _ v: V) -> (T, U, V) { (t, u, v) }
 // The direct element is in d0.
 @inline(never) public func real<T>(_ x: T, _ d: Double) -> (T, Double) { (x, d * 2) }
 // Two direct elements beside the buffer.
