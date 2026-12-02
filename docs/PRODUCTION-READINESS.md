@@ -61,6 +61,35 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-02: a vtable call keeps its receiver whatever one body reads
+
+**FIXED** (this commit). A call to a function of the image shows a
+receiver only when that function's body is proven to read x20 on
+entry. A call through a vtable slot is named for the declared class's
+implementation, and that body is one of several the call can reach.
+`a.speak(n)` in slotreceiver.swift, where `Base.speak` returns 7 and
+`Sub.speak` returns `n &+ tail`, read `Base.speak(arg0)` in a
+whole-image run. A filtered run has no summary of the callee and
+showed `Base.speak(self: arg1, arg0)`, so the text also depended on
+the filter. A review agent reported it and it reproduced on this
+reduction.
+
+A call through a register (`blr`) is no longer judged by that one
+body. A direct call still is, and a dispatch through self's own table
+keeps its `self.m(…)` form.
+
+Measured with `Tools/blast-radius.sh <2c47a79> <new> <out> --real
+--perf`: 4 files in each view (40 structured, 40 pseudo, 58 listing,
+110 JSON lines): the new image and libF6Classes at three levels, where
+`F6.Base.epsilon(5)` now reads `F6.Base.epsilon(self: r0, 5)` and `r0`
+is the object `F6.make` returned. Cost over 4,288 renders:
+instructions -0.06%, footprint -0.32%.
+
+Open: a vtable call on a class with no stored property is not named at
+all (`indirect_call`). The other summaries of the named implementation
+(clobbered registers, preserved fields, unwritten results) are still
+applied to a slot call and are not proven safe for an override.
+
 ## 2026-12-02: a witness named by its requirement shows its receiver
 
 **FIXED** (this commit). A witness is entered with `self` in x20. A
@@ -85,10 +114,6 @@ that holds a copy of a generic field (`self: buffer0`), 1 a local, and
 (self + ?)`, a generic class's field at an offset computed at run
 time. Cost over 4,284 renders: instructions +0.06%, footprint
 -0.12%.
-
-Open: a vtable call keeps its receiver only when the body of the
-declared class's implementation reads x20, and that body is one of
-several the call can reach.
 
 ## 2026-12-02: a class-bound existential's witness call lists no metadata
 

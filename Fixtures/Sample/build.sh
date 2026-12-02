@@ -1888,3 +1888,6 @@ echo "==> a module named like a generic parameter (shortmodule.swift as M, P3 an
 for module in M P3 A; do
   $SWIFTC -parse-as-library -O -emit-library -module-name $module shortmodule.swift -o libShortModule.$module.dylib
 done
+
+echo "==> a vtable call's receiver when the base body ignores self (slotreceiver.swift, -O)"
+$SWIFTC -parse-as-library -O -emit-library -module-name SlotReceiver slotreceiver.swift -o libSlotReceiver.opt.dylib

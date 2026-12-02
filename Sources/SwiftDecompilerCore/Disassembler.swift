@@ -11927,7 +11927,14 @@ public struct Disassembler: Sendable {
             // An in-image receiver requires positive entry-x20 use. A MAY
             // read of an overlapping save through an escaped frame proves
             // no context-self ABI and must not replace an ordinary argument.
-            if let target = insn.branchTarget, let summary = registerSummaries[target],
+            // A call through a register reaches the body its target was
+            // named from or any override of it: `a.speak(n)` on a `Base`
+            // whose own `speak` ignores `self` read `Base.speak(arg0)`,
+            // and `Sub.speak` reads a field of that receiver. One body
+            // that does not read x20 decides nothing for such a call. A
+            // dispatch through self's own table already reads `self.m(…)`.
+            let throughRegister = insn.text.hasPrefix("blr") && !insn.isSelfDispatch
+            if !throughRegister, let target = insn.branchTarget, let summary = registerSummaries[target],
                summary.provenEntryRegisterReads & (1 << 20) == 0 {
                 continue
             }
