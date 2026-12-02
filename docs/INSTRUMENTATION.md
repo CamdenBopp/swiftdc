@@ -270,7 +270,9 @@ call's result.
 
 The `call-threw` leaf is x21 after a typed-throwing call at `site`:
 non-zero where it threw. It is a flag, not the error, and no render
-prints it; `call-error` is the untyped call's error value.
+prints it; `call-error` is the untyped call's error value. `call-left-error`
+is x21 after a call at `site` that was entered with x21 zero and whose
+callee is not proven to keep it.
 
 ```json
 {"schema":"swiftdc-value/1","expression":{"kind":"binary","operator":"unsigned-less",

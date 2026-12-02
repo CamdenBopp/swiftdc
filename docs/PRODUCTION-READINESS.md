@@ -61,6 +61,45 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-02: the tracer holds what a call left in an armed x21
+
+**FIXED** (this commit). A caller arms x21 with zero before a call. The
+tracer named x21 afterwards only where the callee's signature throws.
+After any other callee it held nothing, so the error check that
+followed was recognised only by the structurer, from the text of the
+instructions. That rule calls every test of x21 an error check once
+the function zeroes x21 anywhere, and it reads a loaded or copied value
+as an error (the open entry below).
+
+x21 after a call entered with x21 zero is now a value of that call
+(`callLeftError`): zero where the call returned and non-zero where it
+threw. A callee that throws nothing hands the zero back, so the claim
+holds for any callee that is not proven to keep x21. A test of that
+value, or of a typed call's flag, against zero is written as the
+branch's condition by the enrichment. The value itself names nothing
+and renders as none.
+
+Measured with `Tools/blast-radius.sh <271470f> <new> <out> --real
+--perf`: 12 files and 42 lines in the structured view, 1 file and 6
+lines in pseudo, 58 files in the listing (271 new `cond:` notes) and
+JSON. Eighteen conditions go from `x21 != 0` or `x21 == 0` to `error
+!= nil` or `error == nil`. Each tests a typed call's flag in a function
+the text rule did not cover, such as `F4.runStash` and `F3Errors.loopT`.
+Three calls in the stripped libSwiftParserDiagnostics go from
+`sub_3624()` to `sub_3624(…)`. Those sites had no recorded state
+before, and every other call of the same callee already read `(…)`.
+Cost over 4,292 renders: instructions +0.12%, footprint -1.24%.
+
+**OPEN.** The structurer's text rule still runs for a test the tracer
+does not prove. Counted over the fixtures and five toolchain
+libraries, it renders 475 error checks. The tracer proves 224 of them
+after this commit. In libSwiftSyntax the rule prints `error == nil`
+for `ldr x21, [x8, #0x8]; cbz x21` and for `mov x21, x2; …; cbz x21`,
+which test a field and an argument. The rule comes out once the tracer
+also follows x21 from the entry of a throwing function and through a
+register that saves it across a join.
+
+
 ## 2026-12-02: a vtable call keeps its receiver whatever one body reads
 
 **FIXED** (this commit). A call to a function of the image shows a

@@ -57,7 +57,9 @@ private func nonThrowingContractBody(_ words: [UInt32], trusted: Bool, name: Str
                 tracer.callFactsCache = cache
                 if inImage { tracer.inImageCallTargets = [0x2000] }
                 let result = tracer.analyze(function).exitValues[0x100c]
-                #expect(result == (trusted ? .immediate(0) : nil))
+                // Untrusted, the zero is what the call at 0x1004 left: zero
+                // unless it threw.
+                #expect(result == (trusted ? .immediate(0) : .callLeftError(0x1004)))
                 #expect(ValueTracer.CallFacts(function.instructions[1]).provablyDoesNotThrow == trusted)
                 #expect(ValueTracer.provablyDoesNotThrow(function.instructions[1]) == trusted)
             }
@@ -405,7 +407,7 @@ private func swiftErrorBodyCall(at start: UInt64, to target: UInt64) -> [UInt32]
                     if inImage { tracer.inImageCallTargets = [0x2000] }
                     let result = tracer.analyze(function).exitValues[0x100c]
                     if trusted { #expect(result == .immediate(0)) }
-                    else if name == "body_error_leaf" { #expect(result == nil) }
+                    else if name == "body_error_leaf" { #expect(result == .callLeftError(0x1004)) }
                     else { #expect(result != .immediate(0)) }
                     #expect(ValueTracer.CallFacts(instructions[1]).provablyDoesNotThrow == trusted)
                     #expect(ValueTracer.provablyDoesNotThrow(instructions[1]) == trusted)

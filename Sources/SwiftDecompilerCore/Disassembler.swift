@@ -10432,7 +10432,7 @@ public struct Disassembler: Sendable {
     /// Whether a value is, or is built from, a typed-throwing call's flag.
     static func mentionsTypedFlag(_ value: AbstractValue) -> Bool {
         switch value {
-        case .callThrew: true
+        case .callThrew, .callLeftError: true
         case .loadedFrom(let base, _): mentionsTypedFlag(base)
         case .unary(_, let operand): mentionsTypedFlag(operand)
         case .binary(_, let lhs, let rhs): mentionsTypedFlag(lhs) || mentionsTypedFlag(rhs)
@@ -10479,6 +10479,18 @@ public struct Disassembler: Sendable {
     }
 
     /// `error == nil` or `error != nil` of one call's error token.
+    /// For a test against zero of the x21 a call left, where that x21 is
+    /// a flag and no nameable error: whether the test holds where the call
+    /// threw. Nil for any other condition.
+    static func callOutcomeTest(_ condition: AbstractValue) -> Bool? {
+        guard case .binary(let op, let lhs, let rhs) = condition, op == .equal || op == .notEqual else { return nil }
+        switch (lhs, rhs) {
+        case (.callThrew, .immediate(0)), (.immediate(0), .callThrew),
+             (.callLeftError, .immediate(0)), (.immediate(0), .callLeftError): return op == .notEqual
+        default: return nil
+        }
+    }
+
     static func isCallErrorTest(_ condition: AbstractValue) -> Bool {
         guard case .binary(let op, let lhs, let rhs) = condition, op == .equal || op == .notEqual else { return false }
         switch (lhs, rhs) {
@@ -10768,7 +10780,7 @@ public struct Disassembler: Sendable {
                 // Async plumbing: the context pointer, the continuation, and an
                 // unproven context slot are not source values.
                 return .unknown
-            case .callThrew:
+            case .callThrew, .callLeftError:
                 // A typed call's x21 flag is no value: only the forwarding
                 // exit reads it, from the tracer's own facts.
                 return .unknown
@@ -13768,7 +13780,7 @@ public struct Disassembler: Sendable {
                 return "arg\(index)"
             case .callError(let site):
                 return Self.callErrorName(site, among: analysis.callErrorSites)
-            case .callThrew:
+            case .callThrew, .callLeftError:
                 // A flag, never a value (`sanitizeValue` drops it first).
                 return unknownRenderedValue()
             case .local(let id):
@@ -16501,7 +16513,15 @@ public struct Disassembler: Sendable {
             // Only clean comparisons are baked: a call-result operand is left to
             // the structurer's text path, which inlines the send (`[x isKind…]`)
             // more readably than `([x isKind…] != 0)`.
-            if insn.controlFlow == .conditionalBranch,
+            if insn.controlFlow == .conditionalBranch, let raw = analysis.branchConditions[insn.address],
+               let thrown = Self.callOutcomeTest(raw) {
+                // A test of x21 that a call alone wrote: its error check.
+                // The tracer proves it, so a value loaded or copied into
+                // x21 since is never read as one.
+                let rendered = thrown ? "error != nil" : "error == nil"
+                facts.condition = rendered
+                sourceNotes.append("cond: \(rendered)")
+            } else if insn.controlFlow == .conditionalBranch,
                let raw = analysis.branchConditions[insn.address] {
                 let condition = sanitizeValue(raw)
                 var callResults = Set<UInt64>()

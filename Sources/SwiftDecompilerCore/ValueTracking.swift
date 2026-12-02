@@ -188,6 +188,13 @@ public indirect enum AbstractValue: Equatable, Sendable {
     /// It exists so two selects on the same flag can be read as one
     /// outcome (`forward`: `csel x21, …; csinc x0, …` on `cmp x21, #0`).
     case callThrew(UInt64)
+    /// What the call at this instruction address left in x21, where x21
+    /// was zero before it and the callee is not shown to keep it: non-zero
+    /// where the call threw, zero where it returned. A callee that throws
+    /// nothing hands the zero back, so this holds whatever the callee is.
+    /// Whether a non-zero is the error or a typed call's flag is not
+    /// known, so this names no value and renders as none.
+    case callLeftError(UInt64)
     /// A named source-level method argument. Objective-C's explicit arguments
     /// begin in x2 (after `self` and `_cmd`), so metadata can seed these without
     /// guessing and keep `arg0` alive through register moves and stack spills.
@@ -2060,7 +2067,7 @@ public struct ValueTracer: Sendable {
     /// register afterwards is not the call's error alone.
     static func mayBeArmed(_ value: AbstractValue?) -> Bool {
         switch value {
-        case nil, .unknown?, .immediate(0)?, .callError?, .callThrew?: true
+        case nil, .unknown?, .immediate(0)?, .callError?, .callThrew?, .callLeftError?: true
         // Where two paths meet: the catch's re-armed zero and the error
         // register of the call that returned.
         case .select(_, let whenTrue, let whenFalse)?: mayBeArmed(whenTrue) && mayBeArmed(whenFalse)
@@ -2563,7 +2570,7 @@ public struct ValueTracer: Sendable {
             // stripped throwing method rendered its error check `if (0 != 0)`
             // and its result `return 1`.
             if registers[.x(21)] == .immediate(0), !call.provablyDoesNotThrow {
-                registers[.x(21)] = .unknown
+                registers[.x(21)] = .callLeftError(insn.address)
             }
             if call.returnsArgument, incomingX0 != .unknown {
                 // An unknown object handed through stays the call's result:
