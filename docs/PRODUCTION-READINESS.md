@@ -61,6 +61,52 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-02: the tracer follows the armed x21 from a throwing function's entry
+
+**FIXED** (this commit). A function whose signature throws is entered
+with x21 armed by its caller. It does not zero x21 again: it keeps the
+register in a callee-saved one (`mov x19, x21` … `mov x21, x19; blr x25;
+cbz x21`). The tracer held nothing for x21 on entry, so none of these
+tests was proven. `OperatorTable.lookupPrecedence` in libSwiftOperators
+is one.
+
+x21 on entry to a Swift function whose own signature throws is now
+`armedErrorRegister`: zero, or non-zero where an earlier call threw. An
+async function and a specialization whose thrown type is `Never` are
+left out. A call entered with that value, or with what an earlier
+unnamed call left, leaves `callLeftError` of its own. Where paths meet
+with different error register values in one of x19 to x28, the register
+keeps `armedErrorRegister`. A literal zero on entry was tried first and
+dropped: it made `ErrorCarrier.quint`, which copies a five-word result
+out through a buffer, render `return r0`.
+
+A value that names no error is no longer part of a call site's
+recorded state. Recorded, it changed how the arguments of a callee of
+unproven arity were laid out: a witness thunk's `encode(contentsOf:)(…)`
+became `encode(contentsOf:)()`.
+
+Measured with `Tools/blast-radius.sh <62dcb2f> <new> <out> --real
+--perf`: 5 structured files and 20 lines, 1 pseudo file and 6 lines, 16
+files in the listing and JSON. Seven conditions go from a raw `x21`
+test to `error != nil` or `error == nil`. Three calls in the stripped
+libSwiftParserDiagnostics go back from `sub_3624(…)` to `sub_3624()`,
+the render they had before the previous commit. Cost over 4,292
+renders: instructions +0.22%, footprint +1.89%.
+
+Of the 475 error checks the structurer's text rule renders, the tracer
+now proves 344.
+
+**OPEN.** A call site with no recorded state renders `sub_3624()` for a
+callee whose other sites render `sub_3624(…)`, and a site with state
+and no known argument can render `()` for a callee of unproven arity.
+The argument layout should not depend on whether a site has a record.
+
+**OPEN.** `tryHidden` in the stripped error probe zeroes x21 and calls
+a function whose body writes x21. A callee that writes a callee-saved
+register may be an outlined fragment, so the tracer claims nothing of
+x21 after it and that error check is not proven.
+
+
 ## 2026-12-02: the tracer holds what a call left in an armed x21
 
 **FIXED** (this commit). A caller arms x21 with zero before a call. The

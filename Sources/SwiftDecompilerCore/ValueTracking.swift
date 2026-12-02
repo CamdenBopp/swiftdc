@@ -195,6 +195,12 @@ public indirect enum AbstractValue: Equatable, Sendable {
     /// Whether a non-zero is the error or a typed call's flag is not
     /// known, so this names no value and renders as none.
     case callLeftError(UInt64)
+    /// The error register with no one call's error in it: zero, or
+    /// non-zero where a call before this point threw. x21 holds it on
+    /// entry to a function whose signature throws, where the caller armed
+    /// it, and a register holds it where paths meet with different error
+    /// register values. It names no call and no value, and renders as none.
+    case armedErrorRegister
     /// A named source-level method argument. Objective-C's explicit arguments
     /// begin in x2 (after `self` and `_cmd`), so metadata can seed these without
     /// guessing and keep `arg0` alive through register moves and stack spills.
@@ -897,8 +903,13 @@ public struct ValueTracer: Sendable {
     /// (`AbstractValue.typedErrorBuffer`), where that is proven.
     var typedErrorBufferRegister: Int?
 
+    /// Whether x21 on entry is the caller's armed error register: the
+    /// function's own signature throws.
+    var entryArmsErrorRegister = false
+
     private func seedingTypedErrorBuffer(_ state: State) -> State {
         var state = state
+        if entryArmsErrorRegister { state[.x(21)] = .armedErrorRegister }
         if let register = typedErrorBufferRegister { state[.x(register)] = .typedErrorBuffer }
         for (register, element) in tupleResultBufferElements.enumerated() {
             state[.x(register)] = .tupleResultBuffer(element: element)
@@ -2067,11 +2078,45 @@ public struct ValueTracer: Sendable {
     /// register afterwards is not the call's error alone.
     static func mayBeArmed(_ value: AbstractValue?) -> Bool {
         switch value {
-        case nil, .unknown?, .immediate(0)?, .callError?, .callThrew?, .callLeftError?: true
+        case nil, .unknown?, .immediate(0)?, .callError?, .callThrew?, .callLeftError?, .armedErrorRegister?: true
         // Where two paths meet: the catch's re-armed zero and the error
         // register of the call that returned.
         case .select(_, let whenTrue, let whenFalse)?: mayBeArmed(whenTrue) && mayBeArmed(whenFalse)
         default: false
+        }
+    }
+
+    /// Whether a value is proven to be what the error register holds: the
+    /// zero it is armed with, or what a call left in it.
+    static func isErrorRegisterValue(_ value: AbstractValue?) -> Bool {
+        switch value {
+        case .immediate(0)?, .callError?, .callThrew?, .callLeftError?, .armedErrorRegister?: true
+        default: false
+        }
+    }
+
+    /// Whether a value is the error register with no call's own error or
+    /// typed flag in it: zero, or non-zero where some earlier call threw.
+    /// A call entered with it leaves the same kind of value. A named
+    /// error or a typed flag stays that call's, for the catch that reads it.
+    static func isUnnamedErrorRegisterValue(_ value: AbstractValue?) -> Bool {
+        switch value {
+        case .immediate(0)?, .callLeftError?, .armedErrorRegister?: true
+        default: false
+        }
+    }
+
+    /// The callee-saved registers a function keeps its error register in
+    /// across a join (`mov x19, x21` … `mov x21, x19`), x21 among them.
+    private static let errorRegisterHomes: [Location] = (19...28).map { .x($0) }
+
+    /// Where every incoming path holds an error register value in the same
+    /// register and the paths disagree on which, the register still holds
+    /// one: the plain intersection dropped it.
+    private static func keepErrorRegister(from states: [State], into accumulator: inout State) {
+        guard states.count > 1 else { return }
+        for key in errorRegisterHomes where accumulator[key] == nil {
+            if states.allSatisfy({ isErrorRegisterValue($0[key]) }) { accumulator[key] = .armedErrorRegister }
         }
     }
 
@@ -2569,7 +2614,7 @@ public struct ValueTracer: Sendable {
             // not that 0. Measured in SwiftData: an `@objc` thunk calling a
             // stripped throwing method rendered its error check `if (0 != 0)`
             // and its result `return 1`.
-            if registers[.x(21)] == .immediate(0), !call.provablyDoesNotThrow {
+            if Self.isUnnamedErrorRegisterValue(registers[.x(21)]), !call.provablyDoesNotThrow {
                 registers[.x(21)] = .callLeftError(insn.address)
             }
             if call.returnsArgument, incomingX0 != .unknown {
@@ -2832,7 +2877,10 @@ public struct ValueTracer: Sendable {
             // never a receiver, however fresh the write.
             selfValue: registers[selfFreshKey] != nil && !isResultPointer(registers[.x(20)])
                 ? (registers[.x(20)] ?? .unknown) : .unknown,
-            errorValue: registers[.x(21)] ?? .unknown,
+            // An error register that names no error renders as none, and
+            // alone it is no state for the site: recorded, it changed how
+            // the arguments of a callee of unproven arity were laid out.
+            errorValue: isUnnamedErrorRegisterValue(registers[.x(21)]) ? .unknown : registers[.x(21)] ?? .unknown,
             indirectResult: registers[.x(8)] ?? .unknown,
             x20Value: isResultPointer(registers[.x(20)]) ? .unknown : (registers[.x(20)] ?? .unknown)
         )
@@ -2924,6 +2972,7 @@ public struct ValueTracer: Sendable {
             accumulator = accumulator.intersecting(with: state)
         }
         keepSelfIsa(from: states, into: &accumulator)
+        keepErrorRegister(from: states, into: &accumulator)
         if states.contains(where: { $0[resultPoisonKey] != nil }) {
             accumulator[resultPoisonKey] = .immediate(1)
         }
