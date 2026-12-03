@@ -46,6 +46,14 @@ struct SpecializedLayout: Equatable, Sendable {
     /// their registers, so a body can be seeded from them. A call cannot be
     /// laid out from them: it passes more.
     let isComplete: Bool
+    /// For each parameter `signature` lists: its index in the printed
+    /// name's list, or nil for a capture, which that list does not have.
+    /// Empty where the two lists are the same length and order.
+    var printedIndices: [Int?] = []
+
+    /// Whether `signature` numbers a parameter differently from the
+    /// printed list: one it lists follows a dropped one, or is a capture.
+    var renumbers: Bool { printedIndices.enumerated().contains { $0.element != $0.offset } }
 }
 
 /// What a symbol's mangled clauses say about the printed name.
@@ -66,6 +74,8 @@ enum SpecializationClause: Equatable, Sendable {
 private struct SpecializedParameter {
     let element: Node
     let isCapture: Bool
+    /// Its index among the declared formals; nil for a capture.
+    var printedIndex: Int? = nil
 }
 
 extension DisassembledFunction {
@@ -247,9 +257,9 @@ extension DisassembledFunction {
                                    isFree: isFreeFunction(function, isStatic: isStatic))
         else { return nil }
         var parameters = [SpecializedParameter]()
-        for formal in kept {
+        for (index, formal) in kept {
             guard let element = substituting(formal, with: substitutions) else { return nil }
-            parameters.append(SpecializedParameter(element: element, isCapture: false))
+            parameters.append(SpecializedParameter(element: element, isCapture: false, printedIndex: index))
         }
 
         // Mangled last, printed first: the innermost clause is the last one.
@@ -259,6 +269,7 @@ extension DisassembledFunction {
         }
 
         var placed: [Node] = []
+        var printedIndices: [Int?] = []
         var isComplete = true
         for parameter in parameters {
             guard !parameter.isCapture || isPlacedCapture(parameter.element) else {
@@ -266,10 +277,11 @@ extension DisassembledFunction {
                 break
             }
             placed.append(parameter.element)
+            printedIndices.append(parameter.printedIndex)
         }
         guard let rebuilt = replacingFormals(of: substituted, with: placed) else { return nil }
         return SpecializedLayout(signature: printed(function, isStatic: isStatic, type: rebuilt, labels: false),
-                                 isComplete: isComplete)
+                                 isComplete: isComplete, printedIndices: printedIndices)
     }
 
     /// `function` with `type`, printed as a plain function. The label list
@@ -324,10 +336,10 @@ extension DisassembledFunction {
     /// metatype, and the list keeps every formal.
     private static func survivors(
         of declared: [Node], dropping dropped: Set<Int>, result: Node, isFree: Bool
-    ) -> [Node]? {
-        guard !dropped.isEmpty else { return declared }
+    ) -> [(index: Int, formal: Node)]? {
+        var kept = declared.enumerated().map { (index: $0.offset, formal: $0.element) }
+        guard !dropped.isEmpty else { return kept }
         guard let indirectResults = indirectResultCount(of: result) else { return nil }
-        var kept = declared
         for index in dropped.sorted(by: >) {
             let formal = index - indirectResults
             if !isFree, formal >= declared.count { continue }

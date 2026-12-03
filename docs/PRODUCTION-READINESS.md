@@ -61,6 +61,40 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-03: a specialization that renumbers its parameters says what it takes
+
+**FIXED** (this commit). A specialization is printed under the
+unspecialized declaration's name, and its registers follow a shorter
+list. `float<Int8>(A.Type, Swift.Double, Swift.Int)` in
+droppedargs.swift takes no metatype. Its body, `fadd d0, d0, d0; scvtf
+d1, x0; fadd d0, d0, d1`, rendered `((arg0 + arg0) + Double(arg1)) +
+1.0`, where `arg0` is the Double and `arg1` the Int. Read against the
+header, the body doubled a metatype and converted a Double. A review
+agent reported it.
+
+The clause parser now records the printed index of each parameter the
+specialization keeps. Where one differs from its place in the kept
+list, or a capture follows the parameters, every view prints one line
+under the header:
+
+    // arguments are numbered as it takes them: DroppedArgs.float(Swift.Double, Swift.Int) -> Swift.Double
+
+A specialization whose dropped metatype comes last (`last<A>(Int, Int,
+A.Type)`) keeps every number and gets no line.
+
+Measured with `Tools/blast-radius.sh <c899b61> <new> <out> --real
+--perf`: 16 files and 62 lines in the structured, pseudo and listing
+views, each one that line. 40 are in libDroppedArgs at two levels, and
+the rest are closure-propagated clones in six other fixtures. The JSON
+view is unchanged. Cost over 4,304 renders: instructions -0.10%,
+footprint -0.55%.
+
+**OPEN.** The arguments still carry the numbers of the kept list. The
+other fix is to name each by its printed index, which needs a name for
+a capture, since the printed list has none. The JSON view does not
+carry the kept list.
+
+
 ## 2026-12-03: a function with no signature shows the result registers it wrote
 
 **FIXED** (this commit). A function with no signature shows `return //

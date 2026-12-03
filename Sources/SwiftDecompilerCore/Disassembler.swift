@@ -684,6 +684,20 @@ public struct DisassembledFunction: Sendable {
     }
     var analysisDisplayName: String { analysisName ?? symbol }
 
+    /// For a specialization whose registers follow a list that numbers a
+    /// parameter differently from the printed one: that list. The printed
+    /// name is the unspecialized declaration's, so `float<Int8>(A.Type,
+    /// Swift.Double, Swift.Int)` takes no metatype and its `arg0` is the
+    /// Double. Nil where the two lists number every parameter alike.
+    func specializedLayoutLine() -> String? {
+        guard case .proven(let layout) = specializationClause, layout.renumbers else { return nil }
+        return "// arguments are numbered as it takes them: \(layout.signature)"
+    }
+
+    /// The one comment line under the header: the async chain's, or the
+    /// specialized argument list's.
+    func headerNoteLine() -> String? { asyncHeaderLine() ?? specializedLayoutLine() }
+
     /// Render this function as annotated assembly text.
     /// The body of a function boundary with no instruction in its span: a
     /// table in `__text` that LC_FUNCTION_STARTS marks (AGXMetalG15G_B0's
@@ -726,7 +740,7 @@ public struct DisassembledFunction: Sendable {
         if source != .foldedSymbols, foldedCandidates != nil {
             lines.append("  // a body this short can be shared after strip: references to 0x\(String(startAddress, radix: 16)) decline this name")
         }
-        if let asyncLine = asyncHeaderLine() { lines.append("  \(asyncLine)") }
+        if let noteLine = headerNoteLine() { lines.append("  \(noteLine)") }
         if instructions.isEmpty { lines.append("  \(Self.noDecodedInstructionNote)") }
         for insn in instructions {
             let addr = String(insn.address, radix: 16)

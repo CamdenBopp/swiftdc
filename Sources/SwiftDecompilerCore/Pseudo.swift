@@ -24,7 +24,7 @@ public extension DisassembledFunction {
     private func renderPseudoBody(hideRuntime: Bool) -> String {
         var lines = ["\(displayName) {"] + foldedSymbolNote(indent: "    ")
         if let objcMethod { lines.append("    // \(objcMethod.signature)") }
-        if let asyncLine = asyncHeaderLine() { lines.append("    \(asyncLine)") }
+        if let noteLine = headerNoteLine() { lines.append("    \(noteLine)") }
         var statements: [String] = []
         var declarations: [Int: String] = [:]   // statement index -> declared name
         var hiddenCalls = 0

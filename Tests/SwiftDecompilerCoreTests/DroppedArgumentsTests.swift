@@ -8,7 +8,12 @@ import Demangling
 /// signature under `swiftc -O -emit-ir` (see the fixture's comments).
 private func clause(_ symbol: String) throws -> SpecializationClause {
     let name = try demangleAsNode(symbol).print(using: .default)
-    return DisassembledFunction.specializationClause(symbol: "_" + symbol, printedName: name)
+    // The signature and whether it is complete: the printed index of each
+    // parameter is checked by SpecializedNumberingTests.
+    guard case .proven(let layout) = DisassembledFunction.specializationClause(symbol: "_" + symbol, printedName: name) else {
+        return DisassembledFunction.specializationClause(symbol: "_" + symbol, printedName: name)
+    }
+    return .proven(SpecializedLayout(signature: layout.signature, isComplete: layout.isComplete))
 }
 
 private func proven(_ signature: String, isComplete: Bool = true) -> SpecializationClause {
