@@ -104,3 +104,41 @@ func aCFunctionsWrittenResultIsShownIfPresent(image: String) async throws {
         #expect(function.instructions.allSatisfy { !ControlFlowStructure.namesWrittenRegisters($0) }, "\(function.displayName)")
     }
 }
+
+/// A leaf with no call, branch or store, whose value the tracer cannot
+/// hold, has no fact of any kind, and the pass that notes the registers
+/// was skipped for it: `lr_mix` in leafreturn.s (`a = (a + b) ^ c`, forty
+/// times) read `// no statement recovered from 81 instructions`.
+@Test func aLeafThatWroteItsResultSaysSoIfPresent() async throws {
+    guard let mix = try await structured("_lr_mix", in: "libLeafReturn.dylib") else { return }
+    #expect(mix == ["return // x0 = ?"], "\(mix)")
+    // It stores through its argument and writes no result register.
+    let none = try #require(try await structured("_lr_none", in: "libLeafReturn.dylib"))
+    #expect(none == ["mem64[arg0] = 0"], "\(none)")
+}
+
+@Test func onlyAFunctionWithNoSignatureIsAskedForItsRegisters() throws {
+    let engine = try #require(CapstoneEngine())
+    // mov x0, #1; ret
+    let data = Data([0x20, 0x00, 0x80, 0xd2, 0xc0, 0x03, 0x5f, 0xd6])
+    let instructions = engine.disassemble(data, address: 0x1000).map {
+        Instruction(address: $0.address, text: $0.text, controlFlow: $0.controlFlow,
+                    branchTarget: $0.branchTarget, detail: $0.detail)
+    }
+    func function(_ symbol: String, _ name: String?) -> DisassembledFunction {
+        DisassembledFunction(symbol: symbol, demangledName: name, startAddress: 0x1000,
+                             instructions: instructions, source: .symbol)
+    }
+    func asked(_ function: DisassembledFunction) -> Bool {
+        Disassembler.writesUnprovenResult(function, cfg: FunctionCFG(function))
+    }
+    #expect(asked(function("_c_one", nil)))
+    #expect(!asked(function("_$s1M3oneSiyF", "M.one() -> Swift.Int")))
+    // A Swift symbol whose name is no signature: the compiler's own
+    // helper, which the note is not for.
+    #expect(!asked(function("_$s1M1TVMa", "type metadata accessor for M.T")))
+    // A function that writes neither register.
+    let none = DisassembledFunction(symbol: "_c_none", demangledName: nil, startAddress: 0x1000,
+                                    instructions: Array(instructions.suffix(1)), source: .symbol)
+    #expect(!asked(none))
+}

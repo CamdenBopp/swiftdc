@@ -10057,6 +10057,18 @@ public struct Disassembler: Sendable {
         return "\(text(stored.displacement)) = (\(operands[0]) \(symbol) \(operands[1]))"
     }
 
+    /// Whether a function with no signature reaches a `ret` with x0 or v0
+    /// last written by one of its own instructions on every path
+    /// (`resultRegistersWritten`). A Swift or Objective-C function has a
+    /// signature that says what it returns.
+    static func writesUnprovenResult(_ function: DisassembledFunction, cfg: FunctionCFG) -> Bool {
+        guard function.objcMethod == nil, function.asyncFunclet == nil, !isSwiftMangled(function.symbol),
+              !DisassembledFunction.signatureKnown(displayName: function.analysisDisplayName, objcSignature: nil)
+        else { return false }
+        return resultRegistersWritten(in: cfg.basicBlocks(of: function, consumer: "written-result"))
+            .values.contains { $0.general || $0.floating }
+    }
+
     /// What last defined a result register on the way to an instruction.
     enum ResultDefiner: Equatable { case entry, call, instruction, mixed }
 
@@ -11898,6 +11910,11 @@ public struct Disassembler: Sendable {
                 || !analysis.loopInitializations.isEmpty
                 || DisassembledFunction.splitSignature(function.analysisDisplayName)?.isThrowing == true
                 || function.instructions.contains(where: { $0.controlFlow == .branch && $0.branchTarget == nil })
+                // A function with no signature that wrote a result register
+                // before its `ret` says so there (`return // x0 = ?`), which
+                // the full pass notes. A leaf whose value the tracer could
+                // not hold has no other fact, and read as void.
+                || Self.writesUnprovenResult(function, cfg: cfg)
         else {
             // No facts is still an observed unknown result, not an absent exit.
             // Do not run unrelated enrichment when only this contract is known:

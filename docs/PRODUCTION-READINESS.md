@@ -61,6 +61,29 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-03: a leaf that wrote its result says so
+
+**FIXED** (this commit). `c899b61` notes `return // x0 = ?` where a
+function with no signature wrote a result register after its last
+call. The note is made by the full enrichment, and a function with no
+call, no field access, no exit value and no register branch takes a
+short path that skips it. A leaf whose value the tracer could not hold
+has none of those: `lr_mix` in leafreturn.s (`a = (a + b) ^ c`, forty
+times unrolled) read `// no statement recovered from 81 instructions`.
+
+Such a function now takes the full pass where it reaches a `ret` with
+x0 or v0 last written by its own instruction on every path.
+
+Measured with `Tools/blast-radius.sh <40e38b7> <new> <out> --real
+--perf`: 163 files and 1,400 lines in the structured view. 702 returns
+gain a note (646 `x0`, 36 `d0`, 20 both), where 537 read `// no
+statement recovered from N instructions` and 137 a bare `return`.
+Twelve stores in two fixtures go from a raw address to its symbol
+(`mem64[x8] = system_error_return_gp_alias_error`): the full pass names
+an address and the short path did not. Cost over 4,336 renders:
+instructions +0.02%, footprint -0.08%.
+
+
 ## 2026-12-03: a function's analysis runs on a large stack
 
 **FIXED** (this commit, robustness). The enrichment and its value
