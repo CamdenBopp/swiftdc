@@ -73,14 +73,23 @@ func aBodyThatReadsPastItsFormalsSeedsThemAfterThePrefixIfPresent(image: String)
 }
 
 /// The same source and the same symbols without the prefix: nothing reads
-/// past the formals, and nothing is seeded.
+/// past the formals, so no body proves the prefix and none is seeded from
+/// x2. Optimized, four entries hop to the generic executor before anything
+/// else, which proves the prefix absent: their formals are seeded from x0
+/// (AsyncEntryHopTests).
 @Test(arguments: concurrent)
 func theConcurrentTwinProvesNoPrefixIfPresent(image: String) async throws {
     guard let functions = try await seededFormals("", in: image) else { return }
     let asyncEntries = functions.filter { $0.function.contains(" async ") }
     #expect(asyncEntries.count >= 15, "\(image): \(asyncEntries.count)")
+    let hopFirst: [String: [String]] = image == "libNonsendingPrefix.concurrent.opt.dylib" ? [
+        "throwing(": ["x0=arg0"], "Holder.add(": ["x0=arg0"],
+        "held(": ["x0=arg0", "x1=arg1"], "relay(": ["x0=arg0", "x1=arg1"],
+    ] : [:]
     for function in asyncEntries {
-        #expect(function.seeds.isEmpty, "\(image) \(function.function) \(function.seeds)")
+        let isResume = function.function.contains("resume partial function")
+        let expected = isResume ? nil : hopFirst.first { function.function.contains("NonsendingPrefix.\($0.key)") }?.value
+        #expect(function.seeds == (expected ?? []), "\(image) \(function.function) \(function.seeds)")
     }
     // `return ?`, or at -Osize an outlined tail.
     let order = try #require(try await body("order(", in: image))

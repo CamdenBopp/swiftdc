@@ -61,6 +61,48 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-03: an async entry that hops to the generic executor seeds its formals
+
+**FIXED** (this commit). An async function's mangled name is the same
+with and without the two isolation words of `nonisolated(nonsending)`
+ahead of its formals, so an async entry seeded no general formal unless
+its body proved the prefix present. Nothing proved it absent.
+asyncplain.swift's `Bank.plain` (`nonisolated func plain(_ x: Int)
+async -> Int { x + 1 }`) stores x to its frame, hops, and returns x + 1
+from its resume funclet, which read `return ?`. A review agent reported
+it as the precondition for most of the async capability's lost values.
+
+An entry whose first branch is the executor hop, with `mov x1, #0` and
+`mov x2, #0` as the last writes of those registers and no call, other
+branch or entered instruction before it, hops to the generic executor.
+That proves the prefix absent: SILGen picks the expected executor once,
+in the prolog (SILGenConcurrency.cpp, `emitExpectedExecutorProlog`),
+loads a nonsending function's from its isolation parameter, and chooses
+the generic one only for a function with no isolation. A specialization
+proves nothing, since a clone can have a nil isolation folded in. The
+main pass and the pass that carries frame slots between funclets both
+use the proof.
+
+An executor hop now lists at most its three words. With formals
+seeded, `long` (nine Int formals) read `swift_task_switch(resume, 0, 0,
+arg3, …, arg7)` in the listing.
+
+Measured with `Tools/blast-radius.sh <9cc9e32> <new> <out> --real
+--perf`: 1 file and 2 lines in the structured and pseudo views
+(`Bank.plain`'s `return (arg0 + 1)`), 2 files in the listing and JSON:
+that fixture, and a hop in libRuntimeArity whose note goes from
+`args(?, r0, ?, r0)` to `args(?, r0)`. Cost over 4,316 renders:
+instructions +0.04%, footprint +0.34%.
+
+**OPEN.** Declaring `swift_task_switch` with arity 3 was tried and
+withdrawn: it split an executor that a getter returned into two unknown
+words and changed 80 structured lines in 19 images. The existing
+isolation fixtures gain entry seeds and no render: their chains contain
+calls, which the frame-slot pass does not follow (the review's class
+3). An entry at -Onone or -Osize does not reach the hop in a straight
+line and stays unseeded.
+
+
 ## 2026-12-03: a store that updates a variable in the async frame is shown
 
 **FIXED** (this commit). An async function keeps a variable that lives

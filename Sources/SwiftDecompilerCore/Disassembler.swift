@@ -2507,8 +2507,15 @@ public struct Disassembler: Sendable {
         let nonsendingEntry = hasAsyncEntryABI ? Self.nonsendingAsyncEntry(
             metatypeEntry.entry, symbol: function.symbol,
             provenArgumentReads: context.registerSummaries[function.startAddress]?.provenArgumentReads ?? []) : nil
+        // Or it can prove their absence: a function that hops to the
+        // generic executor on entry takes no caller's isolation.
+        let takesNoIsolationPrefix = hasAsyncEntryABI && Self.hopsToGenericExecutorOnEntry(function) {
+            context.asyncIndex.suspensions[$0]?.isExecutorHop == true
+        }
         let entry = hasAsyncEntryABI
-            ? nonsendingEntry ?? Self.asyncEntryParameterConvention(metatypeEntry.entry) : metatypeEntry.entry
+            ? nonsendingEntry ?? (takesNoIsolationPrefix ? metatypeEntry.entry
+                                  : Self.asyncEntryParameterConvention(metatypeEntry.entry))
+            : metatypeEntry.entry
         let selfTypeName = instanceSelfTypeName ?? (metatypeEntry.seeded ? metatypeSelf : nil)
         let fieldMap: FieldMap? = if let objcMethod, !objcMethod.isClassMethod {
             context.objcIndex.fieldMaps[objcMethod.className]
@@ -2527,7 +2534,8 @@ public struct Disassembler: Sendable {
         // result) over the ordinary convention, and bring the context slots the
         // chain pass proved.
         let asyncEntry = Self.asyncConvention(
-            for: function, base: entry, index: context.asyncIndex, provenEntry: nonsendingEntry,
+            for: function, base: entry, index: context.asyncIndex,
+            provenEntry: nonsendingEntry ?? (takesNoIsolationPrefix ? entry : nil),
             fieldMaps: context.fieldMaps, enumCaseIndex: context.enumCaseIndex,
             classTypeIndex: context.classTypeIndex)
         let chainSlots = context.asyncChainSlots[function.startAddress] ?? [:]
@@ -2756,6 +2764,66 @@ public struct Disassembler: Sendable {
         return .swiftFunction(scalarArguments: Dictionary(uniqueKeysWithValues:
             (0 ..< formals).map { ("x\($0 + isolationPrefixWords)", $0) }))
     }
+
+    /// Whether an async function's entry hops to the generic executor
+    /// before anything else: its first branch is the executor hop the
+    /// funclet index recorded (`b swift_task_switch`),
+    /// with `mov x1, #0` and `mov x2, #0` as the last writes of those
+    /// registers, reached in a straight line with no call, no other branch
+    /// and no instruction another branch enters at.
+    ///
+    /// That hop proves the function is not `nonisolated(nonsending)`, so
+    /// its formals start at x0. SILGen picks the executor a function
+    /// expects once, in its prolog (SILGenConcurrency.cpp,
+    /// `emitExpectedExecutorProlog`): a nonsending function's is loaded
+    /// from its implicit isolation parameter
+    /// (`setExpectedExecutorForParameterIsolation`), and the generic
+    /// executor is chosen only where the function has no isolation at all
+    /// (`setExpectedExecutorForGeneric`). A constant zero executor is the
+    /// generic one. A clone could have a nil isolation folded in, so a
+    /// specialization proves nothing here.
+    static func hopsToGenericExecutorOnEntry(_ function: DisassembledFunction, isExecutorHop: (UInt64) -> Bool) -> Bool {
+        guard !isSpecializedClone(function) else { return false }
+        return hopsToGenericExecutor(function.instructions, isExecutorHop: isExecutorHop)
+    }
+
+    /// Whether a function's name says it is a specialization: a clone the
+    /// optimizer made, whose constants need not be the original's.
+    static func isSpecializedClone(_ function: DisassembledFunction) -> Bool {
+        function.analysisName?.contains("specialization") == true
+    }
+
+    /// The instruction-level half of `hopsToGenericExecutorOnEntry`:
+    /// `isExecutorHop` says whether the branch at an address is one.
+    static func hopsToGenericExecutor(_ instructions: [Instruction], isExecutorHop: (UInt64) -> Bool) -> Bool {
+        let entered = Set(instructions.compactMap(\.branchTarget))
+        var zeroed: Set<String> = []
+        for insn in instructions {
+            guard let detail = insn.detail, !entered.contains(insn.address) else { return false }
+            switch insn.controlFlow {
+            case .branch?:
+                return isExecutorHop(insn.address) && zeroed == ["x1", "x2"]
+            case .call?, .conditionalBranch?, .return?:
+                return false
+            default:
+                break
+            }
+            for key in detail.writtenRegisterKeys where key == "x1" || key == "x2" {
+                let words = insn.text.split(whereSeparator: { $0 == " " || $0 == "\t" || $0 == "," }).map(String.init)
+                if words.count == 3, words[0] == "mov", ["#0", "#0x0", "xzr", "wzr"].contains(words[2]) {
+                    zeroed.insert(key)
+                } else {
+                    zeroed.remove(key)
+                }
+            }
+        }
+        return false
+    }
+
+    static let executorHopCallee = "swift_task_switch"
+    /// The general registers an executor hop takes: the resume function
+    /// and the two words of a `SerialExecutorRef`.
+    static let executorHopWords = 3
 
     /// The implicit leading actor of a nonsending function is an optional
     /// `any Actor`: its instance and its witness table.
@@ -3033,7 +3101,11 @@ public struct Disassembler: Sendable {
                 let base: MethodEntryConvention? = Self.swiftScalarArgumentRegisters(
                     of: funclet, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex
                 ).map { .swiftFunction(scalarArguments: $0) }
-                let convention = Self.asyncConvention(for: funclet, base: base, index: index)
+                // An entry that hops to the generic executor first takes no
+                // isolation prefix: its formals are where its name puts them.
+                let convention = Self.asyncConvention(
+                    for: funclet, base: base, index: index,
+                    provenEntry: Self.hopsToGenericExecutorOnEntry(funclet, isExecutorHop: { index.suspensions[$0]?.isExecutorHop == true }) ? base : nil)
                 guard convention != nil else {
                     escapedFrom = Int.min
                     Probe.inFunction(funclet.startAddress, funclet.displayName) {
@@ -12492,6 +12564,14 @@ public struct Disassembler: Sendable {
                 DisassembledFunction.splitSignature(layoutName(at: address, callee: $0))
             } : nil
             var values = hasAsyncIsolationPrefix ? Self.asyncIntegerArgumentConsensus(site.arguments) : site.arguments
+            // The executor hop takes the resume function in x0 and the
+            // executor's two words in x1 and x2 (swift/Runtime/Concurrency.h,
+            // `swift_task_switch`; the context travels in x22). An entry's
+            // seeded formals are still in x3 and up, and are not passed.
+            if calleeByAddress[address] == Self.executorHopCallee, callTargets[address] == nil,
+               values.count > Self.executorHopWords {
+                values = Array(values.prefix(Self.executorHopWords))
+            }
             // Which layout decided this site's arguments. `positional` (the
             // registers as the call found them, trimmed of trailing unknowns)
             // is the one stale values have historically come through.

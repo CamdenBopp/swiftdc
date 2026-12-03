@@ -598,6 +598,9 @@ $SWIFTC -parse-as-library -Osize -emit-library -module-name AsyncReturn asyncret
 
 echo "==> a running total kept in the async frame across an await (asyncsum.swift, -O)"
 $SWIFTC -parse-as-library -O -emit-library -module-name AsyncSum asyncsum.swift -o libAsyncSum.opt.dylib
+
+echo "==> a parameter carried across the entry hop to the generic executor (asyncplain.swift, -O)"
+$SWIFTC -parse-as-library -O -emit-library -module-name AsyncPlain asyncplain.swift -o libAsyncPlain.opt.dylib
 echo "==> a generic value bound to AnyObject is a reference in a register (classarchetype.swift, -Onone, -O and -Osize)"
 $SWIFTC -parse-as-library -Onone -emit-library -module-name ClassArchetype classarchetype.swift -o libClassArchetype.dylib
 $SWIFTC -parse-as-library -O -emit-library -module-name ClassArchetype classarchetype.swift -o libClassArchetype.opt.dylib
