@@ -924,6 +924,11 @@ public struct ValueTracer: Sendable {
     /// a funclet before its calls are named.
     var taskAllocationSites: Set<UInt64> = []
 
+    /// The size of the function's own async context, from its async
+    /// function pointer record: a write inside it cannot reach another
+    /// allocation, the child context included.
+    var ownContextSize: Int?
+
     /// Whether x21 on entry is the caller's armed error register: the
     /// function's own signature throws.
     var entryArmsErrorRegister = false
@@ -7120,10 +7125,14 @@ public struct ValueTracer: Sendable {
         if Self.isPrivateFrameWrite(target, bytes: bytes) { return false }
         if case .asyncSlot(let offset)? = target, let bytes, bytes > 0 {
             // Relative offsets do not establish disjoint allocations. A write
-            // through the parent can also reach the child's cached parent word.
-            let mayReachCallee = registers[Self.calleeParentKey] != nil
-                || registers.values.contains(.asyncCalleeContext)
-            registers[Self.calleeParentKey] = nil
+            // through the parent can also reach the child's cached parent word,
+            // unless it lies inside the context its record says every caller
+            // allocates: distinct live allocations do not overlap.
+            let (end, overflow) = offset.addingReportingOverflow(bytes)
+            let insideOwn = ownContextSize.map { !overflow && offset >= 0 && end <= $0 } ?? false
+            let mayReachCallee = !insideOwn && (registers[Self.calleeParentKey] != nil
+                || registers.values.contains(.asyncCalleeContext))
+            if !insideOwn { registers[Self.calleeParentKey] = nil }
             for key in registers.keys {
                 guard case .contextSlot(let start) = key else { continue }
                 if Self.byteRangesOverlap(start, 8, offset, bytes) { registers[key] = nil }

@@ -61,6 +61,43 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-03: a write inside the function's own context does not reach its child's
+
+**FIXED** (this commit). A resume funclet that wrote its own context
+while a register still held the child's context declined the whole
+chain: own+24 might be child+0, since offsets from two contexts say
+nothing about where the allocations lie. At -O, carry's first resume
+funclet in awaitleafslot.swift stores the awaited result with `str x0,
+[x20, #0x18]` before it reloads x22 from the child's Parent word, and
+that was the last escape decline in the fixture.
+
+The function's async function pointer record gives the size of its
+context, and every caller allocates exactly that size: carry's entry
+loads leafVal's with `ldr w0, [x8, #0x864]` and passes it to
+`swift_task_alloc`. A write that lies inside that size stays inside the
+function's own allocation, and two live allocations do not overlap, so
+it reaches neither the child's block nor its Parent word. Only records a
+`…Tu` symbol names count, and a function that two records give
+different sizes has none. Both the chain pass and the main pass use the
+bound for a resume funclet.
+
+async_leaf_await.s holds the cases. With a 32-byte record, a write to
+slot 24 lets the resume render `observe(7)`. A write to slot 32, a
+write 16 bytes before the context, a function with no record, and one
+with records of 32 and 48 bytes all still render `observe(?)`.
+
+Measured with `Tools/blast-radius.sh <c7903f8> <new> <out> --real
+--perf`: 1 file and 3 lines in the structured and pseudo views, the
+fixture's `within`, which read `observe(?)` and an unresolved indirect
+branch and now reads `return AsyncLeafAwait.observe(7)`. Cost over
+4,360 renders: instructions -0.03%, footprint -0.29%.
+awaitleafslot.swift drops from 1 decline to none with no
+render change: carry's result is stored in a later funclet, which the
+chain pass does not carry.
+
+**OPEN.** A value stored in a later funclet of the chain is still
+declined by design, so carry still reads `return ?`.
+
 ## 2026-12-03: an await of a leaf async function keeps the caller's slots
 
 **FIXED** (this commit). Any await of another async function declined

@@ -202,6 +202,183 @@ _$s14AsyncLeafAwait5spillSiyYaFTQ0_:
  ldr x1,[x22,#8]
  br x1
 
+// A resume funclet that writes its own context through x10 (loaded from
+// the child's Parent word) while x22 still holds the child's context.
+// Each awaits `stackWrite`. Rendered only.
+// `within` has an async function pointer record giving a 32-byte context
+// and writes slot 24, inside it: the child's block is another allocation,
+// and the caller's slot 16 is proved 7. `past` has the same record and
+// writes slot 32, past it, where the child's block may lie: nothing is
+// proved. `unrecorded` writes slot 24 with no record to bound its
+// context: nothing is proved.
+.p2align 2
+.globl _$s14AsyncLeafAwait6withinSiyYaF
+_$s14AsyncLeafAwait6withinSiyYaF:
+ str x30,[sp,#-16]!
+ mov x8,#7
+ str x8,[x22,#16]
+ mov x0,#32
+ bl _swift_task_alloc
+ adrp x8,_$s14AsyncLeafAwait6withinSiyYaFTQ0_@PAGE
+ add x8,x8,_$s14AsyncLeafAwait6withinSiyYaFTQ0_@PAGEOFF
+ bl _async_leaf_await_header
+ ldr x30,[sp],#16
+ b _$s14AsyncLeafAwait10stackWriteSiyYaF
+.p2align 2
+.globl _$s14AsyncLeafAwait6withinSiyYaFTQ0_
+_$s14AsyncLeafAwait6withinSiyYaFTQ0_:
+ str x30,[sp,#-16]!
+ ldr x10,[x22]
+ mov x9,#5
+ str x9,[x10,#24]
+ ldr x22,[x22]
+ ldr x0,[x22,#16]
+ bl _$s14AsyncLeafAwait7observeyS2iF
+ ldr x30,[sp],#16
+ ldr x1,[x22,#8]
+ br x1
+
+.p2align 2
+.globl _$s14AsyncLeafAwait4pastSiyYaF
+_$s14AsyncLeafAwait4pastSiyYaF:
+ str x30,[sp,#-16]!
+ mov x8,#7
+ str x8,[x22,#16]
+ mov x0,#32
+ bl _swift_task_alloc
+ adrp x8,_$s14AsyncLeafAwait4pastSiyYaFTQ0_@PAGE
+ add x8,x8,_$s14AsyncLeafAwait4pastSiyYaFTQ0_@PAGEOFF
+ bl _async_leaf_await_header
+ ldr x30,[sp],#16
+ b _$s14AsyncLeafAwait10stackWriteSiyYaF
+.p2align 2
+.globl _$s14AsyncLeafAwait4pastSiyYaFTQ0_
+_$s14AsyncLeafAwait4pastSiyYaFTQ0_:
+ str x30,[sp,#-16]!
+ ldr x10,[x22]
+ mov x9,#5
+ str x9,[x10,#32]
+ ldr x22,[x22]
+ ldr x0,[x22,#16]
+ bl _$s14AsyncLeafAwait7observeyS2iF
+ ldr x30,[sp],#16
+ ldr x1,[x22,#8]
+ br x1
+
+.p2align 2
+.globl _$s14AsyncLeafAwait10unrecordedSiyYaF
+_$s14AsyncLeafAwait10unrecordedSiyYaF:
+ str x30,[sp,#-16]!
+ mov x8,#7
+ str x8,[x22,#16]
+ mov x0,#32
+ bl _swift_task_alloc
+ adrp x8,_$s14AsyncLeafAwait10unrecordedSiyYaFTQ0_@PAGE
+ add x8,x8,_$s14AsyncLeafAwait10unrecordedSiyYaFTQ0_@PAGEOFF
+ bl _async_leaf_await_header
+ ldr x30,[sp],#16
+ b _$s14AsyncLeafAwait10stackWriteSiyYaF
+.p2align 2
+.globl _$s14AsyncLeafAwait10unrecordedSiyYaFTQ0_
+_$s14AsyncLeafAwait10unrecordedSiyYaFTQ0_:
+ str x30,[sp,#-16]!
+ ldr x10,[x22]
+ mov x9,#5
+ str x9,[x10,#24]
+ ldr x22,[x22]
+ ldr x0,[x22,#16]
+ bl _$s14AsyncLeafAwait7observeyS2iF
+ ldr x30,[sp],#16
+ ldr x1,[x22,#8]
+ br x1
+
+.section __TEXT,__const
+.p2align 2
+.globl _$s14AsyncLeafAwait6withinSiyYaFTu
+_$s14AsyncLeafAwait6withinSiyYaFTu:
+ .long _$s14AsyncLeafAwait6withinSiyYaF-.
+ .long 32
+.globl _$s14AsyncLeafAwait4pastSiyYaFTu
+_$s14AsyncLeafAwait4pastSiyYaFTu:
+ .long _$s14AsyncLeafAwait4pastSiyYaF-.
+ .long 32
+.text
+
+// More bounds on the context a record declares, each rendered only.
+// `ahead` (record: 32 bytes) writes 16 bytes before its context: nothing
+// is proved. `twice` has two records that give 32 and 48 bytes, so no
+// size: nothing is proved.
+.p2align 2
+.globl _$s14AsyncLeafAwait5aheadSiyYaF
+_$s14AsyncLeafAwait5aheadSiyYaF:
+ str x30,[sp,#-16]!
+ mov x8,#7
+ str x8,[x22,#16]
+ mov x0,#32
+ bl _swift_task_alloc
+ adrp x8,_$s14AsyncLeafAwait5aheadSiyYaFTQ0_@PAGE
+ add x8,x8,_$s14AsyncLeafAwait5aheadSiyYaFTQ0_@PAGEOFF
+ bl _async_leaf_await_header
+ ldr x30,[sp],#16
+ b _$s14AsyncLeafAwait10stackWriteSiyYaF
+.p2align 2
+.globl _$s14AsyncLeafAwait5aheadSiyYaFTQ0_
+_$s14AsyncLeafAwait5aheadSiyYaFTQ0_:
+ str x30,[sp,#-16]!
+ ldr x10,[x22]
+ mov x9,#5
+ stur x9,[x10,#-16]
+ ldr x22,[x22]
+ ldr x0,[x22,#16]
+ bl _$s14AsyncLeafAwait7observeyS2iF
+ ldr x30,[sp],#16
+ ldr x1,[x22,#8]
+ br x1
+
+.p2align 2
+.globl _$s14AsyncLeafAwait5twiceSiyYaF
+_$s14AsyncLeafAwait5twiceSiyYaF:
+ str x30,[sp,#-16]!
+ mov x8,#7
+ str x8,[x22,#16]
+ mov x0,#32
+ bl _swift_task_alloc
+ adrp x8,_$s14AsyncLeafAwait5twiceSiyYaFTQ0_@PAGE
+ add x8,x8,_$s14AsyncLeafAwait5twiceSiyYaFTQ0_@PAGEOFF
+ bl _async_leaf_await_header
+ ldr x30,[sp],#16
+ b _$s14AsyncLeafAwait10stackWriteSiyYaF
+.p2align 2
+.globl _$s14AsyncLeafAwait5twiceSiyYaFTQ0_
+_$s14AsyncLeafAwait5twiceSiyYaFTQ0_:
+ str x30,[sp,#-16]!
+ ldr x10,[x22]
+ mov x9,#5
+ str x9,[x10,#24]
+ ldr x22,[x22]
+ ldr x0,[x22,#16]
+ bl _$s14AsyncLeafAwait7observeyS2iF
+ ldr x30,[sp],#16
+ ldr x1,[x22,#8]
+ br x1
+
+.section __TEXT,__const
+.p2align 2
+.globl _$s14AsyncLeafAwait5aheadSiyYaFTu
+_$s14AsyncLeafAwait5aheadSiyYaFTu:
+ .long _$s14AsyncLeafAwait5aheadSiyYaF-.
+ .long 32
+.globl _$s14AsyncLeafAwait5twiceSiyYaFTu
+_$s14AsyncLeafAwait5twiceSiyYaFTu:
+ .long _$s14AsyncLeafAwait5twiceSiyYaF-.
+ .long 32
+// A second record for `twice` under another record name.
+.globl _$s14AsyncLeafAwait6twice2SiyYaFTu
+_$s14AsyncLeafAwait6twice2SiyYaFTu:
+ .long _$s14AsyncLeafAwait5twiceSiyYaF-.
+ .long 48
+.text
+
 // The value each resume funclet read from slot 16, passed through.
 .p2align 2
 .globl _$s14AsyncLeafAwait7observeyS2iF
@@ -260,6 +437,11 @@ _async_leaf_await_callback:
 .long _$s14AsyncLeafAwait6insideSiyYaF-.
 .long _$s14AsyncLeafAwait5belowSiyYaF-.
 .long _$s14AsyncLeafAwait5spillSiyYaF-.
+.long _$s14AsyncLeafAwait6withinSiyYaF-.
+.long _$s14AsyncLeafAwait4pastSiyYaF-.
+.long _$s14AsyncLeafAwait10unrecordedSiyYaF-.
+.long _$s14AsyncLeafAwait5aheadSiyYaF-.
+.long _$s14AsyncLeafAwait5twiceSiyYaF-.
 .section __TEXT,__swift_as_ret,regular,no_dead_strip
 .p2align 2
 .long _$s14AsyncLeafAwait6handedSiyYaFTQ0_-.
@@ -268,6 +450,11 @@ _async_leaf_await_callback:
 .long _$s14AsyncLeafAwait6insideSiyYaFTQ0_-.
 .long _$s14AsyncLeafAwait5belowSiyYaFTQ0_-.
 .long _$s14AsyncLeafAwait5spillSiyYaFTQ0_-.
+.long _$s14AsyncLeafAwait6withinSiyYaFTQ0_-.
+.long _$s14AsyncLeafAwait4pastSiyYaFTQ0_-.
+.long _$s14AsyncLeafAwait10unrecordedSiyYaFTQ0_-.
+.long _$s14AsyncLeafAwait5aheadSiyYaFTQ0_-.
+.long _$s14AsyncLeafAwait5twiceSiyYaFTQ0_-.
 
 .section __DATA,__bss
 .p2align 4

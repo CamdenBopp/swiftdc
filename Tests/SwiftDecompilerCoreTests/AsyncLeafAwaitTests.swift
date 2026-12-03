@@ -29,7 +29,9 @@ private let leafSlotFixture = "Fixtures/Sample/libAwaitLeafSlot.opt.dylib"
 /// that stores through the pointer it was handed, or zeroes it with
 /// `dc zva`, nothing is named. A store into the fresh child context keeps
 /// the slot; one below it, or one of the context pointer past the child's
-/// header, does not. Every way in is held to it.
+/// header, does not. A resume funclet's write to its own context, while x22
+/// still holds the child's, keeps the slot only inside the context size its
+/// one async function pointer record gives. Every way in is held to it.
 @Test func aLeafChildKeepsTheCallersSlotOnlyWhenItWritesNothingElseIfPresent() async throws {
     guard FileManager.default.fileExists(atPath: leafAwaitFixture) else { return }
     let image = try BinaryLoader.load(path: leafAwaitFixture)
@@ -48,7 +50,12 @@ private let leafSlotFixture = "Fixtures/Sample/libAwaitLeafSlot.opt.dylib"
                                ("_$s14AsyncLeafAwait6zeroedSiyYaFTQ0_", false),
                                ("_$s14AsyncLeafAwait6insideSiyYaFTQ0_", true),
                                ("_$s14AsyncLeafAwait5belowSiyYaFTQ0_", false),
-                               ("_$s14AsyncLeafAwait5spillSiyYaFTQ0_", false)] {
+                               ("_$s14AsyncLeafAwait5spillSiyYaFTQ0_", false),
+                               ("_$s14AsyncLeafAwait6withinSiyYaFTQ0_", true),
+                               ("_$s14AsyncLeafAwait4pastSiyYaFTQ0_", false),
+                               ("_$s14AsyncLeafAwait10unrecordedSiyYaFTQ0_", false),
+                               ("_$s14AsyncLeafAwait5aheadSiyYaFTQ0_", false),
+                               ("_$s14AsyncLeafAwait5twiceSiyYaFTQ0_", false)] {
             let resume = try #require(functions.first { $0.symbol == symbol }, "\(way): \(symbol)")
             for text in [resume.render(), resume.renderPseudo(), resume.renderStructured()] {
                 #expect(text.contains("AsyncLeafAwait.observe("), "\(way): \(text)")
@@ -94,8 +101,9 @@ private let leafSlotFixture = "Fixtures/Sample/libAwaitLeafSlot.opt.dylib"
 
 /// libAwaitLeafSlot.opt.dylib: at -O every chain awaits a leaf. Neither the
 /// child header stores, nor the frame record's context word, nor the await
-/// of a leaf declines a chain. The one decline left is carry's first
-/// resume funclet, which stores through x20 loaded from the Parent word.
+/// of a leaf declines a chain, nor carry's first resume funclet storing the
+/// awaited result to its own slot 24 while x22 holds the child's context:
+/// its record gives a 48-byte context.
 @Test func awaitsOfLeavesDeclineNoChainIfPresent() async throws {
     guard FileManager.default.fileExists(atPath: leafSlotFixture) else { return }
     let image = try BinaryLoader.load(path: leafSlotFixture)
@@ -123,7 +131,7 @@ private let leafSlotFixture = "Fixtures/Sample/libAwaitLeafSlot.opt.dylib"
             let reason: String = if case .label(let label)? = record["reason"] { label } else { "?" }
             return "\(record.function.flatMap { symbols[$0.start] } ?? "?") \(reason)"
         }
-        #expect(declines == ["_$s13AwaitLeafSlot5carryyS2iYaFTQ0_ unbounded-memory-write"], "\(way): \(declines)")
+        #expect(declines.isEmpty, "\(way): \(declines)")
     }
 }
 

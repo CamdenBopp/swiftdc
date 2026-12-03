@@ -1224,7 +1224,8 @@ public struct Disassembler: Sendable {
                 return asyncIndex.info(for: address, parentName: { names[$0] })
                     .map(named.attachingAsyncFunclet) ?? named
             },
-            enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex
+            enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex,
+            contextSize: { resolver.asyncContextSize(of: $0) }
         )
         let fieldMaps = (try? FieldMapBuilder.build(in: machO)) ?? [:]
         // Every closure is done: analysis reads only the facts.
@@ -1945,7 +1946,8 @@ public struct Disassembler: Sendable {
                 (groupedByStart[address] ?? dependencyFunclets[address])
                     .map { annotateCallTargets(in: $0, resolver: resolver) }
             },
-            enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex
+            enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex,
+            contextSize: { resolver.asyncContextSize(of: $0) }
         )
         // The bodies the summaries decode, the filtered run's callees
         // included, are where a call site finds its outlined fragment.
@@ -3135,7 +3137,8 @@ public struct Disassembler: Sendable {
         index: AsyncFuncletIndex, function: (UInt64) -> DisassembledFunction?,
         enumCaseIndex: EnumCaseIndex, classTypeIndex: ClassTypeIndex,
         admittedClosedCaller: AsyncCheckedImage.AdmittedRegion? = nil,
-        checkedAsyncImage: AsyncCheckedImage? = nil
+        checkedAsyncImage: AsyncCheckedImage? = nil,
+        contextSize: (UInt64) -> Int? = { _ in nil }
     ) -> [UInt64: [Int: AbstractValue]] {
         // An await of a callee that cannot reach this chain's context: a
         // leaf of the image that never reads its Parent word.
@@ -3208,6 +3211,8 @@ public struct Disassembler: Sendable {
                 }
                 var tracer = ValueTracer()
                 tracer.callFactsCache = callFactsCache
+                // Every funclet of the chain runs in the entry's context.
+                tracer.ownContextSize = contextSize(entry)
                 tracer.taskAllocationSites = Set(funclet.instructions.compactMap { insn in
                     insn.controlFlow == .call && DisassembledFunction.calleeName(of: insn) == "swift_task_alloc"
                         ? insn.address : nil
@@ -5725,6 +5730,31 @@ public struct Disassembler: Sendable {
             }
             return kinds?[address]
         }
+
+        private var sizes: [UInt64: Int]?
+
+        /// The context size an async function's pointer record gives, by
+        /// the function's address: every caller allocates exactly that
+        /// much for it. Only records a `…Tu` symbol names count, and a
+        /// function two records give different sizes has none.
+        func contextSize(of function: UInt64, in machO: MachOFile,
+                         record: (UInt64) -> (target: UInt64, size: Int)?) -> Int? {
+            lock.lock()
+            defer { lock.unlock() }
+            if sizes == nil {
+                var built: [UInt64: Int] = [:]
+                var conflicting: Set<UInt64> = []
+                for symbol in machO.symbols where Self.namesRecord(symbol.name) {
+                    guard let address = Disassembler.sectionAddress(of: symbol), let (target, size) = record(address)
+                    else { continue }
+                    if let known = built[target], known != size { conflicting.insert(target) }
+                    built[target] = size
+                }
+                for target in conflicting { built[target] = nil }
+                sizes = built
+            }
+            return sizes?[function]
+        }
     }
 
     struct ReferenceResolver {
@@ -6157,6 +6187,19 @@ public struct Disassembler: Sendable {
         /// the context it needs, which is at least the two-word header and
         /// a multiple of sixteen. The caller still has to show the target
         /// is an async function.
+        /// The context size of an async function, from the records the
+        /// image's symbols name (`AsyncRecordSymbols.contextSize`).
+        func asyncContextSize(of function: UInt64) -> Int? {
+            asyncRecordSymbols.contextSize(of: function, in: machO) { address in
+                guard let relative = literalBits(at: address, bytes: 4),
+                      let size = literalBits(at: address &+ 4, bytes: 4),
+                      let target = Disassembler.asyncFunctionPointerTarget(record: address, relative: relative, contextSize: size),
+                      let bytes = Int(exactly: size)
+                else { return nil }
+                return (target, bytes)
+            }
+        }
+
         func asyncFunctionPointerTarget(at address: UInt64) -> UInt64? {
             guard let relative = literalBits(at: address, bytes: 4), let size = literalBits(at: address &+ 4, bytes: 4)
             else { return nil }
@@ -11334,6 +11377,10 @@ public struct Disassembler: Sendable {
             of: function, entry: entry, fieldMaps: typeFieldMaps, enumCaseIndex: enumCaseIndex)
         tracer.typedErrorBufferRegister = typedErrorBufferRegister
         tracer.entryArmsErrorRegister = Self.entryArmsErrorRegister(function)
+        // A resume funclet runs in its entry's context. An entry funclet
+        // never holds its child's context as such, so it needs no bound.
+        tracer.ownContextSize = asyncIndex.funclets[function.startAddress]?.parent
+            .flatMap { resolver.asyncContextSize(of: $0) }
         // Only the mixed pair has a direct value for the return renderer.
         // Naming the two destinations does not prove any writes to them.
         let tupleResultBufferElement: Int?
