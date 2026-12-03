@@ -61,6 +61,60 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-03: the fixed receiver audit fails on a failed render or a missing call
+
+**FIXED** (this commit, validation). `Tools/receiver-audit.py` ignored
+swiftdc's exit code and counted an identity whose call was not in the
+render as `untested`, with a success exit. A failed disassembly or a
+dropped call therefore left a row, and the count of 84 rows still
+passed. An outside review of the project's evidence named both holes.
+
+The audit now exits 2 and names the identity (`FAILED render
+libReceiverUse O Two.sum`, `MISSING call …`) in either case. `--self-test`
+runs it clean, with swiftdc made to exit non-zero for one identity, and
+with one rendered call removed while swiftdc exits zero. The clean run
+must observe 42 cases and 42 controls, and each injected run must fail
+with exactly the identity injected. The self-test fails when either
+check is removed from the script. `Tools/integration-gate.sh` runs it,
+and the audit, as a required step with HEAD's release binary.
+
+Counts at `d53ada2` are unchanged: 16 named, 13 `self: ?`, 13 omitted
+of 42 cases; 30 omitted and 12 `self: ?` of 42 controls.
+
+
+## 2026-12-03: the frame record's save of x22 is no alias of the context
+
+**FIXED** (this commit). A funclet that makes a call opens the async
+extended frame record and saves x22 in the word below the frame
+pointer. The escape analysis took any store of the context pointer as
+an alias a callee could write through, and declined every slot of the
+chain (`stored-context-pointer`). asyncga.swift's `callGA` (`await
+gaFunc(x)`, which returns x - 4) crosses such a funclet between two
+executor hops, and its last funclet read `return ?`. A review agent
+counted this reason at 181 sites in its corpus.
+
+`AsyncContextEscapes.frameRecordSave` exempts that one store where the
+funclet tags x29, stores x22 at `[sp, #N]` and sets x29 to `sp + N + 8`
+in the straight line from its entry with sp unchanged in between,
+nothing loads any byte of the slot except back into x22, and after x29
+is set neither it nor sp is read as a value by an instruction that
+writes another register or memory. Any other store of x22 is still an
+alias.
+
+Measured with `Tools/blast-radius.sh <d53ada2> <new> <out> --real
+--perf`: 4 files, 18 structured lines. `callGA` reads `return (arg0 -
+4)`. `fetchOrThrow` in libAsyncFns, stripped and not, reads `if (arg0 <
+0) { … throw ? } else { return arg0 }` where it read `if (bit 0x3f of
+x0 set)` and `return ?`; its source is `if x < 0 { throw … }; return
+x`. `relay` in libNonsendingPrefix.concurrent.opt reads `return
+(NonsendingPrefix.plain(arg1, arg0) + 1)`, its source `plain(b, a) &+
+1`. Cost over 4,320 renders: instructions -0.03%, footprint -0.55%.
+
+**OPEN.** The other two declines of the review's class 3 stand: a store
+through the result of `swift_task_alloc` (a callee context's header),
+and any await of a callee, whose writes are not proven.
+
+
 ## 2026-12-03: a spawn names the async function it runs
 
 **FIXED** (this commit). The operation of `Task {}`, `async let` and a

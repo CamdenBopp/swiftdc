@@ -25,7 +25,11 @@
 #      four whole-image runs; Tools/blast-radius.sh --perf). A commit that
 #      pays for something on purpose says so in a `Perf-cost: <reason>`
 #      line, and the gate passes with the reason printed.
-#   5. With --push: git push origin HEAD:dev.
+#   5. The fixed receiver audit with HEAD's release binary, and its
+#      self-test: a clean run must observe all 42 cases and 42 controls,
+#      and a failed render and a hidden call must each fail the audit by
+#      the identity injected (Tools/receiver-audit.py --self-test).
+#   6. With --push: git push origin HEAD:dev.
 #
 # Release binaries are kept per commit under $SWIFTDC_BINARY_CACHE, so the
 # next gate's baseline is usually already built. A missing baseline is
@@ -141,7 +145,18 @@ case $brc in
   *) fail "blast radius exited $brc (see $out/blast.txt)" ;;
 esac
 
-# 5. Push.
+# 5. The fixed receiver audit observes every identity, and fails when one
+# is not observed.
+step "fixed receiver audit and its injected failures"
+if ! python3 Tools/receiver-audit.py --self-test "$bins/$head/swiftdc" > "$out/receiver-audit.txt" 2>&1; then
+  cat "$out/receiver-audit.txt" >&2
+  fail "receiver audit ($out/receiver-audit.txt)"
+fi
+python3 Tools/receiver-audit.py "$bins/$head/swiftdc" >> "$out/receiver-audit.txt" 2>&1 \
+  || fail "receiver audit ($out/receiver-audit.txt)"
+cat "$out/receiver-audit.txt" >&2
+
+# 6. Push.
 if [ $push = 1 ]; then
   step "pushing $head to origin/dev"
   git push origin "$head:refs/heads/dev"
