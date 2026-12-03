@@ -2830,10 +2830,27 @@ public struct Disassembler: Sendable {
         return UInt64(bitPattern: Int64(bitPattern: address) &+ offset)
     }
 
+    /// Which argument of a spawn entry is its operation: an async function
+    /// pointer record (swift/include/swift/Runtime/Concurrency.h,
+    /// `swift_task_create(flags, options, futureResultType, closureEntry,
+    /// closureContext)` and `swift_asyncLet_begin(asyncLet, options,
+    /// resultType, closure, closureContext, resultBuffer)`).
+    static let spawnOperationIndex = ["swift_task_create": 3, "swift_asyncLet_begin": 3]
+
     /// What a record that points at `target` is called: nothing where the
     /// target has no name or several, or is not shown to be async.
-    static func asyncFunctionPointerName(target name: String?, isFolded: Bool, isIndexedAsync: Bool) -> String? {
-        guard let name, !isFolded, isIndexedAsync || namesAsyncFunction(name) else { return nil }
+    ///
+    /// Two words of ordinary read-only data can have the record's shape and
+    /// land on an async function, so the address itself must be shown to be
+    /// a record: by its symbol where it has one (`symbolIsRecord`, false
+    /// for a symbol of anything else), and where it has none, by being the
+    /// operation a spawn is handed.
+    static func asyncFunctionPointerName(
+        target name: String?, isFolded: Bool, isIndexedAsync: Bool, symbolIsRecord: Bool?, isSpawnOperation: Bool
+    ) -> String? {
+        guard let name, !isFolded, isIndexedAsync || namesAsyncFunction(name),
+              symbolIsRecord ?? isSpawnOperation
+        else { return nil }
         return "async function pointer to \(name)"
     }
 
@@ -5559,6 +5576,36 @@ public struct Disassembler: Sendable {
     /// Resolves a target address to a display name: a known function/descriptor,
     /// a C-string literal (quoted, only inside cstring sections), or a demangled
     /// Swift mangled-name string. Never guesses at arbitrary data.
+    /// For each address a defined symbol names: whether every symbol there
+    /// is an async function pointer's (`…Tu`). Built on first use, from one
+    /// pass over the symbol table. An address with no symbol has no entry:
+    /// a stripped image says nothing either way.
+    final class AsyncRecordSymbols: @unchecked Sendable {
+        /// Whether a symbol names an async function pointer record: a
+        /// Swift symbol with the `Tu` suffix, or the record the compiler
+        /// emits for an async `main`, which has a C name.
+        static func namesRecord(_ symbol: String) -> Bool {
+            MemberAddressAudit.namesAsyncFunctionPointer(symbol) || symbol == "_async_MainTu" || symbol == "async_MainTu"
+        }
+
+        private let lock = NSLock()
+        private var kinds: [UInt64: Bool]?
+
+        func isRecord(at address: UInt64, in machO: MachOFile) -> Bool? {
+            lock.lock()
+            defer { lock.unlock() }
+            if kinds == nil {
+                var built: [UInt64: Bool] = [:]
+                for symbol in machO.symbols where !symbol.name.isEmpty {
+                    guard let named = Disassembler.sectionAddress(of: symbol) else { continue }
+                    built[named] = (built[named] ?? true) && Self.namesRecord(symbol.name)
+                }
+                kinds = built
+            }
+            return kinds?[address]
+        }
+    }
+
     struct ReferenceResolver {
         let names: [UInt64: String]
         let stringRanges: [Range<UInt64>]
@@ -5583,6 +5630,9 @@ public struct Disassembler: Sendable {
         /// Exact entry addresses whose complete projection body was checked.
         var boxedExistentialProjectionBodies: Set<UInt64> = []
         private var swiftErrorPreservingBodies: Set<UInt64> = []
+        /// What the image's own symbols say of each address a symbol
+        /// names, shared by every copy of this resolver.
+        let asyncRecordSymbols = AsyncRecordSymbols()
 
         func withSwiftErrorBodyProofs(_ facts: [UInt64: CalleeRegisterFacts]) -> Self {
             var resolver = self
@@ -14028,8 +14078,17 @@ public struct Disassembler: Sendable {
             guard let target = resolver.asyncFunctionPointerTarget(at: address) else { return nil }
             return Self.asyncFunctionPointerName(
                 target: resolver.name(at: target), isFolded: resolver.foldedCandidates[target] != nil,
-                isIndexedAsync: asyncIndex.funclets[target] != nil)
+                isIndexedAsync: asyncIndex.funclets[target] != nil,
+                symbolIsRecord: resolver.asyncRecordSymbols.isRecord(at: address, in: resolver.machO),
+                isSpawnOperation: spawnOperations.contains(address))
         }
+        // The addresses this function hands a spawn as its operation.
+        let spawnOperations = Set(sites.compactMap { address, site -> UInt64? in
+            guard let callee = calleeByAddress[address], let index = Self.spawnOperationIndex[callee],
+                  site.arguments.indices.contains(index), case .address(let operation) = site.arguments[index]
+            else { return nil }
+            return operation
+        })
         /// An address constant's name. Kept out of `renderValue`, whose
         /// frame every level of a nested value pays for: with these
         /// temporaries in it, a deep chain overflowed a worker's stack in

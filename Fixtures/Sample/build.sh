@@ -1913,3 +1913,6 @@ $CLANG -arch arm64 -dynamiclib cx21.s -o libCX21.dylib
 
 echo "==> the shape of an async frame update through x22 in a synchronous function (x22update.s)"
 $CLANG -arch arm64 -dynamiclib x22update.s -o libX22Update.dylib
+
+echo "==> read-only data shaped like an async function pointer record: a C table, an unnamed datum, a spawn's operation, a record (asyncrecordshape.s)"
+$CLANG -arch arm64 -dynamiclib asyncrecordshape.s -L"$(xcrun --show-sdk-path)/usr/lib/swift" -lswift_Concurrency -o libAsyncRecordShape.dylib

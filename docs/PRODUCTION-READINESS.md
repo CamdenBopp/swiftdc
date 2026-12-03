@@ -61,6 +61,35 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-03: data shaped like an async function pointer record is not named as one
+
+**FIXED** (this commit). `d53ada2` named any otherwise unnamed address
+constant `async function pointer to <f>` where its two words had the
+record's shape and landed on an async function. Nothing showed that
+the address itself was a record. An outside review named the risk, and
+it reproduced: in asyncrecordshape.s, a C table with its own symbol
+(`_ars_table`) and an unnamed datum that is only stored to memory both
+read `async function pointer to M.f(Swift.Int) async -> Swift.Int`.
+
+The address now has to be shown to be a record. Where a defined symbol
+names it, every symbol there must be a record's: a Swift `…Tu` symbol,
+or `_async_MainTu`, the record of an async `main`. A symbol of anything
+else declines. Where no symbol names it, it is taken for a record only
+as the operation a spawn is handed (argument 3 of `swift_task_create`
+or `swift_asyncLet_begin`). The entry above recorded the missing symbol
+check as open; this closes it.
+
+Measured with `Tools/blast-radius.sh <fe42b0b> <new> <out> --real
+--perf`: 1 file, 4 structured lines, the two wrong names in the new
+fixture going back to `0x480` and `0x488`. The fixture's record symbol
+and its spawn operand keep the name, and every spawn named at `d53ada2`
+still is. Cost over 4,324 renders: instructions -0.01%, footprint
++0.30%.
+
+**OPEN.** In a stripped image, a record stored into a closure context
+and not passed to a spawn in the same function stays a raw address.
+
+
 ## 2026-12-03: the fixed receiver audit fails on a failed render or a missing call
 
 **FIXED** (this commit, validation). `Tools/receiver-audit.py` ignored

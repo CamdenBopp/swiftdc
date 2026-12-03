@@ -23,19 +23,69 @@ import Testing
     #expect(Disassembler.asyncFunctionPointerTarget(record: 0x1950, relative: 0, contextSize: 0x20) == nil)
 }
 
+private func name(
+    _ target: String?, folded: Bool = false, indexed: Bool = false, symbol: Bool? = true, spawn: Bool = false
+) -> String? {
+    Disassembler.asyncFunctionPointerName(
+        target: target, isFolded: folded, isIndexedAsync: indexed, symbolIsRecord: symbol, isSpawnOperation: spawn)
+}
+
 @Test func aRecordIsNamedOnlyForOneAsyncFunction() {
     let forwarder = "partial apply forwarder for implicit closure #1 @Sendable () async -> Swift.Int in M.f(Swift.Int) async -> ()"
-    #expect(Disassembler.asyncFunctionPointerName(target: forwarder, isFolded: false, isIndexedAsync: false)
-        == "async function pointer to \(forwarder)")
+    #expect(name(forwarder) == "async function pointer to \(forwarder)")
     // The funclet index knows an async entry a stripped image cannot name by signature.
-    #expect(Disassembler.asyncFunctionPointerName(target: "sub_1504", isFolded: false, isIndexedAsync: true)
-        == "async function pointer to sub_1504")
+    #expect(name("sub_1504", indexed: true) == "async function pointer to sub_1504")
     // Not shown to be async: a constant whose words happen to fit.
-    #expect(Disassembler.asyncFunctionPointerName(target: "M.g(Swift.Int) -> Swift.Int", isFolded: false, isIndexedAsync: false) == nil)
-    #expect(Disassembler.asyncFunctionPointerName(target: "sub_1504", isFolded: false, isIndexedAsync: false) == nil)
+    #expect(name("M.g(Swift.Int) -> Swift.Int") == nil)
+    #expect(name("sub_1504") == nil)
     // Several symbols share the target, or it has no name.
-    #expect(Disassembler.asyncFunctionPointerName(target: forwarder, isFolded: true, isIndexedAsync: true) == nil)
-    #expect(Disassembler.asyncFunctionPointerName(target: nil, isFolded: false, isIndexedAsync: true) == nil)
+    #expect(name(forwarder, folded: true, indexed: true) == nil)
+    #expect(name(nil, indexed: true) == nil)
+}
+
+/// The address itself has to be shown to be a record. Its own symbol
+/// decides where it has one; where it has none, only the operation a spawn
+/// is handed is taken for one.
+@Test func anAddressIsARecordByItsSymbolOrAsASpawnsOperation() {
+    let target = "M.f(Swift.Int) async -> Swift.Int"
+    #expect(name(target, symbol: true) != nil)
+    // A symbol of something else: a table that happens to have the shape.
+    #expect(name(target, symbol: false) == nil)
+    #expect(name(target, symbol: false, spawn: true) == nil)
+    // No symbol: stripped, or a datum the linker did not name.
+    #expect(name(target, symbol: nil) == nil)
+    #expect(name(target, symbol: nil, spawn: true) != nil)
+}
+
+@Test func aRecordsSymbolIsASwiftTuSymbolOrAsyncMains() {
+    #expect(Disassembler.AsyncRecordSymbols.namesRecord("_$s1M1fyS2iYaFTu"))
+    // An async `main` has a C name, and so has its record.
+    #expect(Disassembler.AsyncRecordSymbols.namesRecord("_async_MainTu"))
+    #expect(!Disassembler.AsyncRecordSymbols.namesRecord("_ars_table"))
+    #expect(!Disassembler.AsyncRecordSymbols.namesRecord("_$s1M1fyS2iYaF"))
+    #expect(!Disassembler.AsyncRecordSymbols.namesRecord("_async_Main"))
+}
+
+/// asyncrecordshape.s has four pieces of read-only data with the record's
+/// shape that point at one async function. A C table with its own symbol
+/// and an unnamed datum stored to memory are not records, and both read
+/// `async function pointer to M.f(…)` before this was checked.
+@Test func dataShapedLikeARecordIsNotOneIfPresent() async throws {
+    let path = "Fixtures/Sample/libAsyncRecordShape.dylib"
+    guard FileManager.default.fileExists(atPath: path) else { return }
+    let functions = try await withStableDependencies { try await Disassembler(preset: .default).disassemble(path: path) }
+    let lines = try #require(functions.first { $0.symbol == "_ars_use" }).renderStructured()
+        .components(separatedBy: "\n").dropFirst().dropLast().map { $0.trimmingCharacters(in: .whitespaces) }
+    let record = "async function pointer to M.f(Swift.Int) async -> Swift.Int"
+    try #require(lines.count == 4, "\(lines)")
+    // `_ars_table`, a symbol that is no record's.
+    #expect(lines[0].hasPrefix("mem64[arg0] = 0x"), "\(lines)")
+    // An unnamed datum that is only stored.
+    #expect(lines[1].hasPrefix("mem64[arg0 + 0x8] = 0x"), "\(lines)")
+    // The record's own symbol.
+    #expect(lines[2] == "mem64[arg0 + 0x10] = \(record)", "\(lines)")
+    // An unnamed datum handed to a spawn as its operation.
+    #expect(lines[3] == "swift_task_create(0, 0, 0, \(record), 0)", "\(lines)")
 }
 
 @Test(arguments: ["libAwaitResults.opt.dylib", "libAwaitResults.onone.dylib"])
