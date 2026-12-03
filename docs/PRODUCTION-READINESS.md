@@ -61,6 +61,54 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-03: a straight-line loop says what its registers become
+
+**FIXED** (this commit). Only loads, stores and calls became statements,
+so a loop that keeps its state in registers printed an empty body. `for
+x in a { s += x }` at -O (loopbody.swift's `sumAll`) read `while (true)
+{ if (x9 != 0) { continue } else { break } }` and `return ?`. Three
+review agents reported it, and one counted 176 empty loop bodies across
+its corpus and the fixtures.
+
+A loop whose body is one straight line of blocks, with any other way
+out being a trap, now prints at its closing branch what each register
+it carries becomes, in terms of the registers at the top of the lap:
+
+    x0 = (x0 + mem64[x8]); x8 = (x8 + 8); x9 = (x9 - 1)
+
+A register is carried when the lap reads it before writing it. Each is
+seeded with a placeholder, the lap is traced once, and the register's
+value at the closing branch is printed. A load through a placeholder is
+the word there, and a post-indexed access advances it. The updates are
+ordered so that each register is read before it is assigned.
+
+- An update that does not render still says the register changes:
+  `x5 = ?`. A carried floating or vector register says so too, named
+  for its widest access (`d0 = ?`, `q0 = ?`), so a vectorised sum no
+  longer reads as a loop that sums nothing.
+- Nothing is claimed for a lap that stores or calls (a statement printed
+  in the body would name a register at its own point in the lap), that
+  has an exit other than a trap, or whose updates have no such order (a
+  swap). A loop whose counter the induction pass names is left to it.
+- Swift's checked add renders as `+`, as it does elsewhere: the overflow
+  trap is a second way out of the lap and is not shown.
+
+loopregs.s holds the accepted shapes and the declined ones.
+
+Measured with `Tools/blast-radius.sh <7a7495b> <new> <out> --real
+--perf`: 29 files, 69 lines in the structured and pseudo views, every
+one a new update line. They include `CFA.s154_loop_range` (`acc = acc
+&* 37 &+ i` reads `x1 = (x11 + (x1 * 37)); x8 = (x8 - 1); x11 = (x11 +
+1)`), `Reconstruction.sumArray`, unrolled and vectorised loops in
+array literal witnesses, `atoi`, and the Go programs. Cost over 4,352
+renders: instructions +0.07%, footprint +0.20%.
+
+**OPEN.** A loop with a named counter omits its other registers (`mix`
+prints `i += 1` and not its accumulator). A loop that leaves early is
+still empty. The value after the loop stays `return ?`. An unrolled
+update prints unfolded constants (`((((x11 + 1) + 1) + 1) + 1)`).
+
+
 ## 2026-12-03: a callee with no formals takes none of its caller's registers
 
 **FIXED** (this commit). A Swift callee of the image whose signature

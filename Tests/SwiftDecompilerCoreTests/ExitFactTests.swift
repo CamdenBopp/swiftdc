@@ -72,6 +72,9 @@ private func isStatementNote(_ note: String) -> Bool {
     if note.hasPrefix("self = ") { return true }
     if note.range(of: #"^mem\d+\["#, options: .regularExpression) != nil { return true }
     if note.range(of: #"^arg\d+\.\S+ = "#, options: .regularExpression) != nil { return true }
+    // What a straight-line loop's registers become on each lap:
+    // `x0 = (x0 + mem64[x8]); x8 = (x8 + 8)`.
+    if note.range(of: #"^[xbhsdq]\d+ = "#, options: .regularExpression) != nil { return true }
     // A pair store whose second value reads its first target, as one
     // tuple assignment: `(arg0.a, arg0.b) = (arg0.b, arg0.a)`.
     if note.range(of: #"^\((arg\d+\.|mem\d+\[)"#, options: .regularExpression) != nil, note.contains(") = (") { return true }

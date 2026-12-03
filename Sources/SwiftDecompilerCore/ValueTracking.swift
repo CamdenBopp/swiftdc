@@ -636,6 +636,12 @@ public struct FunctionAnalysis: Sendable {
     /// linear/accumulator recurrences
     /// (see `resolveLoopInductions`).
     public var loopUpdates: [UInt64: [String]] = [:]
+    /// For the branch that closes a straight-line loop: what each register
+    /// the loop carries becomes on every lap, in terms of the registers'
+    /// values when the lap began (`x0 = (x0 + mem64[x8])`), in an order
+    /// that reads each register before it is assigned
+    /// (`ValueTracer.loopRegisterUpdates`).
+    public var loopRegisterUpdates: [UInt64: [String]] = [:]
     /// Entry bindings keyed by the header branch. Render immediately before
     /// entering its structured loop, including each nested-loop invocation.
     public var loopInitializations: [UInt64: [LoopInitialization]] = [:]
@@ -1739,11 +1745,16 @@ public struct ValueTracer: Sendable {
         // named `.local(i)`, so the loop's exit comparison reconstructs with a
         // name (`i < n`) instead of raw registers, and its body update `i += c` is
         // recorded. Declines anything unproven.
+        let convergedBeforeNaming = inState
         let loopBindings = resolveLoopInductions(
             blocks: blocks, predecessors: predecessors,
             blockByStart: blockByStart, inState: &inState, outState: outState,
             facts: facts
         )
+        let registerUpdates = loopRegisterUpdates(
+            blocks: blocks, predecessors: predecessors, blockByStart: blockByStart,
+            converged: convergedBeforeNaming, outState: outState, facts: facts,
+            named: Set(loopBindings.updates.keys))
 
         // Snapshot pass: replay from each block's fixed entry state, recording
         // call arguments and self-field accesses.
@@ -1751,6 +1762,7 @@ public struct ValueTracer: Sendable {
         result.asyncBranchWitnesses = asyncBranchWitnesses
         result.asyncUnboundedMemoryWrites = false
         result.loopUpdates = loopBindings.updates
+        result.loopRegisterUpdates = registerUpdates
         result.loopInitializations = loopBindings.initializations
         result.loopEntryDeclarations = loopBindings.entries
         for block in blocks {
@@ -4062,6 +4074,228 @@ public struct ValueTracer: Sendable {
             }
         }
         return (updates, initializations, entries)
+    }
+
+    /// The first placeholder id the register pass uses, above any the
+    /// induction pass gives out.
+    private static let registerPlaceholderBase = 1 << 20
+
+    /// What each register a loop carries becomes on every lap, for a loop
+    /// whose body is one straight line of blocks: from its header, each
+    /// block leads to the next, and any other way out of it is a trap,
+    /// until the block whose conditional branch goes back to the header.
+    /// Such a lap runs every instruction of the body, once, before the test
+    /// that repeats it. A loop whose counter the induction pass named
+    /// (`named`, by the header's branch) is left to it.
+    ///
+    /// Every general register the body writes is seeded with a placeholder
+    /// for its value at the top of the lap and the body is traced once. A
+    /// register whose value at the back edge is built from its own
+    /// placeholder is carried: `adds x0, x0, x10` with x10 loaded through
+    /// x8 is `x0 = (x0 + mem64[x8])`. Nothing is claimed when the body
+    /// stores to memory or makes a call (a statement printed in the body
+    /// would read a register at a point inside the lap, and these name it
+    /// at the top), when an update reads a register the body writes and does
+    /// not carry, when an update does not render, or when no order of the
+    /// updates reads every register before assigning it.
+    private func loopRegisterUpdates(
+        blocks: [BasicBlock], predecessors: [UInt64: [UInt64]], blockByStart: [UInt64: BasicBlock],
+        converged: [UInt64: State], outState: [UInt64: State], facts: FunctionFacts, named: Set<UInt64>
+    ) -> [UInt64: [String]] {
+        var result: [UInt64: [String]] = [:]
+        var sourcesByHeader: [UInt64: [UInt64]] = [:]
+        for (from, header) in Self.backEdges(blocks: blocks, blockByStart: blockByStart) {
+            sourcesByHeader[header, default: []].append(from)
+        }
+        for header in sourcesByHeader.keys.sorted() {
+            guard let sources = sourcesByHeader[header], sources.count == 1, let backFrom = sources.first,
+                  let headerBranch = blockByStart[header]?.instructions.last?.address, !named.contains(headerBranch),
+                  let closing = blockByStart[backFrom]?.instructions.last,
+                  closing.controlFlow == .conditionalBranch, closing.branchTarget == header,
+                  !(predecessors[header] ?? []).filter({ $0 != backFrom }).isEmpty,
+                  let body = Self.naturalLoopBody(header: header, backFrom: backFrom,
+                                                  predecessors: predecessors, blockByStart: blockByStart),
+                  Self.isEnteredOnlyAtHeader(body: body, header: header, entry: blocks.first?.startAddress,
+                                             predecessors: predecessors),
+                  Self.isStraightLap(body: body, header: header, backFrom: backFrom, blockByStart: blockByStart)
+            else { continue }
+            let instructions = body.sorted().flatMap { blockByStart[$0]?.instructions ?? [] }
+            // A store or a call: a statement in the body would name a
+            // register at its own point in the lap.
+            guard !instructions.contains(where: { insn in
+                insn.controlFlow == .call
+                    || (insn.detail?.operands.contains { $0.operand.isMemory && $0.isWritten } ?? true)
+            }) else { continue }
+            var written: [Int] = []
+            for insn in instructions {
+                for key in insn.detail?.writtenRegisterKeys ?? [] {
+                    guard key.hasPrefix("x"), let number = Int(key.dropFirst()), number <= 28,
+                          !written.contains(number) else { continue }
+                    written.append(number)
+                }
+            }
+            written.sort()
+            guard !written.isEmpty else { continue }
+            var seed = converged[header] ?? [:]
+            var registerOf: [Int: Int] = [:]
+            for (index, number) in written.enumerated() {
+                seed[.x(number)] = .local(Self.registerPlaceholderBase + index)
+                registerOf[Self.registerPlaceholderBase + index] = number
+            }
+            guard let bodyOut = retransferBody(
+                body: body, header: header, headerSeed: seed,
+                blockByStart: blockByStart, predecessors: predecessors, facts: facts
+            ), let backOut = bodyOut[backFrom] else { continue }
+            // A register the lap reads before it writes it carries a value
+            // from one lap to the next. One it writes first is scratch.
+            let carriedRegisters = Self.upwardExposedRegisters(instructions).intersection(written)
+            var carried: [(register: Int, value: AbstractValue, reads: Set<Int>)] = []
+            var declined = false
+            for (index, number) in written.enumerated() where carriedRegisters.contains(number) {
+                let own = Self.registerPlaceholderBase + index
+                let value = backOut[.x(number)] ?? .unknown
+                guard value != .local(own) else { continue }
+                carried.append((number, value, Self.placeholders(in: value)))
+            }
+            guard !carried.isEmpty else { continue }
+            var rendered: [Int: String] = [:]
+            for (position, update) in carried.enumerated() {
+                // Each register an update reads means its value at the top of
+                // the lap: one written before it is read is no placeholder by
+                // then. An update that does not render still changes on every
+                // lap, and says so: left out, the loop read as if only the
+                // others changed.
+                if Self.expressionDepth(update.value) < 6,
+                   let text = Self.renderLapValue(update.value, registerOf: registerOf) {
+                    rendered[update.register] = "x\(update.register) = \(text)"
+                } else {
+                    rendered[update.register] = "x\(update.register) = ?"
+                    carried[position].reads = []
+                }
+            }
+            // Each update is printed before any update to a register it
+            // reads, so that every read sees the value at the top of the lap.
+            var order: [Int] = []
+            var remaining = carried
+            while !remaining.isEmpty {
+                guard let next = remaining.firstIndex(where: { candidate in
+                    !remaining.contains { other in
+                        other.register != candidate.register
+                            && other.reads.contains { registerOf[$0] == candidate.register }
+                    }
+                }) else { declined = true; break }
+                order.append(remaining[next].register)
+                remaining.remove(at: next)
+            }
+            guard !declined else { continue }
+            // A floating or vector register the lap carries is not traced
+            // here: a vectorised sum keeps its total in q registers, and
+            // with only the pointer and counter printed the loop read as if
+            // it summed nothing.
+            let vectors = Self.carriedVectorRegisters(instructions).sorted { $0.key < $1.key }.map { "\($0.value) = ?" }
+            result[closing.address] = vectors + order.compactMap { rendered[$0] }
+        }
+        return result
+    }
+
+    /// The floating and vector registers a straight run of instructions
+    /// reads before it writes them, and writes.
+    /// Each is named for the widest access to it in the run (`d0` for a
+    /// Double sum, `q0` for a vector one).
+    static func carriedVectorRegisters(_ instructions: [Instruction]) -> [Int: String] {
+        var exposed = Set<Int>(), defined = Set<Int>(), written = Set<Int>(), widest: [Int: Int] = [:]
+        for insn in instructions {
+            guard let detail = insn.detail else { continue }
+            for info in detail.operands {
+                guard case .register(let register) = info.operand, register.kind == .vector else { continue }
+                widest[register.number] = max(widest[register.number] ?? 0, register.widthBits)
+                if info.isRead, !defined.contains(register.number) { exposed.insert(register.number) }
+            }
+            for info in detail.operands {
+                guard case .register(let register) = info.operand, register.kind == .vector, info.isWritten else { continue }
+                defined.insert(register.number)
+                written.insert(register.number)
+            }
+        }
+        let prefix = [8: "b", 16: "h", 32: "s", 64: "d", 128: "q"]
+        return Dictionary(uniqueKeysWithValues: exposed.intersection(written).map { number in
+            (number, "\(prefix[widest[number] ?? 128] ?? "v")\(number)")
+        })
+    }
+
+    /// The general registers a straight run of instructions reads before it
+    /// writes them.
+    static func upwardExposedRegisters(_ instructions: [Instruction]) -> Set<Int> {
+        var exposed = Set<Int>(), defined = Set<Int>()
+        func number(_ key: String) -> Int? {
+            guard key.hasPrefix("x"), let n = Int(key.dropFirst()), n <= 28 else { return nil }
+            return n
+        }
+        for insn in instructions {
+            guard let detail = insn.detail else { continue }
+            for key in detail.readRegisterKeys { if let n = number(key), !defined.contains(n) { exposed.insert(n) } }
+            for key in detail.writtenRegisterKeys { if let n = number(key) { defined.insert(n) } }
+        }
+        return exposed
+    }
+
+    /// Whether a loop's body is one straight line from `header` to
+    /// `backFrom`: each block but the last has one successor in the body
+    /// and any other leads to a trap.
+    static func isStraightLap(
+        body: Set<UInt64>, header: UInt64, backFrom: UInt64, blockByStart: [UInt64: BasicBlock]
+    ) -> Bool {
+        var current = header
+        var seen: Set<UInt64> = []
+        while current != backFrom {
+            guard seen.insert(current).inserted, let block = blockByStart[current] else { return false }
+            let inside = Set(block.successors).filter(body.contains)
+            guard inside.count == 1, let next = inside.first, next != header else { return false }
+            for exit in Set(block.successors).subtracting(body) {
+                guard blockByStart[exit]?.instructions.contains(where: \.isTrap) == true,
+                      blockByStart[exit]?.successors.isEmpty == true else { return false }
+            }
+            current = next
+        }
+        seen.insert(backFrom)
+        return seen == body
+    }
+
+    /// The placeholder ids a value reads.
+    static func placeholders(in value: AbstractValue) -> Set<Int> {
+        switch value {
+        case .local(let id): return [id]
+        case .binary(_, let lhs, let rhs): return placeholders(in: lhs).union(placeholders(in: rhs))
+        case .unary(_, let operand), .loadedFrom(let operand, _): return placeholders(in: operand)
+        case .select(let condition, let yes, let no):
+            return placeholders(in: condition).union(placeholders(in: yes)).union(placeholders(in: no))
+        default: return []
+        }
+    }
+
+    /// A lap's value as text, each register placeholder by its register's
+    /// name, or nil where a part has no text of its own here.
+    static func renderLapValue(_ value: AbstractValue, registerOf: [Int: Int]) -> String? {
+        switch value {
+        case .local(let id): return registerOf[id].map { "x\($0)" }
+        case .immediate(let bits): return Disassembler.renderImmediate(bits)
+        case .argument(let index): return "arg\(index)"
+        case .binary(let op, let lhs, let rhs):
+            guard let l = renderLapValue(lhs, registerOf: registerOf), let r = renderLapValue(rhs, registerOf: registerOf)
+            else { return nil }
+            return "(\(l) \(op.symbol) \(r))"
+        case .loadedFrom(let base, let offset):
+            guard let address = renderLapValue(base, registerOf: registerOf) else { return nil }
+            return offset == 0 ? "mem64[\(address)]"
+                : offset > 0 ? "mem64[\(address) + 0x\(String(offset, radix: 16))]"
+                : "mem64[\(address) - 0x\(String(-offset, radix: 16))]"
+        case .select(let condition, let yes, let no):
+            guard let c = renderLapValue(condition, registerOf: registerOf),
+                  let y = renderLapValue(yes, registerOf: registerOf), let n = renderLapValue(no, registerOf: registerOf)
+            else { return nil }
+            return "(\(c) ? \(y) : \(n))"
+        default: return nil
+        }
     }
 
     private static func renameInductionFact(_ value: AbstractValue, from: Int, to: Int) -> AbstractValue? {
@@ -7041,7 +7275,11 @@ public struct ValueTracer: Sendable {
                  && !detail.postIndex && !detail.writeback,
              .argument where effective == -8,
              .loadedFrom(.argument, -8) where effective % 8 == 0
-                 && ((0 ... 0x40).contains(effective) || (0x58 ... 0x68).contains(effective)):
+                 && ((0 ... 0x40).contains(effective) || (0x58 ... 0x68).contains(effective)),
+             // A loop pass's pointer register at the top of a lap: a load
+             // through it is the word there. The pass claims nothing for a
+             // lap that stores, so the word is the same all lap.
+             .local(Self.registerPlaceholderBase...) where effective % 8 == 0:
             return .throughValue(registers[Location(base)] ?? .unknown, offset: Int(effective))
         case .selfPointer: return .selfField(Int(effective))
         case .selfField(let field): return .selfField(field + Int(effective))
@@ -7875,6 +8113,11 @@ public struct ValueTracer: Sendable {
         case let value? where base.kind == .stackPointer && Self.chainBase(value) != nil && delta != Int64.min:
             registers[Location(base)] = expression(
                 delta < 0 ? .subtract : .add, value, .immediate(UInt64(delta.magnitude)))
+        // A loop pass's placeholder for a pointer register at the top of a
+        // lap: `ldr x10, [x8], #8` leaves x8 eight bytes on.
+        case .local(let id)? where id >= Self.registerPlaceholderBase && delta != Int64.min:
+            registers[Location(base)] = expression(
+                delta < 0 ? .subtract : .add, .local(id), .immediate(UInt64(delta.magnitude)))
         default: registers[Location(base)] = .unknown
         }
     }

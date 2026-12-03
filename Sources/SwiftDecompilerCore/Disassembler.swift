@@ -17056,6 +17056,12 @@ public struct Disassembler: Sendable {
                 facts.loopUpdates = ordered
                 sourceNotes.append("loop-update: \(ordered.joined(separator: " | "))")
             }
+            // What the registers a straight-line loop carries become on each
+            // lap, at the branch that closes it: printed before its test.
+            if let updates = analysis.loopRegisterUpdates[insn.address], !updates.isEmpty {
+                let statement = updates.joined(separator: "; ")
+                noteStatement(.assignment(statement))
+            }
             if let bindings = analysis.loopInitializations[insn.address], !bindings.isEmpty {
                 let declarations = bindings.map(Self.loopDeclaration)
                 facts.loopInitializations = declarations

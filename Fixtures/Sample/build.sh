@@ -101,6 +101,10 @@ $SWIFTC -parse-as-library -O -emit-library -Xlinker -undefined -Xlinker dynamic_
 echo "==> imports with reserved names and no declaration (reservedimport.c, -O2)"
 xcrun clang -arch arm64 -O2 -dynamiclib -undefined dynamic_lookup reservedimport.c -o libReservedImport.dylib
 
+echo "==> loops whose state is in registers (loopbody.swift -O, loopregs.s)"
+$SWIFTC -parse-as-library -O -emit-library -module-name LoopBody loopbody.swift -o libLoopBody.opt.dylib
+$CLANG -arch arm64 -dynamiclib -undefined dynamic_lookup loopregs.s -o libLoopRegs.dylib
+
 echo "==> a callee with no formals called over the caller's live parameters (noformals.swift, -Osize)"
 $SWIFTC -parse-as-library -Osize -emit-library -module-name NoFormals noformals.swift -o libNoFormals.size.dylib
 
