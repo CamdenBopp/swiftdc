@@ -98,6 +98,9 @@ echo "==> C imports with no prototype: a stale result, a forwarded parameter, an
 xcrun clang -arch arm64 -O2 -dynamiclib -undefined dynamic_lookup importarity.c -o libImportArity.dylib
 $SWIFTC -parse-as-library -O -emit-library -Xlinker -undefined -Xlinker dynamic_lookup -module-name ImportArity importarity.swift -o libImportArity.opt.dylib
 
+echo "==> imports with reserved names and no declaration (reservedimport.c, -O2)"
+xcrun clang -arch arm64 -O2 -dynamiclib -undefined dynamic_lookup reservedimport.c -o libReservedImport.dylib
+
 echo "==> imported global addressors: no self, no arguments (importedaddressor.swift, -O)"
 $SWIFTC -parse-as-library -O -emit-library -Xlinker -undefined -Xlinker dynamic_lookup -module-name ImportedAddressor importedaddressor.swift -o libImportedAddressor.opt.dylib
 

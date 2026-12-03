@@ -10250,7 +10250,7 @@ public struct Disassembler: Sendable {
                       || (byte >= UInt8(ascii: "0") && byte <= UInt8(ascii: "9"))
               })
         else { return false }
-        return !["objc_", "sub_", "OUTLINED_FUNCTION", "_Z", "__", "swift_", "_swift_"]
+        return !["objc_", "sub_", "OUTLINED_FUNCTION", "_Z", "swift_", "_swift_"]
             .contains { callee.hasPrefix($0) }
     }
 

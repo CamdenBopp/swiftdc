@@ -125,14 +125,18 @@ private func importStatements(_ name: String) async throws -> [String]? {
 }
 
 @Test func undeclaredCSymbolIsABareCIdentifier() {
-    for name in ["P", "_private_helper", "abort", "notifyDone", "glEnd2"] {
+    // A reserved name (`__hook`) bounds its parameters no more than any
+    // other: the ones with a known arity are in the tables, which are
+    // asked first.
+    for name in ["P", "_private_helper", "abort", "notifyDone", "glEnd2", "__hook", "__tsan_func_exit",
+                 "__memset_chk", "__cxa_begin_catch"] {
         #expect(Disassembler.isUndeclaredCSymbol(name), "\(name)")
     }
     for name in ["Swift.print(_: Any...) -> ()", "M.f(Swift.Int) -> Swift.Int", "objc_msgSend",
                  "objc_msgSend$count", "sub_1f00", "OUTLINED_FUNCTION_3", "t9.cold.1",
                  "X.value.getter : Swift.Int", "-[NSObject init]", "foo(int)", "_Z1gi",
                  "swift_willThrow", "swift_setAtWritableKeyPath", "_swift_stdlib_reportUnimplementedInitializerInFile",
-                 "objc_retain_x20", "objc_setProperty_nonatomic_copy", "__memset_chk", "__cxa_begin_catch", ""] {
+                 "objc_retain_x20", "objc_setProperty_nonatomic_copy", ""] {
         #expect(!Disassembler.isUndeclaredCSymbol(name), "\(name)")
     }
 }

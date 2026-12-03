@@ -61,6 +61,38 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-02: a reserved name bounds no parameters
+
+**FIXED** (this commit). An undeclared C import renders `g(…)`,
+because nothing in the binary gives its arity. A name that starts with
+two underscores was exempt from that decline, on the assumption that a
+name reserved to the implementation has a known arity. It was then laid
+out from whatever the registers held. reservedimport.c calls
+`__ri_hook()` right after `ri_g(a)`, and it read `__ri_hook(ri_g(…))`.
+`__ri_enter()` at the top of a function read `__ri_enter(arg0, arg1)`,
+that function's own parameters. A review agent reported the shape on
+sanitizer entry points (`__tsan_func_exit(__tsan_read8(0x80c0))`).
+
+The exemption is removed. The twelve fortified string functions
+(`__memcpy_chk` and its family, secure/_string.h) had relied on it and
+are now declared with their arities, and the provider table is
+regenerated so that libSystem's exports of them carry the contract.
+
+Measured with `Tools/blast-radius.sh <d64ab98> <new> <out> --real
+--perf`: 2 files in each view (15 structured lines). The new image
+reads `__ri_hook(…)`, `__ri_hook2(…)` and `__ri_enter(…)`. In
+libLandingPadLoop four calls go from `__clang_call_terminate()` to
+`__clang_call_terminate(…)`; that function takes the exception pointer,
+so the empty list was wrong. `__memmove_chk(?, ?, ?, -1)` and the other
+fortified calls are unchanged. Cost over 4,296 renders: instructions
++0.06%, footprint +0.09%.
+
+**OPEN.** The sanitizer and coverage entry points (`__tsan_func_entry`,
+`__sanitizer_cov_trace_pc_guard`, `__asan_handle_no_return`) now read
+`name(…)`. Their prototypes could be added to the tables for an exact
+render.
+
+
 ## 2026-12-02: a fragment that arms x21 is inlined at its call site
 
 **FIXED** (this commit). At -Osize the outliner can move a caller's

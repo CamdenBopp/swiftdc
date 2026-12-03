@@ -1201,7 +1201,11 @@ public extension DisassembledFunction {
              // arguments, pattern)`, and :832, `(metadata, method,
              // description)`.
              "swift_allocateGenericClassMetadata", "swift_lookUpClassMethod",
-             "swift_getGenericMetadata":
+             "swift_getGenericMetadata",
+             // secure/_string.h:170-182: the fortified form of a function
+             // takes that function's arguments and then the destination's
+             // object size. `strcpy`, `stpcpy` and `strcat` take two.
+             "__strcpy_chk", "__stpcpy_chk", "__strcat_chk":
             return 3
         case "swift_arrayInitWithCopy", "swift_arrayInitWithTakeFrontToBack", "swift_arrayInitWithTakeBackToFront",
              // swift/include/swift/Runtime/Exclusivity.h:40, `(pointer,
@@ -1213,7 +1217,11 @@ public extension DisassembledFunction {
              // MetadataLookup.cpp:2735, `(typeNameStart, typeNameLength,
              // context, genericArgs)`.
              "swift_allocateGenericValueMetadata", "swift_getTypeByMangledNameInContext2",
-             "swift_beginAccess", "swift_allocError", "swift_getEnumTagSinglePayloadGeneric":
+             "swift_beginAccess", "swift_allocError", "swift_getEnumTagSinglePayloadGeneric",
+             // secure/_string.h:39-77 and :140-188: three arguments and
+             // the destination's object size.
+             "__memcpy_chk", "__memmove_chk", "__memset_chk", "__strncpy_chk", "__stpncpy_chk",
+             "__strncat_chk", "__strlcpy_chk", "__strlcat_chk":
             return 4
         // swift/include/swift/Runtime/Metadata.h:690: `(self, flags,
         // numFields, fieldTypes, fieldOffsets)`; Metadata.h:388, `(request,
@@ -1228,7 +1236,9 @@ public extension DisassembledFunction {
              // stdlib/public/stubs/Assert.cpp:103: five parameters each.
              "swift_dynamicCast", "swift_dynamicCastClassUnconditional", "swift_getAssociatedConformanceWitness",
              "swift_getTupleTypeMetadata2", "swift_initClassMetadata2", "swift_storeEnumTagSinglePayloadGeneric",
-             "_swift_stdlib_reportUnimplementedInitializer":
+             "_swift_stdlib_reportUnimplementedInitializer",
+             // secure/_string.h:82-85: `memccpy`'s four and the object size.
+             "__memccpy_chk":
             return 5
         // swift/include/swift/Runtime/Concurrency.h:1238: `(file,
         // fileLength, fileIsASCII, line, executor)`, the executor two words.
