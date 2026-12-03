@@ -61,6 +61,33 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-03: a function's analysis runs on a large stack
+
+**FIXED** (this commit, robustness). The enrichment and its value
+renderer ran on whatever thread asked: a dispatch worker, or a test's
+own thread, each with 512 KB of stack. In a debug build `renderValue`
+takes 22 KB a frame (measured from its prologue) and
+`renderArgumentList` 4.7 KB, and the renderer nests eight levels by
+design. Under `enrichCallArguments` and the test runner's frames that
+left almost nothing: a new case in the renderer overflowed the stack
+and killed the suite twice in two days (SIGBUS, "Thread stack size
+exceeded", 8 `renderValue` frames in the crash report).
+
+`analyzeFunction` now runs on a thread with 64 MB of stack
+(`Parallel.onLargeStack`), as the structurer already did for its own
+recursion. A batch of functions shares one such thread: the parallel
+pass starts one a chunk, and the whole-array pass one in all. Probe
+context is carried over.
+
+A bound on the renderer's live frames was tried first and dropped. It
+never fired on the fixtures or five toolchain libraries at ten frames,
+because the depth was not the cause.
+
+Measured with `Tools/blast-radius.sh <bed0e35> <new> <out> --real
+--perf`: no line changes in any view. Cost over 4,332 renders:
+instructions +0.07%, footprint +0.25%.
+
+
 ## 2026-12-03: an awaited callee's error is named at the resume
 
 **FIXED** (this commit). An async callee that throws an untyped error
@@ -83,13 +110,11 @@ Measured with `Tools/blast-radius.sh <4024ef8> <new> <out> --real
 `throw error`, and one store of x20 to a context reads `= error`. Cost
 over 4,332 renders: instructions +0.02%, footprint 0.00%.
 
-**OPEN (robustness).** `renderValue` in `enrichCallArguments` overflows
-a worker thread's stack in a debug build at about thirty nested values.
-Twice in two days a new case inside it grew its frame enough to crash
-the suite (SIGBUS, "Thread stack size exceeded"), and both were fixed
-by moving the new code into its own function. The renderer needs a
-smaller frame or a larger stack, and a test that nests to its depth
-bound.
+**FIXED in the next commit.** `renderValue` in `enrichCallArguments`
+overflowed a worker thread's stack in a debug build. Twice in two days
+a new case inside it grew its frame enough to crash the suite (SIGBUS,
+"Thread stack size exceeded"). The entry above has the measurement and
+the fix; the first reading here, thirty nested values, was wrong.
 
 
 ## 2026-12-03: an async rethrow and the return through one exit are split

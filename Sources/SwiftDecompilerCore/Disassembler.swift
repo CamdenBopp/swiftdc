@@ -1282,7 +1282,8 @@ public struct Disassembler: Sendable {
             while start < total {
                 let end = min(start + Self.parallelBatch, total)
                 let functions = Parallel.mapChunks(start ..< end, chunk: Self.parallelChunk) { range in
-                    work.analyze(range)
+                    // One large-stack thread for the chunk, not one a function.
+                    Parallel.onLargeStack { work.analyze(range) }
                 }
                 for function in functions { rendered.append(transform(function)) }
                 if let progress { progress(end, total) }
@@ -2069,7 +2070,7 @@ public struct Disassembler: Sendable {
             callerProvenResults: finished.callerProvenResults,
             asyncIndex: asyncIndex, asyncChainSlots: chainSlots
         )
-        functions = functions.map { analyzeFunction($0, context: context) }
+        functions = Parallel.onLargeStack { functions.map { analyzeFunction($0, context: context) } }
 
         guard let needle = functionFilter?.lowercased(), !needle.isEmpty else {
             return functions
@@ -2356,8 +2357,13 @@ public struct Disassembler: Sendable {
     func analyzeFunction(
         _ rawFunction: DisassembledFunction, context: PerFunctionContext
     ) -> DisassembledFunction {
-        Probe.inFunction(rawFunction.startAddress, rawFunction.displayName) {
-            Probe.timed(.analysisTime) { analyzeFunctionBody(rawFunction, context: context) }
+        // On a stack that holds the enrichment and its renderer whatever
+        // thread asked: a caller that analyses many functions is on one
+        // already, and this runs in place.
+        Parallel.onLargeStack {
+            Probe.inFunction(rawFunction.startAddress, rawFunction.displayName) {
+                Probe.timed(.analysisTime) { analyzeFunctionBody(rawFunction, context: context) }
+            }
         }
     }
 
