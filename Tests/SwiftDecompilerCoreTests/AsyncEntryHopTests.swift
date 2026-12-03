@@ -96,3 +96,16 @@ private func hops(_ words: [UInt32], hopAt: UInt64? = nil) throws -> Bool {
     let hop = try #require(long.instructions.last { DisassembledFunction.calleeName(of: $0) == "swift_task_switch" })
     #expect(hop.callArguments?.count == 3 && hop.callArguments?.suffix(2) == ["0", "0"], "\(String(describing: hop.callArguments))")
 }
+
+/// A stripped clone has no name to say it is a specialization, so the hop
+/// in it passes the instruction test. That is harmless: the proof only
+/// keeps the formals the function's own signature places, and a function
+/// with no signature has none to keep. Nothing is seeded for it.
+@Test func aStrippedCloneThatHopsSeedsNothing() throws {
+    let stripped = DisassembledFunction(
+        symbol: "sub_1000", demangledName: nil, startAddress: 0x1000,
+        instructions: try decoded([saveArgument, zeroX1, zeroX2, branch]), source: .address)
+    #expect(Disassembler.hopsToGenericExecutorOnEntry(stripped) { $0 == 0x100c })
+    #expect(Disassembler.swiftScalarArgumentRegisters(
+        of: stripped, enumCaseIndex: EnumCaseIndex(), classTypeIndex: ClassTypeIndex()) == nil)
+}
