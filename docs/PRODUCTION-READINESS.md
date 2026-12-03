@@ -61,6 +61,36 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-02: a fragment that arms x21 is inlined at its call site
+
+**FIXED** (this commit). At -Osize the outliner can move a caller's
+`mov x21, #0` into a fragment with the tail call it arms.
+`OUTLINED_FUNCTION_3` in libCallError.size is `mov x19, x0; mov x21,
+#0; b providerOne`. A fragment that touched x21 was never inlined,
+because the structurer read error checks from the caller's own text.
+The tracer then saw a call to a body that writes x21 and held nothing
+for the register, so `CallError.both` read `OUTLINED_FUNCTION_3(?, …)`
+and, since the commit below, `if (x21 != 0)`.
+
+A fragment whose only use of x21 is that zeroing move is now inlined.
+One that gives x21 any other value, reads it, or touches x22 stays a
+call.
+
+Measured with `Tools/blast-radius.sh <6dbd4c8> <new> <out> --real
+--perf`: 2 files in each view (40 structured, 32 pseudo, 48 listing,
+164 JSON lines), libCallError.size and libF3Errors.Osize. `both` reads
+`CallErrorKit.providerOne(arg0)` then `if (error1 != nil)`, and its
+second catch `if (error2 != nil)`. `kept` passes `((error1 != nil) ?
+error1 : 0)` to `note` where it passed `?`. In libF3Errors,
+`OUTLINED_FUNCTION_14(?, ?, …)` reads `F3Errors.tOneInt(arg0)` and
+`OUTLINED_FUNCTION_34` reads `F3Errors.tWideFive(arg0)`. Cost over
+4,292 renders: instructions +0.00%, footprint +0.17%.
+
+This closes the first open item of the entry below for a fragment that
+only arms x21. A callee with a name whose body writes x21 (`tryHidden`
+in the stripped error probe) is still not followed.
+
+
 ## 2026-12-02: a test of x21 is an error check only by the tracer's proof
 
 **FIXED** (this commit). The structurer called every test of x21
