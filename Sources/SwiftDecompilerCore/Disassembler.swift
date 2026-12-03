@@ -316,6 +316,11 @@ public struct Instruction: Sendable {
         /// the result if the function has one, which nothing proves. A bare
         /// `return` read as void, and a C function returning 42 said nothing.
         case unprovenResult(String)
+        /// A `ret` of such a function where an instruction of the function
+        /// wrote x0 or d0 after the last call on every path, with a value
+        /// that cannot be spelled: the registers written, each `= ?`
+        /// (`x0 = ?`, `d0 = ?`). A bare `return`, or none, read as void.
+        case unprovenRegisters(String)
         /// A throwing function's exit that hands on a throwing call's
         /// outcome, its error in x21 or the rendered value of its result:
         /// `return try value`.
@@ -330,6 +335,7 @@ public struct Instruction: Sendable {
             case .unclassified: DisassembledFunction.unresolvedSwiftExitNote
             case .forwarded(let value): "return try \(value)"
             case .unprovenResult(let value): "return // x0 = \(value)"
+            case .unprovenRegisters(let registers): "return // \(registers)"
             }
         }
 
@@ -349,6 +355,7 @@ public struct Instruction: Sendable {
             case .unclassified: DisassembledFunction.unresolvedSwiftExitStatement
             case .forwarded(let value): "return try \(value)"
             case .unprovenResult(let value): "return // x0 = \(value)"
+            case .unprovenRegisters(let registers): "return // \(registers)"
             }
         }
     }
@@ -9754,6 +9761,54 @@ public struct Disassembler: Sendable {
     /// that returns one of them: the code is the same). A float-returning
     /// C function under UBSan read `x0 = (… ? r1 : r0)`, its handler's or
     /// its last call's leftover, while its result was in d0.
+    /// What last defined a result register on the way to an instruction.
+    enum ResultDefiner: Equatable { case entry, call, instruction, mixed }
+
+    /// For each `ret`: whether, on every path to it, x0 (and likewise v0)
+    /// was last written by an instruction of the function that is not a
+    /// call. A call is a barrier: what it leaves in a result register is
+    /// its own result or nothing, and a function that ends after a call
+    /// may return nothing. A register written on one path only, or never,
+    /// does not qualify.
+    static func resultRegistersWritten(in blocks: [BasicBlock]) -> [UInt64: (general: Bool, floating: Bool)] {
+        typealias State = (general: ResultDefiner, floating: ResultDefiner)
+        func meet(_ a: ResultDefiner, _ b: ResultDefiner) -> ResultDefiner { a == b ? a : .mixed }
+        func step(_ state: inout State, _ insn: Instruction) {
+            if insn.controlFlow == .call { state = (.call, .call); return }
+            for info in insn.detail?.operands ?? [] where info.isWritten {
+                guard case .register(let register) = info.operand, register.number == 0 else { continue }
+                if register.kind == .gpr { state.general = .instruction }
+                if register.kind == .vector { state.floating = .instruction }
+            }
+        }
+        guard let first = blocks.first else { return [:] }
+        let byStart = Dictionary(blocks.map { ($0.startAddress, $0) }, uniquingKeysWith: { a, _ in a })
+        var entry: [UInt64: State] = [first.startAddress: (.entry, .entry)]
+        var worklist = [first.startAddress]
+        while let address = worklist.popLast() {
+            guard let block = byStart[address], var state = entry[address] else { continue }
+            for insn in block.instructions { step(&state, insn) }
+            for successor in block.successors where byStart[successor] != nil {
+                let merged: State = entry[successor].map { (meet($0.general, state.general), meet($0.floating, state.floating)) } ?? state
+                if entry[successor].map({ $0 == merged }) != true {
+                    entry[successor] = merged
+                    worklist.append(successor)
+                }
+            }
+        }
+        var written: [UInt64: (general: Bool, floating: Bool)] = [:]
+        for block in blocks {
+            guard var state = entry[block.startAddress] else { continue }
+            for insn in block.instructions {
+                if insn.controlFlow == .return {
+                    written[insn.address] = (state.general == .instruction, state.floating == .instruction)
+                }
+                step(&state, insn)
+            }
+        }
+        return written
+    }
+
     static func isLeftoverResult(_ value: AbstractValue) -> Bool {
         switch value {
         case .callResult: true
@@ -15793,6 +15848,16 @@ public struct Disassembler: Sendable {
             }
         }
         let unprovenResultCalls = unprovenResults.values.reduce(into: Set<UInt64>()) { $0.formUnion($1.calls) }
+        // A return whose x0 cannot be spelled, or whose result is in d0,
+        // still returns what the function wrote there after its last call.
+        var unprovenRegisters: [UInt64: String] = [:]
+        if unprovenResultEligible, returnsDirectly {
+            let blocks = cfg.basicBlocks(of: function, consumer: "written-result")
+            for (address, written) in Self.resultRegistersWritten(in: blocks) {
+                let registers = (written.general ? ["x0 = ?"] : []) + (written.floating ? ["d0 = ?"] : [])
+                if !registers.isEmpty { unprovenRegisters[address] = registers.joined(separator: ", ") }
+            }
+        }
         // A call with no name (an unresolved `blr`) renders its arguments and
         // consumes the results in them like any other call, so it uses them:
         // skipped here, a result it took was neither bound nor shown, and
@@ -16426,6 +16491,8 @@ public struct Disassembler: Sendable {
                 // it is shown as what x0 holds, never as the returned value
                 // (`unprovenResults`, above, for what qualifies).
                 noteExit(.unprovenResult(renderReturnValue(unproven.value, before: insn.address)))
+            } else if isReturn(insn), let registers = unprovenRegisters[insn.address] {
+                noteExit(.unprovenRegisters(registers))
             } else if asyncReturns.contains(insn.address), normalReturnIsProven(at: insn.address), let returnRegister = asyncReturnRegister {
                 let rawExit = returnRegister == .floating
                     ? analysis.exitFloatValues[insn.address]

@@ -101,6 +101,10 @@ $SWIFTC -parse-as-library -O -emit-library -Xlinker -undefined -Xlinker dynamic_
 echo "==> imports with reserved names and no declaration (reservedimport.c, -O2)"
 xcrun clang -arch arm64 -O2 -dynamiclib -undefined dynamic_lookup reservedimport.c -o libReservedImport.dylib
 
+echo "==> C functions whose result cannot be spelled: a slot-built bool, a d0 result (creturn.c, -O0 and -O2)"
+xcrun clang -arch arm64 -O0 -dynamiclib -undefined dynamic_lookup creturn.c -o libCReturn.O0.dylib
+xcrun clang -arch arm64 -O2 -dynamiclib -undefined dynamic_lookup creturn.c -o libCReturn.O2.dylib
+
 echo "==> imported global addressors: no self, no arguments (importedaddressor.swift, -O)"
 $SWIFTC -parse-as-library -O -emit-library -Xlinker -undefined -Xlinker dynamic_lookup -module-name ImportedAddressor importedaddressor.swift -o libImportedAddressor.opt.dylib
 

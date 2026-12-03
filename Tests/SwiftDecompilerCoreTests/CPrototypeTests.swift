@@ -26,8 +26,9 @@ import Foundation
     // CGRectInset's CGRect comes back in d0-d3: d0 is its origin.x, not the
     // call (`glVertex2d(CGRectInset(), ?)`).
     #expect(try statements("_insetVertex").last == "glVertex2d(?, ?)")
-    // strtod's double is in d0; x0 after it is not its result.
-    #expect(try statements("_parseThenNotify") == ["strtod(?, 0)", "notifyDone(…)"])
+    // strtod's double is in d0; x0 after it is not its result. The
+    // function hands that double on: `mov v0, v8` after the last call.
+    #expect(try statements("_parseThenNotify") == ["strtod(?, 0)", "notifyDone(…)", "return // d0 = ?"])
     // What precedes a struct parameter is placed (`CGRectInset()` took
     // nothing, and `CGContextFillRect` only x0). A CGRect is an HFA in four
     // v registers, so what follows it is placed too.

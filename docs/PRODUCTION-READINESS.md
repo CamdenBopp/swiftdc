@@ -61,6 +61,44 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-03: a function with no signature shows the result registers it wrote
+
+**FIXED** (this commit). A function with no signature shows `return //
+x0 = …` where the value in x0 at its `ret` can be spelled. Where it
+cannot, or the result is in d0, the function read as void. In
+creturn.c, `cr_between` (`return a > 5 && a < 100` at -O0, built
+through a stack slot) read a bare `return`. `cr_scale` (`return
+cr_fuse(a) * a + b`, an `fmadd` into d0) read `cr_fuse(…)` and nothing
+after it, the same as `cr_void`, which returns nothing. A review agent
+counted 176 such renders in 276 builds of value-returning C functions.
+
+Such a `ret` now reads `return // x0 = ?`, `return // d0 = ?` or both,
+where an instruction of the function wrote that register after the
+last call on every path to the `ret`. A call is a barrier: what it
+leaves in a result register is its own result or nothing, so a function
+that ends right after a call still shows no return. The note names no
+value. A return block that holds only this note is repeated at each
+path that reaches it, as a bare `return` was.
+
+Measured with `Tools/blast-radius.sh <afd1597> <new> <out> --real
+--perf`: 362 files and 4,573 lines in the structured view, all of them
+return lines. 2,742 returns gain a note (2,174 `x0`, 522 `d0`, 46
+both), where 1,749 read a bare `return`, 82 read `// no statement
+recovered` and the rest showed none. By image: 1,103 in stripped
+images, where every function lacks a signature, 876 in the Go
+programs, 681 in other fixtures and 82 in the toolchain libraries. In
+the unstripped images the largest groups are type metadata accessors
+and value witnesses, which do return in x0. Cost over 4,304 renders:
+instructions +0.02%, footprint -0.08%.
+
+**OPEN.** The note says a register was written and not what it holds.
+`parseThenNotify` returns `strtod`'s double through `mov v0, v8`, and
+reads `return // d0 = ?` where the value is that call's result. A
+function whose x0 is only a call's leftover (`alloca_after`, which
+returns `use(k)`) still shows no return: it cannot be told from a void
+function that calls `use` last.
+
+
 ## 2026-12-02: a reserved name bounds no parameters
 
 **FIXED** (this commit). An undeclared C import renders `g(…)`,

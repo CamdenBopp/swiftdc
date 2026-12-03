@@ -124,9 +124,12 @@ private func pseudo(_ filter: String, in fixture: String) async throws -> String
         try #require(functions.first { $0.displayName == name }).renderStructured()
     }
     #expect(try render("_leaf").contains("return 7\n"))
-    for name in ["_dleaf", "_pair", "_thrower", "_fwd", "_setsError"] {
+    for name in ["_pair", "_thrower", "_fwd", "_setsError"] {
         #expect(!(try render(name)).contains("return"), "\(name)")
     }
+    // No caller proves a float result. The function wrote d0, which is
+    // noted and not shown as a value.
+    #expect(try render("_dleaf").contains("return // d0 = ?\n"))
     let stripped = "Fixtures/Sample/sample.stripped"
     guard FileManager.default.fileExists(atPath: stripped) else { return }
     let text = try await withStableDependencies { try await Disassembler().disassemble(path: stripped) }

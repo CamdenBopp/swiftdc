@@ -1906,11 +1906,20 @@ struct ControlFlowStructure {
         // effect and no address of its own: printed wherever it is reached,
         // never under a label.
         if DisassembledFunction.isErrorEdgeSink(blocks[node]) { return true }
+        // A return that only names the result registers written says the
+        // same on every path that reaches it, and has no effect.
         let hasStatements = blocks[node].instructions.contains {
-            !$0.isTrap && DisassembledFunction.pseudoStatement(of: $0, hideRuntime: true) != nil
+            !$0.isTrap && !Self.namesWrittenRegisters($0)
+                && DisassembledFunction.pseudoStatement(of: $0, hideRuntime: true) != nil
         }
         guard !hasStatements else { return false }
         return last.controlFlow == .return || Self.isTrap(last)
+    }
+
+    /// Whether an instruction's exit is `return // x0 = ?`: the result
+    /// registers written, and no value.
+    static func namesWrittenRegisters(_ insn: Instruction) -> Bool {
+        if case .unprovenRegisters? = insn.exit { true } else { false }
     }
 
     private static func isTrap(_ insn: Instruction) -> Bool {
@@ -2028,6 +2037,7 @@ struct ControlFlowStructure {
 
     private func tailStatement(_ block: BasicBlock) -> String {
         if DisassembledFunction.isErrorEdgeSink(block), let exit = block.instructions.first?.exit { return exit.statement }
+        if let last = block.instructions.last, Self.namesWrittenRegisters(last), let exit = last.exit { return exit.statement }
         if let last = block.instructions.last, Self.isTrap(last) { return "trap()" }
         return valuelessReturn
     }
