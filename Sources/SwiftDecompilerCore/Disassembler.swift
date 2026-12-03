@@ -1218,8 +1218,11 @@ public struct Disassembler: Sendable {
                     labelByAddress: labelByAddress, foldedByAddress: foldedByAddress,
                     metadataNames: metadataNames, objcIndex: objcIndex, in: machO
                 )
+                // Named calls, as the main pass has them: a call the tracer
+                // cannot name is taken to receive every argument register.
+                let named = annotateCallTargets(in: function, resolver: resolver)
                 return asyncIndex.info(for: address, parentName: { names[$0] })
-                    .map(function.attachingAsyncFunclet) ?? function
+                    .map(named.attachingAsyncFunclet) ?? named
             },
             enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex
         )
@@ -1938,7 +1941,10 @@ public struct Disassembler: Sendable {
         }
         let chainSlots = asyncChainSlots(
             index: asyncIndex,
-            function: { groupedByStart[$0] ?? dependencyFunclets[$0] },
+            function: { address in
+                (groupedByStart[address] ?? dependencyFunclets[address])
+                    .map { annotateCallTargets(in: $0, resolver: resolver) }
+            },
             enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex
         )
         // The bodies the summaries decode, the filtered run's callees
@@ -3131,6 +3137,16 @@ public struct Disassembler: Sendable {
         admittedClosedCaller: AsyncCheckedImage.AdmittedRegion? = nil,
         checkedAsyncImage: AsyncCheckedImage? = nil
     ) -> [UInt64: [Int: AbstractValue]] {
+        // An await of a callee that cannot reach this chain's context: a
+        // leaf of the image that never reads its Parent word.
+        var leafCallees: [UInt64: Bool] = [:]
+        func isLeafAwait(_ transfer: AsyncFuncletIndex.TransferEdge) -> Bool {
+            guard transfer.kind == .awaitCall, let callee = transfer.callee else { return false }
+            if let known = leafCallees[callee] { return known }
+            let leaf = function(callee).map { Self.isLeafAsyncCallee($0, index: index) } ?? false
+            leafCallees[callee] = leaf
+            return leaf
+        }
         func isPortable(_ value: AbstractValue) -> Bool {
             switch value {
             case .argument, .awaitResult, .immediate: return true
@@ -3192,6 +3208,10 @@ public struct Disassembler: Sendable {
                 }
                 var tracer = ValueTracer()
                 tracer.callFactsCache = callFactsCache
+                tracer.taskAllocationSites = Set(funclet.instructions.compactMap { insn in
+                    insn.controlFlow == .call && DisassembledFunction.calleeName(of: insn) == "swift_task_alloc"
+                        ? insn.address : nil
+                })
                 tracer.entryFloatWidths = Self.entryFloatingWidths(convention,
                     argumentTypes: TypeInference.argumentTypes(of: funclet, classTypeIndex: classTypeIndex))
                 if address == entry {
@@ -3219,8 +3239,19 @@ public struct Disassembler: Sendable {
                 for insn in funclet.instructions where index.suspensions[insn.address] != nil {
                     terminalBranches.insert(insn.address)
                 }
+                // Filling in the header of a leaf callee's context hands it
+                // this context as its Parent, which it never reads. A store
+                // of the context anywhere else is still an escape to the
+                // tracer, which declines the chain.
+                let leafAwait = (index.transfers[address] ?? []).contains(where: isLeafAwait)
+                let headerStores: Set<UInt64> = leafAwait ? Set(analysis.memoryWrites.compactMap { store, write in
+                    guard case .callResult(let site) = write.base, tracer.taskAllocationSites.contains(site)
+                    else { return nil }
+                    return store
+                }) : []
                 if let offset = Probe.inFunction(funclet.startAddress, funclet.displayName, {
-                    AsyncContextEscapes().lowestOffset(in: funclet, terminalBranches: terminalBranches, cfg: cfg)
+                    AsyncContextEscapes().lowestOffset(in: funclet, terminalBranches: terminalBranches, cfg: cfg,
+                                                       exemptStores: headerStores)
                 }) {
                     escapedFrom = min(escapedFrom ?? offset, offset)
                 }
@@ -3237,7 +3268,7 @@ public struct Disassembler: Sendable {
             // other code: their writes are unproved, so one such transfer
             // anywhere in the chain declines every slot.
             let unprovedTransfer = chain.flatMap { index.transfers[$0] ?? [] }
-                .filter { $0.kind != .executorHop }
+                .filter { $0.kind != .executorHop && !isLeafAwait($0) }
                 .min { ($0.site, $0.resume) < ($1.site, $1.resume) }
             if let unprovedTransfer {
                 Probe.inFunction(entry, entryName ?? "async chain") {
@@ -3275,6 +3306,59 @@ public struct Disassembler: Sendable {
             result[scoped.resume] = Self.mergeAsyncScalarSlots(prior, with: words)
         }
         return result
+    }
+
+    /// Whether an awaited async function cannot reach its caller's context:
+    /// one funclet of this image that suspends nowhere, makes no call and
+    /// branches only inside itself, except to return through `ldr xN, [x22,
+    /// #8]; br xN` (its ResumeParent). x22 is never written or copied, and
+    /// is read only as a base: loads from offset 8 on and stores from 16
+    /// on, its own context's slots. The Parent word at offset 0, the one
+    /// way to the caller's context, is never read.
+    static func isLeafAsyncCallee(_ function: DisassembledFunction, index: AsyncFuncletIndex) -> Bool {
+        guard !function.instructions.isEmpty,
+              (index.chains[function.startAddress] ?? [function.startAddress]) == [function.startAddress]
+        else { return false }
+        let own = Set(function.instructions.map(\.address))
+        var previous: Instruction?
+        for insn in function.instructions {
+            guard let detail = insn.detail, index.suspensions[insn.address] == nil else { return false }
+            // `dc zva, x0` and other system operations write memory through
+            // a register operand, which the store check below does not see.
+            let mnemonic = insn.text.prefix { !$0.isWhitespace }
+            guard mnemonic != "dc", mnemonic != "sys", mnemonic != "sysl" else { return false }
+            switch insn.controlFlow {
+            case .call?, .return?: return false
+            case .branch?, .conditionalBranch?:
+                if let target = insn.branchTarget {
+                    guard own.contains(target) else { return false }
+                } else {
+                    // The return: the target was just loaded from ResumeParent.
+                    guard let register = detail.operands.first?.operand.register, register.kind == .gpr,
+                          let load = previous?.detail, load.id == AARCH64_INS_LDR, load.operands.count == 2,
+                          load.operands[0].operand.register?.number == register.number,
+                          case .memory(let base?, nil, 8) = load.operands[1].operand, base.number == 22
+                    else { return false }
+                }
+            default: break
+            }
+            for info in detail.operands {
+                switch info.operand {
+                case .register(let register) where register.kind == .gpr && register.number == 22:
+                    return false
+                case .memory(let base?, let index, let displacement) where base.kind == .gpr && base.number == 22:
+                    let stores = info.isWritten
+                    guard index == nil, !detail.writeback, displacement >= (stores ? 16 : 8) else { return false }
+                case .memory(let base, _, _) where info.isWritten:
+                    // A leaf writes only its own context and its own stack:
+                    // a pointer it was handed may be the caller's slot.
+                    guard let base, base.kind == .stackPointer else { return false }
+                default: break
+                }
+            }
+            previous = insn
+        }
+        return true
     }
 
     static func mergeAsyncScalarSlots(

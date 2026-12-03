@@ -539,6 +539,12 @@ $SWIFTC -parse-as-library -Onone -emit-library -module-name EnumSlotClient enums
 echo "==> a context slot across an awaited child that follows its Parent word, a child that does not, and an executor hop (async_child_seed.s)"
 $CLANG -arch arm64 -dynamiclib async_child_seed.s -L "$ASYNC_MERGE_SWIFT_LIB" -lswift_Concurrency -o libAsyncChildSeed.dylib
 
+echo "==> an awaited leaf child handed the caller's slot address, one that writes only its own stack and context, and one that runs dc zva (async_leaf_await.s)"
+$CLANG -arch arm64 -dynamiclib async_leaf_await.s -L "$ASYNC_MERGE_SWIFT_LIB" -lswift_Concurrency -o libAsyncLeafAwait.dylib
+
+echo "==> awaits of leaf async functions: child headers and the frame record's context word decline no chain (awaitleafslot.swift, -O)"
+$SWIFTC -parse-as-library -O -emit-library -module-name AwaitLeafSlot awaitleafslot.swift -o libAwaitLeafSlot.opt.dylib
+
 echo "==> x22 at a call to an imported callee, directly or through a veneer in the image: an async signature takes the context, any other name does not (async_edge_role.s, async_edge_role_provider.s)"
 $CLANG -arch arm64 -dynamiclib async_edge_role_provider.s \
     -Wl,-install_name,@rpath/libAsyncEdgeRoleProvider.dylib -o libAsyncEdgeRoleProvider.dylib

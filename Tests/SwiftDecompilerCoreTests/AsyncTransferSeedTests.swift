@@ -167,9 +167,9 @@ private func awaitChain() throws -> (index: AsyncFuncletIndex, slots: [UInt64: [
 }
 
 /// async_child_seed.s: each resume funclet passes slot 16 to `observe`. The
-/// entry stored 7 there. Across the awaited children the slot is 11 or 7 by
-/// what the child did, which the caller's chain does not show: neither is
-/// named. Across the executor hop it is the entry's 7. Every way in is held
+/// entry stored 7 there. Across `parentWrite`, which follows its Parent
+/// word, nothing is named. Across `ownWrite`, a leaf that writes only its
+/// own context, and across the executor hop, the slot is the entry's 7. Every way in is held
 /// to it: the whole image, a filter, the streamed image and one function at
 /// a time.
 @Test func anAwaitedChildsSlotIsNotTheEntrysStoreIfPresent() async throws {
@@ -189,7 +189,7 @@ private func awaitChain() throws -> (index: AsyncFuncletIndex, slots: [UInt64: [
     }
     for (way, functions) in [("listing", listing), ("filtered", filtered), ("streamed", streamed), ("each", Array(each.values))] {
         for (symbol, kept) in [("_$s14AsyncChildSeed8followedSiyYaFTQ0_", false),
-                               ("_$s14AsyncChildSeed8disjointSiyYaFTQ0_", false),
+                               ("_$s14AsyncChildSeed8disjointSiyYaFTQ0_", true),
                                ("_$s14AsyncChildSeed6hoppedSiyYaFTY0_", true)] {
             let resume = try #require(functions.first { $0.symbol == symbol }, "\(way): \(symbol)")
             for text in [resume.render(), resume.renderPseudo(), resume.renderStructured()] {

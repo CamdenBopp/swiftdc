@@ -920,6 +920,10 @@ public struct ValueTracer: Sendable {
     /// (`AbstractValue.typedErrorBuffer`), where that is proven.
     var typedErrorBufferRegister: Int?
 
+    /// Call sites whose callee is `swift_task_alloc`, for a pass that traces
+    /// a funclet before its calls are named.
+    var taskAllocationSites: Set<UInt64> = []
+
     /// Whether x21 on entry is the caller's armed error register: the
     /// function's own signature throws.
     var entryArmsErrorRegister = false
@@ -2818,7 +2822,8 @@ public struct ValueTracer: Sendable {
         if !argumentObjectFields.isEmpty, let detail = insn.detail { noteArgumentObjectWrite(detail, into: &registers) }
         apply(insn, into: &registers, recordAccess: recordAccess,
               recordArrayElement: recordArrayElement, recordSlotStore: recordSlotStore,
-              recordUnboundedMemoryWrite: recordUnboundedMemoryWrite, recordFieldAlias: recordFieldAlias)
+              recordUnboundedMemoryWrite: recordUnboundedMemoryWrite, recordFieldAlias: recordFieldAlias,
+              writesFreshAllocation: storesIntoTaskAllocation(insn, registers: registers, facts: facts))
         // A frame address or context pointer transformed beyond the tracer's
         // arithmetic still points where it did, at an offset nothing tracks.
         if inputs.frame || inputs.context, let detail = insn.detail {
@@ -4671,7 +4676,8 @@ public struct ValueTracer: Sendable {
         recordArrayElement: ((UInt64, Int, AbstractValue) -> Void)? = nil,
         recordSlotStore: ((Int, AbstractValue) -> Void)? = nil,
         recordUnboundedMemoryWrite: (() -> Void)? = nil,
-        recordFieldAlias: ((Int, Int) -> Void)? = nil
+        recordFieldAlias: ((Int, Int) -> Void)? = nil,
+        writesFreshAllocation: Bool = false
     ) {
         guard let detail = insn.detail else {
             // Capstone couldn't decode what objdump printed — data in __text, or
@@ -4682,7 +4688,7 @@ public struct ValueTracer: Sendable {
             return
         }
         if detail.operands.contains(where: { $0.operand.isMemory }),
-           !Self.readOnlyMemoryIDs.contains(detail.id.rawValue) {
+           !Self.readOnlyMemoryIDs.contains(detail.id.rawValue), !writesFreshAllocation {
             let target = memoryTarget(detail, in: registers)
             let bytes = Self.accessBytes(detail)
             if invalidateAsyncMemoryForWrite(target, bytes: bytes, into: &registers) {
@@ -7134,6 +7140,22 @@ public struct ValueTracer: Sendable {
         }
         for key in registers.keys where Self.isContextSlot(key) { registers[key] = nil }
         registers[Self.calleeParentKey] = nil
+        return true
+    }
+
+    /// Whether a store writes the block the last `swift_task_alloc` call
+    /// returned, at or past its start, through the unchanged result: an
+    /// awaited callee's context being filled in (`stp x22, x8, [x0]`, its
+    /// Parent and ResumeParent words). The block is new, so the store
+    /// reaches neither this function's own context nor its result.
+    func storesIntoTaskAllocation(_ insn: Instruction, registers: State, facts: FunctionFacts) -> Bool {
+        guard let detail = insn.detail, !detail.writeback,
+              detail.operands.contains(where: { $0.operand.isMemory && $0.isWritten }),
+              let memory = detail.operands.first(where: { $0.operand.isMemory }),
+              case .memory(let base?, nil, let displacement) = memory.operand, base.kind == .gpr, displacement >= 0,
+              case .callResult(let site)? = registers[Location(base)],
+              facts.calls[site]?.callee == "swift_task_alloc" || taskAllocationSites.contains(site)
+        else { return false }
         return true
     }
 

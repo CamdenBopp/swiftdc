@@ -7,7 +7,9 @@
 // 11, never the entry's 7.
 // `disjoint` awaits `ownWrite`, which stores 11 to its own slot 16: the
 // resume funclet observes 7. Nothing in either parent tells the two children
-// apart, so neither resume has a proved value for the slot.
+// apart, but their bodies do: `ownWrite` is a leaf that never reads its
+// Parent word, so the resume's slot is proved 7; `parentWrite` reads it, so
+// that resume has no proved value for the slot.
 // `hopped` suspends through swift_task_switch, which runs nothing else on
 // the task: its continuation's slot 16 is the entry's 7.
 //

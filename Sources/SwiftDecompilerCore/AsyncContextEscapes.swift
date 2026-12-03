@@ -6,6 +6,38 @@ import Ccapstone
 struct AsyncContextEscapes {
     var iterationsPerBlock = 64
 
+    /// The frame record's save (`frameRecordSave`), and every later
+    /// 64-bit store to the same word through the frame pointer
+    /// (`stur x8, [x29, #-8]`): an await's resume funclet puts its own
+    /// context there, loaded from the callee context's Parent word. The
+    /// word is read back only into x22, so what is stored there is no
+    /// alias anything else can write through. Only stores before the
+    /// frame pointer is next written count.
+    static func frameRecordStores(in instructions: [Instruction]) -> Set<UInt64> {
+        guard let save = frameRecordSave(in: instructions),
+              let start = instructions.firstIndex(where: { $0.address == save }) else { return [] }
+        var stores: Set<UInt64> = [save]
+        var framePointerSet = false
+        for insn in instructions[(start + 1)...] {
+            guard let detail = insn.detail else { return [save] }
+            // The epilogue restores the caller's x29: a store through it
+            // after that is no store to this frame's record.
+            if framePointerSet, detail.writtenRegisterKeys.contains("x29") { break }
+            if detail.id == AARCH64_INS_ADD, detail.operands.first?.operand.register?.number == 29 {
+                framePointerSet = true
+                continue
+            }
+            guard framePointerSet, detail.id == AARCH64_INS_STUR || detail.id == AARCH64_INS_STR,
+                  detail.operands.count == 2, !detail.writeback,
+                  case .register(let value) = detail.operands[0].operand, value.kind == .gpr, value.widthBits == 64,
+                  case .memory(let base?, nil, -8) = detail.operands[1].operand,
+                  base.kind == .gpr, base.number == 29
+            else { continue }
+            stores.insert(insn.address)
+        }
+        return stores
+    }
+
     /// The address of the store that saves x22 in the async frame record,
     /// when it is proven to be that and nothing else reaches the slot.
     ///
@@ -94,11 +126,14 @@ struct AsyncContextEscapes {
         lowestOffset(in: function, terminalBranches: terminalBranches, cfg: function.controlFlowGraph)
     }
 
-    func lowestOffset(in function: DisassembledFunction, terminalBranches: Set<UInt64>, cfg: FunctionCFG) -> Int? {
+    func lowestOffset(
+        in function: DisassembledFunction, terminalBranches: Set<UInt64>, cfg: FunctionCFG,
+        exemptStores: Set<UInt64> = []
+    ) -> Int? {
         cfg.observeUse(of: function, consumer: "async-context-escapes")
         let blocks = cfg.blocks
         guard !blocks.isEmpty else { return nil }
-        let frameRecordSave = Self.frameRecordSave(in: function.instructions)
+        let frameRecordStores = Self.frameRecordStores(in: function.instructions)
         var outputs: [UInt64: Set<Int>] = [:]
         var work = blocks.map(\.startAddress)
         var queued = Set(work)
@@ -158,7 +193,7 @@ struct AsyncContextEscapes {
                     AARCH64_INS_LDRSB, AARCH64_INS_LDURSB, AARCH64_INS_LDRSH, AARCH64_INS_LDURSH,
                     AARCH64_INS_LDRSW, AARCH64_INS_LDURSW,
                 ].contains(detail.id)
-                if insn.address != frameRecordSave,
+                if !frameRecordStores.contains(insn.address), !exemptStores.contains(insn.address),
                    detail.operands.contains(where: { $0.operand.isMemory }), !readOnlyLoad, detail.operands.contains(where: { info in
                     guard let reg = info.operand.register else { return false }
                     return reg.kind == .gpr && contexts.contains(reg.number)

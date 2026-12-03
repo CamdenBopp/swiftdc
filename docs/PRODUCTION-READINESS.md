@@ -61,6 +61,62 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-03: an await of a leaf async function keeps the caller's slots
+
+**FIXED** (this commit). Any await of another async function declined
+every context slot of the caller's chain as an unproved transfer, and
+three stores in the chain itself declined it again. At -O,
+awaitleafslot.swift's four chains, each awaiting a leaf, recorded 22
+escape declines between them: the child header store (`stp x22, x8,
+[x0]`) read as storing the context pointer, the resume funclet's update
+of the async frame record (`stur x8, [x29, #-8]`) did too.
+
+An await no longer declines the chain when the callee is a leaf of the
+image. A leaf is one funclet that never suspends, makes no call and
+branches only inside itself, except to return through `ldr xN, [x22,
+#8]; br xN`. It reads x22 only as a base, loads its own context from
+offset 8 and stores to it from offset 16, so it never reads the Parent
+word that leads to the caller's context. It writes no other memory but
+its own stack, and runs no `dc` or `sys` instruction.
+
+- The stores that fill in a leaf child's header through the unchanged
+  result of `swift_task_alloc` are no escape. A store of the context
+  pointer anywhere in that block still declines the chain in the tracer.
+  A store into the fresh block at or past its start does not clear the
+  caller's known slots. A store below it still does: the task allocator
+  hands out blocks like a stack, so the word below may be the caller's
+  own context.
+- Every 64-bit store to the frame record's context word through x29,
+  after the save and before x29 is next written, is no escape.
+- The chain pass names its calls as the main pass does, so it can see
+  `swift_task_alloc` and the arity of `swift_task_dealloc`.
+
+async_leaf_await.s holds the controls. A child handed the address of
+the caller's slot 16 stores 11 through it, and one zeroes it with `dc
+zva`: both resumes still render `observe(?)`, as do a caller that stores
+16 bytes below the fresh block and one that stores its context pointer
+past the child's header. A child that spills to its own stack and
+writes its own slot 16 lets the resume render `observe(7)`, the value
+the native run returns, and so does a caller that stores into the
+child's slot 16 before the await. async_child_seed.s's
+`disjoint` now renders `observe(7)` for the same reason, which its
+native run confirms, and `followed`, whose child writes through its
+Parent word, still renders `observe(?)`.
+
+Measured with `Tools/blast-radius.sh <89c2f37> <new> <out> --real
+--perf`: 2 files and 6 lines in the structured and pseudo views, 12
+in the listing: `disjoint`, `stacked` and `inside` read `observe(7)`
+where they read `observe(?)`. awaitleafslot.swift drops from 22
+declines to 1 with no render change. Cost over 4,360 renders:
+instructions +0.12%, footprint -0.76%.
+
+**OPEN.** The decline left in awaitleafslot.swift is carry's first
+resume funclet, which keeps the context in x20 (`ldr x20, [x22]; str
+x0, [x20, #0x18]`) and is not read as writing a slot. A value stored in
+a later funclet is still declined by design. The compiled reproducers
+gain no rendered value yet: their results are formals of an entry with
+no executor hop, which nothing seeds.
+
 ## 2026-12-03: a straight-line loop says what its registers become
 
 **FIXED** (this commit). Only loads, stores and calls became statements,
