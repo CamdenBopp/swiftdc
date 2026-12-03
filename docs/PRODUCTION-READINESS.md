@@ -61,7 +61,7 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
-## 2026-12-03: a test of x21 is an error check only by the tracer's proof
+## 2026-12-02: a test of x21 is an error check only by the tracer's proof
 
 **FIXED** (this commit). The structurer called every test of x21
 against zero an error check once the function zeroed x21 anywhere, or
@@ -144,10 +144,14 @@ renders: instructions +0.22%, footprint +1.89%.
 Of the 475 error checks the structurer's text rule renders, the tracer
 now proves 344.
 
-**OPEN.** A call site with no recorded state renders `sub_3624()` for a
-callee whose other sites render `sub_3624(…)`, and a site with state
-and no known argument can render `()` for a callee of unproven arity.
-The argument layout should not depend on whether a site has a record.
+**OPEN.** The argument layout depends on whether a call site has
+recorded state. `sub_3624` in the stripped libSwiftParserDiagnostics is
+a lazy witness table accessor whose body reads no argument register. A
+site with no recorded state renders `sub_3624()`, which is right, and a
+site with state renders `sub_3624(…)` under the same `body-reads(0)`
+layout. A site with state and no known argument can also render `()`
+for a callee of unproven arity, which is what the witness thunk above
+did.
 
 **OPEN.** `tryHidden` in the stripped error probe zeroes x21 and calls
 a function whose body writes x21. A callee that writes a callee-saved
