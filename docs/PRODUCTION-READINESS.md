@@ -61,6 +61,51 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-03: a test of x21 is an error check only by the tracer's proof
+
+**FIXED** (this commit). The structurer called every test of x21
+against zero an error check once the function zeroed x21 anywhere, or
+once its signature threw. It judged by the text of the instructions and
+never asked what x21 held. `cx21_size` in cx21.s keeps a C local in
+x21, zeroes it, loads it and tests it: that read `if (error == nil)`.
+libSwiftSyntax has the same in Swift, where `ldr x21, [x8, #0x8]; cbz
+x21` tests a field and `mov x21, x2; …; cbz x21` tests an argument.
+`ParseDiagnosticsGenerator.visit` in libSwiftParserDiagnostics, which
+does not throw, had 14 such tests.
+
+The text rule is removed. A condition reads `error != nil` or `error ==
+nil` only where the tracer wrote it: the tested x21 is what a call left
+in an armed register (the three commits before this one).
+
+Measured with `Tools/blast-radius.sh <82118ec> <new> <out> --real
+--perf`: 25 structured files and 348 lines, no line in the pseudo,
+listing or JSON views. 174 conditions lose the name `error`:
+
+- 155 read the register (`x21 == 0`, or the value the text path
+  resolves for it). By the enclosing signature, 100 are in functions
+  that do not throw, 49 in unnamed functions and 6 in throwing ones.
+- 13 read `w21 != 0` or `w21 == 0`. They test the low 32 bits of x21,
+  which is not a test of the error pointer (`ErrorEdge.compared`).
+- 6 read `0 != 0` or `0 == 0`. The callee is proven to keep x21, so the
+  register is still the zero it was armed with and the branch is dead
+  (`F4.t14_weak`, `_callPair`).
+
+Cost over 4,292 renders: instructions -0.08%, footprint -0.31%.
+
+**OPEN.** Some of the 155 are error checks the tracer cannot prove, and
+they now read as a raw register test:
+
+- the call that may throw is inside an outlined fragment or a callee
+  whose body writes x21 (`CallError.both` at -Osize, `tryHidden` in the
+  stripped error probe): the tracer forgets a register such a callee
+  writes;
+- -Onone code reloads x21 from a frame slot the tracer no longer
+  follows before the call (`Optional.map` in libF4.Onone);
+- `main` of the emulator and narrow-return oracles.
+
+I sampled the toolchain libraries and did not classify every site.
+
+
 ## 2026-12-02: the tracer follows the armed x21 from a throwing function's entry
 
 **FIXED** (this commit). A function whose signature throws is entered

@@ -1891,3 +1891,6 @@ done
 
 echo "==> a vtable call's receiver when the base body ignores self (slotreceiver.swift, -O)"
 $SWIFTC -parse-as-library -O -emit-library -module-name SlotReceiver slotreceiver.swift -o libSlotReceiver.opt.dylib
+
+echo "==> x21 as an ordinary callee-saved register in C (cx21.s)"
+$CLANG -arch arm64 -dynamiclib cx21.s -o libCX21.dylib
