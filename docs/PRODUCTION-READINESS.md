@@ -61,6 +61,39 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-03: a store that updates a variable in the async frame is shown
+
+**FIXED** (this commit). An async function keeps a variable that lives
+across an await in its frame, at an offset from x22. Every store
+through x22 was classed as a spill and hidden. asyncsum.swift's `for
+await v in s { t += v }` is, after each resume, `ldr x8, [x22, #0x40];
+ldr x9, [x22, #0x10]; adds x8, x8, x9; b.vs …; str x8, [x22, #0x40]`.
+The funclet read as a loop that awaits and adds nothing. A review agent
+scored it as 8 of the 10 wrong rows of the async capability.
+
+Such a store now reads `mem64[x22 + 0x40] = (mem64[x22 + 0x40] +
+mem64[x22 + 0x10])`. It is shown where the tracer proves the base is
+the function's own async context and the straight-line code above the
+store proves an update: the stored register was last written by an add,
+subtract, multiply or bitwise operation, and one operand was last
+written by a 64-bit load of the same slot, with no call, other store,
+unconditional branch or incoming branch between that load and the
+store. The slot is printed raw. A spill stays hidden.
+
+Measured with `Tools/blast-radius.sh <b04143b> <new> <out> --real
+--perf`: 3 files, 11 lines in the structured and pseudo views and 22 in
+the listing and JSON. One is the new fixture's line. Ten are five frame
+counters (`mem64[x22 + 0x68] = (mem64[x22 + 0x68] + 1)`) in each of the
+two async frame-pointer oracles. Cost over 4,312 renders: instructions
+-0.01%, footprint +0.21%.
+
+**OPEN.** A constant first store of such a slot (`str xzr, [x22,
+#0x40]`, the `var t = 0`) is still hidden; showing it needs the set of
+slots the chain's funclets read back. The -Onone form of the update
+goes through a copy of x22 and stack slots and is not proven. The
+overflow trap between the add and the store is not shown with it.
+
+
 ## 2026-12-03: a specialization that renumbers its parameters says what it takes
 
 **FIXED** (this commit). A specialization is printed under the
@@ -2440,7 +2473,9 @@ value.
   other fixture has the shape. On the comparison corpus `im.bswap32`
   renders its expression again at all three levels. Cost: instructions
   -0.03% over 3,900 renders.
-- **OPEN (completeness). An async frame store is not shown.**
+- **OPEN (completeness), narrowed 2026-12-03. An async frame store is
+  not shown.** A store that updates its own slot now is (the entry at
+  the top); the constant first stores named here are not.
   `sumStream` at -Osize (actors `act1`) no longer prints `mem64[x22 +
   0x40] = 0`, the `var t = 0` its next funclet reads back; `closure #1 in
   groupSum` lost `mem64[x22 + 0x90] = 0` the same way. `Bank.plain` at -O

@@ -595,6 +595,9 @@ echo "==> a suspension-free async function's scalar return (asyncreturn.swift, -
 $SWIFTC -parse-as-library -Onone -emit-library -module-name AsyncReturn asyncreturn.swift -o libAsyncReturn.dylib
 $SWIFTC -parse-as-library -O -emit-library -module-name AsyncReturn asyncreturn.swift -o libAsyncReturn.opt.dylib
 $SWIFTC -parse-as-library -Osize -emit-library -module-name AsyncReturn asyncreturn.swift -o libAsyncReturn.size.dylib
+
+echo "==> a running total kept in the async frame across an await (asyncsum.swift, -O)"
+$SWIFTC -parse-as-library -O -emit-library -module-name AsyncSum asyncsum.swift -o libAsyncSum.opt.dylib
 echo "==> a generic value bound to AnyObject is a reference in a register (classarchetype.swift, -Onone, -O and -Osize)"
 $SWIFTC -parse-as-library -Onone -emit-library -module-name ClassArchetype classarchetype.swift -o libClassArchetype.dylib
 $SWIFTC -parse-as-library -O -emit-library -module-name ClassArchetype classarchetype.swift -o libClassArchetype.opt.dylib
@@ -1901,3 +1904,6 @@ $SWIFTC -parse-as-library -O -emit-library -module-name SlotReceiver slotreceive
 
 echo "==> x21 as an ordinary callee-saved register in C (cx21.s)"
 $CLANG -arch arm64 -dynamiclib cx21.s -o libCX21.dylib
+
+echo "==> the shape of an async frame update through x22 in a synchronous function (x22update.s)"
+$CLANG -arch arm64 -dynamiclib x22update.s -o libX22Update.dylib

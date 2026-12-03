@@ -9775,6 +9775,92 @@ public struct Disassembler: Sendable {
     /// that returns one of them: the code is the same). A float-returning
     /// C function under UBSan read `x0 = (… ? r1 : r0)`, its handler's or
     /// its last call's leftover, while its result was in d0.
+    /// For a store to the async frame that updates the slot it writes:
+    /// the statement, in raw slot form (`mem64[x22 + 0x40] = (mem64[x22 +
+    /// 0x40] + mem64[x22 + 0x10])`). Any other store to the frame is a
+    /// spill, which no view prints.
+    ///
+    /// The proof is in the straight-line code above the store. The stored
+    /// register was last written by an add, subtract, multiply or bitwise
+    /// operation of two operands, and one of them was last written by a
+    /// 64-bit load of the same slot. Between that load and the store there
+    /// is no call, no other store, no unconditional branch and no
+    /// instruction another branch enters at; a conditional branch out (the
+    /// overflow trap) is allowed. `index` is the store's, which the caller
+    /// has shown to write the function's own async context.
+    static func asyncFrameUpdate(
+        storeAt index: Int, in instructions: [Instruction], branchTargets: Set<UInt64>
+    ) -> String? {
+        /// The frame slot an instruction reads or writes with one 64-bit
+        /// register: `ldr x8, [x22, #0x40]`, `str x8, [x22, #0x40]`.
+        func slot(_ insn: Instruction, id: aarch64_insn) -> (register: String, displacement: Int64)? {
+            guard let detail = insn.detail, detail.id == id, !detail.writeback, detail.operands.count == 2,
+                  case .register(let register) = detail.operands[0].operand, register.kind == .gpr, register.widthBits == 64,
+                  case .memory(let base?, nil, let displacement) = detail.operands[1].operand, base.key == "x22"
+            else { return nil }
+            return (register.key, displacement)
+        }
+        /// The nearest instruction above `position` that writes `key`,
+        /// or nil where the straight line ends first.
+        func definition(of key: String, above position: Int) -> Int? {
+            var current = position
+            while current > 0 {
+                // Something else may enter at `current`, with other values.
+                if branchTargets.contains(instructions[current].address) { return nil }
+                current -= 1
+                let insn = instructions[current]
+                guard let detail = insn.detail else { return nil }
+                switch insn.controlFlow {
+                case .call?, .branch?, .return?: return nil
+                default: break
+                }
+                if detail.writtenRegisterKeys.contains(key) { return current }
+                if detail.operands.contains(where: { $0.operand.isMemory && $0.isWritten }) { return nil }
+            }
+            return nil
+        }
+        func text(_ displacement: Int64) -> String {
+            displacement == 0 ? "mem64[x22]"
+                : displacement > 0 ? "mem64[x22 + 0x\(String(displacement, radix: 16))]"
+                : "mem64[x22 - 0x\(String(-displacement, radix: 16))]"
+        }
+        guard instructions.indices.contains(index), let stored = slot(instructions[index], id: AARCH64_INS_STR),
+              let computed = definition(of: stored.register, above: index),
+              let detail = instructions[computed].detail, detail.operands.count == 3,
+              !["lsl", "lsr", "asr", "ror", "xt"].contains(where: instructions[computed].text.contains)
+        else { return nil }
+        let symbol: String
+        switch detail.id {
+        case AARCH64_INS_ADD, AARCH64_INS_ADDS: symbol = "+"
+        case AARCH64_INS_SUB, AARCH64_INS_SUBS: symbol = "-"
+        case AARCH64_INS_MUL: symbol = "*"
+        case AARCH64_INS_AND: symbol = "&"
+        case AARCH64_INS_ORR: symbol = "|"
+        case AARCH64_INS_EOR: symbol = "^"
+        default: return nil
+        }
+        var readsItsOwnSlot = false
+        var operands: [String] = []
+        for info in detail.operands.dropFirst() {
+            switch info.operand {
+            case .immediate(let value):
+                operands.append(String(value))
+            case .register(let register) where register.kind == .gpr && register.widthBits == 64:
+                if let loaded = definition(of: register.key, above: computed),
+                   let source = slot(instructions[loaded], id: AARCH64_INS_LDR), source.register == register.key {
+                    if source.displacement == stored.displacement { readsItsOwnSlot = true }
+                    operands.append(text(source.displacement))
+                } else {
+                    operands.append(register.key)
+                }
+            default:
+                return nil
+            }
+        }
+        guard readsItsOwnSlot else { return nil }
+        return "\(text(stored.displacement)) = (\(operands[0]) \(symbol) \(operands[1]))"
+    }
+
     /// What last defined a result register on the way to an instruction.
     enum ResultDefiner: Equatable { case entry, call, instruction, mixed }
 
@@ -16186,6 +16272,7 @@ public struct Disassembler: Sendable {
         /// block into x22 first and stores each word alone, and the
         /// ResumeParent store surfaced as `mem64[x22 + 0x8] = (1) await
         /// resume partial function for …`.
+        let enteredAddresses = branchTargetAddresses.union(function.switchTargets.values.flatMap { $0 })
         func isCalleeContextHeader(_ write: MemoryWrite) -> Bool {
             guard case .callResult(let site) = write.base, write.indexRegister == nil, !write.indexed,
                   write.displacement >= 0, write.displacement + Int64(write.values.count * write.bytes) <= 16,
@@ -16321,9 +16408,17 @@ public struct Disassembler: Sendable {
                 if let write = analysis.memoryWrites[insn.address] {
                     let shown = write.kind == "address"
                         || (write.kind == "result" && !(signatureKnown && everyExitRendersResult))
+                    // A store to the function's own frame that updates the
+                    // slot it writes is the source's assignment, not a spill.
+                    let update = write.kind == "context" && statements.isEmpty && !isCalleeContextHeader(write)
+                        ? instructionIndexByAddress[insn.address].flatMap {
+                            Self.asyncFrameUpdate(storeAt: $0, in: function.instructions, branchTargets: enteredAddresses)
+                        } : nil
                     level = isCalleeContextHeader(write) ? "context"
+                        : update != nil ? "frame-update"
                         : !shown ? write.kind : !statements.isEmpty ? "semantic"
                         : write.indexed ? "unresolved" : "address"
+                    if let update { noteStatement(.assignment(update)) }
                     if level == "address" { noteStatement(.assignment(memoryWriteStatement(write))) }
                 } else {
                     level = "unanalysed"
