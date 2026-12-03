@@ -6,6 +6,90 @@ import Ccapstone
 struct AsyncContextEscapes {
     var iterationsPerBlock = 64
 
+    /// The address of the store that saves x22 in the async frame record,
+    /// when it is proven to be that and nothing else reaches the slot.
+    ///
+    /// A funclet that makes a call opens the extended frame record: `orr
+    /// x29, x29, #0x1000000000000000; sub sp, …; stp x29, x30, [sp, #N+8];
+    /// str x22, [sp, #N]; add x29, sp, #N+8`. The word below the frame
+    /// pointer holds the context for unwinders. It is no alias the
+    /// function can write through, provided:
+    ///
+    /// - the tag, the store and the `add x29, sp, #N+8` are in the
+    ///   straight line from the entry, before any call or branch, with sp
+    ///   unchanged between the store and the add;
+    /// - nothing loads any byte of that slot except back into x22;
+    /// - after x29 is set, neither it nor sp is read as a value by an
+    ///   instruction that writes anything but sp or x29, so no address in
+    ///   the frame is computed into another register or stored.
+    static func frameRecordSave(in instructions: [Instruction]) -> UInt64? {
+        func isFramePointer(_ register: PhysReg) -> Bool { register.kind == .gpr && register.number == 29 }
+        var tagged = false
+        var candidate: (address: UInt64, displacement: Int64, index: Int)?
+        var proven: (address: UInt64, displacement: Int64, index: Int)?
+        for (index, insn) in instructions.enumerated() {
+            guard let detail = insn.detail else { return nil }
+            switch insn.controlFlow {
+            case .call?, .branch?, .conditionalBranch?, .return?: break
+            default:
+                let registers = detail.operands.compactMap(\.operand.register)
+                if detail.id == AARCH64_INS_ORR, registers.count == 2, registers.allSatisfy(isFramePointer),
+                   case .immediate(0x1000_0000_0000_0000)? = detail.operands.last?.operand {
+                    tagged = true
+                } else if detail.id == AARCH64_INS_STR, !detail.writeback, detail.operands.count == 2,
+                          case .register(let source) = detail.operands[0].operand,
+                          source.kind == .gpr, source.number == 22, source.widthBits == 64,
+                          case .memory(let base?, nil, let displacement) = detail.operands[1].operand,
+                          base.kind == .stackPointer, displacement >= 0 {
+                    // Only the save the frame pointer is then set above is
+                    // exempt: any other store of x22 stays an alias.
+                    guard tagged else { return nil }
+                    candidate = (insn.address, displacement, index)
+                } else if let saved = candidate, detail.id == AARCH64_INS_ADD, detail.operands.count == 3,
+                          case .register(let destination) = detail.operands[0].operand, isFramePointer(destination),
+                          case .register(let source) = detail.operands[1].operand, source.kind == .stackPointer,
+                          case .immediate(let offset) = detail.operands[2].operand, offset == saved.displacement + 8 {
+                    proven = (saved.address, saved.displacement, index)
+                } else if candidate != nil, detail.writtenRegisterKeys.contains("sp") {
+                    return nil
+                }
+                if proven == nil { continue }
+            }
+            break
+        }
+        guard let proven else { return nil }
+        let loads: Set<UInt32> = Set([
+            AARCH64_INS_LDR, AARCH64_INS_LDUR, AARCH64_INS_LDP, AARCH64_INS_LDNP,
+            AARCH64_INS_LDRB, AARCH64_INS_LDURB, AARCH64_INS_LDRH, AARCH64_INS_LDURH,
+            AARCH64_INS_LDRSB, AARCH64_INS_LDURSB, AARCH64_INS_LDRSH, AARCH64_INS_LDURSH,
+            AARCH64_INS_LDRSW, AARCH64_INS_LDURSW,
+        ].map(\.rawValue))
+        for (index, insn) in instructions.enumerated() {
+            guard let detail = insn.detail else { return nil }
+            if loads.contains(detail.id.rawValue),
+               let memory = detail.operands.first(where: { $0.operand.isMemory }),
+               case .memory(let base?, _, let displacement) = memory.operand {
+                // The slot is [N, N+8) from sp and [-8, 0) from x29.
+                let slot: Int64? = base.kind == .stackPointer ? proven.displacement : isFramePointer(base) ? -8 : nil
+                let pair = detail.id == AARCH64_INS_LDP || detail.id == AARCH64_INS_LDNP
+                if let slot, displacement < slot + 8, displacement + (pair ? 16 : 8) > slot {
+                    let destinations = detail.operands.filter { !$0.operand.isMemory }.compactMap(\.operand.register)
+                    guard !pair, displacement == slot, destinations.count == 1, let destination = destinations.first,
+                          destination.kind == .gpr, destination.number == 22, destination.widthBits == 64
+                    else { return nil }
+                }
+            }
+            guard index > proven.index else { continue }
+            let readsFrameAddress = detail.operands.contains { info in
+                guard info.isRead, case .register(let register) = info.operand else { return false }
+                return register.kind == .stackPointer || isFramePointer(register)
+            }
+            if readsFrameAddress, !detail.writtenRegisterKeys.isSubset(of: ["sp", "x29"]) { return nil }
+            if readsFrameAddress, detail.operands.contains(where: { $0.operand.isMemory && $0.isWritten }) { return nil }
+        }
+        return proven.address
+    }
+
     func lowestOffset(in function: DisassembledFunction, terminalBranches: Set<UInt64> = []) -> Int? {
         lowestOffset(in: function, terminalBranches: terminalBranches, cfg: function.controlFlowGraph)
     }
@@ -14,6 +98,7 @@ struct AsyncContextEscapes {
         cfg.observeUse(of: function, consumer: "async-context-escapes")
         let blocks = cfg.blocks
         guard !blocks.isEmpty else { return nil }
+        let frameRecordSave = Self.frameRecordSave(in: function.instructions)
         var outputs: [UInt64: Set<Int>] = [:]
         var work = blocks.map(\.startAddress)
         var queued = Set(work)
@@ -73,7 +158,8 @@ struct AsyncContextEscapes {
                     AARCH64_INS_LDRSB, AARCH64_INS_LDURSB, AARCH64_INS_LDRSH, AARCH64_INS_LDURSH,
                     AARCH64_INS_LDRSW, AARCH64_INS_LDURSW,
                 ].contains(detail.id)
-                if detail.operands.contains(where: { $0.operand.isMemory }), !readOnlyLoad, detail.operands.contains(where: { info in
+                if insn.address != frameRecordSave,
+                   detail.operands.contains(where: { $0.operand.isMemory }), !readOnlyLoad, detail.operands.contains(where: { info in
                     guard let reg = info.operand.register else { return false }
                     return reg.kind == .gpr && contexts.contains(reg.number)
                 }) {

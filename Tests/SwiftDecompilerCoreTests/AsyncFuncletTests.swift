@@ -325,14 +325,16 @@ private func structured(_ path: String, _ filter: String) async throws -> String
 
 /// An executor hop is named only when both executor operands prove it
 /// (`generic` for the null executor); otherwise it declines with `?`. The
-/// continuation reads storage exposed across the hop. A single store does not
-/// establish its immutability, so parameter names and reloaded results decline
-/// until the hop's memory effects are proven.
+/// continuation reads storage exposed across the hop. `fetchOrThrow`'s
+/// parameter crosses it by proof: the entry hops to the generic executor
+/// first, so its formal is in x0, and the only store of the context pointer
+/// in the chain is the frame record's own save (AsyncEntryHopTests,
+/// AsyncFrameRecordTests).
 @Test func rendersExecutorHopsAndSpilledParametersIfPresent() async throws {
     guard let throwing = try await structured(strippedFixture, "fetchOrThrow") else { return }
     #expect(throwing.contains("await hop_to_executor(generic)"))
-    #expect(throwing.contains("if (bit 0x3f of x0 set) {"))
-    #expect(throwing.contains("return ?"))
+    #expect(throwing.contains("if (arg0 < 0) {"))
+    #expect(throwing.contains("return arg0"))
     guard let main = try await structured(strippedFixture, "onMainAwait") else { return }
     #expect(main.contains("await hop_to_executor(?)"))
     #expect(main.contains("return ?"))
@@ -436,9 +438,9 @@ func resumeFuncletsDoNotInheritTheSignatureArgumentsIfPresent(path: String) asyn
     }
     let thrower = try await structured("fetchOrThrow")
     #expect(thrower.contains("throw ?"), Comment(rawValue: thrower))
-    // The parameter crosses a hop in exported context storage. Error flow is
-    // still proven, but its reloaded success value lacks a memory-effect proof.
-    #expect(thrower.contains("return ?"), Comment(rawValue: thrower))
+    // The parameter crosses a hop in context storage that nothing else
+    // can reach, so the success value is the parameter.
+    #expect(thrower.contains("return arg0"), Comment(rawValue: thrower))
     let rethrower = try await structured("awaitThrowing")
     #expect(rethrower.contains("return (awaited1 << 1)"), Comment(rawValue: rethrower))
     #expect(rethrower.contains("} else {\n        throw ?"), Comment(rawValue: rethrower))
