@@ -61,6 +61,28 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-03: a callee with no formals takes none of its caller's registers
+
+**FIXED** (this commit). A Swift callee of the image whose signature
+lists no formal, and which no other layout placed, was laid out by
+position and took whatever the caller's registers held.
+noformals.swift's `push(_ a: inout [Int], _ v: Int)` calls the
+specialization `Array<Int>._makeUniqueAndReserveCapacityIfNotUnique()`
+with its own two parameters still in x0 and x1, and the call read
+`(self: arg0, arg0, arg1)`. A review agent reported it.
+
+Such a call now shows no arguments where the callee's signature lists
+none and its body reads no argument: no general or floating register,
+nothing from the incoming stack, and no transfer that could hand the
+caller's registers on. It reads `(self: arg0)`.
+
+Measured with `Tools/blast-radius.sh <af35a0e> <new> <out> --real
+--perf`: 1 file, 2 lines in each text view, the new fixture. Cost over
+4,344 renders: instructions -0.01%, footprint -0.16%. Parsing the
+signature before asking the body cost +0.31%, so the body is asked
+first.
+
+
 ## 2026-12-03: a pair store that reads its first target is one assignment
 
 **FIXED** (this commit). A pair store writes two words at once, from

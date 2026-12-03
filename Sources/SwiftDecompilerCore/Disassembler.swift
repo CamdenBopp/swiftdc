@@ -12775,6 +12775,23 @@ public struct Disassembler: Sendable {
                 strategy = "no-parameters"
                 continue
             }
+            // A Swift callee of this image whose signature lists no formal
+            // and whose body reads no argument register takes none. Laid
+            // out by position it took whatever the caller's registers held:
+            // `Array._makeUniqueAndReserveCapacityIfNotUnique()` after
+            // `push(_ a: inout [Int], _ v: Int)` read `(self: arg0, arg0,
+            // arg1)`, the caller's own two parameters. The body is asked
+            // too, since a generic function takes metadata its list omits.
+            if let callee = calleeByAddress[address], let target = callTargets[address],
+               let summary = registerSummaries[target],
+               Self.readsNoArgument(general: summary.argumentCount, floating: summary.provenFloatArgumentCount,
+                                    mayReadFloating: summary.mayReadFloatArguments, stack: summary.readsIncomingStack,
+                                    opaqueTransfer: summary.hasOpaqueInputTransfer),
+               Self.listsNoFormals(layoutName(at: address, callee: callee)) {
+                argumentsByAddress[address] = []
+                strategy = "no-parameters"
+                continue
+            }
             // A String's instance getter takes nothing but `self`, its two
             // words in x0 and x1: a later register is whatever the caller
             // left, and `takeTwo(_: String, _: Int)` read
@@ -17287,6 +17304,24 @@ public struct Disassembler: Sendable {
             Probe.record(.memoryWrite, at: insn.address, ["level": .label(level)])
         }
         return statements
+    }
+
+    /// Whether a printed signature has an empty parameter list.
+    static func listsNoFormals(_ name: String) -> Bool {
+        guard let signature = DisassembledFunction.splitSignature(name),
+              let range = DisassembledFunction.outermostArgumentListRange(of: signature.head)
+        else { return false }
+        return DisassembledFunction.splitTopLevelArguments(signature.head[range])
+            .allSatisfy { $0.trimmingCharacters(in: .whitespaces).isEmpty }
+    }
+
+    /// Whether a body is proven to read no argument: no general or
+    /// floating register, nothing from the incoming stack, and no transfer
+    /// that could hand its caller's registers on unread.
+    static func readsNoArgument(
+        general: Int, floating: Int, mayReadFloating: UInt8, stack: Bool, opaqueTransfer: Bool
+    ) -> Bool {
+        general == 0 && floating == 0 && mayReadFloating == 0 && !stack && !opaqueTransfer
     }
 
     /// The statement one store makes of its targets and values. A pair
