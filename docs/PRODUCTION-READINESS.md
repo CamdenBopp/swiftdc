@@ -544,6 +544,28 @@ they now read as a raw register test:
 
 I sampled the toolchain libraries and did not classify every site.
 
+**Classified 2026-12-03.** Every site of the inventory behind this
+entry was then classified: the 131 tests of x21 that the text rule
+called an error check and the tracer did not prove, in the fixtures and
+five toolchain libraries, as counted before `82118ec`. For each, a
+script walked the listing backwards inside the function to what last
+wrote x21, looking past calls. It follows addresses and not branches,
+so it approximates the paths.
+
+| What x21 held at the test | Sites | Reading |
+|---|---|---|
+| A copy of a register that was not itself set from x21, kept across a call (62) or not (2) | 64 | An ordinary value: the `error` name was wrong. |
+| A load from memory with no call after it | 27 | An ordinary value, such as a field: wrong. |
+| The result of arithmetic or a select | 4 | An ordinary value: wrong. |
+| A load from memory, then a call | 15 | Mixed. Some reload a saved error register from a frame slot before a call that may throw (`ldur x21, [x29, #-0x80]; blr x9; cbnz x21` in libSwiftSyntax), which is an error check the tracer does not prove. |
+| A zeroing move, then a call (14) or none (1) | 15 | An armed register. The callee is proven to keep x21 and the branch is dead, or the callee's body writes x21 and the tracer forgets it. |
+| The function's entry, then a call | 3 | Not proven: two in throwing functions. |
+| Proven since by `82118ec` | 3 | Named again. |
+
+So 95 of 131 were ordinary values the old rule misnamed, and at most 33
+are error checks that now read as a raw test. No copy was a saved error
+register put back: those 0c7880b already proves.
+
 
 ## 2026-12-02: the tracer follows the armed x21 from a throwing function's entry
 
