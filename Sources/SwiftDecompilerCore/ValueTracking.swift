@@ -657,6 +657,12 @@ public struct FunctionAnalysis: Sendable {
     /// throwing path's x0 is no result, so the normal paths alone give it.
     public var exitValuesByPredecessor: [UInt64: [UInt64: AbstractValue]] = [:]
     public var exitFloatValuesByPredecessor: [UInt64: [UInt64: AbstractValue]] = [:]
+    /// x20 at a proven async return whose block several paths reach, along
+    /// each path, keyed like `exitErrorValuesByPredecessor`: a rethrow and
+    /// the success return can share one `br` through ResumeParent.
+    public var exitAsyncErrorValuesByPredecessor: [UInt64: [UInt64: AbstractValue]] = [:]
+    /// Every proven async return, whatever x20 held there.
+    public var asyncReturnBranches: Set<UInt64> = []
     /// x20 at each proven async return (a `br` through ResumeParent): an
     /// async throwing function hands its error back in x20, zero for none.
     public var exitAsyncErrorValues: [UInt64: AbstractValue] = [:]
@@ -1793,6 +1799,7 @@ public struct ValueTracer: Sendable {
                 // before an ordinary tail call is the callee's argument.
                 let isAsyncReturn = insn.controlFlow == .branch
                     && Self.indirectTarget(of: insn, in: registers) == .asyncResumeParent
+                if isAsyncReturn { result.asyncReturnBranches.insert(insn.address) }
                 if isAsyncReturn, let value = registers[.x(20)], value != .unknown {
                     result.exitAsyncErrorValues[insn.address] = value
                 }
@@ -1897,7 +1904,10 @@ public struct ValueTracer: Sendable {
                 if let before, let writes { Self.checkWritesModelled(insn, before: before, written: writes.keys) }
             }
         }
-        for block in blocks where block.instructions.contains(where: { $0.controlFlow == .return }) {
+        let asyncReturnBranches = result.asyncReturnBranches
+        for block in blocks where block.instructions.contains(where: {
+            $0.controlFlow == .return || asyncReturnBranches.contains($0.address)
+        }) {
             let preds = predecessors[block.startAddress] ?? []
             guard preds.count > 1 else { continue }
             for predecessor in preds {
@@ -1907,6 +1917,12 @@ public struct ValueTracer: Sendable {
                       }),
                       let end = blockByStart[predecessor]?.instructions.last?.address else { continue }
                 for insn in block.instructions {
+                    if asyncReturnBranches.contains(insn.address) {
+                        result.exitAsyncErrorValuesByPredecessor[insn.address, default: [:]][end] = registers[.x(20)] ?? .unknown
+                        result.exitValuesByPredecessor[insn.address, default: [:]][end] = registers[.x(0)] ?? .unknown
+                        result.exitFloatValuesByPredecessor[insn.address, default: [:]][end] = Self.scalarView(registers[.v(0)] ?? .unknown, bits: 64, interpretResult: false)
+                        break
+                    }
                     if insn.controlFlow == .return {
                         // Every path is recorded, unknown included, so a
                         // consumer can tell "all paths throw" from "some do".

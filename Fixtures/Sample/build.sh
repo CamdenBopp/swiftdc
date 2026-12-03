@@ -604,6 +604,9 @@ $SWIFTC -parse-as-library -O -emit-library -module-name AsyncPlain asyncplain.sw
 
 echo "==> a parameter carried across a funclet that saves x22 in its frame record (asyncga.swift, -O)"
 $SWIFTC -parse-as-library -O -emit-library -module-name AsyncGA asyncga.swift -o libAsyncGA.opt.dylib
+
+echo "==> an async rethrow and the success return through one exit (asyncthrow.swift, -O)"
+$SWIFTC -parse-as-library -O -emit-library -module-name AsyncThrow asyncthrow.swift -o libAsyncThrow.opt.dylib
 echo "==> a generic value bound to AnyObject is a reference in a register (classarchetype.swift, -Onone, -O and -Osize)"
 $SWIFTC -parse-as-library -Onone -emit-library -module-name ClassArchetype classarchetype.swift -o libClassArchetype.dylib
 $SWIFTC -parse-as-library -O -emit-library -module-name ClassArchetype classarchetype.swift -o libClassArchetype.opt.dylib
@@ -1913,6 +1916,9 @@ $CLANG -arch arm64 -dynamiclib cx21.s -o libCX21.dylib
 
 echo "==> the shape of an async frame update through x22 in a synchronous function (x22update.s)"
 $CLANG -arch arm64 -dynamiclib x22update.s -o libX22Update.dylib
+
+echo "==> an async throwing function's shared exit: the rethrow split from the return, and four shapes that are not (asyncexitshapes.s)"
+$CLANG -arch arm64 -dynamiclib -undefined dynamic_lookup asyncexitshapes.s -o libAsyncExitShapes.dylib
 
 echo "==> read-only data shaped like an async function pointer record: a C table, an unnamed datum, a spawn's operation, a record (asyncrecordshape.s)"
 $CLANG -arch arm64 -dynamiclib asyncrecordshape.s -L"$(xcrun --show-sdk-path)/usr/lib/swift" -lswift_Concurrency -o libAsyncRecordShape.dylib

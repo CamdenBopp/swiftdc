@@ -61,6 +61,39 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-03: an async rethrow and the return through one exit are split
+
+**FIXED** (this commit). An async function returns its error in x20.
+Where a rethrow and the success return share one `br` through
+ResumeParent, the exit read `machine_return() /* unresolved Swift
+success/error exit */`, though the tracer held x20 on each path.
+asyncthrow.swift's `checkCancel` (`try Task.checkCancellation(); return
+x`) is `cbz x21, ok; mov x20, x21; b exit; ok: ldr x0, [x22, #0x10];
+mov x20, #0; exit: …; br x1`. A review agent reported it.
+
+The tracer now records x20, x0 and v0 at such a return along each path
+into its block. A path rethrows where its x20 is a call's error and its
+block is entered only by the edge of a test of that error against nil
+on which it is set. Every other path must hold zero in x20, the shared
+block must be an epilogue only, and the function's error must be
+untyped. Then the rethrowing path ends in `throw error`, and the exit
+is a return of the other paths' value. `checkCancel`'s resume funclet
+reads `if (error != nil) { throw error }` and `return arg0`.
+
+asyncexitshapes.s holds the accepted shape and four that stay
+unresolved: a store in the shared block, a path whose x20 is loaded
+from memory, a path that keeps the error but is entered by a comparison
+with one, and a typed throw.
+
+Measured with `Tools/blast-radius.sh <e4cd802> <new> <out> --real
+--perf`: 2 files, 10 structured lines, the two new fixtures. Cost over
+4,332 renders: instructions +0.05%, footprint +0.21%.
+
+**OPEN.** The review's other two shapes are not covered: an x20 that is
+an awaited callee's error at funclet entry (`cbnz x20`), which needs
+that register seeded at an await's resume, and `throw ?` on a raw x20.
+
+
 ## 2026-12-03: data shaped like an async function pointer record is not named as one
 
 **FIXED** (this commit). `d53ada2` named any otherwise unnamed address

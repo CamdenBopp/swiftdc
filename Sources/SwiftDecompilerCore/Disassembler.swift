@@ -2854,6 +2854,20 @@ public struct Disassembler: Sendable {
         return "async function pointer to \(name)"
     }
 
+    /// Whether `error` is not nil on one edge of a test: `condition` is
+    /// what holds where the branch is taken, a comparison of that same
+    /// error with zero, and `holds` says which edge is asked about.
+    static func errorIsSet(_ error: AbstractValue, where condition: AbstractValue, holds taken: Bool) -> Bool {
+        guard case .binary(let op, let lhs, let rhs) = condition,
+              (lhs == error && rhs == .immediate(0)) || (rhs == error && lhs == .immediate(0))
+        else { return false }
+        switch op {
+        case .notEqual: return taken
+        case .equal: return !taken
+        default: return false
+        }
+    }
+
     /// Whether a demangled name is an async function's: its signature
     /// says `async`, or it is a forwarder or thunk of one that does.
     static func namesAsyncFunction(_ name: String) -> Bool {
@@ -15731,6 +15745,8 @@ public struct Disassembler: Sendable {
         // tag and a returned nothing folded into one instruction).
         var mergedThrowValues: [UInt64: AbstractValue] = [:]
         var mergedThrowExits = Set<UInt64>()
+        // The error an async path rethrows, by the path's last instruction.
+        var mergedAsyncThrowErrors: [UInt64: AbstractValue] = [:]
         // A test's own error edge into an exit other paths share: the test
         // instruction, and the block that edge enters.
         var errorEdgeThrows: [UInt64: UInt64] = [:]
@@ -15790,6 +15806,45 @@ public struct Disassembler: Sendable {
                     }
                     analysis.exitValues[exit] = normalValue(analysis.exitValuesByPredecessor[exit])
                     analysis.exitFloatValues[exit] = normalValue(analysis.exitFloatValuesByPredecessor[exit])
+                }
+            }
+            // The same for an async function that rethrows a callee's
+            // untyped error: `cbz x21, ok; mov x20, x21; b exit; ok: …; mov
+            // x20, #0; exit: br x1`. x20 at the shared return is the error on
+            // one path and zero on the other. A path throws where its x20
+            // is a call's error and its block is entered only by the edge on
+            // which that error is not nil. Every other path must hold zero,
+            // or the exit stays unresolved. A typed error is not in x20.
+            if throwsSignature?.isAsync == true, throwsSignature?.thrownType == nil {
+                var entering: [UInt64: [BasicBlock]] = [:]
+                for block in sharedExitBlocks {
+                    for successor in Set(block.successors) { entering[successor, default: []].append(block) }
+                }
+                for (exit, paths) in analysis.exitAsyncErrorValuesByPredecessor.sorted(by: { $0.key < $1.key }) {
+                    let throwing = paths.filter { end, value in
+                        guard case .callError = value,
+                              let block = sharedExitBlocks.first(where: { $0.instructions.last?.address == end }),
+                              let into = entering[block.startAddress], into.count == 1,
+                              let test = into[0].instructions.last, test.controlFlow == .conditionalBranch,
+                              Set(into[0].successors).count == 2,
+                              let taken = analysis.branchConditions[test.address]
+                        else { return false }
+                        let onTakenEdge = test.branchTarget == block.startAddress
+                        return Self.errorIsSet(value, where: taken, holds: onTakenEdge)
+                    }
+                    guard !throwing.isEmpty, throwing.count < paths.count,
+                          paths.allSatisfy({ throwing[$0.key] != nil || $0.value == .immediate(0) }),
+                          sharedBlockIsEpilogueOnly(before: exit)
+                    else { continue }
+                    mergedThrowEnds.formUnion(throwing.keys)
+                    for (end, value) in throwing { mergedAsyncThrowErrors[end] = value }
+                    let normal = (analysis.exitValuesByPredecessor[exit] ?? [:]).filter { throwing[$0.key] == nil }.map(\.value)
+                    analysis.exitValues[exit] = normal.first.flatMap { first in normal.allSatisfy { $0 == first } ? first : nil } ?? .unknown
+                    let normalFloat = (analysis.exitFloatValuesByPredecessor[exit] ?? [:]).filter { throwing[$0.key] == nil }.map(\.value)
+                    analysis.exitFloatValues[exit] = normalFloat.first.flatMap { first in normalFloat.allSatisfy { $0 == first } ? first : nil } ?? .unknown
+                    // With the throwing paths ended, what reaches the
+                    // return holds no error.
+                    analysis.exitAsyncErrorValues[exit] = .immediate(0)
                 }
             }
         }
@@ -16713,6 +16768,9 @@ public struct Disassembler: Sendable {
                           let tag = typedErrorBufferTag(before: insn.address),
                           let caseName = enumCaseIndex.caseName(ofEnum: errorType, tag: tag) {
                     facts.thrownValue = "\(errorType).\(caseName)"
+                } else if let error = mergedAsyncThrowErrors[insn.address] {
+                    let rendered = renderValue(sanitizeValue(error), depth: 0)
+                    if rendered != "?" { facts.thrownValue = rendered }
                 }
                 sourceNotes.append(DisassembledFunction.thenThrowPrefix + (facts.thrownValue ?? "?"))
             }
