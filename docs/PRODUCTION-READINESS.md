@@ -61,6 +61,41 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-03: a spawn names the async function it runs
+
+**FIXED** (this commit). The operation of `Task {}`, `async let` and a
+task group's `addTask` is passed as the address of an async function
+pointer record, and that address printed as a number. `async let v =
+intResult(x)` in awaitresults.swift read `swift_asyncLet_begin(?, 0,
+type metadata for Swift.Int, 0x1950, ?, ?)`, so nothing at the spawn
+said which closure it runs. A review agent reported it.
+
+An address constant with no other name is now named `async function
+pointer to <function>` where it holds a record in read-only data: a
+word-aligned pair of 32-bit words whose second is a context size (at
+least the two-word header, a multiple of sixteen) and whose first, a
+signed offset from the record, lands on a function with exactly one
+name that is async by the funclet index or by its own signature. The
+name matches the linker's (`nm` prints `async function pointer to
+partial apply forwarder for implicit closure #1 …` for 0x1950). A
+target that several symbols share is not named.
+
+Measured with `Tools/blast-radius.sh <02a43f0> <new> <out> --real
+--perf`: 14 files, 34 lines in the structured, pseudo and listing views
+and 94 in JSON, each a raw address replaced by the name: nine
+`swift_task_create` calls, four `swift_asyncLet_begin` calls and four
+stores of a record into a closure context. Cost over 4,316 renders:
+instructions +0.46%, footprint +0.44%, from reading two words at each
+address constant that has no other name.
+
+The lookup first sat inside `renderValue` and overflowed a worker's
+stack in the debug suite: every temporary there enlarges the frame each
+level of a nested value pays for. It is in its own function now.
+
+**OPEN.** Where the record has a symbol (`…Tu`), the symbol is not
+compared with the relative target; the proof rests on the target alone.
+
+
 ## 2026-12-03: an async entry that hops to the generic executor seeds its formals
 
 **FIXED** (this commit). An async function's mangled name is the same

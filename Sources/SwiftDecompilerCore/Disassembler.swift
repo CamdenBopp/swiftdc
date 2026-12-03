@@ -2820,6 +2820,29 @@ public struct Disassembler: Sendable {
         return false
     }
 
+    /// Where an async function pointer record's two words point: the
+    /// record's address plus its signed relative word. Nil unless the
+    /// record is word-aligned, the offset is not zero, and the context size
+    /// is at least the two-word header and a multiple of sixteen.
+    static func asyncFunctionPointerTarget(record address: UInt64, relative: UInt64, contextSize: UInt64) -> UInt64? {
+        let offset = Int64(Int32(truncatingIfNeeded: relative))
+        guard address & 3 == 0, offset != 0, contextSize >= 16, contextSize & 15 == 0 else { return nil }
+        return UInt64(bitPattern: Int64(bitPattern: address) &+ offset)
+    }
+
+    /// What a record that points at `target` is called: nothing where the
+    /// target has no name or several, or is not shown to be async.
+    static func asyncFunctionPointerName(target name: String?, isFolded: Bool, isIndexedAsync: Bool) -> String? {
+        guard let name, !isFolded, isIndexedAsync || namesAsyncFunction(name) else { return nil }
+        return "async function pointer to \(name)"
+    }
+
+    /// Whether a demangled name is an async function's: its signature
+    /// says `async`, or it is a forwarder or thunk of one that does.
+    static func namesAsyncFunction(_ name: String) -> Bool {
+        DisassembledFunction.splitSignature(name)?.isAsync == true || name.contains(" async ")
+    }
+
     static let executorHopCallee = "swift_task_switch"
     /// The general registers an executor hop takes: the resume function
     /// and the two words of a `SerialExecutorRef`.
@@ -5954,6 +5977,20 @@ public struct Disassembler: Sendable {
         }
 
         private static let classSymbolPrefix = "_OBJC_CLASS_$_"
+
+        /// The function an async function pointer record at `address`
+        /// names, or nil where the bytes there are no such record. The
+        /// record is two 32-bit words in read-only data
+        /// (swift/include/swift/ABI/Metadata.h, `AsyncFunctionPointer`):
+        /// the function's address relative to the record, and the size of
+        /// the context it needs, which is at least the two-word header and
+        /// a multiple of sixteen. The caller still has to show the target
+        /// is an async function.
+        func asyncFunctionPointerTarget(at address: UInt64) -> UInt64? {
+            guard let relative = literalBits(at: address, bytes: 4), let size = literalBits(at: address &+ 4, bytes: 4)
+            else { return nil }
+            return Disassembler.asyncFunctionPointerTarget(record: address, relative: relative, contextSize: size)
+        }
 
         /// The eight bytes at `address` when it lies inside a `__TEXT` literal
         /// section (`__const`, `__literal4/8/16`): read-only data the linker never
@@ -13982,6 +14019,25 @@ public struct Disassembler: Sendable {
         // What x20 is called where no field names it: a forwarder's is its
         // closure context, not a `self`.
         let receiverName = Self.isPartialApplyForwarder(function) ? "context" : "self"
+        /// The name of the async function pointer record at an address: the
+        /// operation a spawn (`swift_task_create`, `swift_asyncLet_begin`)
+        /// is handed. Named where the record's relative word lands on a
+        /// function with one name that is an async function, by the funclet
+        /// index or by its own signature. A folded target is not named.
+        func asyncFunctionPointerName(at address: UInt64) -> String? {
+            guard let target = resolver.asyncFunctionPointerTarget(at: address) else { return nil }
+            return Self.asyncFunctionPointerName(
+                target: resolver.name(at: target), isFolded: resolver.foldedCandidates[target] != nil,
+                isIndexedAsync: asyncIndex.funclets[target] != nil)
+        }
+        /// An address constant's name. Kept out of `renderValue`, whose
+        /// frame every level of a nested value pays for: with these
+        /// temporaries in it, a deep chain overflowed a worker's stack in
+        /// a debug build before the depth bound was reached.
+        func renderAddress(_ address: UInt64) -> String {
+            resolver.name(at: address) ?? objcIndex?.classObjectNames[address]
+                ?? asyncFunctionPointerName(at: address) ?? "0x" + String(address, radix: 16)
+        }
         func renderValue(_ rawValue: AbstractValue, depth: Int) -> String {
             // Precision is consumed by physical projections, not printed.
             // Peel it without another renderer frame: a chain of FP calls
@@ -14039,7 +14095,7 @@ public struct Disassembler: Sendable {
                 // Sanitised to `.unknown` before rendering; plumbing, not a value.
                 return unknownRenderedValue()
             case .address(let a):
-                return resolver.name(at: a) ?? objcIndex?.classObjectNames[a] ?? "0x" + String(a, radix: 16)
+                return renderAddress(a)
             case .loaded(let a):
                 // Sanitised above, so a surviving `.loaded` always has a name.
                 return resolver.loadedName(at: a) ?? unknownRenderedValue()
