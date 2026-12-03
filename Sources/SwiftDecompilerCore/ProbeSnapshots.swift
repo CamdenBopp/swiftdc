@@ -24,6 +24,7 @@ public extension ProbeValue {
             case .callResult(let site): return leaf("call-result", ["site": .address(site)])
             case .callResultHigh(let site): return leaf("call-result-high", ["site": .address(site)])
             case .callError(let site): return leaf("call-error", ["site": .address(site)])
+            case .awaitError(let ordinal): return leaf("await-error", ["ordinal": .int(ordinal)])
             case .callThrew(let site): return leaf("call-threw", ["site": .address(site)])
             case .callLeftError(let site): return leaf("call-left-error", ["site": .address(site)])
             case .armedErrorRegister: return leaf("armed-error-register", [:])

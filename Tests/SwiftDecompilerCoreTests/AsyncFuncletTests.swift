@@ -443,7 +443,8 @@ func resumeFuncletsDoNotInheritTheSignatureArgumentsIfPresent(path: String) asyn
     #expect(thrower.contains("return arg0"), Comment(rawValue: thrower))
     let rethrower = try await structured("awaitThrowing")
     #expect(rethrower.contains("return (awaited1 << 1)"), Comment(rawValue: rethrower))
-    #expect(rethrower.contains("} else {\n        throw ?"), Comment(rawValue: rethrower))
+    // The awaited callee's error, in x20 since the await resumed.
+    #expect(rethrower.contains("} else {\n        throw error"), Comment(rawValue: rethrower))
     #expect(!rethrower.contains("} else {\n        return\n"), Comment(rawValue: rethrower))
 }
 

@@ -273,7 +273,8 @@ non-zero where it threw. It is a flag, not the error, and no render
 prints it; `call-error` is the untyped call's error value. `call-left-error`
 is x21 after a call at `site` that was entered with x21 zero and whose
 callee is not proven to keep it. `armed-error-register` is x21 with no one
-call's error in it: on entry to a throwing function, and where paths meet.
+call's error in it: on entry to a throwing function, and where paths meet. `await-error`
+is x20 at the resume of an await of an untyped-throwing async callee.
 
 ```json
 {"schema":"swiftdc-value/1","expression":{"kind":"binary","operator":"unsigned-less",

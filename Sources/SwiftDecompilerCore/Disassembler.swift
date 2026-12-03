@@ -2959,6 +2959,9 @@ public struct Disassembler: Sendable {
                         ? .unary(.floatResult(bits: 64, upperZero: true), value) : value
                 }
             }
+            if awaitedCalleeThrowsUntyped(into: function.startAddress, index: index) {
+                seeded["x20"] = .awaitError(info.ordinal)
+            }
             return .asyncFunclet(base: nil, seededRegisters: seeded)
         case .unknown, nil:
             return nil
@@ -3017,6 +3020,20 @@ public struct Disassembler: Sendable {
             }
         }
         return fields
+    }
+
+    /// Whether the await `resume` continues is of a direct, named async
+    /// callee whose signature throws an untyped error: it resumes its
+    /// caller with that error in x20, or nil. A typed error is not in x20,
+    /// and `awaitedDirectCallee` admits no callee that throws one.
+    static func awaitedCalleeThrowsUntyped(into resume: UInt64, index: AsyncFuncletIndex) -> Bool {
+        awaitedDirectCallee(into: resume, index: index).map(signatureThrowsAsync) ?? false
+    }
+
+    /// Whether a callee's printed signature is `async throws`.
+    static func signatureThrowsAsync(_ callee: String) -> Bool {
+        guard let signature = DisassembledFunction.splitSignature(callee) else { return false }
+        return signature.isThrowing && signature.isAsync
     }
 
     /// The callee an await-return funclet continues, where its direct
@@ -10835,6 +10852,7 @@ public struct Disassembler: Sendable {
         guard case .binary(let op, let lhs, let rhs) = condition, op == .equal || op == .notEqual else { return false }
         switch (lhs, rhs) {
         case (.callError, .immediate(0)), (.immediate(0), .callError): return true
+        case (.awaitError, .immediate(0)), (.immediate(0), .awaitError): return true
         default: return false
         }
     }
@@ -14103,6 +14121,12 @@ public struct Disassembler: Sendable {
             else { return nil }
             return operation
         })
+        /// The awaited callee's error: `error` where no call of this
+        /// funclet has one of its own. Out of `renderValue`'s frame, like
+        /// `renderAddress`.
+        func awaitedErrorName(_ ordinal: Int) -> String {
+            analysis.callErrorSites.isEmpty ? "error" : "awaited\(ordinal)Error"
+        }
         /// An address constant's name. Kept out of `renderValue`, whose
         /// frame every level of a nested value pays for: with these
         /// temporaries in it, a deep chain overflowed a worker's stack in
@@ -14157,6 +14181,8 @@ public struct Disassembler: Sendable {
                 return "arg\(index)"
             case .callError(let site):
                 return Self.callErrorName(site, among: analysis.callErrorSites)
+            case .awaitError(let ordinal):
+                return awaitedErrorName(ordinal)
             case .callThrew, .callLeftError, .armedErrorRegister:
                 // A flag, never a value (`sanitizeValue` drops it first).
                 return unknownRenderedValue()
@@ -16803,6 +16829,11 @@ public struct Disassembler: Sendable {
                     // `swift_allocError` box is no source value (its payload
                     // is stored into it afterwards), so it stays `?`.
                     thrown = renderValue(error, depth: 0)
+                } else if throwsSignature?.thrownType == nil, asyncReturns.contains(insn.address),
+                          case .awaitError? = analysis.exitAsyncErrorValues[insn.address] {
+                    // x20 untouched since the await resumed: the awaited
+                    // callee's error, rethrown.
+                    thrown = renderValue(.awaitError(function.asyncFunclet?.ordinal ?? 0), depth: 0)
                 }
                 noteExit(.throw(thrown))
             } else if function.objcMethod == nil, isReturn(insn), returnsDirectly,

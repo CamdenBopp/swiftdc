@@ -362,6 +362,11 @@ public indirect enum AbstractValue: Equatable, Sendable {
     /// `ordinal` continues: x0 (or v0) at that funclet's entry, seeded only when
     /// the awaited callee's signature proves a single-register result.
     case awaitResult(Int)
+    /// x20 at the entry of the await-return funclet numbered `ordinal`,
+    /// where the awaited callee's signature throws an untyped error: that
+    /// error, or nil where the callee returned. An async function hands its
+    /// error back in x20.
+    case awaitError(Int)
 }
 
 /// What is known about how a callee delivers its result, keyed by call site.

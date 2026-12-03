@@ -43,7 +43,7 @@ func anAwaitedPairIsItsTwoFieldsIfPresent(image: String) async throws {
     // An untyped error is in x20, beside both fields.
     #expect(try chain("secondOrThrow", in: functions) == [
         "let awaited1 = await AwaitedPair.throwingPair(?)",
-        "if (x20 == 0) {", "return (awaited1.b ^ 1)", "} else {", "throw ?",
+        "if (error == nil) {", "return (awaited1.b ^ 1)", "} else {", "throw error",
     ])
 }
 

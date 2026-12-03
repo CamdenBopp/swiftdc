@@ -61,6 +61,37 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-03: an awaited callee's error is named at the resume
+
+**FIXED** (this commit). An async callee that throws an untyped error
+resumes its caller with that error in x20, or nil. Nothing named x20
+at the resume, so awaitedpair.swift's `secondOrThrow` (`try await
+throwingPair(x).b ^ 1`) read `if (x20 == 0) { return (awaited1.b ^ 1) }
+else { throw ? }`. This is the second shape of the entry below.
+
+An await-return funclet now seeds x20 as `awaitError` where the awaited
+callee is a direct, named function whose signature is `async throws`
+with no typed error, under the guard that already seeds its result. A
+test of it against zero is a test against nil, and a throw exit whose
+x20 is still that value throws it: `if (error == nil) { … } else {
+throw error }`. A typed callee's x20 is a flag and stays `x20 != 0`
+(`typedSecond`).
+
+Measured with `Tools/blast-radius.sh <4024ef8> <new> <out> --real
+--perf`: 7 files, 22 structured lines. Seven conditions go from a raw
+`x20` test to `error == nil` or `error != nil`, three `throw ?` become
+`throw error`, and one store of x20 to a context reads `= error`. Cost
+over 4,332 renders: instructions +0.02%, footprint 0.00%.
+
+**OPEN (robustness).** `renderValue` in `enrichCallArguments` overflows
+a worker thread's stack in a debug build at about thirty nested values.
+Twice in two days a new case inside it grew its frame enough to crash
+the suite (SIGBUS, "Thread stack size exceeded"), and both were fixed
+by moving the new code into its own function. The renderer needs a
+smaller frame or a larger stack, and a test that nests to its depth
+bound.
+
+
 ## 2026-12-03: an async rethrow and the return through one exit are split
 
 **FIXED** (this commit). An async function returns its error in x20.
