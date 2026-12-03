@@ -61,6 +61,25 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-03: a pair store that reads its first target is one assignment
+
+**FIXED** (this commit). A pair store writes two words at once, from
+values read before it, and rendered as two assignments in order.
+Where the second value names the first target, the second assignment
+read the new contents. pairswap.swift's `swapF` (`let t = x.a; x.a =
+x.b; x.b = t`) is `ldr x20, [x19, #0x10]; ldr x8, [x19, #0x18]; stp x8,
+x20, [x19, #0x10]`, and read `arg0.a = arg0.b; arg0.b = arg0.a`: both
+fields set to the old b. A review agent reported it.
+
+Such a store renders as one tuple assignment, which reads every value
+first: `(arg0.a, arg0.b) = (arg0.b, arg0.a)`. A pair whose second value
+does not name the first target stays two assignments.
+
+Measured with `Tools/blast-radius.sh <9e1e0a9> <new> <out> --real
+--perf`: 1 file, 2 lines in each text view, the new fixture. Cost over
+4,340 renders: instructions +0.02%, footprint -0.19%.
+
+
 ## 2026-12-03: a leaf that wrote its result says so
 
 **FIXED** (this commit). `c899b61` notes `return // x0 = ?` where a

@@ -101,6 +101,9 @@ $SWIFTC -parse-as-library -O -emit-library -Xlinker -undefined -Xlinker dynamic_
 echo "==> imports with reserved names and no declaration (reservedimport.c, -O2)"
 xcrun clang -arch arm64 -O2 -dynamiclib -undefined dynamic_lookup reservedimport.c -o libReservedImport.dylib
 
+echo "==> a pair store that swaps two fields (pairswap.swift, -O)"
+$SWIFTC -parse-as-library -O -emit-library -module-name PairSwap pairswap.swift -o libPairSwap.opt.dylib
+
 echo "==> a leaf function whose result the tracer cannot hold, and one that returns nothing (leafreturn.s)"
 $CLANG -arch arm64 -dynamiclib leafreturn.s -o libLeafReturn.dylib
 

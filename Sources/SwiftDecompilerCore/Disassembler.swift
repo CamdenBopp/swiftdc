@@ -16601,16 +16601,16 @@ public struct Disassembler: Sendable {
                 let index = rendered(write.index, register: register)
                 base += write.indexShift == 0 ? " + \(index)" : " + (\(index) << \(write.indexShift))"
             }
-            return zip(write.values, write.valueRegisters).enumerated().map { index, pair in
+            return Self.joinedAssignments(zip(write.values, write.valueRegisters).enumerated().map { index, pair in
                 let (value, register) = pair
                 let offset = write.displacement + Int64(index * write.bytes)
                 if let field = Self.classArgumentFieldTarget(of: write, offset: offset, maps: classArgumentFieldMaps) {
-                    return "\(field) = \(rendered(value, register: register))"
+                    return (field, rendered(value, register: register))
                 }
                 let address = offset == 0 ? base
                     : offset > 0 ? "\(base) + 0x\(String(offset, radix: 16))" : "\(base) - 0x\(String(-offset, radix: 16))"
-                return "mem\(write.bytes * 8)[\(address)] = \(rendered(value, register: register, stored: true))"
-            }.joined(separator: "; ")
+                return ("mem\(write.bytes * 8)[\(address)]", rendered(value, register: register, stored: true))
+            })
         }
 
         /// The tag a throwing path stored through the typed-error buffer:
@@ -17274,12 +17274,12 @@ public struct Disassembler: Sendable {
                         let index = rendered(write.index, register: register)
                         base += write.indexShift == 0 ? " + \(index)" : " + (\(index) << \(write.indexShift))"
                     }
-                    statements[insn.address] = zip(write.values, write.valueRegisters).enumerated().map { index, pair in
+                    statements[insn.address] = joinedAssignments(zip(write.values, write.valueRegisters).enumerated().map { index, pair in
                         let offset = write.displacement + Int64(index * write.bytes)
                         let address = offset == 0 ? base
                             : offset > 0 ? "\(base) + 0x\(String(offset, radix: 16))" : "\(base) - 0x\(String(-offset, radix: 16))"
-                        return "mem\(write.bytes * 8)[\(address)] = \(rendered(pair.0, register: pair.1))"
-                    }.joined(separator: "; ")
+                        return ("mem\(write.bytes * 8)[\(address)]", rendered(pair.0, register: pair.1))
+                    })
                 }
             } else {
                 level = "unanalysed"
@@ -17287,6 +17287,20 @@ public struct Disassembler: Sendable {
             Probe.record(.memoryWrite, at: insn.address, ["level": .label(level)])
         }
         return statements
+    }
+
+    /// The statement one store makes of its targets and values. A pair
+    /// store writes both words at once, from values read before it. Printed
+    /// as two assignments in order, a second value that names the first
+    /// target read the new contents: `ldr x20, [x19, #0x10]; ldr x8, [x19,
+    /// #0x18]; stp x8, x20, [x19, #0x10]`, a swap, read `arg0.a = arg0.b;
+    /// arg0.b = arg0.a`. Then it is one tuple assignment, which reads every
+    /// value first.
+    static func joinedAssignments(_ parts: [(target: String, value: String)]) -> String {
+        if parts.count == 2, parts[1].value.contains(parts[0].target) {
+            return "(\(parts[0].target), \(parts[1].target)) = (\(parts[0].value), \(parts[1].value))"
+        }
+        return parts.map { "\($0.target) = \($0.value)" }.joined(separator: "; ")
     }
 
     /// The statement a field write makes. A tuple of Swift fields
