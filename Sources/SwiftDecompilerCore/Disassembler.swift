@@ -10481,10 +10481,11 @@ public struct Disassembler: Sendable {
     /// `error == nil` or `error != nil` of one call's error token.
     /// Whether a function is entered with x21 armed by its caller: a Swift
     /// function whose own signature throws. An async function returns its
-    /// error through its context, and a specialization whose thrown type
-    /// is `Never` has no error register.
+    /// error through its context. A specialization whose thrown type is
+    /// `Never` throws nothing and still has the convention: it tests x21
+    /// after its closure call without zeroing it first.
     static func entryArmsErrorRegister(_ function: DisassembledFunction) -> Bool {
-        guard isSwiftMangled(function.symbol), !function.specializationBindsThrownTypeToNever,
+        guard isSwiftMangled(function.symbol),
               let own = DisassembledFunction.splitSignature(function.analysisDisplayName) else { return false }
         return own.isThrowing && !own.isAsync
     }

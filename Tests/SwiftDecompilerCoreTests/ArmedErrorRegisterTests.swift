@@ -90,18 +90,22 @@ private func named(_ symbol: String, _ name: String) -> DisassembledFunction {
     #expect(!Disassembler.entryArmsErrorRegister(named("_kit_work", "Kit.work() throws -> ()")))
 }
 
-/// A specialization whose thrown type is `Never` has no error register:
-/// `transform<Never>` in libTypedThrowsNever, beside `transform<any Error>`.
-@Test func aNeverThrowingSpecializationIsNotEnteredArmedIfPresent() async throws {
+/// A specialization whose thrown type is `Never` throws nothing and keeps
+/// the convention. `transform<Never>` in libTypedThrowsNever is `blr x8;
+/// str x21, [sp]; cbz x21, …; brk #1` with no write of x21 before the
+/// call: it relies on the caller's zero, so it is entered armed and its
+/// test is an error check by proof.
+@Test func aNeverThrowingSpecializationIsEnteredArmedIfPresent() async throws {
     let path = "Fixtures/Sample/libTypedThrowsNever.dylib"
     guard FileManager.default.fileExists(atPath: path) else { return }
     let functions = try await withStableDependencies { try await Disassembler(preset: .default).disassemble(path: path) }
     let never = try #require(functions.first {
         $0.displayName.hasPrefix("generic specialization <serialized, Swift.Never> of TypedThrowsNeverLib.transform") })
-    let any = try #require(functions.first {
-        $0.displayName.hasPrefix("generic specialization <serialized, Swift.Error> of TypedThrowsNeverLib.transform") })
-    #expect(!Disassembler.entryArmsErrorRegister(never))
-    #expect(Disassembler.entryArmsErrorRegister(any))
+    #expect(never.specializationBindsThrownTypeToNever)
+    #expect(Disassembler.entryArmsErrorRegister(never))
+    let tests = never.instructions.filter { $0.controlFlow == .conditionalBranch && $0.text.contains("x21") }
+        .map { $0.facts.condition ?? "unproven" }
+    #expect(tests == ["error == nil"], "\(tests)")
 }
 
 /// `mov x21, #0; bl a; bl b`. x21 at the second call is what the first

@@ -72,8 +72,11 @@ is one.
 
 x21 on entry to a Swift function whose own signature throws is now
 `armedErrorRegister`: zero, or non-zero where an earlier call threw. An
-async function and a specialization whose thrown type is `Never` are
-left out. A call entered with that value, or with what an earlier
+async function is left out. A specialization whose thrown type is
+`Never` was left out at first and is included since the next commit:
+`transform<Never>` in libTypedThrowsNever is `blr x8; str x21, [sp]; cbz
+x21` with no write of x21 before the call, so it relies on the caller's
+zero. Three listing lines gain `cond: error == nil`. A call entered with that value, or with what an earlier
 unnamed call left, leaves `callLeftError` of its own. Where paths meet
 with different error register values in one of x19 to x28, the register
 keeps `armedErrorRegister`. A literal zero on entry was tried first and
