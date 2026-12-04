@@ -347,8 +347,10 @@ Three files in `docs/` say where every known problem stands. They are
 updated as part of the work, never afterwards from memory:
 
 - [docs/issues.md](docs/issues.md): everything open that nobody is
-  working on. The open rows of the sprint queue, the sweep triage, and
-  anything found in passing.
+  working on, outside the sprints: the sweep triage and anything found
+  in passing. It does not list the sprints. A sprint's status lives only
+  in [docs/ABI-SPRINTS.md](docs/ABI-SPRINTS.md), and a reader looking
+  for the next sprint goes there.
 - [docs/in_flight.md](docs/in_flight.md): work that has started and has
   not landed.
 - [docs/fixed.md](docs/fixed.md): what landed, newest first, with its
@@ -356,7 +358,8 @@ updated as part of the work, never afterwards from memory:
 
 The procedure:
 
-1. **Before starting an item**, move it from issues.md to in_flight.md:
+1. **Before starting an item**, move it from issues.md to in_flight.md
+   (a sprint is not in issues.md: mark its ABI-SPRINTS.md row in flight):
    its id, where it came from, the date, what was reproduced and on which
    commit.
 2. **While working**, keep the in-flight entry current: the change so

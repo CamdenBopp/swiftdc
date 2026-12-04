@@ -16,168 +16,11 @@ list of what is left.
 
 ## The sprint queue
 
-[ABI-SPRINTS.md](ABI-SPRINTS.md) is the ordered queue and keeps its own
-status column. These are its rows that are not fixed, guarded or declined,
-in queue order, as of 2026-12-04. The first plainly open sprint is #87.
-
-- #17 L03-a: Preserve an FP barrier when counting integer pieces (soundness). Status: count fixed, unreachable until Float16 is laid out: see readiness
-- #34 C01-a: Place an ordinary thick function argument as a pair (completeness). Status: placed as a two-register slot, the value itself still `?`: reproduced on compiled Swift, see readiness
-- #35 E12-a: Retain exact runtime terminal attributes (soundness). Status: fact carried, nothing reads it yet, see readiness
-- #38 C01-b: Preserve a thick function result's code/context pairing (completeness). Status: paired; the call's own arguments and result remain, see readiness
-- #43 E10-c: Render a proved untyped error value without requiring its hook (completeness). Status: the exit is proven a throw by the error edge of `cbnz x21`, swiftc's usual layout (the edge straight into the shared epilogue) included sinc
-- #46 C03-a: Type one concrete captured field from descriptor plus layout evidence (completeness). Status: first slice only: the card's `{ k }` with no formals now reads `context[0x10]`; no capture descriptor is read yet, so a capture has no type
-- #50 C03-b: Forward one proven scalar capture through a partial-apply thunk (completeness). Status: delivered by sprint C02-a (a012e4e): the card's `{ $0 &+ k }` forwarder is `closure #1 (arg0, context[0x10])` at -Onone and `return (context
-- #53 L01-e: Seed one typed pointer field in a direct struct (completeness). Status: the field already seeded (`arg0.p`), now guarded at three levels; the probe found a soundness defect instead, fixed: a pointer's metatype wa
-- #67 E03-b: Map one direct typed-error payload from the combined schema (completeness). Status: the card's case (an enum error beside a float and an integer result) already named its case since E03-a and is now pinned at three levels; f
-- #87 A05-e: Name a by-address awaited result after proven initialization (completeness). Status: open, with a guard: the buffer's address is a leading argument in x0 and the callee initializes it only on a normal return, but nothing swif
-- #92 F05-c: Recover struct-taking sends only when a call-site declaration becomes applicable (completeness). Status: open
-- #93 L04-b: Flatten a tuple stored as one struct field (completeness). Status: open
-- #94 C07-c: Place retained self after a method becomes thin (completeness). Status: open
-- #95 E09-b: Carry an indirect typed error through await (completeness). Status: open
-- #96 O05-a: Initialize destination storage through a proved copy witness (completeness). Status: open
-- #97 L05-a: Admit a frozen cross-module value only with boundary evidence (completeness). Status: open
-- #98 C07-d: Recover a merged specialization's body-proven appended operand (completeness). Status: open
-- #99 A07-a: Read a successful Task.value result buffer (completeness). Status: open
-- #100 O05-b: Expire source storage after a proved take (completeness). Status: open
-- #101 L05-b: Place one ordinary indirect output beside a direct result (completeness). Status: open
-- #102 C05-a: Prove both boundaries of one synchronous reabstraction thunk (completeness). Status: open
-- #103 A07-b: Read an async-let get result (completeness). Status: open
-- #104 O05-c: Replace live destination state through assign-with-copy (completeness). Status: open
-- #105 L07-b: Keep two direct result projections tied to one call (completeness). Status: open
-- #106 C04-a: Recover one C function-pointer formal without a context word (completeness). Status: open
-- #107 A04-a: Preserve one owner slot across an exact ordinary awaited body (completeness). Status: open
-- #108 O05-d: Expire storage and aliases after destroy (completeness). Status: open
-- #109 L06-b: Place Optional<Float16> payload and tag (completeness). Status: open
-- #110 C04-b: Recover a block invoke's implicit object argument (completeness). Status: open
-- #111 A04-b: Join two ordinary-await results in order (completeness). Status: open
-- #112 O05-e: Render a proved outlined copy as destination assignment (completeness). Status: open
-- #113 L06-c: Decode one fixed single-payload enum's register tag (completeness). Status: open
-- #114 G08-a: Decode a descriptor-backed metadata accessor's key operands (completeness). Status: open
-- #115 A07-c: Consume an async-let result exactly once (completeness). Status: open
-- #116 O05-f: Mark indirect result initialized only on its producing outcome (completeness). Status: open
-- #117 L06-d: Decode one two-payload enum's proven common tag bits (completeness). Status: open
-- #118 G08-b: Track metadata response state separately from its pointer (completeness). Status: open
-- #119 A07-d: Preserve async-let finish cancellation and destruction (completeness). Status: open
-- #120 F07-a: Prove initializer adoption through a private O0 ARC local (completeness). Status: open
-- #121 L09-a: Place one Swift SIMD2<Float> without scalarizing it (completeness). Status: open
-- #122 G03-a: Name a generic witness slot without a method-name descriptor (completeness). Status: open
-- #123 A07-e: Recover immediate continuation completion (completeness). Status: open
-- #124 F07-b: Prove adoption through an exact objc_storeStrong helper (completeness). Status: open
-- #125 L09-b: Keep SIMD3 padding outside source value lanes (completeness). Status: open
-- #126 G03-b: Follow one inherited protocol witness-table path (completeness). Status: open
-- #127 A07-f: Join delayed continuation completion with the inline case (completeness). Status: open
-- #128 F07-c: Preserve legacy Super's search-start distinction (completeness). Status: open
-- #129 L10-a: Place one foreign small GP record with structured provenance (completeness). Status: open
-- #130 G03-c: Follow one conditional conformance table identity (completeness). Status: open
-- #131 A07-g: Distinguish group-next nil, value and error (completeness). Status: open
-- #132 F07-d: Track class-method super search through metaclasses (completeness). Status: open
-- #133 L10-b: Preserve foreign HFA whole-group exhaustion (completeness). Status: open
-- #134 G04-b: Preserve initialized-copy witness destination identity (completeness). Status: open
-- #135 A07-h: Model group wait-all completion without an invented value (completeness). Status: open
-- #136 F04-b: Recover resilient super dispatch by method descriptor (completeness). Status: open
-- #137 L11-a: Start Darwin unnamed arguments after named stack extent (completeness). Status: open
-- #138 G04-c: Invalidate source initialization after a proved take witness (soundness). Status: open
-- #139 E06-a: Recover try? optional outcomes (completeness). Status: open
-- #140 F04-c: Keep witness declaration ABI independent of implementation identity (completeness). Status: open
-- #141 M02-b: Give a proven coroutine role its own input reach (soundness). Status: open
-- #142 G05-a: Select the correct table in a two-protocol existential (completeness). Status: open
-- #143 E06-b: Preserve catch dispatch and error cleanup (completeness). Status: open
-- #144 O02-b: Keep observable last-release ordering (soundness). Status: open
-- #145 M03-a: Preserve a proved low SIMD slice across an upper-lane-only write (completeness). Status: open
-- #146 G05-b: Preserve out-of-line existential payload identity (completeness). Status: open
-- #147 E06-c: Distinguish forced-try trap from catch (completeness). Status: open
-- #154 M05-a: Prove one additional complete framed forwarding shape (completeness). Status: open
-- #155 G05-c: Place an existential metatype's metadata and tables (completeness). Status: open
-- #156 E08-a: Forward an untyped throwing branch tail (completeness). Status: open
-- #157 F12-a: Route unknown-object weak storage without interpreting its bits as native (completeness). Status: open
-- #158 M06-a: Keep coroutine partial return distinct from function completion (soundness). Status: open
-- #159 G06-b: Place a scalar following a proved resilient indirect formal (completeness). Status: open
-- #160 E08-b: Forward typed errors without losing reabstraction (completeness). Status: open
-- #161 O03-g: Preserve checked-unowned upgrade's possible trap (completeness). Status: open
-- #162 M07-b: Require a matching authenticated return token (soundness). Status: open
-- #163 G06-c: Preserve a generic opaque factory's result destination (completeness). Status: open
-- #164 E11-a: Recover foreign integer-sentinel error policy (completeness). Status: open
-- #165 F12-b: Keep unsafe unowned transport separate from checked storage (soundness). Status: open
-- #166 M08-a: Intersect effects across a backdeployment alternative (soundness). Status: open
-- #167 G08-c: Name one field selected by a dynamic field-offset vector (completeness). Status: open
-- #168 E11-b: Recover foreign nil-result error policy (completeness). Status: open
-- #169 O04-a: Preserve the decline for ownership distinctions erased before IRGen (soundness). Status: open
-- #170 M08-b: Expire exact-body effects at a replacement chain (soundness). Status: open
-- #171 G07-a: Recover a scalar class metadata argument after pack lengths (completeness). Status: open
-- #172 E11-c: Recover foreign nonnil-error policy (completeness). Status: open
-- #173 O04-b: Retain a dependent address's proved base lifetime (completeness). Status: open
-- #174 M10-a: Select one target-dependent effect from artifact facts (soundness). Status: open
-- #175 G07-b: Keep an invocation's pack shape separate from metadata-pack identity (completeness). Status: open
-- #176 A06-a: Bind witness async code and context size to one descriptor (completeness). Status: open
-- #177 O06-b: Pair a dynamic access token with its actual end (completeness). Status: open
-- #178 G07-c: Resolve a witness-pack element using the matching shape and index (completeness). Status: open
-- #179 A06-b: Bind an async class override descriptor (completeness). Status: open
-- #180 O06-c: Preserve signed-access temporary writeback (completeness). Status: open
-- #181 G07-d: Preserve value-pack element addresses as an address array (completeness). Status: open
-- #182 A02-b: Admit byte-accurate scoped transport state (completeness). Status: open
-- #183 F11-a: Identify a global block literal and its invoke target (completeness). Status: open
-- #184 G07-e: Gate one generic value-parameter role by descriptor version (completeness). Status: open
-- #185 A08-b: Establish one versioned switch-effect contract (completeness). Status: open
-- #186 F11-b: Identify a stack block from reaching header stores (completeness). Status: open
-- #187 C08-a: Restore one synchronous generic closure binding from its context (completeness). Status: open
-- #188 F11-c: Recover one scalar block capture at its proved field offset (completeness). Status: open
-- #189 C08-b: Associate a generic async forwarder's descriptor with its binding context (completeness). Status: open
-- #190 F11-d: Model block heap copy as a new storage identity (completeness). Status: open
-- #191 C10-b: Give a key-path getter its own boundary (completeness). Status: open
-- #192 A07-i: Preserve cancellation callback write reach (completeness). Status: open
-- #193 F11-e: Apply block invocation's hidden first operand and result schema (completeness). Status: open
-- #194 C10-c: Give a key-path setter its own value/base boundary (completeness). Status: open
-- #195 A07-j: Retire task-backed coroutine storage with through-dealloc (completeness). Status: open
-- #196 F11-f: Keep C callback arguments independent of Swift closure context (completeness). Status: open
-- #197 C10-d: Give key-path index equality its two-packet boundary (completeness). Status: open
-- #198 A05-f: Select the SwiftTail call-preservation contract (completeness). Status: open
-- #199 F11-g: Preserve argument/result conversion across a representation-changing thunk (completeness). Status: open
-- #200 C10-e: Give key-path index hash its packet/size boundary (completeness). Status: open
-- #201 A07-k: Recognize one SwiftCoro activation boundary (completeness). Status: open
-- #202 F10-b: Retain foreign ownership attributes in the boundary fact (completeness). Status: open
-- #203 C10-f: Resolve one serialized generic key-path binding (completeness). Status: open
-- #204 F10-c: Correlate an imported NSError outcome with its actual out parameter (completeness). Status: open
-- #205 C09-b: Preserve differentiable original/JVP/VJP component identity (completeness). Status: open
-- #206 F10-d: Preserve exported Swift throws to Objective-C error translation (completeness). Status: open
-- #207 C09-c: Distinguish a distributed local implementation from its thunk (completeness). Status: open
-- #208 O07-a: Recover a scalar _read yield without treating the continuation as value (completeness). Status: open
-- #209 O07-b: Recover one ordered multi-piece yield and its overflow (completeness). Status: open
-- #210 O07-c: Decode a callee-allocated coroutine's entry descriptor and allocator role (completeness). Status: open
-- #211 O08-a: Match a legacy coroutine activation's normal completion (completeness). Status: open
-- #212 O08-b: Distinguish legacy abort from normal completion (completeness). Status: open
-- #213 O08-c: Complete a new yielding accessor even when its caller throws (completeness). Status: open
-- #214 O08-d: Replace the continuation across repeated YieldMany activations (completeness). Status: open
-- #215 X01: Name a defined global data symbol without claiming its value (completeness). Status: open
-- #216 X02: Index selector references independently of function names (completeness). Status: open
-- #217 X03: Index exact string references as data references (completeness). Status: open
-- #218 X04: Cross-reference data-symbol reads and writes (completeness). Status: open
-- #219 X05: Recover a proved native Array storage count (completeness). Status: open
-- #222 A03-a: Admit one complete local caller activation (completeness). Status: open
-- #223 A03-b: Recover the first authentic closed scalar across a hop (completeness). Status: open
-- #224 U01-a: Retain declared ABI while keeping replacement target effects open (completeness). Status: open
-- #225 U01-b: Identify previous implementation separately from original definition (completeness). Status: open
-- #226 U01-c: Preserve async replacement descriptor association (completeness). Status: open
-- #227 U01-d: Preserve coroutine replacement's distinct descriptor category (completeness). Status: open
-- #228 U02-a: Identify the declaration's completion-block slot (completeness). Status: open
-- #229 U02-b: Associate a successful completion invocation with its Swift continuation (completeness). Status: open
-- #230 U02-c: Choose foreign-async failure from the declared sentinel polarity (completeness). Status: open
-- #231 U02-d: Preserve exported async-to-completion direction and optional handler (completeness). Status: open
-- #232 F13-a: Represent a C++ member receiver separately from Swift Self (completeness). Status: open
-- #233 F13-b: Identify constructor destination independently of ordinary result (completeness). Status: open
-- #234 F13-c: Distinguish nontrivial indirect C++ result from register aggregate (completeness). Status: open
-- #235 O09-a: Preserve nontrivial C++ copy-construction effects (completeness). Status: open
-- #236 O09-b: Preserve nontrivial C++ move-construction source state (completeness). Status: open
-- #237 O09-c: Preserve complete destructor and cleanup responsibility (completeness). Status: open
-- #238 F13-d: Retain a proved virtual this adjustment (completeness). Status: open
-- #239 A05-g: Place an awaited call's arguments behind a callee's proven nonsending prefix (completeness). Status: open: split from A05-b; `outer(a, b)` awaiting `inner(b, a)` is still `inner(?, ?)` where `inner`'s body proves its prefix
-- #241 E03-c: Name a direct typed error that carries a payload (completeness). Status: open: split from E03-b; `throws(Code)` with `struct Code { var code: UInt64 }` beside a `(Double, UInt64)` result returns `{ double, i64 }`,
-- #242 L08-e: Place a call's other-bank arguments past a spilled one (completeness). Status: open: split from L08-a; `nineIntsThenDouble(1, …, 9, x * 2)` renders its last argument `?`, and a call's layout declines whole at the first
-- #243 E05-c: Render a value a catch selects on a typed call's flag (completeness). Status: open: split from E05-b; `catchTOne` (libF3Errors.O) ends in `ret` with x0 `(flag == 0) ? r0 : (arg1 * 373) - 379`-shaped selects and renders
-- #244 G02-e: Name the address of an image's own type metadata (completeness). Status: open: split from G02-b; `add x1, x9, #0x10` past `…Mf` is `type metadata for M.Trio` and renders as a bare address, so a generic result boun
-- #245 F08-e: Hand on or store a two-word message result as one value (completeness). Status: open: split from F08-a; `forward:` (libObjCPairResult), which returns `[self pairFrom:x + 6]`, renders the bare send with `return ?` at -O0
-- #246 L08-f: Read a String argument wholly on the stack as its value (completeness). Status: open: split from L08-d; `callWhole` (libSplitString) renders `whole(1, …, 8, (0x656c6f6877, 0xe500000000000000), (arg0 + 42))` at -O, the tw
-- #247 G02-f: Place the arguments of a call whose callee takes a tuple result buffer in x0 (completeness). Status: open: split from G02-c; `useSplit` (libTupleBuffer), which calls `split(k, k &+ 1)`, renders `TupleBuffer.split<A>(?, ?)` and `return ?`: th
-- #252 X20-e: Prove a one-word member's receiver from its body in the defining library (completeness). Status: open: split from X20-d; `useOneBump` at -Onone holds `x20=arg2` at the call and renders `One.bump(self: ?, 3)`, because only the callee's bo
+The sprints are not listed here. [ABI-SPRINTS.md](ABI-SPRINTS.md) is the
+ordered queue and the only place a sprint's status is kept: read its
+status column for what is open, partly done or declined, and take the
+next sprint from there. This file holds what the queue does not: the
+sweep triage and what was found in passing.
 
 ## Sweep triage of 2026-12-03
 
@@ -285,6 +128,9 @@ Ranked order from the triage, for the items still listed: s19-1, TASKPRIO, s15-2
 Noticed while doing other work. Each says how it was found and whether it
 was reproduced.
 
+- typed-await-hop: a typed-throws await followed by an executor hop names its result nowhere. `libTypedThrowsAwait.opt.dylib`, `useCode`: the resume stores x0 to its context at +0x18 before `cbz x20`, hops, and both continuations read the slot, so they print `onValue(?)` and `onError(?)`. Needs a per-outcome proof of a context slot across the hop, which `asyncChainSlots` declines for a callee that is not a leaf. Sprint E09-a covered the no-hop shape only. [open, reproduced 2026-12-04 over c6cf40d4 with the E09-a change applied]
+- typed-await-error-payload: on the thrown edge of a typed-throws await the error's word reads `?`: `onError(?)` for `onError(error.raw + 1000)`. Fixture typedawaitedge.swift, `useCode`, -Onone and -O. Naming it is sprint E03-c (row 241). [open, reproduced 2026-12-04 with the E09-a change applied]
+- typed-await-osize: at -Osize the same fixture's entries lose their suspension to an outlined body, so every function reads "no suspension point" over an `OUTLINED_FUNCTION` call and its resume reads `if (x20 == 0)`. The OSIZEASYNC item in in_flight.md. Fixture `libTypedAwaitEdge.Osize.dylib`. [open, reproduced 2026-12-04]
 - enum-sign: `Mode.sign(_ d: Double) -> Int` (`self == .two && d < 0 ? 3 : 4`) reads `return ?` at -O and -Osize. Fixture enumself.swift. [open, reproduced 2026-12-04 at e034006e]
 - enum-mutating-onone: a mutating enum method at -Onone stores through a raw register, `mem8[x9] = ((arg0 <= 0) ? 2 : 1)`, where -O prints `mem8[x20]`. Fixture enumself.swift, `Mode.advance`. [open, reproduced 2026-12-04 at e034006e]
 - enum-setter-onone: a nonmutating setter at -Onone reads `mem64[x9] = x8`, both raw registers. Fixture enumself.swift, `Mode.level.setter`. [open, reproduced 2026-12-04 at e034006e]
