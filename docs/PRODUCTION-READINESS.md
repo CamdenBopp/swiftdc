@@ -63,7 +63,7 @@ results do not replace previously recorded release performance measurements.
 
 ## 2026-12-04: a typed-throws await names its result on the return edge
 
-**FIXED** (this commit; sprint E09-a, queue row 91). An awaited callee
+**FIXED** (8d5e1d96; sprint E09-a, queue row 91). An awaited callee
 declared `async throws(Code) -> Int` resumes its caller with x0 holding
 the Int or the error's one word, and x20 saying which. cb9cbb58 declined
 to name x0 at all, because both outcomes share it, so
