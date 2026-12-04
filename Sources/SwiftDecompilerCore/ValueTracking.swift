@@ -2163,12 +2163,26 @@ public struct ValueTracer: Sendable {
     /// indirect elements is never one register anyway). A closure or a
     /// local function needs its body's word that it does not: its printed
     /// type is its source type, and one passed to a generic function is
-    /// emitted at that function's abstraction.
-    static func leavesNoRegisterResult(callee: String, convention: CalleeResultConvention?) -> Bool {
+    /// emitted at that function's abstraction. Any other callee whose
+    /// declared result is one register keeps it: its declared type is its
+    /// convention, and x8 is also a scratch register its body may read.
+    static func leavesNoRegisterResult(
+        callee: String, convention: CalleeResultConvention?, declaresOneRegister: Bool = false
+    ) -> Bool {
+        let local = DisassembledFunction.isLocalFunctionName(callee)
         switch convention {
-        case .indirect?: return true
+        case .indirect?: return local || !declaresOneRegister
         case .direct?: return false
-        case nil: return DisassembledFunction.isLocalFunctionName(callee)
+        case nil: return local
+        }
+    }
+
+    /// Whether a result bank names one register: x0 or v0, or one field in
+    /// either.
+    static func declaresOneRegister(_ bank: CallResultBank?) -> Bool {
+        switch bank {
+        case .integer?, .floating?, .scalarFloating?, .integerField?, .floatingField?: true
+        case .notOneRegister?, .unknown?, nil: false
         }
     }
 
@@ -2725,7 +2739,10 @@ public struct ValueTracer: Sendable {
                 // Int` function read `return try stop(arg0)`, and a catch's
                 // `error.code &+ 1` read `return (halt(arg0) + 1)`.
                 registers[.x(0)] = .unknown
-            } else if Self.leavesNoRegisterResult(callee: call.callee, convention: calleeConventions[insn.address]) {
+            } else if Self.leavesNoRegisterResult(
+                callee: call.callee, convention: calleeConventions[insn.address],
+                declaresOneRegister: Self.declaresOneRegister(callResultBank?(call.callee))
+            ) {
                 // The callee's body writes its result through x8, so x0 and
                 // v0 hold whatever it left. A closure's printed type is not
                 // its convention: one passed to a generic function is emitted

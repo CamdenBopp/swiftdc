@@ -32,6 +32,10 @@ import Testing
     #expect(!ValueTracer.leavesNoRegisterResult(callee: closure, convention: .direct))
     #expect(ValueTracer.leavesNoRegisterResult(callee: "M.g(Swift.Int) -> Swift.Int", convention: .indirect(sizeBytes: 8)))
     #expect(!ValueTracer.leavesNoRegisterResult(callee: "M.g(Swift.Int) -> Swift.Int", convention: nil))
+    // A declared one-register result is the convention of an ordinary
+    // callee; a body's x8 read does not override it. A closure's does.
+    #expect(!ValueTracer.leavesNoRegisterResult(callee: "M.g(Swift.Int) -> Swift.Int", convention: .indirect(sizeBytes: 8), declaresOneRegister: true))
+    #expect(ValueTracer.leavesNoRegisterResult(callee: closure, convention: .indirect(sizeBytes: 8), declaresOneRegister: true))
 }
 
 /// A closure's result is its own type, before its ` in <context>`, not
