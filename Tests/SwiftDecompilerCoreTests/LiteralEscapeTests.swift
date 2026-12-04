@@ -202,3 +202,11 @@ private func body(_ functions: [String: String], _ prefix: String) throws -> Str
         }
     }
 }
+
+/// A literal that begins with a byte order mark keeps it: the C string
+/// -Onone hands the initializer is four bytes, and it rendered `"x"`.
+@Test func aLeadingByteOrderMarkIsKeptIfPresent() async throws {
+    guard let functions = try await pseudo("Fixtures/Sample/libLiteralEscapes.Onone.dylib") else { return }
+    let text = try body(functions, "LiteralEscapes.byteOrder(")
+    #expect(text.contains(#"utf8CodeUnitCount:isASCII:)("\u{feff}x", 4, 0)"#), "\(text)")
+}

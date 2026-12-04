@@ -6498,7 +6498,10 @@ public struct Disassembler: Sendable {
                   let bytes: [UInt8] = try? machO.readElements(offset: machO.resolveOffset(at: target), numberOfElements: length + 1),
                   bytes.count == length + 1, bytes.last == 0,
                   isASCII.map({ Self.bytes(bytes.dropLast(), agreeWithASCIIFlag: $0) }) ?? true,
-                  let raw = String(bytes: bytes.dropLast(), encoding: .utf8)
+                  // The standard library's decoder, not Foundation's: that
+                  // one drops a leading byte order mark, and the four bytes
+                  // of "\u{FEFF}x" rendered `"x"`.
+                  let raw = String(validating: bytes.dropLast(), as: UTF8.self)
             else { return nil }
             // Count UTF-8 bytes, not characters; retain combining sequences and
             // pooled suffix addresses. A Swift literal can contain NUL, so a

@@ -63,7 +63,7 @@ results do not replace previously recorded release performance measurements.
 
 ## 2026-12-04: a literal spells out the scalars a reader cannot see
 
-**FIXED** (this commit). A rendered literal printed every scalar past
+**FIXED** (338e6d6f). A rendered literal printed every scalar past
 ASCII as it was, the invisible ones included: `take("a\u{200B}b")`
 rendered as a literal that reads `"ab"`, `"\u{FEFF}x"` as `"x"`, a
 no-break space as a space, and a right-to-left override (U+202E)
@@ -86,9 +86,13 @@ toolchain: libSwiftParserDiagnostics compares against a no-break space,
 which printed `" "` and now prints `"\u{a0}"`. Cost −0.01%
 instructions. Mutations: 5 of 5 killed. Enforcing suite: 2,727 tests.
 
-**OPEN.** At -Onone a literal that begins with a byte order mark loses
-it (`"x"` for four bytes): the C string is decoded by Foundation, which
-drops a leading mark.
+**FIXED** (the commit after). At -Onone a literal that begins with a
+byte order mark lost it: `"\u{FEFF}x"` rendered `String.init("x", 4,
+0)`, one character for a count of four. The bytes were decoded by
+Foundation, which drops a leading mark; the standard library's
+validating decoder keeps every scalar. Blast radius against 338e6d6f:
+that one line in each view. Mutations: 1 of 1 killed. Enforcing suite:
+2,728 tests.
 
 ## 2026-12-04: a one-word payload enum formal is one integer register
 
