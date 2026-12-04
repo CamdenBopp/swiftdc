@@ -61,9 +61,33 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-04: an enum constant passed to a call is named by its case
+
+**FIXED** (this commit). A no-payload enum constant in a call printed
+as a number: `use(.south)` of `Heading: Int { north = 1, east = 2,
+south = 4, west = 8 }` read `use(2)`. The register holds the case's
+tag, its declaration index, so the number reads as the raw value of
+another case, `.east` (sweep s08-1; fixture enumargs.swift, -Onone and
+-O). A laid-out argument slot of a no-payload enum type now names a tag
+in range: `use(EnumArgs.Heading.south)`. A tag out of range, a payload
+enum and an enum whose name two types share stay numbers.
+
+Measured with `Tools/blast-radius.sh <1f11f616> <new> <out> --real
+--perf`: structured and pseudo 3 files and 18 lines each, listing 4 and
+24, JSON 4 and 66. The fixture's four calls at both levels,
+`__derived_enum_equals(arg1, 1)` to `(arg1, DroppedArgs.Mode.second)`
+in libDroppedArgs.Onone, and in the listing of libReconstruction
+`args(arg0, 0)` to `args(arg0, Reconstruction.Direction.north)`. Cost
+−0.07% instructions. Mutations: 1 of 1 killed. Enforcing suite: 2,731
+tests.
+
+**OPEN** (the rest of s08-1). A returned select of tags (`flag ? .east
+: .west` reads `(!arg0 ? 3 : 1)`), a tag stored to a field and an
+ordered compare of tags still print numbers.
+
 ## 2026-12-04: a switch on a 32-bit subject finds its table
 
-**FIXED** (this commit). No jump table on an `int` subject was
+**FIXED** (1f11f616). No jump table on an `int` subject was
 recovered on arm64: `switch (x)` over `int x` rendered `/* unresolved
 indirect branch */ indirect_jump(?)` and every case body was lost (sweep
 s16-3; fixture wordswitch.c, -O1). clang bounds the subject with `cmp
@@ -157,7 +181,8 @@ Mutations: 10 of 10 killed. Enforcing suite: 2,725 tests.
   lists its arguments positionally.
 - A payload enum result is not rendered (`mkTree` reads `return ?`), and
   a payload loaded from a case's box is not named (`wtTree(?)`).
-- A no-payload enum's value still prints as its tag (s08-1).
+- A no-payload enum's value still prints as its tag outside a call's
+  arguments (s08-1; the arguments are fixed in the entry above).
 
 ## 2026-12-04: the printed-name bridge keeps two strings a name
 

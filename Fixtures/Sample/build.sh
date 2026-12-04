@@ -1996,6 +1996,11 @@ done
 echo "==> a cast from Any passes its source metadata's address point, a parenthesised sum (anymeta.swift, -O)"
 $SWIFTC -parse-as-library -O -emit-library -module-name AnyMeta anymeta.swift -o libAnyMeta.O.dylib
 
+echo "==> a no-payload enum constant passed to a call is its case's tag, not its raw value (enumargs.swift, -Onone and -O)"
+for opt in Onone O; do
+  $SWIFTC -parse-as-library -$opt -emit-library -module-name EnumArgs enumargs.swift -o libEnumArgs.$opt.dylib
+done
+
 echo "==> a payload enum of one word is one integer register, and one with a tag byte or one case is not (wordenum.swift, -Onone and -O)"
 for opt in Onone O; do
   $SWIFTC -parse-as-library -$opt -emit-library -module-name WordEnum wordenum.swift -o libWordEnum.$opt.dylib

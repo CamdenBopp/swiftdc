@@ -15374,6 +15374,12 @@ public struct Disassembler: Sendable {
                     if case .immediate(let bits) = values[index],
                        let constant = Self.renderTypedConstant(bits: bits, type: types[index]) {
                         parts.append(constant)
+                    } else if let enumCase = enumCaseOperand(values[index], enumType: types[index]) {
+                        // A no-payload enum's constant is its case's tag, not
+                        // its raw value: `use(.south)` of `Heading: Int
+                        // { north = 1, east = 2, south = 4, … }` passes 2, and
+                        // printed `use(2)` it read as `.east`.
+                        parts.append(enumCase)
                     } else {
                         let rendered = renderValue(Self.floatingPointValue(values[index], type: types[index]), depth: depth)
                         parts.append(DisassembledFunction.sourceMetatypeArgument(rendered, parameterType: types[index]) ?? rendered)
