@@ -1976,3 +1976,10 @@ $SWIFTC -parse-as-library -O -emit-library -module-name SubscriptABI subscriptab
 
 echo "==> a lazy witness table accessor's cache store of a hidden call's result (lazywitnesscache.swift, -O)"
 $SWIFTC -parse-as-library -O -emit-library -module-name LazyWitnessCache lazywitnesscache.swift -o libLazyWitnessCache.dylib
+
+echo "==> call argument layouts come from the callee's ABI, not leftover registers (layoutsound.swift over resilient layoutsoundbase.swift, -O)"
+xcrun swiftc -O -parse-as-library -enable-library-evolution -emit-module -emit-library layoutsoundbase.swift \
+    -module-name LayoutSoundBase -Xlinker -install_name -Xlinker @rpath/libLayoutSoundBase.dylib -o libLayoutSoundBase.dylib
+xcrun swiftc -O -parse-as-library -emit-library layoutsound.swift -module-name LayoutSound -I . -L . -lLayoutSoundBase \
+    -o libLayoutSound.dylib
+$CLANG -arch arm64 -mmacosx-version-min=15.0 -O2 -dynamiclib layoutsound_c.c -o libLayoutSoundC.dylib

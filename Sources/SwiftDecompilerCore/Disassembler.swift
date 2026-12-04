@@ -8100,6 +8100,19 @@ public struct Disassembler: Sendable {
         return isStatic || head.hasSuffix(".init")
     }
 
+    /// The `mutating` members of a struct or an enum a system module
+    /// declares `@frozen`, nil for any other type. `_Concurrency` is built
+    /// with module ABI name `Swift`: its types demangle as `Swift.Task`,
+    /// while its interface, and so the table, spells them
+    /// `_Concurrency.Task`. Looked up only as `Swift.Task`, the frozen
+    /// `Task` read as resilient, and the caller's x20 became the `self` of
+    /// a static member: `Task.checkCancellation(self: arg0, …)`.
+    static func sdkFrozenMutatingMembers(_ owner: String) -> Set<String>? {
+        if let members = SDKFrozenTypes.mutatingMembers[owner] { return members }
+        guard owner.hasPrefix("Swift.") else { return nil }
+        return SDKFrozenTypes.mutatingMembers["_Concurrency." + owner.dropFirst("Swift.".count)]
+    }
+
     /// For a member of a struct or an enum a system module declares
     /// `@frozen` (`SDKFrozenTypes`), whether it is static (an initializer
     /// too); nil for anything else. Swift passes a frozen type's `self` in
@@ -8129,7 +8142,7 @@ public struct Disassembler: Sendable {
         guard parts.count >= 3 else { return nil }
         for length in stride(from: parts.count - 1, through: 2, by: -1) {
             let owner = parts.prefix(length).joined(separator: ".")
-            if let mutating = SDKFrozenTypes.mutatingMembers[owner] {
+            if let mutating = Self.sdkFrozenMutatingMembers(owner) {
                 // A mutating member (an accessor that writes, or a method
                 // the interface declares `mutating`) takes `self`'s address
                 // in x20: `Hasher._combine(self: arg0, 0)` is the caller's
