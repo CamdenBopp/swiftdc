@@ -204,6 +204,32 @@ struct EntitySignatureTests {
         #expect(Disassembler.qualifiedSelfTypeFromDemangledName(free) == nil)
     }
 
+    /// Which getters take nothing in x0-x7, from the tree: a static,
+    /// global or class instance property's, or any through its dispatch
+    /// thunk. A `$` projected value's name failed the printed-name
+    /// identifier test, and so did an extension's module and clause.
+    @Test func aGetterTakesNothingByItsTree() throws {
+        let disassembler = Disassembler()
+        let classes = ClassTypeIndex(qualifiedClassNames: ["Q.Box"])
+        func takesNothing(_ mangled: String) throws -> Bool {
+            Disassembler.getterTakesNoArguments(try #require(disassembler.demangle(mangled)), classTypeIndex: classes)
+        }
+        // `static Q.Settings.$level.getter : Swift.Int`
+        let projected = try #require(disassembler.demangle("$s1Q8SettingsO6$levelSivgZ"))
+        #expect(try takesNothing("$s1Q8SettingsO6$levelSivgZ"))
+        #expect(SwiftEntitySignature.of(printed: projected)?.isStatic == true)
+        #expect(try takesNothing("$sScTss5NeverORs_rlE11isCancelledSbvgZ"))
+        #expect(try takesNothing("$sScA15unownedExecutorScevgTj"))   // dispatch thunk
+        #expect(try takesNothing("$s1M1xSivg"))                      // a global
+        #expect(try takesNothing("$s1Q3BoxC1vSivg"))                 // a class instance property
+        #expect(try !takesNothing("$s1Q2PtV1xSivg"))                 // a struct's: self in x0
+        #expect(try !takesNothing("$s4main4GridVyS2icig"))           // a subscript's: its index
+        #expect(try !takesNothing("$s10AsyncPlain4BankCScAAAScA15unownedExecutorScevgTW"))  // a witness
+        #expect(try !takesNothing("$s1Q11globalCountSivau"))         // an addressor
+        #expect(try !takesNothing("$s1M1fyyF"))                      // a free function
+        #expect(try !takesNothing("$s1Q3BoxC1vSivgTm"))              // a merged getter
+    }
+
     /// Every Swift symbol of every fixture: the tree's facts beside the
     /// printed-name parse's, by disagreement class. Set
     /// `SWIFTDC_SIGNATURE_AUDIT` to a file to write the list, and

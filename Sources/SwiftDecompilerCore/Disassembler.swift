@@ -9173,6 +9173,12 @@ public struct Disassembler: Sendable {
     /// their index. Generic metadata, which a getter may also receive, is
     /// plumbing the renderer hides anyway.
     static func getterTakesNoArguments(_ callee: String, classTypeIndex: ClassTypeIndex) -> Bool {
+        // The mangled name says which entity this is, whose member, and what
+        // it declares, with no identifier test on a printed spelling that an
+        // extension's module, its `< where …>` clause or a `$` defeats.
+        if let signature = SwiftEntitySignature.of(printed: callee) {
+            return getterTakesNoArguments(signature, classTypeIndex: classTypeIndex)
+        }
         // A dispatch thunk's getter takes `self` in x20; x0 and x1 hold a
         // requirement's Self metadata and witness table, which printed as
         // two arguments: `Actor.unownedExecutor.getter(type metadata
@@ -9209,6 +9215,20 @@ public struct Disassembler: Sendable {
         else { return false }
         let context = String(base[..<dot])
         return isDispatchThunk || isStatic || !context.contains(".") || classTypeIndex.isClass(context)
+    }
+
+    /// `getterTakesNoArguments` from the mangled tree: a property getter
+    /// (a subscript's takes its indices) that declares no formal, reached as
+    /// itself, through its dispatch thunk, or as a specialization (which
+    /// only drops or re-owns parameters), and whose `self` is not in x0: a
+    /// static or global one, a class instance one, or any through its
+    /// dispatch thunk.
+    static func getterTakesNoArguments(_ signature: SwiftEntitySignature, classTypeIndex: ClassTypeIndex) -> Bool {
+        guard signature.kind == .getter, signature.formals == [],
+              signature.wrappers.isSubset(of: [.dispatchThunk, .specialization])
+        else { return false }
+        if signature.wrappers.contains(.dispatchThunk) || signature.isStatic || signature.contextIsModule { return true }
+        return signature.contextType.map(classTypeIndex.isClass) ?? false
     }
 
     /// A setter as the function it is, for `swiftCallArgumentLayout`: a
