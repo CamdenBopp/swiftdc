@@ -14451,6 +14451,21 @@ public struct Disassembler: Sendable {
             return "\(enumType).\(name)"
         }
 
+        /// A select with an arm that is a case tag of `enumType`, each
+        /// such arm named and any other arm as it renders. Nil when no
+        /// arm is a tag.
+        func enumCaseSelect(_ value: AbstractValue, enumType: String, depth: Int) -> String? {
+            guard case .select(let condition, let whenTrue, let whenFalse) = value else { return nil }
+            func arm(_ value: AbstractValue) -> (text: String, named: Bool) {
+                if let name = enumCaseOperand(value, enumType: enumType) { return (name, true) }
+                if let nested = enumCaseSelect(value, enumType: enumType, depth: depth + 1) { return (nested, true) }
+                return (renderValue(value, depth: depth + 1), false)
+            }
+            let yes = arm(whenTrue), no = arm(whenFalse)
+            guard yes.named || no.named else { return nil }
+            return "(\(renderValue(condition, depth: depth + 1)) ? \(yes.text) : \(no.text))"
+        }
+
         /// The enum type of a comparison operand that is a seeded no-payload enum
         /// argument, unwrapping the optimizer's `& 0xFF` tag-extraction mask.
         func enumArgumentType(of value: AbstractValue) -> String? {
@@ -16015,6 +16030,13 @@ public struct Disassembler: Sendable {
                tag <= UInt64(Int.max),
                let caseName = enumCaseIndex.caseName(ofEnum: returnTypeName, tag: Int(tag)) {
                 return "\(returnTypeName).\(caseName)"
+            }
+            // A select of tags is a select of cases: `flag ? .east : .west`
+            // returns tag 1 or 3, and `return (!arg0 ? 3 : 1)` read as raw
+            // values. An arm that is not a constant renders as it did.
+            if case .select = value, let returnTypeName,
+               let named = enumCaseSelect(value, enumType: returnTypeName, depth: 0) {
+                return named
             }
             // A payload enum returned as a constant empty case: unlike a no-payload
             // enum, the discriminant is NOT this single register — x0 holds the

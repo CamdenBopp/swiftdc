@@ -23,3 +23,25 @@ import Testing
         #expect(north.contains("EnumArgs.useBoth(2, EnumArgs.Heading.north)"), "\(level): \(north)")
     }
 }
+
+/// enumargs.swift: a returned select of tags names each case. `flag ?
+/// .east : .west` printed `(!arg0 ? 3 : 1)`, which reads as raw values.
+/// An arm that is not a constant stays as it renders.
+@Test func aReturnedSelectOfTagsNamesItsCasesIfPresent() async throws {
+    for level in ["Onone", "O"] {
+        let path = "Fixtures/Sample/libEnumArgs.\(level).dylib"
+        guard FileManager.default.fileExists(atPath: path) else { continue }
+        let functions = try await withStableDependencies { try await Disassembler().disassemble(path: path) }
+        func body(_ name: String) throws -> String {
+            try #require(functions.first { $0.displayName.hasPrefix("EnumArgs.\(name)(") }).renderStructured()
+        }
+        let pick = try body("pick")
+        #expect(pick.contains("return (!arg0 ? EnumArgs.Heading.west : EnumArgs.Heading.east)"), "\(level): \(pick)")
+        guard level == "O" else { continue }
+        let sign = try body("sign")
+        #expect(sign.contains("return ((arg0 < 0) ? EnumArgs.Heading.north : ((arg0 != 0) ? EnumArgs.Heading.west : EnumArgs.Heading.south))"),
+                "\(level): \(sign)")
+        let keep = try body("keep")
+        #expect(keep.contains("EnumArgs.Heading.west") && keep.contains("arg0") && !keep.contains(" 3"), "\(level): \(keep)")
+    }
+}

@@ -26,3 +26,5 @@ public func callTwoNorth() { useBoth(2, .north) }
 @inline(never) public func pick(_ flag: Bool) -> Heading { flag ? .east : .west }
 // .north below zero, .south at zero, .west above: tags 0, 2 and 3.
 @inline(never) public func sign(_ k: Int) -> Heading { k < 0 ? .north : (k == 0 ? .south : .west) }
+// One arm is the parameter itself: h for true, .west (tag 3) for false.
+@inline(never) public func keep(_ h: Heading, _ flag: Bool) -> Heading { flag ? h : .west }

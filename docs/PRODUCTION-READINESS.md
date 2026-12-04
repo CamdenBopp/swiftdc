@@ -61,9 +61,33 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-04: a returned choice of enum cases names them
+
+**FIXED** (this commit). A function returning one of two no-payload
+enum cases printed their tags: `flag ? .east : .west` of `Heading: Int
+{ north = 1, east = 2, south = 4, west = 8 }` read `return (!arg0 ? 3 :
+1)`, the tags of `.west` and `.east`, which read as raw values of no
+case (sweep s08-1; fixture enumargs.swift, -Onone and -O). A returned
+select whose result type is a no-payload enum now names each arm that
+is a tag in range, through nested selects: `return (!arg0 ?
+EnumArgs.Heading.west : EnumArgs.Heading.east)`. An arm that is not a
+constant keeps its value, and a select with no nameable arm is left
+alone.
+
+Measured with `Tools/blast-radius.sh <e2d9ba6b> <new> <out> --real
+--perf`: structured, pseudo and listing 4 files and 16 lines each, JSON
+4 and 32. The fixture's three functions, and in libEnumFam `mkE2`'s
+`return ((arg0 & 2) != 0)` to `(((arg0 & 2) != 0) ? EnumFam.E2.hi :
+EnumFam.E2.lo)` and `mkE3`'s `? 0 : (… ? 1 : 2)` to `E3.x`, `E3.y` and
+`E3.z`, each matching its source. Cost -0.02% instructions. Mutations:
+4 of 4 killed. Enforcing suite: 2,732 tests.
+
+**OPEN** (the rest of s08-1). A tag stored to a field and an ordered
+compare of tags still print numbers.
+
 ## 2026-12-04: an enum constant passed to a call is named by its case
 
-**FIXED** (this commit). A no-payload enum constant in a call printed
+**FIXED** (e2d9ba6b). A no-payload enum constant in a call printed
 as a number: `use(.south)` of `Heading: Int { north = 1, east = 2,
 south = 4, west = 8 }` read `use(2)`. The register holds the case's
 tag, its declaration index, so the number reads as the raw value of
@@ -80,10 +104,6 @@ in libDroppedArgs.Onone, and in the listing of libReconstruction
 `args(arg0, 0)` to `args(arg0, Reconstruction.Direction.north)`. Cost
 −0.07% instructions. Mutations: 1 of 1 killed. Enforcing suite: 2,731
 tests.
-
-**OPEN** (the rest of s08-1). A returned select of tags (`flag ? .east
-: .west` reads `(!arg0 ? 3 : 1)`), a tag stored to a field and an
-ordered compare of tags still print numbers.
 
 ## 2026-12-04: a switch on a 32-bit subject finds its table
 
