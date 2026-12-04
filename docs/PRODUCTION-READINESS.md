@@ -61,6 +61,82 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-04: signature facts come from the mangled tree
+
+**FIXED** (c096f68d…4636552e, 22 commits):
+
+- **Signature facts are read from the demangler's node tree**, not the
+  printed name, whenever the name came from `Disassembler.demangle`
+  (840371ba, d8e7219b, af845ff2, 55a2ac4a, 6c0e5851, f8e027cd). The text
+  parse stays the fallback for names the analysis builds itself.
+  `SwiftEntitySignature` (EntitySignature.swift) reads a `.global` node;
+  a process-wide bridge maps each printed name to its mangled names and
+  declines a name whose mangled names disagree. Fixed by it:
+  - Throwing and async final-class methods seed `self`:
+    `Account.withdraw` reads `self.balance` where it wrote `mem64[x20 +
+    0x10]` (sweep s10-2).
+  - Getters are decided by kind and formals (s01-1).
+  - A closure's result is its own, not its enclosing function's (s07-1).
+  - A local class's deallocator no longer claims a result.
+  - A tail call to a subscript getter, operator, extension member,
+    witness or concrete-result specialization renders `return` (TAILRET,
+    six sweeps).
+- **Call layouts and result claims** from the 2026-12-03 sweeps
+  (c096f68d…4edd1823):
+  - A closure that returns through x8 claims no x0 result.
+  - A subscript setter takes its new value first and returns nothing.
+  - A struct subscript getter's self comes after its indices.
+  - A store of a register a hidden runtime call last wrote renders `?`.
+    This was every lazy witness table accessor's `mem64[cache] = x0`.
+  - `_Concurrency`'s frozen types are found under `Swift.`.
+  - A resilient system getter takes self in x20 alone: `Date.
+    timeIntervalSince1970.getter(self: ?)`, not `(arg0)`.
+  - A constrained extension's member takes its declared formals.
+  - An unnamed indirect call lists nothing from its branch register on,
+    and drops a register still holding its own entry value that nothing
+    wrote.
+  - A metatype vtable call from an instance method is `type(of:
+    self).init(…)`.
+- **Integration fixes found verifying the stack** (393c88f0, 217a59a9,
+  72976c08):
+  - A declared one-register result survives a body's x8 read, except for
+    closures.
+  - An entry value the caller reloads before an indirect call stays
+    listed.
+  - In a class method the metatype is `self`, not `type(of: self)`.
+  Each was a suite failure the hand-backs had not run.
+- **Speed** (4636552e): the SDK metadata accessor table, first read by
+  1f5a5160, is parsed by scanning bytes. Before, about 600M instructions
+  were paid once per process: libCFA.Osize went from 2.16G to 2.82G.
+
+Measured with `Tools/blast-radius.sh <f42903f> <new> <out> --real
+--perf`: 326 files and 5,961 structured lines, most of them in the
+toolchain's swift-syntax dylibs:
+
+| Lines | Change |
+|---|---|
+| 1,523 | `= x0` to `= ?` after a hidden `swift_getWitnessTable`, `swift_getTypeByMangledNameInContext2` or `swift_task_alloc` (9eac4af9) |
+| 473 | Unnamed indirect calls: the branch register on dropped, untouched entry registers declined (71aea9ad, 91652c06) |
+| 97 | Tail calls gain `return` (f8e027cd) |
+| 67 | Returns that changed (closures, subscript accessors, local types) |
+| Remainder | Register renumbering behind newly bound call results; `hash(into:)(arg0, ?, ?)` to `(arg0)` for a constrained extension's member (950d36e6) |
+
+Cost over 4,428 renders: instructions −6.1% in total. Footprint is +1.0%
+in total, but +20–22% on libSwiftSyntax (`structured` and `xrefs`), for
+the bridge. Both are within budget. Mutations: 63 of 64 killed across the
+agents' three tables and the integration fixes; the survivor was removed
+as redundant. Enforcing suite: 2,719 tests.
+
+**OPEN.**
+- Default argument generators take their function's signature from the
+  text (35 fixture symbols).
+- 117 host-dylib operator and closure-propagated specialization names
+  have neither a text nor a tree result.
+- Tail calls to closures and forwarders render no `return`.
+- The bridge's memory on a large app is unmeasured.
+- An unnamed indirect call's untouched-register test does not follow
+  paths: a register written on any earlier path counts as written.
+
 ## 2026-12-03: a call shows the arguments its callee's body reads
 
 **FIXED** (716eb97, bd2049f, 4f0b328):
