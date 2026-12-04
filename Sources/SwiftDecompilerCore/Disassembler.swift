@@ -8185,16 +8185,20 @@ public struct Disassembler: Sendable {
     /// x0 and its `b &* 23` read `return (arg0 * 23)`. Only an ownership
     /// change (`Owned To Guaranteed`, `Guaranteed To Owned`) leaves every
     /// register in place (swift/lib/Demangling/NodePrinter.cpp prints each
-    /// kind; any other, a `Return =` entry or a merged specialization,
-    /// declines). Every other name is its own signature.
+    /// kind; any other, or a merged specialization, declines). So does one
+    /// of the result (`Return = Owned To Guaranteed`, mangled `Tf4n_g`):
+    /// the caller retains what comes back, in the same registers. Read as
+    /// a decline, `keep(_ f: () -> Int) -> () -> Int { f }`'s clone, a
+    /// lone `ret`, was laid out from its body as taking nothing, and
+    /// `getNext(_ a: Node) -> Node? { a.next }`'s was seeded with no `a`.
+    /// Every other name is its own signature.
     static func signatureSpecializationKeepsLayout(_ name: String) -> Bool {
         if name.hasPrefix("merged function signature specialization") { return false }
         let prefix = "function signature specialization <"
         guard name.hasPrefix(prefix) else { return true }
         guard let end = name.range(of: "> of ") else { return false }
         let clause = name[name.index(name.startIndex, offsetBy: prefix.count) ..< end.lowerBound]
-        guard clause.wholeMatch(of: /Arg\[\d+\] = (Owned To Guaranteed|Guaranteed To Owned|Dead)(, Arg\[\d+\] = (Owned To Guaranteed|Guaranteed To Owned|Dead))*/) != nil
-        else { return false }
+        guard Self.movesOnlyDeadOrReownedArguments(clause) else { return false }
         let rest = String(name[end.upperBound...])
         // A dead argument past the formals is `self` or a capture: nothing
         // before it moves, so each formal is where the name prints it
@@ -8211,6 +8215,14 @@ public struct Disassembler: Sendable {
         return signatureSpecializationKeepsLayout(rest)
     }
 
+    /// Whether a function signature specialization's clause, the text
+    /// between `<` and `> of `, is only ownership changes and dead
+    /// arguments, then at most an ownership change of the result: the
+    /// printer lists the parameters first and `Return =` last.
+    static func movesOnlyDeadOrReownedArguments(_ clause: Substring) -> Bool {
+        clause.wholeMatch(of: /(Arg\[\d+\] = (Owned To Guaranteed|Guaranteed To Owned|Dead)(, Arg\[\d+\] = (Owned To Guaranteed|Guaranteed To Owned|Dead))*(, Return = (Owned To Guaranteed|Guaranteed To Owned))?)|(Return = (Owned To Guaranteed|Guaranteed To Owned))/) != nil
+    }
+
     /// The formals that a function signature specialization drops, by
     /// their position in the signature it prints: `<Arg[0] = Dead> of
     /// f(Swift.Int, Swift.Int)` is the clone of `f` without its first
@@ -8224,7 +8236,7 @@ public struct Disassembler: Sendable {
         guard name.hasPrefix(prefix), let end = name.range(of: "> of ") else { return nil }
         let clause = name[name.index(name.startIndex, offsetBy: prefix.count) ..< end.lowerBound]
         let rest = String(name[end.upperBound...])
-        guard clause.wholeMatch(of: /Arg\[\d+\] = (Owned To Guaranteed|Guaranteed To Owned|Dead)(, Arg\[\d+\] = (Owned To Guaranteed|Guaranteed To Owned|Dead))*/) != nil,
+        guard Self.movesOnlyDeadOrReownedArguments(clause),
               withoutSpecializationClauses(rest) == rest,
               let formals = formalCountWhenArgumentsAreItsFormals(rest)
         else { return nil }

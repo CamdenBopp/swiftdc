@@ -1964,3 +1964,6 @@ $CLANG -arch arm64 -dynamiclib -undefined dynamic_lookup lapearly.s -o libLapEar
 
 echo "==> a value-type method taking self in x0, called with an unnamed x0 (bufferreceiver.swift, -O)"
 $SWIFTC -parse-as-library -O -emit-library -module-name BufferReceiver bufferreceiver.swift -o libBufferReceiver.opt.dylib
+
+echo "==> specializations that only re-own their result, Return = Owned To Guaranteed (reownresult.swift, -O)"
+$SWIFTC -parse-as-library -O -emit-library -module-name ReownResult reownresult.swift -o libReownResult.opt.dylib
