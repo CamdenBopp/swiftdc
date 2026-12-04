@@ -265,6 +265,55 @@ struct EntitySignatureTests {
         #expect(try result("$s10AsyncPlain4BankCScAAAScA15unownedExecutorScevgTW") == "Swift.UnownedSerialExecutor")
     }
 
+    /// A tail call forwards its callee's Int when the tree declares the
+    /// callee an ordinary synchronous function returning one: a subscript
+    /// getter, a specialization of an operator, an extension member. Their
+    /// printed heads (`Meter.subscript.getter : (Swift.Int)`, `static
+    /// Meter.<|> infix(…)`, `(extension in EntitySignature):Swift.Int.
+    /// bumped(by:)`) failed the identifier test, and the branch rendered as
+    /// a bare call with no `return` (entitysignature.swift, -O).
+    @Test func aTailCallReturnsItsCalleesResultIfPresent() async throws {
+        let path = "Fixtures/Sample/libEntitySignature.O.dylib"
+        guard FileManager.default.fileExists(atPath: path) else { return }
+        let functions = try await withStableDependencies { try await Disassembler(preset: .default).disassemble(path: path) }
+        func view(_ prefix: String) throws -> String {
+            try #require(functions.first { $0.displayName.hasPrefix(prefix) }, "\(prefix)").renderStructured()
+        }
+        let subscriptTail = try view("EntitySignature.tailSubscript(")
+        #expect(subscriptTail.contains("return EntitySignature.Meter.subscript.getter("), Comment(rawValue: subscriptTail))
+        let operatorTail = try view("EntitySignature.tailOperator(")
+        #expect(operatorTail.contains("return function signature specialization <Arg[2] = Dead> of static EntitySignature.Meter.<|> infix("),
+                Comment(rawValue: operatorTail))
+        let extensionTail = try view("EntitySignature.tailExtension(")
+        #expect(extensionTail.contains("return (extension in EntitySignature):Swift.Int.bumped(by:)("), Comment(rawValue: extensionTail))
+        // A caller the text rejected: an extension member whose body is a
+        // tail call.
+        let viaTail = try view("(extension in EntitySignature):Swift.Int.viaTail(")
+        #expect(viaTail.contains("return EntitySignature.tailExtension("), Comment(rawValue: viaTail))
+    }
+
+    /// Which callees and callers a tail call forwards a result through, by
+    /// the tree: not a closure or a forwarder (which may return through x8
+    /// whatever its printed type), not a merged function, nothing async or
+    /// throwing, and no function-typed result.
+    @Test func aTailForwardsOnlyAnOrdinaryFunctionsResult() throws {
+        let disassembler = Disassembler()
+        func forwards(_ mangled: String) throws -> Bool {
+            Disassembler.tailForwardingSignature(try #require(disassembler.demangle(mangled))) != nil
+        }
+        #expect(try forwards("$s4main4GridVyS2icig"))                        // subscript getter
+        #expect(try forwards("$s10AccessTwin5MeterCACycfC"))                 // allocator
+        #expect(try !forwards("$s4main1CC1fyS2iKF"))                         // throws
+        #expect(try !forwards("$s4main1CC1fyS2iKFTm"))                       // merged
+        #expect(try !forwards("$s10ClassParam11makeClosureySiycAA6HolderCFSiycfU_"))    // closure
+        #expect(try !forwards("$s10ClassParam11makeClosureySiycAA6HolderCFSiycfU_TA"))  // forwarder
+        #expect(try !forwards("$s10ClassParam11makeClosureySiycAA6HolderCF"))  // returns a closure
+        #expect(try !forwards("$s4main4GridVyS2icis"))                       // subscript setter
+        // A specialization that rewrites its result, as
+        // signatureSpecializationKeepsResult declines it in the text.
+        #expect(try !forwards("$s19CompilerSwiftSyntax11SortedArray33_C10E6C1BC57BE70EF6A4BFC72F8F3AF7LLV12makeIterators08IndexingR0VySayxGGyFTf4n_g"))
+    }
+
     /// A struct subscript's getter takes its indices first and a loadable
     /// self's words after them; its setter takes the new value and self's
     /// address in x20, and is never placed as a value self, even with a

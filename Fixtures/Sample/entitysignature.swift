@@ -53,6 +53,10 @@ extension Int {
     // An extension member of another module's type prints
     // `(extension in EntitySignature):Swift.Int.bumped(by:)`.
     @inline(never) public func bumped(by k: Int) -> Int { self &* 7 &+ k }
+    // A caller whose own printed head the text parse rejected. At -O its
+    // body is merged into `b tailExtension`, which computes the same thing
+    // from the same registers. True behaviour: it returns that Int.
+    @inline(never) public func viaTail(_ k: Int) -> Int { k.bumped(by: self) }
 }
 
 // Tail calls (-O: `b callee`) that forward one Int in x0. The text parse

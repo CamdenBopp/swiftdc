@@ -7858,7 +7858,7 @@ public struct Disassembler: Sendable {
               let first = function.instructions.first, let last = function.instructions.last,
               let name = function.layoutName.map({ witnessRequirement($0) ?? $0 }),
               let caller = DisassembledFunction.splitSignature(name), !caller.isAsync, !caller.isThrowing,
-              ordinaryHead(caller.head),
+              ordinaryHead(caller.head) || tailForwardingSignature(name) != nil,
               let callerRegister = swiftReturnRegister(of: function, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex, cfg: cfg)
         else { return [] }
         // An opposite-signedness narrow result consumes the same physical
@@ -7880,6 +7880,13 @@ public struct Disassembler: Sendable {
                   // prints `-> A`, and a tail call to it returns a Double.
                   case let name = insn.branchTarget.flatMap({ provenSignature($0, printed) }) ?? printed
             else { return nil }
+            // A callee the mangled name declares an ordinary synchronous
+            // function: a subscript getter, an operator, an extension
+            // member, a specialization that keeps its result. Their printed
+            // heads failed the identifier test below.
+            if let callee = tailForwardingSignature(name), let result = callee.result {
+                return forwardsResult(result) ? insn.address : nil
+            }
             if let callee = DisassembledFunction.splitSignature(name) {
                 guard !callee.isAsync, !callee.isThrowing, forwardsResult(callee.result),
                       ordinaryHead(callee.head) || signatureSpecializationKeepsResult(callee.head) && ordinaryHead(withoutSpecializationClauses(callee.head))
@@ -7909,6 +7916,24 @@ public struct Disassembler: Sendable {
             }
             return nil
         })
+    }
+
+    /// The tree of a function whose result a tail call to it, or from it,
+    /// forwards in its register: a function, an initializer or a subscript
+    /// getter, synchronous and non-throwing, declaring a result that is no
+    /// function type. Reached as itself, through a dispatch thunk or a
+    /// witness (which return the requirement's result as it does), or as a
+    /// specialization that keeps its result. Not a closure or a forwarder:
+    /// one emitted at a generic function's abstraction returns through x8
+    /// whatever its printed type, and nothing here sees its body. Not a
+    /// merged function, one body for functions whose results may differ.
+    static func tailForwardingSignature(_ name: String) -> SwiftEntitySignature? {
+        guard let signature = SwiftEntitySignature.of(printed: name), signature.declaresCallSignature,
+              [.function, .allocator, .constructor, .subscriptGetter].contains(signature.kind),
+              !signature.isAsync, !signature.isThrowing, !signature.resultIsFunctionType,
+              signature.wrappers.isSubset(of: [.dispatchThunk, .protocolWitness, .specialization])
+        else { return nil }
+        return signature
     }
 
     /// A protocol witness's requirement, `P4.P.f() -> Swift.Int` of
