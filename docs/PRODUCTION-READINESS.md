@@ -61,6 +61,46 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-03: a call shows the arguments its callee's body reads
+
+**FIXED** (716eb97, bd2049f, 4f0b328):
+
+- **A positional call could show fewer arguments than its callee's body
+  reads** (716eb97), because unknown trailing values are dropped.
+  `_consumeAndCreateNew()` took its buffer self in x0 and rendered with
+  no receiver (an ARC sweep probe; fixture bufferreceiver.swift). Such a
+  list is padded with `?` up to the body's proven reads, except for
+  extension members and witnesses, whose metadata and tables follow the
+  formals.
+- **A function signature specialization that only re-owns its result**
+  (`Return = Owned To Guaranteed`, `Tf4n_g`) **had an unknown layout**
+  (bd2049f): a call to `keep`'s lone-`ret` clone rendered `keep()`, and
+  `getNext`'s clone had no entry seeds. It now follows its printed
+  signature: `keep(sub_c2c, arg0)`. Fixture reownresult.swift.
+- **Such a specialization names its class formal's fields** (4f0b328):
+  `return arg0.next` where it rendered `return ?`.
+
+Measured with `Tools/blast-radius.sh <655e069> <new> <out> --real
+--perf`: 24 files and 184 structured lines, almost all calls gaining `?`
+for registers the callee reads: `_consumeAndCreateNew(?)`, reabstraction
+thunk helpers `(?, ?, ?)`, merged `take_S1(?, ?, ?)`, String
+`dropFirst(1, ?, ?)`, `LRUCache.subscript.setter(self: ?, ?, ?)`; plus
+TailRetain's specialization returns, OrderedReceiver's `held(arg0, 9,
+r8, 1)` and `return arg0.next`. TypedSelectForward's merged `pick` now
+shows the resilient error buffer it reads (see the tests commit). Cost
+over 4,396 renders: instructions +0.24%, footprint +0.07%; the largest
+input moves are libEnumFam.O +3.8% and libF6Classes.O +4.2%, within the
+10% budget. Mutation table: 6 of 6 killed. Enforcing suite: 2,681 tests,
+one failure fixed by that tests commit.
+
+**OPEN.** A direct call to a function whose resilient typed error buffer
+it reads in x1 is laid out from its signature without that register.
+An identical-code-folded body that is a lone `ret` still reads as taking
+nothing (two attempts reverted: 214 and 34 files of collateral). A field
+read through `swift_unownedRetainStrong` or `swift_weakLoadStrong`
+needs chained field reads through an argument field.
+
+
 ## 2026-12-03: a slot a resume funclet stores reaches the funclets after it
 
 **FIXED** (b245fc9, 442b2e9, 1721431; 65f2023 tightens tests):
