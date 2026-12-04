@@ -56,3 +56,18 @@ import Testing
     let access = try #require(clone.instructions.first { DisassembledFunction.calleeName(of: $0) == "swift_beginAccess" })
     #expect(access.callArguments?.first == "(arg0 + 24)", "\(String(describing: access.callArguments))")
 }
+
+/// A clone that keeps its formals in place names a class formal's fields
+/// as its original does: getNext's clone loads `[arg0 + 0x18]`, a.next,
+/// and rendered `return ?`.
+@Test func aReownedResultCloneNamesItsClassFormalsFieldsIfPresent() async throws {
+    let path = "Fixtures/Sample/libReownResult.opt.dylib"
+    guard FileManager.default.fileExists(atPath: path) else { return }
+    let functions = try await withStableDependencies { try await Disassembler(preset: .default).disassemble(path: path) }
+    let clone = try #require(functions.first {
+        $0.displayName.hasPrefix("function signature specialization <Return = Owned To Guaranteed> of ReownResult.getNext(")
+    })
+    for text in [clone.renderStructured(), clone.renderPseudo()] {
+        #expect(text.contains("return arg0.next\n"), Comment(rawValue: text))
+    }
+}

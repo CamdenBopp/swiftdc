@@ -8156,6 +8156,17 @@ public struct Disassembler: Sendable {
         return String(name)
     }
 
+    /// A name without its leading function signature specialization
+    /// clauses: what it specializes, which may itself be a generic
+    /// specialization.
+    static func withoutSignatureSpecializationClauses(_ name: String) -> Substring {
+        var name = Substring(name)
+        while name.hasPrefix("function signature specialization <"), let of = name.range(of: "> of ") {
+            name = name[of.upperBound...]
+        }
+        return name
+    }
+
     /// Whether a function signature specialization changed `self`'s
     /// parameter, which makes it thin: no swiftself, so x20 at a call to it
     /// is whatever the caller left there (`shouldModifySelfArgument`,

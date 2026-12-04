@@ -81,7 +81,17 @@ extension Disassembler {
     static func classArguments(
         of function: DisassembledFunction, scalarArguments: [String: Int], index: ClassParameterFieldIndex
     ) -> [Int: (type: String, map: FieldMap)] {
-        guard let name = function.analysisName, let signature = DisassembledFunction.splitSignature(name),
+        guard let printed = function.analysisName else { return [:] }
+        // A function signature specialization that keeps every parameter in
+        // place (`<Return = Owned To Guaranteed>`, `<Arg[0] = Owned To
+        // Guaranteed>`) takes its original's formals, so it names their
+        // fields as its original does. Its own name has spaces and was not
+        // read: `getNext(_ a: Node) -> Node? { a.next }`'s clone loaded
+        // `[arg0 + 0x18]` and rendered `return ?`.
+        let name = printed.hasPrefix("function signature specialization <")
+            && signatureSpecializationKeepsLayout(printed) && !signatureSpecializationDropsAnArgument(printed)
+            ? String(withoutSignatureSpecializationClauses(printed)) : printed
+        guard let signature = DisassembledFunction.splitSignature(name),
               !signature.isAsync,
               let range = DisassembledFunction.outermostArgumentListRange(of: signature.head)
         else { return [:] }
