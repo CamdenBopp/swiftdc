@@ -63,7 +63,7 @@ results do not replace previously recorded release performance measurements.
 
 ## 2026-12-04: a copied hidden call result is not its register
 
-**FIXED** (this commit). At -Onone a lazy protocol witness table
+**FIXED** (a55c8620). At -Onone a lazy protocol witness table
 accessor still read `if (x8 == 0) { mem64[cache] = x8 }`: the x8 tested
 is the cache and the x8 stored is `swift_getWitnessTable`'s result,
 copied by `mov x8, x0` before `stlr x8, [x9]` (sweep item LAZYWT;
