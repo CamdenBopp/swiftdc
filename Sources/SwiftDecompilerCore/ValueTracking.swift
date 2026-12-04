@@ -2157,6 +2157,21 @@ public struct ValueTracer: Sendable {
         }
     }
 
+    /// Whether a call leaves no result in x0 or v0 because of where its
+    /// callee puts it. A callee whose body writes through its incoming x8
+    /// returns its whole result there (a tuple that mixes direct and
+    /// indirect elements is never one register anyway). A closure or a
+    /// local function needs its body's word that it does not: its printed
+    /// type is its source type, and one passed to a generic function is
+    /// emitted at that function's abstraction.
+    static func leavesNoRegisterResult(callee: String, convention: CalleeResultConvention?) -> Bool {
+        switch convention {
+        case .indirect?: return true
+        case .direct?: return false
+        case nil: return DisassembledFunction.isLocalFunctionName(callee)
+        }
+    }
+
     /// The callee-saved registers a function keeps its error register in
     /// across a join (`mov x19, x21` … `mov x21, x19`), x21 among them.
     private static let errorRegisterHomes: [Location] = (19...28).map { .x($0) }
@@ -2710,6 +2725,15 @@ public struct ValueTracer: Sendable {
                 // Int` function read `return try stop(arg0)`, and a catch's
                 // `error.code &+ 1` read `return (halt(arg0) + 1)`.
                 registers[.x(0)] = .unknown
+            } else if Self.leavesNoRegisterResult(callee: call.callee, convention: calleeConventions[insn.address]) {
+                // The callee's body writes its result through x8, so x0 and
+                // v0 hold whatever it left. A closure's printed type is not
+                // its convention: one passed to a generic function is emitted
+                // at that function's abstraction (`str x8, [x9]; ret` for an
+                // Int), and its forwarder rendered `return closure #1 (arg0,
+                // arg1, context[0x10])`.
+                registers[.x(0)] = .unknown
+                registers[.v(0)] = nil
             } else if call.returnsVoidByName
                         || voidCallSites.contains(insn.address)
                         || callReturnsVoid?(call.callee, site) == true {

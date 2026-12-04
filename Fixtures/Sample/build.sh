@@ -1967,3 +1967,6 @@ $SWIFTC -parse-as-library -O -emit-library -module-name BufferReceiver bufferrec
 
 echo "==> specializations that only re-own their result, Return = Owned To Guaranteed (reownresult.swift, -O)"
 $SWIFTC -parse-as-library -O -emit-library -module-name ReownResult reownresult.swift -o libReownResult.opt.dylib
+
+echo "==> closures emitted at a generic function's abstraction and their forwarders (hofclosure.swift, -Onone)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name HofClosure hofclosure.swift -o libHofClosure.dylib
