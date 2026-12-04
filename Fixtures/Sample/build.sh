@@ -1961,3 +1961,6 @@ $CLANG -arch arm64 -dynamiclib -undefined dynamic_lookup lapexit.s -o libLapExit
 
 echo "==> straight-line loops that leave early: each piece of the lap says what it updates (lapearly.s)"
 $CLANG -arch arm64 -dynamiclib -undefined dynamic_lookup lapearly.s -o libLapEarly.dylib
+
+echo "==> a value-type method taking self in x0, called with an unnamed x0 (bufferreceiver.swift, -O)"
+$SWIFTC -parse-as-library -O -emit-library -module-name BufferReceiver bufferreceiver.swift -o libBufferReceiver.opt.dylib

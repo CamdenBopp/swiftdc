@@ -13947,7 +13947,27 @@ public struct Disassembler: Sendable {
                 strategy = "metadata-accessor-request"
                 continue
             }
-            if let values = sanitize(values) {
+            // A callee of this image whose body proves it reads a register
+            // takes at least that many: trimmed of its unknown tail, a
+            // positional list can show fewer. `_ArrayBuffer.
+            // _consumeAndCreateNew()` takes its buffer, `self`, in x0 and
+            // reads it first thing; the caller's x0 was a word it loaded, and
+            // the call rendered `_consumeAndCreateNew()`, a method with no
+            // receiver. Only a list of one value per register is extended,
+            // and not for an extension member or a protocol witness, whose
+            // Self metadata and witness table follow the formals and would
+            // show as more source arguments (`Shape4.r2(arg0, ?, ?)` for a
+            // member with one formal).
+            if let target = callTargets[address], let summary = registerSummaries[target],
+               case let shown = sanitize(values) ?? [],
+               shown.count < summary.provenArgumentCount,
+               !shown.contains(where: { if case .aggregate = $0 { true } else { false } }),
+               let callee = calleeByAddress[address],
+               !Self.takesOnlyFormalsBesideContextSelf(layoutName(at: address, callee: callee)) {
+                argumentsByAddress[address] = shown
+                    + Array(repeating: AbstractValue.unknown, count: summary.provenArgumentCount - shown.count)
+                strategy = "body-floor"
+            } else if let values = sanitize(values) {
                 argumentsByAddress[address] = values
             } else if unavailableBodyInputSites.contains(address), strategy == "positional",
                       calleeByAddress[address] != nil {
