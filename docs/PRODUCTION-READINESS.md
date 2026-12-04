@@ -61,6 +61,50 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-03: loops say what happens after them and where they leave
+
+**FIXED** (eb1a313, b9e75c2, 14d7e0a; 86b76a4 is a refactor):
+
+- **A leaf whose result the tracer lost printed an empty lap** (eb1a313).
+  CFA.s164_loop_repeat read `do { } while (x9 != x8)`: the enrichment
+  returned early for a function with no calls and no known exit before
+  it noted the lap updates. Fixture lapleaf.swift.
+- **A value read after a straight-line loop was unknown** (b9e75c2), so
+  `sumAll` ended `return ?`. At the loop's way out, when only the
+  closing branch enters it, a register the lap carries is named for
+  itself (`return x0`), through blocks only that path enters; a value
+  naming a register is forgotten once the register stops holding it.
+  Exits joined from elsewhere and scratch registers decline. Fixture
+  lapexit.s.
+- **A straight-line loop that can leave early printed an empty body**
+  (14d7e0a). The lap is cut at each way out, and each piece says what it
+  updates before the test that ends it, in terms of the registers at its
+  own start. A lap that stores, calls or carries a vector register claims
+  nothing. It corrects Reconstruction.doubleUntil, whose rotated header
+  test had dropped the lap's shift. Fixture lapearly.s.
+
+**NOT A DEFECT.** The structured view folds Swift's `adds; b.vs trap`
+everywhere on purpose (ef8a939), in loops and out; the pseudo view keeps
+`trap()`. `+` is the only add spelling, for checked and wrapping adds
+alike, so no render claims wrapping arithmetic.
+
+Measured with `Tools/blast-radius.sh <6490681> <new> <out> --real
+--perf`: 34 files and 768 structured lines. 312 are libSwiftParserDiagnostics
+(and its stripped copy), mostly 62 early-exit search loops reading
+`x12 = ?` then `x8 = (x8 - 1); x11 = (x11 + 16)` (checked against
+0x1c83c: a 32-bit load the printer does not trace, then the advance);
+100 are libSwiftCompilerPluginMessageHandling and 36 libSwiftOperators,
+the same shapes; the fixtures and oracles carry the rest (lapearly,
+CFA, Reconstruction, LoopRegs, the x8-entry and Go oracles). Cost over
+4,388 renders: instructions +0.02%, footprint -0.26%. Mutation table: 20
+of 20 killed. Enforcing suite: 2,667 tests passed.
+
+**OPEN.** A loop whose counter the induction pass names (`mix`) omits
+its other registers. A rotated header drops register work for a loop
+that gets no updates. The way out of a segmented lap is not named after
+it (countBelow's `return ?`).
+
+
 ## 2026-12-03: five renders the re-score found worse are restored
 
 **FIXED** (ed908bf, 6700021, 8b79729, 969f5a0, f7bc540). The re-score
