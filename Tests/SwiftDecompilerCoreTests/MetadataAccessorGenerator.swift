@@ -100,16 +100,7 @@ import Testing
             let kind: Character
         }
 
-        static let types: [String: Entry] = {
-            var table: [String: Entry] = [:]
-            for line in data.split(separator: "\\n") {
-                let fields = line.split(separator: " ")
-                guard fields.count >= 3, let count = Int(fields[fields.count - 2]), let kind = fields.last?.first
-                else { continue }
-                table[fields.dropLast(2).joined(separator: " ")] = Entry(keyArguments: count, kind: kind)
-            }
-            return table
-        }()
+        static let types: [String: Entry] = parse(data)
 
         static let keyArguments: [String: Int] = types.mapValues(\\.keyArguments)
 
