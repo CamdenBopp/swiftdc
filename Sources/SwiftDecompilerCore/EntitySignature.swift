@@ -590,17 +590,21 @@ extension SwiftEntitySignature {
 /// Signatures by mangled name. The read is a pure function of the name, so
 /// a cached answer is the answer in any order and on any thread; a shard
 /// that grows past its bound is emptied, which costs a re-read only.
+///
+/// A signature is kept behind one reference: inline, its strings and arrays
+/// made every dictionary slot about 170 bytes, read or not.
 private final class EntitySignatureCache: @unchecked Sendable {
     static let shared = EntitySignatureCache()
 
-    private enum Entry {
-        case none
-        case read(SwiftEntitySignature)
+    private final class Box {
+        let value: SwiftEntitySignature
+        init(_ value: SwiftEntitySignature) { self.value = value }
     }
 
     private final class Shard {
         let lock = NSLock()
-        var entries: [String: Entry] = [:]
+        /// Nil for a name that states no signature.
+        var entries: [String: Box?] = [:]
     }
 
     private static let shardCount = 64
@@ -614,14 +618,13 @@ private final class EntitySignatureCache: @unchecked Sendable {
         shard.lock.lock()
         if let entry = shard.entries[mangled] {
             shard.lock.unlock()
-            if case .read(let value) = entry { return value }
-            return nil
+            return entry?.value
         }
         shard.lock.unlock()
         let value = read(mangled)
         shard.lock.lock()
         if shard.entries.count >= Self.shardBound { shard.entries.removeAll(keepingCapacity: true) }
-        shard.entries[mangled] = value.map(Entry.read) ?? .none
+        shard.entries.updateValue(value.map(Box.init), forKey: mangled)
         shard.lock.unlock()
         return value
     }
@@ -635,14 +638,24 @@ private final class EntitySignatureCache: @unchecked Sendable {
 /// present. Each printed name keeps every mangled name seen for it, and a
 /// reader that finds two with different signatures declines both
 /// (`SwiftEntitySignature.of(printed:)`).
+///
+/// It holds every name an image demangles, so a slot is kept to the two
+/// strings: nearly every printed name has one mangled name, stored inline,
+/// and the signature itself lives once, in `EntitySignatureCache`.
 final class PrintedNameBridge: Sendable {
     static let shared = PrintedNameBridge()
 
-    /// The mangled names of one printed name, and once read, the one
-    /// signature they agree on (nil when they do not, or name no entity).
-    private struct Entry {
-        var mangled: [String]
-        var resolved: SwiftEntitySignature??
+    /// The mangled names of one printed name, sorted when there are several.
+    private enum Entry {
+        case one(String)
+        case several([String])
+
+        var names: [String] {
+            switch self {
+            case .one(let name): [name]
+            case .several(let names): names
+            }
+        }
     }
 
     private final class Shard: Sendable {
@@ -662,41 +675,38 @@ final class PrintedNameBridge: Sendable {
     /// the default options.
     func register(mangled: String, printed: String) {
         shard(printed).entries.withLock { entries in
-            if let known = entries[printed] {
-                guard !known.mangled.contains(mangled) else { return }
-                entries[printed] = Entry(mangled: (known.mangled + [mangled]).sorted(), resolved: nil)
-            } else {
-                entries[printed] = Entry(mangled: [mangled], resolved: nil)
+            switch entries[printed] {
+            case nil:
+                entries[printed] = .one(mangled)
+            case .one(let known)?:
+                if known != mangled { entries[printed] = .several([known, mangled].sorted()) }
+            case .several(let known)?:
+                if !known.contains(mangled) { entries[printed] = .several((known + [mangled]).sorted()) }
             }
         }
     }
 
     /// The mangled names recorded for `printed`, sorted, or nil.
     func mangledNames(printing printed: String) -> [String]? {
-        shard(printed).entries.withLock { $0[printed]?.mangled }
+        shard(printed).entries.withLock { $0[printed]?.names }
     }
 
     /// The signature every mangled name recorded for `printed` states: nil
     /// when none is recorded, when one names no entity, or when two
-    /// disagree. Read once per printed name and kept, until another mangled
-    /// name is recorded for it.
+    /// disagree.
     func signature(printing printed: String) -> SwiftEntitySignature? {
-        let shard = shard(printed)
-        guard let entry = shard.entries.withLock({ $0[printed] }) else { return nil }
-        if let resolved = entry.resolved { return resolved }
-        var found: SwiftEntitySignature?
-        var agreed = true
-        for mangled in entry.mangled {
-            guard let signature = SwiftEntitySignature.of(mangled: mangled), found == nil || found == signature else {
-                agreed = false
-                break
+        guard let entry = shard(printed).entries.withLock({ $0[printed] }) else { return nil }
+        switch entry {
+        case .one(let mangled):
+            return SwiftEntitySignature.of(mangled: mangled)
+        case .several(let names):
+            var found: SwiftEntitySignature?
+            for mangled in names {
+                guard let signature = SwiftEntitySignature.of(mangled: mangled), found == nil || found == signature
+                else { return nil }
+                found = signature
             }
-            found = signature
+            return found
         }
-        let resolved = agreed ? found : nil
-        shard.entries.withLock { entries in
-            if entries[printed]?.mangled == entry.mangled { entries[printed]?.resolved = .some(resolved) }
-        }
-        return resolved
     }
 }

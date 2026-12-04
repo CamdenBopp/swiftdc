@@ -61,9 +61,38 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-04: the printed-name bridge keeps two strings a name
+
+**FIXED** (this commit). The bridge that maps a printed name to its
+mangled names added about 20% to the peak footprint of the two
+whole-image views of libSwiftSyntax (the OPEN item of the entry below).
+A heap snapshot at 30 s of `disasm --structured` showed why: each
+dictionary slot held a whole signature inline (9.0 MB of slots), each
+name its own array of mangled names (2.3 MB), and the signature cache a
+second copy of every signature (1.8 MB). A slot is now the printed name
+and one mangled name stored inline, a second name promotes it to a
+sorted array, and a signature lives once, behind one reference in the
+cache. The same snapshot reads 4.7 MB of slots and 2.4 MB of cache.
+
+Measured on libSwiftSyntax, release builds of c088c63e and this commit
+alternated for three rounds, medians of `/usr/bin/time -l`:
+
+| View | Footprint before | After | Instructions |
+|---|---|---|---|
+| `disasm --structured` | 227 MB | 219 MB | +0.1% |
+| `xrefs --unreferenced` | 228.5 MB | 209.1 MB | +0.1% |
+
+The outputs are identical (`cmp`). The build before the bridge existed
+measured 217 MB on the structured view, so that view is back within
+noise of it. The instructions are the signature lookups that now go
+through the cache. Mutations: 3 of 3 killed. Enforcing suite: 2,721
+tests.
+
+**OPEN.** The bridge's memory on a large app is still unmeasured.
+
 ## 2026-12-04: a parenthesised metadata value is not an argument list
 
-**FIXED** (this commit). The flat and structured views printed `()` for
+**FIXED** (c088c63e). The flat and structured views printed `()` for
 any parenthesised expression made of one metadata reference:
 `swift_dynamicCast(local_40, local_30, (), 0x4068, 6)` for the source
 type of a cast from `Any`, `mem64[x23] = ()` for the type word of an
