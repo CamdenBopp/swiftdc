@@ -70,3 +70,15 @@ private func layoutSoundStructured(_ prefix: String) async throws -> String? {
     #expect(value.contains("indirect_call(?, recovered_args: […])"), Comment(rawValue: value))
     #expect(!value.contains("recovered_args: [method lookup"), Comment(rawValue: value))
 }
+
+/// A call to an unknown target does not show an argument register still
+/// holding its own entry value as passed: `f(a, b)` through a C function
+/// pointer leaves b in x2 too, and read `recovered_args: [arg1, arg2,
+/// arg2, …]` (`layoutsound_c.c`, -O2).
+@Test func anUnknownCalleeDoesNotTakeUntouchedEntryRegistersIfPresent() async throws {
+    let path = "Fixtures/Sample/libLayoutSoundC.dylib"
+    guard FileManager.default.fileExists(atPath: path) else { return }
+    let functions = try await withStableDependencies { try await Disassembler().disassemble(path: path) }
+    let apply = try #require(functions.first { $0.displayName == "_layout_apply" }).renderStructured()
+    #expect(apply.contains("indirect_call(?, recovered_args: [arg1, arg2, …])"), Comment(rawValue: apply))
+}

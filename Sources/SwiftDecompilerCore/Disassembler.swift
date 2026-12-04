@@ -13165,6 +13165,16 @@ public struct Disassembler: Sendable {
                register < values.count {
                 values = Array(values.prefix(register))
             }
+            // An indirect call to an unknown target that finds an argument
+            // register still holding its own entry value does not show it
+            // passing that value: x2 of C's `apply(binop f, int a, int b)`
+            // still holds b at `f(a, b)`, and read `recovered_args: [arg1,
+            // arg2, arg2, …]`.
+            if calleeByAddress[address] == nil, indirectBranchRegisters[address] != nil {
+                values = values.enumerated().map { index, value in
+                    entryArgumentRegisters["x\(index)"].map { value == .argument($0) } == true ? .unknown : value
+                }
+            }
             // Which layout decided this site's arguments. `positional` (the
             // registers as the call found them, trimmed of trailing unknowns)
             // is the one stale values have historically come through.
