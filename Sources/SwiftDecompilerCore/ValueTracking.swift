@@ -4291,9 +4291,21 @@ public struct ValueTracer: Sendable {
         case .immediate(let bits): return Disassembler.renderImmediate(bits)
         case .argument(let index): return "arg\(index)"
         case .binary(let op, let lhs, let rhs):
+            // `symbol` spells an unsigned compare like a signed one and both
+            // divisions alike: an unsigned test says so, and a division or
+            // remainder, whose signedness the spelling loses, is not shown.
+            let spelled: String
+            switch op {
+            case .unsignedLess: spelled = "<\u{1D41}"
+            case .unsignedLessEqual: spelled = "<=\u{1D41}"
+            case .unsignedGreater: spelled = ">\u{1D41}"
+            case .unsignedGreaterEqual: spelled = ">=\u{1D41}"
+            case .divide, .unsignedDivide, .remainder, .unsignedRemainder: return nil
+            default: spelled = op.symbol
+            }
             guard let l = renderLapValue(lhs, registerOf: registerOf), let r = renderLapValue(rhs, registerOf: registerOf)
             else { return nil }
-            return "(\(l) \(op.symbol) \(r))"
+            return "(\(l) \(spelled) \(r))"
         case .loadedFrom(let base, let offset):
             guard let address = renderLapValue(base, registerOf: registerOf) else { return nil }
             return offset == 0 ? "mem64[\(address)]"

@@ -12,6 +12,11 @@
 //   lr_wide   the sum adds a 32-bit load, which is not traced: x5 = ?.
 //   lr_early  leaves on a zero element, not only at a trap: the lap is
 //             not straight, and nothing is claimed.
+//   lr_below  counts the elements below 10 as unsigned values (`cmp;
+//             cinc lo`): the update's test is unsigned, `<ᵁ`, and a
+//             plain `<` would count every negative element too.
+//   lr_quot   adds each element divided by x3, unsigned (`udiv`): `/`
+//             does not say which division, so x5 = ?.
     .text
     .macro count
     ldr x1, [x2]
@@ -98,4 +103,28 @@ _lr_early:
     subs x1, x1, #1
     b.ne 1b
 2:  mov x0, x5
+    ret
+
+    .globl _lr_below
+    .p2align 2
+_lr_below:
+    count
+1:  ldr x9, [x0], #8
+    cmp x9, #10
+    cinc x5, x5, lo
+    subs x1, x1, #1
+    b.ne 1b
+    mov x0, x5
+    ret
+
+    .globl _lr_quot
+    .p2align 2
+_lr_quot:
+    count
+1:  ldr x9, [x0], #8
+    udiv x9, x9, x3
+    add x5, x5, x9
+    subs x1, x1, #1
+    b.ne 1b
+    mov x0, x5
     ret

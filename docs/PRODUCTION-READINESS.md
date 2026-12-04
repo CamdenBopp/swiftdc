@@ -61,6 +61,28 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-03: a loop update says when its test is unsigned
+
+**FIXED** (this commit). The per-lap register updates printed each
+operator with its plain symbol, which spells an unsigned compare like a
+signed one and both divisions alike. The re-score caught coll3.mod3 at
+-O: `mul x13, x9, x11; cmp x13, x12; cinc x8, x8, lo` read `x8 = (((x9 *
+0xaaaaaaaaaaaaaaab) < 0x5555555555555556) ? (x8 + 1) : x8)`. Read as
+signed, the product for 1 is negative and 1 counts as a multiple of 3.
+
+An unsigned compare in an update now reads `<ᵁ`, `<=ᵁ`, `>ᵁ` or `>=ᵁ`,
+as everywhere else. A division or remainder, whose spelling does not say
+which it is, is not shown: that register's update reads `x5 = ?`.
+loopregs.s gains `lr_below` (`cmp; cinc lo`) and `lr_quot` (`udiv`).
+
+Measured with `Tools/blast-radius.sh <d812a50> <new> <out> --real
+--perf`: 3 files, 6 lines in the structured and pseudo views. Besides
+the two new fixture cases, `CFA.s166_loop_gcd` at -O and -Osize gains
+`x8 = x10; x10 = ?`. Its remainder update read the old x8 while x8's read
+the old x10, a cycle like a swap, so nothing was printed; with the
+remainder not shown, `x10 = ?` reads nothing and the order exists. Cost
+over 4,360 renders: instructions +0.01%, footprint +0.19%.
+
 ## 2026-12-03: the Ghidra comparison re-scored at c7903f8
 
 **MEASURED.** Same pinned corpus (173 dylibs, all matching the
@@ -81,7 +103,7 @@ invented.
 
 The re-score found these, each checked against the disassembly:
 
-- **OPEN (soundness), fixed next.** coll3.mod3 at -O: the per-lap update
+- **FIXED (soundness) in the next commit.** coll3.mod3 at -O: the per-lap update
   printed `cmp x13, x12; cinc x8, x8, lo` as `(… < 0x5555555555555556) ?
   …`, a signed test for an unsigned one. The loop-update printer used
   the operator's plain symbol.

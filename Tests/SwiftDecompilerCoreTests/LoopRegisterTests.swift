@@ -32,6 +32,9 @@ private func updates(_ lines: [String]?) -> [String] {
     // A Double sum and a 32-bit load are not traced, and say they change.
     #expect(updates(bodies["_lr_float"]) == ["d0 = ?; x0 = (x0 + 8); x1 = (x1 - 1)"])
     #expect(updates(bodies["_lr_wide"]) == ["x0 = (x0 + 4); x1 = (x1 - 1); x5 = ?"])
+    // `cmp x9, #10; cinc x5, x5, lo`: an unsigned test. `udiv`: not shown.
+    #expect(updates(bodies["_lr_below"]) == ["x1 = (x1 - 1); x5 = ((mem64[x0] <\u{1D41} 10) ? (x5 + 1) : x5); x0 = (x0 + 8)"])
+    #expect(updates(bodies["_lr_quot"]) == ["x0 = (x0 + 8); x1 = (x1 - 1); x5 = ?"])
 }
 
 @Test func aLapThatIsNotStraightOrStoresOrCallsClaimsNothingIfPresent() async throws {
@@ -62,6 +65,13 @@ private func updates(_ lines: [String]?) -> [String] {
     #expect(text(.loadedFrom(.local(100), offset: -8)) == "mem64[x8 - 0x8]")
     #expect(text(.binary(.add, .local(101), .unknown)) == nil)
     #expect(text(.local(7)) == nil)
+    for (op, spelled) in [(AbstractBinaryOperator.unsignedLess, "<\u{1D41}"), (.unsignedLessEqual, "<=\u{1D41}"),
+                          (.unsignedGreater, ">\u{1D41}"), (.unsignedGreaterEqual, ">=\u{1D41}"), (.less, "<")] {
+        #expect(text(.binary(op, .local(101), .immediate(9))) == "(x0 \(spelled) 9)")
+    }
+    for op in [AbstractBinaryOperator.divide, .unsignedDivide, .remainder, .unsignedRemainder] {
+        #expect(text(.binary(op, .local(101), .local(100))) == nil)
+    }
 }
 
 @Test func aRegisterReadBeforeItIsWrittenIsCarried() throws {
