@@ -10254,7 +10254,10 @@ public struct Disassembler: Sendable {
 
     static func isCallFreeValue(_ value: AbstractValue, callSites: UnsafeMutablePointer<Set<UInt64>>? = nil) -> Bool {
         switch value {
-        case .immediate, .address, .argument, .argumentField, .selfFieldValue, .frame, .local:
+        // A run-time sized stack buffer is a frame address like `.frame`:
+        // before it had its own case it was frame arithmetic, and a
+        // C return that leaves it in x0 read `x0 = (local_20 - …)`.
+        case .immediate, .address, .argument, .argumentField, .selfFieldValue, .frame, .local, .stackBuffer:
             return true
         case .callResult(let site):
             guard let callSites else { return false }
