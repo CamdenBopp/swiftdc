@@ -1,0 +1,29 @@
+# Fixed
+
+What has landed, newest first: the date, the commit on `dev`, the id of
+the issue or sprint it closes, one line on the behaviour, and the test
+that guards it. A partial fix says what is left and keeps its remainder in
+[issues.md](issues.md). The full record of each (mechanism, numbers,
+blast radius, mutations) is the commit message and its entry in
+[PRODUCTION-READINESS.md](PRODUCTION-READINESS.md). The procedure is in
+[CLAUDE.md](../CLAUDE.md#tracking-files).
+
+This file starts on 2026-12-03. Earlier fixes are in the readiness
+document, [ABI-SPRINTS.md](ABI-SPRINTS.md)'s status column and `git log`.
+
+| Date | Commit | Closes | Behaviour | Guarded by |
+|---|---|---|---|---|
+| 2026-12-04 | e034006e | found in passing (ENTRY family, enum self) | A nonmutating method or getter of a no-payload enum reads its tag from the register after its formals, instead of `return ?` | EnumSelfTests |
+| 2026-12-04 | 8b3a460f | follow-up of s08-2 | A call places a one-word payload enum argument and the Int after it, instead of `(?, ?)` | WordEnumTests |
+| 2026-12-04 | 28c48728 | s08-1, part 2 of 4 | A returned select of enum tags names its cases. Left: stores and ordered compares | EnumArgumentTests |
+| 2026-12-04 | e2d9ba6b | s08-1, part 1 of 4 | A no-payload enum constant argument is named by its case, not its tag | EnumArgumentTests |
+| 2026-12-04 | 1f11f616 | s16-3 | A jump table indexed by a copy of the guarded 32-bit subject is recovered | WordSwitchTests |
+| 2026-12-04 | caf1fb43 | found while fixing s09-2 | A literal keeps its leading byte order mark | LiteralEscapeTests |
+| 2026-12-04 | 338e6d6f | s09-2 | Invisible and bidirectional scalars in a literal are escaped | LiteralEscapeTests |
+| 2026-12-04 | 0871885a | s08-2, and the enum part of s08-5 | A one-word payload enum formal is seeded as one integer register | WordEnumTests |
+| 2026-12-04 | bc9316f1 | owner request: memory of the printed-name bridge | The bridge keeps two strings a name: libSwiftSyntax structured 227 to 219 MB, xrefs 228.5 to 209.1 MB | EntitySignatureTests |
+| 2026-12-04 | c088c63e | s12-1 | A parenthesised metadata value survives where a call's arguments are stripped | AnyMetadataTests |
+| 2026-12-04 | f8e027cd | s07-1, TAILRET | A tail-called function's result is returned when its tree declares one | EntitySignatureTests |
+| 2026-12-03 | 55a2ac4a | s01-1 | Whether a getter takes arguments is decided from the mangled tree | EntitySignatureTests |
+| 2026-12-03 | 9eac4af9 | LAZYWT at -O | A stored register a hidden runtime call last wrote reads `?`. Left: the -Onone copy, in flight | LazyWitnessCacheTests |
+| 2026-12-03 | 17214319 | LEAFADJ | A leaf whose ResumeParent load is interleaved with its result is accepted | AsyncLeafAwaitTests |

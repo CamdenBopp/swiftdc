@@ -341,6 +341,52 @@ the one right after:
 
 Also update `docs/INSTRUMENTATION.md` when the event catalogue changes.
 
+## Tracking files
+
+Three files in `docs/` say where every known problem stands. They are
+updated as part of the work, never afterwards from memory:
+
+- [docs/issues.md](docs/issues.md): everything open that nobody is
+  working on. The open rows of the sprint queue, the sweep triage, and
+  anything found in passing.
+- [docs/in_flight.md](docs/in_flight.md): work that has started and has
+  not landed.
+- [docs/fixed.md](docs/fixed.md): what landed, newest first, with its
+  commit.
+
+The procedure:
+
+1. **Before starting an item**, move it from issues.md to in_flight.md:
+   its id, where it came from, the date, what was reproduced and on which
+   commit.
+2. **While working**, keep the in-flight entry current: the change so
+   far, the files it touches, what is verified, what is left. Update it
+   when the state changes, and before any long-running step, so a session
+   that dies leaves a true record.
+3. **When the commit lands**, add a row to fixed.md (date, hash, id,
+   behaviour, guarding test), delete the in-flight entry, and put any
+   remainder back in issues.md. These edits go in the code commit or the
+   one right after, with the readiness entry.
+4. **Anything noticed in passing** gets an issues.md entry the same day,
+   under "Found in passing". Record it and keep going: a side finding is
+   fixed out of order only when it blocks the item in hand, and the
+   in-flight entry says so.
+5. **A lead that does not reproduce** is recorded as checked, with the
+   date and commit, so it is not chased twice.
+
+Annotate every entry. It names its id, its source (a sprint card, a
+sweep, a file read), the evidence (fixture, function, the render), and a
+status with the date and commit it was last checked at. "Open" without a
+reproduction says "not reproduced". Never mark something fixed on the
+strength of a missing symptom: say the symptom was not seen and that no
+commit cites it.
+
+The order of work is the sprint queue in
+[docs/ABI-SPRINTS.md](docs/ABI-SPRINTS.md), with soundness items from
+issues.md jumping it as phase 1 does. PRODUCTION-READINESS.md stays the
+engineering record of each fix; these three files are the index of what
+is open, moving and done.
+
 ## Privacy: this repository is public
 
 - Never commit a private app's code, string literals, function bodies or
