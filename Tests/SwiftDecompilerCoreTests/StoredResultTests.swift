@@ -66,8 +66,9 @@ func aStoredCallResultIsBoundAndNamedAtItsStoreIfPresent(image: String) async th
         #expect(made.contains("mem64[x0 + 0x10] = 0"), "\(image): \(made)")
     }
     // A metadata accessor is no call a reader sees: nothing is bound, and
-    // the store keeps its register sooner than spell the accessor out.
-    #expect(try body("keepType") == ["mem64[arg0] = x0"])
+    // with no statement showing what wrote x0 its register names nothing
+    // either, so the store declines.
+    #expect(try body("keepType") == ["mem64[arg0] = ?"])
     // Never a bare register on the right of a store.
     for name in ["keepMe", "keepOther", "keepPlain", "keepTwice", "keepLater", "keepScaled", "keepBoth", "keepFormal"] {
         for line in try body(name) {

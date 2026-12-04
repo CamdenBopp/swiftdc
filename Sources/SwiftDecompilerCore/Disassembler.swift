@@ -16967,7 +16967,7 @@ public struct Disassembler: Sendable {
         }
 
         /// value at the store); an indexed address is `base[?]`.
-        func memoryWriteStatement(_ write: MemoryWrite) -> String {
+        func memoryWriteStatement(_ write: MemoryWrite, storeIndex: Int?) -> String {
             func rendered(_ value: AbstractValue, register: String?, stored: Bool = false) -> String {
                 // A call's result is named by its register here: spelled out,
                 // `mem64[r0 + 0x28] = makeBox()` read as a second call.
@@ -16976,10 +16976,28 @@ public struct Disassembler: Sendable {
                 var calls = Set<UInt64>()
                 collectCallResults(in: value, into: &calls)
                 if !calls.isEmpty, !(stored && calls.allSatisfy({ boundResultSites[$0] != nil })) {
-                    return register ?? "?"
+                    return named(register, stored: stored)
                 }
                 let text = renderValue(sanitizeValue(value), depth: 0)
-                return text == "?" || text.isEmpty ? (register ?? "?") : text
+                return text == "?" || text.isEmpty ? named(register, stored: stored) : text
+            }
+            /// The register stands for the value only where a statement
+            /// shows what last wrote it. A hidden runtime call has none:
+            /// `___swift_instantiateConcreteTypeFromMangledName` read `if
+            /// (?) { mem64[arg0] = x0 }`, x0 being the hidden
+            /// `swift_getTypeByMangledNameInContext2` result.
+            func named(_ register: String?, stored: Bool) -> String {
+                guard let register else { return "?" }
+                if stored, let index = storeIndex,
+                   let site = Self.callLastWriting(register, before: index, in: function.instructions,
+                                                   blockStarts: enteredAddresses),
+                   boundResultSites[site] == nil,
+                   calleeByAddress[site].map({
+                       isRuntimeNoise($0, at: site) || DisassembledFunction.isGenericPlumbingCallee($0)
+                   }) ?? false {
+                    return "?"
+                }
+                return register
             }
             var base = rendered(write.base, register: write.baseRegister)
             if let register = write.indexRegister {
@@ -17111,7 +17129,7 @@ public struct Disassembler: Sendable {
                         : write.indexed ? "unresolved" : "address"
                     if let update { noteStatement(.assignment(update)) }
                     if let initialization { noteStatement(.assignment(initialization)) }
-                    if level == "address" { noteStatement(.assignment(memoryWriteStatement(write))) }
+                    if level == "address" { noteStatement(.assignment(memoryWriteStatement(write, storeIndex: instructionIndexByAddress[insn.address]))) }
                 } else {
                     level = "unanalysed"
                 }
@@ -17642,6 +17660,43 @@ public struct Disassembler: Sendable {
             )
         }
         return function.replacingInstructions(instructions).retainingCFG(cfg)
+    }
+
+    /// The call that last wrote `register` (as a store prints it: `x0`,
+    /// `w3`, `d0`) before the instruction at `index`, in straight-line code
+    /// of its own block. Nil when another instruction writes it first, the
+    /// block starts first, or the register survives a call (x19-x28, the
+    /// low half of v8-v15).
+    static func callLastWriting(
+        _ register: String, before index: Int, in instructions: [Instruction], blockStarts: Set<UInt64>
+    ) -> UInt64? {
+        guard let bank = register.first, let number = Int(register.dropFirst()) else { return nil }
+        // A `where` clause binds only a case's last pattern, so each bank
+        // tests its own range.
+        let key: String
+        if "xw".contains(bank), number <= 17 {
+            key = "x\(number)"
+        } else if "qds".contains(bank), number < 8 || number > 15 {
+            key = "v\(number)"
+        } else {
+            return nil
+        }
+        var position = index
+        while position > 0, position < instructions.count {
+            if blockStarts.contains(instructions[position].address) { return nil }
+            position -= 1
+            let prior = instructions[position]
+            if prior.controlFlow == .call { return prior.address }
+            guard prior.controlFlow == nil || prior.controlFlow == .sequential, let detail = prior.detail
+            else { return nil }
+            if detail.operands.contains(where: {
+                if case .register(let written) = $0.operand { return $0.isWritten && written.key == key }
+                return false
+            }) {
+                return nil
+            }
+        }
+        return nil
     }
 
     /// The `memN[...] = value` statements of a function the full enrichment

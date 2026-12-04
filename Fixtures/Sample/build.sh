@@ -1973,3 +1973,6 @@ $SWIFTC -parse-as-library -Onone -emit-library -module-name HofClosure hofclosur
 
 echo "==> subscript accessors: the setter's new value, the getter's self after its indices, the coroutine's buffer (subscriptabi.swift, -O)"
 $SWIFTC -parse-as-library -O -emit-library -module-name SubscriptABI subscriptabi.swift -o libSubscriptABI.dylib
+
+echo "==> a lazy witness table accessor's cache store of a hidden call's result (lazywitnesscache.swift, -O)"
+$SWIFTC -parse-as-library -O -emit-library -module-name LazyWitnessCache lazywitnesscache.swift -o libLazyWitnessCache.dylib
