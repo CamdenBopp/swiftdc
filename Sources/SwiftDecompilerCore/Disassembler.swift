@@ -9736,6 +9736,13 @@ public struct Disassembler: Sendable {
                 // with it: `take(a, .only, b)` read `take(arg0, ?, ?)`. A
                 // resilient one is passed by address.
                 (kind, registers) = (.aggregate(integers: 0, floats: 0), 1)
+            } else if enumCaseIndex.isOneWordPayloadEnum(type) {
+                // A payload enum that is one word with its tag inside it
+                // is one i64 (as `swiftArgumentRegisters` seeds it): the
+                // caller passes that word in the next integer register.
+                // Unplaced, it took the Int after it too:
+                // `exprThen(e, 7)` read `exprThen(?, ?)`.
+                (kind, registers) = (.integer, 1)
             // A complete storage layout does not prove a newly admitted
             // operator's aggregate ABI. A resilient two-Int value is passed
             // by address, so sizing it as two integer registers reads the

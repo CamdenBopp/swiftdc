@@ -61,9 +61,31 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-04: a call places a one-word payload enum argument
+
+**FIXED** (this commit). A call to a function taking a one-word payload
+enum placed none of its arguments: `exprThen(e, 7)` over an `indirect
+enum Expr` read `WordEnum.exprThen(?, ?)`, the enum unplaced and the
+Int after it lost with it (fixture wordenum.swift, -Onone and -O).
+0871885a proved such an enum one integer register at a function's
+entry; the call layout now places it the same way, so the callers read
+`exprThen(arg0, 7)`, `chainThen(arg0, (arg1 + 1))` and, for the null
+word of `.end`, `chainThen(0, 4)`. A resilient enum and one the index
+does not hold stay unplaced.
+
+Measured with `Tools/blast-radius.sh <28c48728> <new> <out> --real
+--perf`: structured and pseudo 2 files and 12 lines each, listing 2 and
+18, JSON 2 and 54, all of them the fixture's three callers. No other
+fixture and no swift-syntax dylib calls such a function with a proven
+layout. Cost -0.00% instructions. Mutations: 3 of 3 killed. Enforcing
+suite: 2,734 tests.
+
+**OPEN.** A one-word payload enum constant other than the null word
+prints as its raw word, and a payload enum result is still `return ?`.
+
 ## 2026-12-04: a returned choice of enum cases names them
 
-**FIXED** (this commit). A function returning one of two no-payload
+**FIXED** (28c48728). A function returning one of two no-payload
 enum cases printed their tags: `flag ? .east : .west` of `Heading: Int
 { north = 1, east = 2, south = 4, west = 8 }` read `return (!arg0 ? 3 :
 1)`, the tags of `.west` and `.east`, which read as raw values of no
@@ -197,8 +219,6 @@ tag (leaf is 0, node 1). Cost +0.03% instructions, +0.30% footprint.
 Mutations: 10 of 10 killed. Enforcing suite: 2,725 tests.
 
 **OPEN.**
-- A call's layout does not place such an enum yet, so a caller still
-  lists its arguments positionally.
 - A payload enum result is not rendered (`mkTree` reads `return ?`), and
   a payload loaded from a case's box is not named (`wtTree(?)`).
 - A no-payload enum's value still prints as its tag outside a call's

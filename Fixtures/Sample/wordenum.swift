@@ -82,3 +82,10 @@ public indirect enum Tree<T> {
 @inline(never) public func treeThen(_ t: Tree<Int>, _ k: Int) -> Int {
     k &* 17
 }
+
+// Callers. Each passes the enum's one word and then the Int:
+// exprThen(e, 7), chainThen(c, k + 1), and chainThen(.end, 4), where
+// .end is the null word.
+@inline(never) public func forwardExpr(_ e: Expr) -> Int { exprThen(e, 7) }
+@inline(never) public func forwardChain(_ c: Chain, _ k: Int) -> Int { chainThen(c, k &+ 1) }
+@inline(never) public func callEnd() -> Int { chainThen(.end, 4) }

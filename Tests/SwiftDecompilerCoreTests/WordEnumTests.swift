@@ -80,3 +80,41 @@ private let wordEnumImages = ["Onone", "O"].map { "Fixtures/Sample/libWordEnum.\
         }
     }
 }
+
+/// The call layout on its own: a one-word payload enum takes one integer
+/// register and the Int after it the next. An enum the index does not
+/// hold, or a resilient one, is unplaced with everything after it.
+@Test func aCallPlacesAOneWordPayloadEnumInOneIntegerRegister() throws {
+    func layout(_ cases: EnumCaseIndex) -> Disassembler.SwiftArgumentLayout? {
+        Disassembler.swiftCallArgumentLayout(
+            callee: "M.f(Swift.Int, M.Expr, Swift.Int) -> Swift.Int",
+            enumCaseIndex: cases, classTypeIndex: ClassTypeIndex())
+    }
+    let placed = try #require(layout(EnumCaseIndex(oneWordPayloadEnums: ["M.Expr"])))
+    #expect(placed.slots.map(\.type) == ["Swift.Int", "M.Expr", "Swift.Int"])
+    #expect(placed.slots.map(\.registers) == [1, 1, 1])
+    #expect(placed.slots.allSatisfy { $0.kind == .integer })
+    #expect(placed.unplaced == 0)
+    for cases in [EnumCaseIndex(oneWordPayloadEnums: ["M.Other"]),
+                  EnumCaseIndex(resilientEnums: ["M.Expr"], oneWordPayloadEnums: ["M.Expr"])] {
+        let declined = try #require(layout(cases))
+        #expect(declined.slots.map(\.type) == ["Swift.Int"])
+        #expect(declined.unplaced == 2)
+    }
+}
+
+/// wordenum.swift at both levels: a caller passes the enum's word and
+/// then the Int. Unplaced, the enum took the Int with it: `exprThen(?, ?)`.
+@Test func aCallPassesAOneWordPayloadEnumAndTheIntAfterItIfPresent() async throws {
+    for path in wordEnumImages {
+        guard FileManager.default.fileExists(atPath: path) else { continue }
+        let functions = try await withStableDependencies { try await Disassembler().disassemble(path: path) }
+        func body(_ name: String) throws -> String {
+            try #require(functions.first { $0.displayName.hasPrefix("WordEnum.\(name)(") }).renderStructured()
+        }
+        #expect(try body("forwardExpr").contains("return WordEnum.exprThen(arg0, 7)"))
+        #expect(try body("forwardChain").contains("return WordEnum.chainThen(arg0, (arg1 + 1))"))
+        // .end is the null word.
+        #expect(try body("callEnd").contains("return WordEnum.chainThen(0, 4)"))
+    }
+}
