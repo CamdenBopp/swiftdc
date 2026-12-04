@@ -13252,6 +13252,10 @@ public struct Disassembler: Sendable {
         }
         // In address order: each site records an `abi.argument-layout`
         // probe event, and Dictionary order changes with every process.
+        // The registers some instruction before the current site writes,
+        // scanned forward as the sites go in address order.
+        var writtenBeforeSite: Set<String> = []
+        var writeScan = 0
         for (address, site) in sites.sorted(by: { $0.key < $1.key }) {
             let hasAsyncIsolationPrefix = Self.hasUnprovenAsyncIsolationPrefix(
                 callee: calleeByAddress[address], target: callTargets[address], index: asyncIndex)
@@ -13279,9 +13283,31 @@ public struct Disassembler: Sendable {
             // passing that value: x2 of C's `apply(binop f, int a, int b)`
             // still holds b at `f(a, b)`, and read `recovered_args: [arg1,
             // arg2, arg2, …]`.
+            // Only a register nothing before the call writes is untouched:
+            // `ldr x0, [sp]; blr x8` reloads the entry value it spilled and
+            // passes it on purpose (ThickResult.onceC). The tracer clears
+            // x0-x17 at every call, so an entry value after one was set again
+            // by an instruction this scan sees.
             if calleeByAddress[address] == nil, indirectBranchRegisters[address] != nil {
+                while writeScan < function.instructions.count, function.instructions[writeScan].address < address {
+                    let insn = function.instructions[writeScan]
+                    if let detail = insn.detail {
+                        // Missing access flags cannot prove a register untouched.
+                        writtenBeforeSite.formUnion(detail.writtenRegisterKeys)
+                        for info in detail.operands where info.access == 0 {
+                            if let register = info.operand.register, register.kind == .gpr { writtenBeforeSite.insert(register.key) }
+                        }
+                    } else {
+                        writtenBeforeSite.formUnion((0...17).map { "x\($0)" })
+                    }
+                    writeScan += 1
+                }
                 values = values.enumerated().map { index, value in
-                    entryArgumentRegisters["x\(index)"].map { value == .argument($0) } == true ? .unknown : value
+                    let key = "x\(index)"
+                    guard !writtenBeforeSite.contains(key),
+                          entryArgumentRegisters[key].map({ value == .argument($0) }) == true
+                    else { return value }
+                    return .unknown
                 }
             }
             // Which layout decided this site's arguments. `positional` (the

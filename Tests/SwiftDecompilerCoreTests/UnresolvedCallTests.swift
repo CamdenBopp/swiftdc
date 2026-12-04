@@ -58,6 +58,8 @@ import Testing
     let text = functions.map { $0.renderStructured() }.joined(separator: "\n")
     #expect(text.contains("recovered_args: […]"), "\(text)")
     #expect(!text.contains("recovered_args: []"), "\(text)")
-    #expect(text.contains("recovered_args: [arg1, arg2, arg2, …]"), "\(text)")
+    // `callReg`'s x2 still holds its own entry value at the call: nothing
+    // set it up for the callee, so it is not listed.
+    #expect(text.contains("recovered_args: [arg1, arg2, …]"), "\(text)")
 }
 
