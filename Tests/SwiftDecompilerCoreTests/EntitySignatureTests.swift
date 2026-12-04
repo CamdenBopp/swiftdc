@@ -161,6 +161,49 @@ struct EntitySignatureTests {
         #expect(bridge.signature(printing: "U") == nil)
     }
 
+    /// A final class's methods take self in x20. The receiver type came
+    /// from the printed name, where `withdraw(Swift.Int) throws -> Swift.Int`
+    /// kept its `throws` past `stripSignature`: no type was found, and
+    /// `self.balance -= amount` read `mem64[x20 + 0x10] = x0` (-O) or
+    /// `mem64[x9 + 0x10] = x8` (-Onone) (entitysignature.swift).
+    @Test(arguments: ["Onone", "O"])
+    func aThrowingMethodSeedsItsSelfIfPresent(level: String) async throws {
+        let path = "Fixtures/Sample/libEntitySignature.\(level).dylib"
+        guard FileManager.default.fileExists(atPath: path) else { return }
+        let functions = try await withStableDependencies { try await Disassembler(preset: .default).disassemble(path: path) }
+        let text = try #require(functions.first {
+            $0.displayName == "EntitySignature.Account.withdraw(Swift.Int) throws -> Swift.Int"
+        }).renderStructured()
+        #expect(text.contains("if (self.balance >= arg0)"), Comment(rawValue: text))
+        #expect(text.contains("self.balance -= arg0"), Comment(rawValue: text))
+    }
+
+    /// The receiver type of a member, from its context in the tree. A
+    /// merged function is one body for members of perhaps several types,
+    /// and a specialization or a thunk binds x20 its own way.
+    @Test func aMembersSelfTypeIsItsContext() throws {
+        let disassembler = Disassembler()
+        func named(_ mangled: String) throws -> String { try #require(disassembler.demangle(mangled)) }
+        let throwing = try named("$s4main1CC1fyS2iKF")
+        #expect(Disassembler.qualifiedSelfTypeFromDemangledName(throwing) == "main.C")
+        #expect(Disassembler.selfTypeFromDemangledName(throwing) == "C")
+        // The merged function of the same method.
+        let merged = try named("$s4main1CC1fyS2iKFTm")
+        #expect(merged.hasPrefix("merged "))
+        #expect(Disassembler.qualifiedSelfTypeFromDemangledName(merged) == nil)
+        // A static member's x20 is the metatype.
+        let isCancelled = try named("$sScTss5NeverORs_rlE11isCancelledSbvgZ")
+        #expect(Disassembler.selfTypeFromDemangledName(isCancelled) == nil)
+        // A closure has no receiver, whatever its enclosing function's.
+        let closure = try named("$s10ClassParam11makeClosureySiycAA6HolderCFSiycfU_")
+        #expect(Disassembler.selfTypeFromDemangledName(closure) == nil)
+        // A free function answers the module, as the printed parse does,
+        // so the answer never depends on whether the name has a tree.
+        let free = try named("$s6sample3runyyF")
+        #expect(Disassembler.selfTypeFromDemangledName(free) == "sample")
+        #expect(Disassembler.qualifiedSelfTypeFromDemangledName(free) == nil)
+    }
+
     /// Every Swift symbol of every fixture: the tree's facts beside the
     /// printed-name parse's, by disagreement class. Set
     /// `SWIFTDC_SIGNATURE_AUDIT` to a file to write the list, and

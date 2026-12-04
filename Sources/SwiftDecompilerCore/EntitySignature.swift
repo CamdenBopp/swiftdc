@@ -23,7 +23,9 @@ struct SwiftEntitySignature: Sendable, Equatable {
         case function
         case getter, setter, modify, read
         case subscriptGetter, subscriptSetter, subscriptModify, subscriptRead
-        /// Any other accessor (`willSet`, `didSet`, an addressor, `init`).
+        /// A property's `init` accessor.
+        case initAccessor
+        /// Any other accessor (`willSet`, `didSet`, an addressor).
         case otherAccessor
         case allocator, constructor
         case destructor, deallocator
@@ -62,11 +64,21 @@ struct SwiftEntitySignature: Sendable, Equatable {
     let kind: Kind
     let wrappers: Wrappers
     let isStatic: Bool
-    /// The nominal type the entity is a member of, printed (`M.C`,
-    /// `Swift.Task`): an extension's extended type, without its module or
-    /// its clause. Nil for a free function, a closure, or anything whose
-    /// context is no nominal type.
-    let contextType: String?
+    /// The nominal type the entity is a member of, one component per
+    /// level from its module (`["M", "Outer", "C"]`, `["Swift", "Task"]`):
+    /// an extension's extended type, without the extension's module or its
+    /// clause. A private type's component prints as the name does, `(C in
+    /// _HASH)`. Nil for a free function, a closure, or a member of a type
+    /// declared inside a function, whose context has no such path.
+    let contextComponents: [String]?
+    /// Whether the entity is declared at the top level of its module: a
+    /// free function or a global variable's accessor.
+    let contextIsModule: Bool
+    /// That module's name, for such an entity.
+    let contextModule: String?
+
+    /// `contextComponents` joined, as the name prints the type (`M.C`).
+    var contextType: String? { contextComponents?.joined(separator: ".") }
     /// The declared formals in source order, each printed as the name
     /// prints it (`Swift.Int`, `inout Swift.Int`, `Swift.Int...`), without
     /// labels. A setter's new value comes first, then a subscript's
@@ -110,16 +122,19 @@ struct SwiftEntitySignature: Sendable, Equatable {
     /// explode `self`, a thunk or witness binds it its own way, and an
     /// initializer's x20 depends on its kind, so none of them is one.
     var isInstanceMember: Bool {
-        guard !isStatic, contextType != nil else { return false }
+        guard !isStatic, contextComponents != nil else { return false }
+        // A merged function is one body for several functions, perhaps of
+        // several types: its x20 is an instance of whichever called it.
         guard wrappers.isDisjoint(with: [
-            .specialization, .partialApplyForwarder, .dispatchThunk, .protocolWitness, .objCThunk,
+            .specialization, .merged, .partialApplyForwarder, .dispatchThunk, .protocolWitness, .objCThunk,
             .asyncFunctionPointer, .resumePartialFunction, .suffix, .otherAttribute,
         ]) else { return false }
         switch kind {
         case .function, .getter, .setter, .modify, .read, .subscriptGetter, .subscriptSetter,
-             .subscriptModify, .subscriptRead, .otherAccessor, .destructor, .deallocator:
+             .subscriptModify, .subscriptRead, .initAccessor, .destructor, .deallocator:
             return true
-        case .allocator, .constructor, .explicitClosure, .implicitClosure, .variableInitializer, .other:
+        case .otherAccessor, .allocator, .constructor, .explicitClosure, .implicitClosure, .variableInitializer,
+             .other:
             return false
         }
     }
@@ -259,7 +274,9 @@ extension SwiftEntitySignature {
         let wrappers: Wrappers
         let isStatic: Bool
         var kind: Kind = .other
-        var contextType: String?
+        var contextComponents: [String]?
+        var contextIsModule = false
+        var contextModule: String?
         var formals: [String]?
         var result: String?
         var resultIsFunctionType = false
@@ -276,7 +293,8 @@ extension SwiftEntitySignature {
 
         var signature: SwiftEntitySignature {
             SwiftEntitySignature(
-                kind: kind, wrappers: wrappers, isStatic: isStatic, contextType: contextType, formals: formals,
+                kind: kind, wrappers: wrappers, isStatic: isStatic, contextComponents: contextComponents,
+                contextIsModule: contextIsModule, contextModule: contextModule, formals: formals,
                 result: result, resultIsFunctionType: resultIsFunctionType, isAsync: isAsync,
                 isThrowing: isThrowing, thrownType: thrownType, hasGenericSignature: hasGenericSignature,
                 isConstrainedExtension: isConstrainedExtension)
@@ -287,27 +305,25 @@ extension SwiftEntitySignature {
         /// for a local entity) has no nominal context.
         mutating func readContext(_ node: Node?) -> Bool {
             guard let node else { return false }
+            contextComponents = nil
+            contextIsModule = false
+            contextModule = nil
             switch node.kind {
             case .module:
-                contextType = nil
+                contextIsModule = true
+                contextModule = node.text
             case .class, .structure, .enum, .protocol, .typeAlias, .otherNominalType:
-                contextType = SwiftEntitySignature.printed(node)
+                contextComponents = SwiftEntitySignature.components(of: node)
             case .extension:
                 // [module, extended type, generic signature?]
                 guard node.children.count >= 2 else { return false }
-                let extended = node.children[1]
-                switch extended.kind {
-                case .class, .structure, .enum, .protocol, .typeAlias, .otherNominalType:
-                    contextType = SwiftEntitySignature.printed(extended)
-                default:
-                    contextType = nil
-                }
+                contextComponents = SwiftEntitySignature.components(of: node.children[1])
                 if node.children.count >= 3, node.children[2].kind == .dependentGenericSignature {
                     isConstrainedExtension = true
                     hasGenericSignature = true
                 }
             default:
-                contextType = nil
+                break
             }
             return true
         }
@@ -358,6 +374,8 @@ extension SwiftEntitySignature {
                     kind = .modify
                 case .readAccessor, .yieldingBorrowAccessor:
                     kind = .read
+                case .initAccessor:
+                    kind = .initAccessor
                 default:
                     kind = .otherAccessor
                 }
@@ -398,6 +416,41 @@ extension SwiftEntitySignature {
                 return false
             }
             return true
+        }
+    }
+
+    /// A nominal type's path from its module, one component per level,
+    /// or nil when it is declared inside a function or its name is not one
+    /// this spells as the printed name does.
+    private static func components(of nominal: Node) -> [String]? {
+        switch nominal.kind {
+        case .class, .structure, .enum, .protocol, .typeAlias, .otherNominalType:
+            break
+        default:
+            return nil
+        }
+        guard nominal.children.count == 2 else { return nil }
+        let parent = nominal.children[0], name = nominal.children[1]
+        let component: String
+        switch name.kind {
+        case .identifier:
+            guard let text = name.text, !text.isEmpty else { return nil }
+            component = text
+        case .privateDeclName:
+            component = printed(name)
+        default:
+            return nil
+        }
+        switch parent.kind {
+        case .module:
+            guard let module = parent.text, !module.isEmpty else { return nil }
+            return [module, component]
+        case .extension:
+            guard parent.children.count >= 2, let outer = components(of: parent.children[1]) else { return nil }
+            return outer + [component]
+        default:
+            guard let outer = components(of: parent) else { return nil }
+            return outer + [component]
         }
     }
 

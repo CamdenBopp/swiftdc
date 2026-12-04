@@ -7303,6 +7303,25 @@ public struct Disassembler: Sendable {
     /// among them, or nil when the name does not denote an instance member.
     private static func selfTypeComponents(_ name: String?) -> (parts: [String], typeIndex: Int)? {
         guard let name else { return nil }
+        // The mangled name says which entity this is and whose member, so
+        // nothing in its printed signature can be mistaken for the type:
+        // `M.Account.withdraw(Swift.Int) throws -> Swift.Int` kept its
+        // `throws` past `stripSignature`, and `M.Account.scaled<A where A:
+        // Swift.BinaryInteger>(A)` split its clause at the dot, so neither
+        // named a type and self went unseeded.
+        if let signature = SwiftEntitySignature.of(printed: name) {
+            // A module-level function or accessor: the module, as the
+            // printed parse gives it, which no field map is keyed by. Kept so
+            // an answer never depends on whether the name has a tree.
+            if signature.contextIsModule, let module = signature.contextModule, !signature.isStatic,
+               signature.wrappers.isEmpty,
+               [.function, .getter, .setter, .modify, .read].contains(signature.kind) {
+                return ([module], 0)
+            }
+            guard signature.isInstanceMember, let parts = signature.contextComponents, !parts.isEmpty
+            else { return nil }
+            return (parts, parts.count - 1)
+        }
         // Cut the return clause and property type first, so `foo(a: Dog.Kind)`
         // and `... : Swift.String` are not mined for type names.
         var head = name
