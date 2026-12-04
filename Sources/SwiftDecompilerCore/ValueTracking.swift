@@ -4116,7 +4116,9 @@ public struct ValueTracer: Sendable {
     /// would read a register at a point inside the lap, and these name it
     /// at the top), when an update reads a register the body writes and does
     /// not carry, when an update does not render, or when no order of the
-    /// updates reads every register before assigning it.
+    /// updates reads every register before assigning it. A straight lap
+    /// with a way out other than a trap is cut at each
+    /// (`segmentedLapUpdates`).
     private func loopRegisterUpdates(
         blocks: [BasicBlock], predecessors: [UInt64: [UInt64]], blockByStart: [UInt64: BasicBlock],
         converged: [UInt64: State], outState: [UInt64: State], facts: FunctionFacts, named: Set<UInt64>,
@@ -4137,8 +4139,16 @@ public struct ValueTracer: Sendable {
                                                   predecessors: predecessors, blockByStart: blockByStart),
                   Self.isEnteredOnlyAtHeader(body: body, header: header, entry: blocks.first?.startAddress,
                                              predecessors: predecessors),
-                  Self.isStraightLap(body: body, header: header, backFrom: backFrom, blockByStart: blockByStart)
+                  let lap = Self.straightLap(body: body, header: header, backFrom: backFrom, blockByStart: blockByStart)
             else { continue }
+            if !lap.leaving.isEmpty {
+                if let pieces = segmentedLapUpdates(
+                    lap: lap.blocks, cuts: Set(lap.leaving), header: header, closing: closing,
+                    blockByStart: blockByStart, converged: converged, facts: facts) {
+                    result.merge(pieces) { $1 }
+                }
+                continue
+            }
             let instructions = body.sorted().flatMap { blockByStart[$0]?.instructions ?? [] }
             // A store or a call: a statement in the body would name a
             // register at its own point in the lap.
@@ -4367,26 +4377,130 @@ public struct ValueTracer: Sendable {
         return exposed
     }
 
-    /// Whether a loop's body is one straight line from `header` to
-    /// `backFrom`: each block but the last has one successor in the body
-    /// and any other leads to a trap.
-    static func isStraightLap(
+    /// A loop's body as one straight line of blocks from `header` to
+    /// `backFrom`, each but the last with one successor in the body, and
+    /// the blocks whose one other successor leaves the loop other than to
+    /// a trap. Nil when the body is not such a line, or a block has two
+    /// ways out.
+    static func straightLap(
         body: Set<UInt64>, header: UInt64, backFrom: UInt64, blockByStart: [UInt64: BasicBlock]
-    ) -> Bool {
+    ) -> (blocks: [UInt64], leaving: [UInt64])? {
         var current = header
         var seen: Set<UInt64> = []
+        var blocks: [UInt64] = []
+        var leaving: [UInt64] = []
         while current != backFrom {
-            guard seen.insert(current).inserted, let block = blockByStart[current] else { return false }
+            guard seen.insert(current).inserted, let block = blockByStart[current] else { return nil }
+            blocks.append(current)
             let inside = Set(block.successors).filter(body.contains)
-            guard inside.count == 1, let next = inside.first, next != header else { return false }
-            for exit in Set(block.successors).subtracting(body) {
+            guard inside.count == 1, let next = inside.first, next != header else { return nil }
+            let outside = Set(block.successors).subtracting(body)
+            for exit in outside {
                 guard blockByStart[exit]?.instructions.contains(where: \.isTrap) == true,
-                      blockByStart[exit]?.successors.isEmpty == true else { return false }
+                      blockByStart[exit]?.successors.isEmpty == true else {
+                    guard outside.count == 1, block.instructions.last?.controlFlow == .conditionalBranch
+                    else { return nil }
+                    leaving.append(current)
+                    continue
+                }
             }
             current = next
         }
         seen.insert(backFrom)
-        return seen == body
+        blocks.append(backFrom)
+        return seen == body ? (blocks, leaving) : nil
+    }
+
+    /// The updates of a straight lap that leaves early, one statement at
+    /// each way out. The lap is cut after each block that leaves, and ends
+    /// at the closing branch. Each piece's statement, printed before the
+    /// test that ends the piece, says what the registers the piece writes
+    /// become, in terms of the registers at the piece's start: for each
+    /// register read later in the lap before it is written again, read by
+    /// that test, or carried to the next lap and not written again before
+    /// it. So a way out sees every update before it and none after:
+    /// `x9 = mem64[x0]; x0 = (x0 + 8)`, then `if (x9 == 0) break`, then
+    /// `x1 = (x1 - 1); x5 = (x5 + x9)` before the closing test.
+    ///
+    /// Nothing is claimed for a lap that stores or calls, or that carries
+    /// a floating or vector register (its change would have no piece to
+    /// be printed in), or when any piece's updates do not order.
+    private func segmentedLapUpdates(
+        lap: [UInt64], cuts: Set<UInt64>, header: UInt64, closing: Instruction,
+        blockByStart: [UInt64: BasicBlock], converged: [UInt64: State], facts: FunctionFacts
+    ) -> [UInt64: [String]]? {
+        var pieces: [[Instruction]] = [[]]
+        for start in lap {
+            guard let block = blockByStart[start] else { return nil }
+            pieces[pieces.count - 1] += block.instructions
+            if cuts.contains(start) { pieces.append([]) }
+        }
+        guard pieces.count >= 2, pieces.allSatisfy({ !$0.isEmpty }),
+              pieces.last?.last?.address == closing.address else { return nil }
+        let all = pieces.flatMap { $0 }
+        guard !all.contains(where: { insn in
+            insn.controlFlow == .call
+                || (insn.detail?.operands.contains { $0.operand.isMemory && $0.isWritten } ?? true)
+        }), Self.carriedVectorRegisters(all).isEmpty else { return nil }
+        func writes(_ instructions: some Sequence<Instruction>) -> Set<Int> {
+            var numbers = Set<Int>()
+            for insn in instructions {
+                for key in insn.detail?.writtenRegisterKeys ?? [] {
+                    if key.hasPrefix("x"), let number = Int(key.dropFirst()), number <= 28 { numbers.insert(number) }
+                }
+            }
+            return numbers
+        }
+        let written = writes(all).sorted()
+        guard !written.isEmpty else { return nil }
+        let carriedRegisters = Self.upwardExposedRegisters(all).intersection(written)
+        var state = converged[header] ?? [:]
+        var result: [UInt64: [String]] = [:]
+        for (k, piece) in pieces.enumerated() {
+            // Each piece names the registers at its own start.
+            var registerOf: [Int: Int] = [:]
+            var own: [Int: Int] = [:]
+            for (index, number) in written.enumerated() {
+                let id = Self.registerPlaceholderBase + k * written.count + index
+                state[.x(number)] = .local(id)
+                registerOf[id] = number
+                own[number] = id
+            }
+            for insn in piece {
+                transfer(insn, into: &state, record: nil, recordAccess: nil, facts: facts)
+            }
+            let later = Array(pieces[(k + 1)...].joined())
+            var live = Self.upwardExposedRegisters(later)
+            live.formUnion(Self.testedRegisters(piece))
+            live.formUnion(carriedRegisters.subtracting(writes(later)))
+            var updates: [(register: Int, value: AbstractValue, reads: Set<Int>)] = []
+            for number in writes(piece).intersection(live).sorted() {
+                let value = state[.x(number)] ?? .unknown
+                guard let id = own[number], value != .local(id) else { continue }
+                updates.append((number, value, Self.placeholders(in: value)))
+            }
+            guard let end = piece.last else { return nil }
+            if updates.isEmpty { continue }
+            guard let ordered = Self.orderedLapUpdates(updates, registerOf: registerOf) else { return nil }
+            result[end.address] = ordered.map(\.text)
+        }
+        return result.isEmpty ? nil : result
+    }
+
+    /// The general registers the test that ends a straight run reads: the
+    /// branch's own, and for a flags branch those of the instruction that
+    /// last set the flags.
+    static func testedRegisters(_ instructions: [Instruction]) -> Set<Int> {
+        guard let branch = instructions.last, let detail = branch.detail else { return [] }
+        var keys = detail.readRegisterKeys
+        if branch.text.hasPrefix("b."),
+           let setter = instructions.dropLast().last(where: { $0.detail?.updatesFlags == true }) {
+            keys.formUnion(setter.detail?.readRegisterKeys ?? [])
+        }
+        return Set(keys.compactMap { key in
+            guard key.hasPrefix("x"), let number = Int(key.dropFirst()), number <= 28 else { return nil }
+            return number
+        })
     }
 
     /// The placeholder ids a value reads.

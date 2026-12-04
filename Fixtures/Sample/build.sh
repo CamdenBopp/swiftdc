@@ -1958,3 +1958,6 @@ $SWIFTC -parse-as-library -O -emit-library -module-name LapLeaf lapleaf.swift -o
 
 echo "==> what a straight-line loop's registers hold after it: named, or declined where the register changed or another edge joins (lapexit.s)"
 $CLANG -arch arm64 -dynamiclib -undefined dynamic_lookup lapexit.s -o libLapExit.dylib
+
+echo "==> straight-line loops that leave early: each piece of the lap says what it updates (lapearly.s)"
+$CLANG -arch arm64 -dynamiclib -undefined dynamic_lookup lapearly.s -o libLapEarly.dylib

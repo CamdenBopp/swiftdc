@@ -39,7 +39,7 @@ private func updates(_ lines: [String]?) -> [String] {
 
 @Test func aLapThatIsNotStraightOrStoresOrCallsClaimsNothingIfPresent() async throws {
     guard let bodies = try await structured("libLoopRegs.dylib") else { return }
-    for name in ["_lr_store", "_lr_call", "_lr_swap", "_lr_early"] {
+    for name in ["_lr_store", "_lr_call", "_lr_swap"] {
         #expect(updates(bodies[name]).isEmpty, "\(name): \(bodies[name] ?? [])")
     }
 }
@@ -90,6 +90,27 @@ private func updates(_ lines: [String]?) -> [String] {
     guard let bodies = try await structured("libLapLeaf.opt.dylib") else { return }
     let spin = bodies.first { $0.key.hasPrefix("LapLeaf.spin(") }?.value
     #expect(updates(spin) == ["x0 = ((x0 + (x0 << 4)) ^ x8); x8 = (x8 - 1)"], "\(spin ?? [])")
+}
+
+@Test func aLapThatLeavesEarlySaysWhatEachPieceUpdatesIfPresent() async throws {
+    guard let regs = try await structured("libLoopRegs.dylib") else { return }
+    // x0 moves on before the way out, so the first piece says so, and x9,
+    // which its test reads; the sum and the count change after it.
+    #expect(updates(regs["_lr_early"]) == ["x9 = mem64[x0]; x0 = (x0 + 8)", "x1 = (x1 - 1); x5 = (x5 + x9)"])
+    let early = regs["_lr_early"] ?? []
+    #expect(early.firstIndex(of: "x9 = mem64[x0]; x0 = (x0 + 8)").map { early[$0 + 1] } == "if (x9 == 0) {", "\(early)")
+    guard let bodies = try await structured("libLapEarly.dylib") else { return }
+    // Each piece names the registers at its own start.
+    #expect(updates(bodies["_ee_twice"]) == ["x5 = (x5 + 1); x9 = mem64[x0]; x0 = (x0 + 8)", "x1 = (x1 - 1); x5 = (x5 + x9)"])
+    // A load nothing reads is not printed.
+    #expect(updates(bodies["_ee_dead"]) == ["x10 = mem64[x0]; x0 = (x0 + 8)", "x1 = (x1 - 1); x5 = (x5 + mem64[x0])"])
+    // A flags test's compare reads x10, which nothing else does.
+    #expect(updates(bodies["_ee_flags"]) == ["x9 = mem64[x0]; x10 = (mem64[x0] ^ arg3); x0 = (x0 + 8)", "x1 = (x1 - 1); x5 = (x5 + x9)"])
+    // x6 is written again before the next lap reads it.
+    #expect(updates(bodies["_ee_over"]) == ["x5 = (x5 + x6); x9 = mem64[x0]; x0 = (x0 + 8)", "x1 = (x1 - 1); x6 = 3"])
+    for name in ["_ee_vector", "_ee_store"] {
+        #expect(updates(bodies[name]).isEmpty, "\(name): \(bodies[name] ?? [])")
+    }
 }
 
 /// The lines of a body that return.
