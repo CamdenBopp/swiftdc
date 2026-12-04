@@ -1952,3 +1952,6 @@ echo "==> compiler-rt 128-bit division helpers with reserved names (fullwidthdiv
 for o in O Osize; do
   $SWIFTC -parse-as-library -$o -emit-library -module-name FullWidthDivide fullwidthdivide.swift -o libFullWidthDivide.$o.dylib
 done
+
+echo "==> a leaf whose lap prints though nothing else about it is known (lapleaf.swift, -O)"
+$SWIFTC -parse-as-library -O -emit-library -module-name LapLeaf lapleaf.swift -o libLapLeaf.opt.dylib

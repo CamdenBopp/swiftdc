@@ -12115,6 +12115,8 @@ public struct Disassembler: Sendable {
                 || !analysis.exitValues.isEmpty || !analysis.exitFloatValues.isEmpty
                 || !analysis.exitIndirectResults.isEmpty
                 || !analysis.loopInitializations.isEmpty
+                // A leaf's lap updates are its only statements.
+                || !analysis.loopRegisterUpdates.isEmpty
                 || DisassembledFunction.splitSignature(function.analysisDisplayName)?.isThrowing == true
                 || function.instructions.contains(where: { $0.controlFlow == .branch && $0.branchTarget == nil })
                 // A function with no signature that wrote a result register

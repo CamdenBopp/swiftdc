@@ -85,3 +85,9 @@ private func updates(_ lines: [String]?) -> [String] {
     }
     #expect(ValueTracer.upwardExposedRegisters(instructions) == [0, 1, 5])
 }
+
+@Test func aLeafWithNothingElseKnownKeepsItsLapIfPresent() async throws {
+    guard let bodies = try await structured("libLapLeaf.opt.dylib") else { return }
+    let spin = bodies.first { $0.key.hasPrefix("LapLeaf.spin(") }?.value
+    #expect(updates(spin) == ["x0 = ((x0 + (x0 << 4)) ^ x8); x8 = (x8 - 1)"], "\(spin ?? [])")
+}
