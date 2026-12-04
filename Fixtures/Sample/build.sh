@@ -1172,6 +1172,10 @@ $CLANG -O1 -dynamiclib switches.c -o libSwitches.dylib
 # arm64e lowers the same switches to the hardened form (csel clamp, ldrsw entries).
 $CLANG -arch arm64e -O1 -dynamiclib switches.c -o libSwitches.arm64e.dylib
 
+echo "==> a switch on a 32-bit subject: the table index is a zero-extended copy of the guarded word (wordswitch.c, -O1, arm64 and arm64e)"
+$CLANG -O1 -dynamiclib wordswitch.c -o libWordSwitch.dylib
+$CLANG -arch arm64e -O1 -dynamiclib wordswitch.c -o libWordSwitch.arm64e.dylib
+
 echo "==> ABI-source fixtures and native oracles (result and value-self registers)"
 ./build-abi-source.sh
 

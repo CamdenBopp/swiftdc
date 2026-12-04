@@ -61,6 +61,35 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-04: a switch on a 32-bit subject finds its table
+
+**FIXED** (this commit). No jump table on an `int` subject was
+recovered on arm64: `switch (x)` over `int x` rendered `/* unresolved
+indirect branch */ indirect_jump(?)` and every case body was lost (sweep
+s16-3; fixture wordswitch.c, -O1). clang bounds the subject with `cmp
+w0, #9; b.hi default` and then indexes the table by `mov w8, w0`, a
+copy. The recovery wanted the guard to compare the index register
+itself, found the copy as the index's definition, took it for the
+arm64e clamp and declined.
+
+A 32-bit `mov wI, wS` writes all of xI with wS zero-extended, so the
+index is the word the guard bounded. The recovery now follows that
+copy to wS when nothing in the block writes wS before it, and takes the
+guard on wS at either width. Declined still: a 64-bit copy of a word
+guard, a copy of another register, a write to wS or a call between the
+guard and the copy, and a `subs` that replaces wS.
+
+Measured with `Tools/blast-radius.sh <caf1fb43> <new> <out> --real
+--perf`: only the new fixture changes (structured 104 lines, pseudo 6,
+listing 8, JSON 38): `pickWord` and `pickChar` gain their ten cases.
+The sweep's `_jt` renders all ten bodies, each matching its source. The
+arm64e form, which clamps the copy, was already recovered. Cost −0.01%
+instructions. Mutations: 8 of 8 killed. Enforcing suite: 2,730 tests.
+
+**OPEN.** The switch subject prints `?`, and a case that only sets the
+arguments of a call after the switch prints `break` with the call's
+arguments unknown (JOIN3).
+
 ## 2026-12-04: a literal spells out the scalars a reader cannot see
 
 **FIXED** (338e6d6f). A rendered literal printed every scalar past
@@ -86,7 +115,7 @@ toolchain: libSwiftParserDiagnostics compares against a no-break space,
 which printed `" "` and now prints `"\u{a0}"`. Cost −0.01%
 instructions. Mutations: 5 of 5 killed. Enforcing suite: 2,727 tests.
 
-**FIXED** (the commit after). At -Onone a literal that begins with a
+**FIXED** (caf1fb43). At -Onone a literal that begins with a
 byte order mark lost it: `"\u{FEFF}x"` rendered `String.init("x", 4,
 0)`, one character for a count of four. The bytes were decoded by
 Foundation, which drops a leading mark; the standard library's
