@@ -61,6 +61,45 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-03: a slot a resume funclet stores reaches the funclets after it
+
+**FIXED** (b245fc9, 442b2e9, 1721431; 65f2023 tightens tests):
+
+- **A fixed-arity runtime call kept no context slot** (b245fc9). The
+  tracer dropped every slot at `bl swift_task_dealloc` because x20 held
+  the context, testing the call-site snapshot (always x0-x7 and x20).
+  It now tests the registers the call is handed, minus those the
+  callee's body is proved not to read. The ResumeParent word now survives
+  the dealloc, so four funclets whose `br` was an unresolved indirect
+  branch read `return ?` (libAsyncCalls, libAsyncSum,
+  libAwaitedIndirectBuffer.opt twice).
+- **A slot a resume funclet stores is carried into the funclets entered
+  only from its suspension** (442b2e9). A second walk over the chain
+  seeds each resume with a unique predecessor from the slots that
+  predecessor holds at the suspension into it, under the same escape,
+  transfer and portability tests; a resume entered from two sites takes
+  only the entry's proven slots. libAwaitLeafSlot `carry` reads `return
+  (awaited1 + 1)`, and natively carry(7) is 22 and carry(19) is 58.
+- **An awaited leaf whose ResumeParent load is interleaved with its
+  result is a leaf** (1721431): `ldr x1, [x22, #8]; add x0, x0, #1; br
+  x1`, the shape the compiler emits, was declined by c7903f8's adjacency
+  rule.
+- **Declined slots must render exactly unknown** (65f2023): the negative
+  controls no longer accept another invented constant.
+
+Measured with `Tools/blast-radius.sh <3273f2f> <new> <out> --real
+--perf`: 6 files and 20 structured lines. twoAwaits (libAsyncFns.opt and
+its stripped copy) reads `return (awaited1 + awaited2)`, onMainAwait and
+carry read `return (awaited1 + 1)`, viaInc `return (awaited1 << 1)`, and
+the four unresolved branches read `return ?`. Cost over 4,388 renders:
+instructions +0.04%, footprint +0.15%. Mutation table: 12 of 12 killed.
+Enforcing suite: 2,675 tests passed.
+
+**OPEN.** The entry funclet's formals are unseeded where the entry has
+no executor hop, so `carry` still renders `leafVal(?)` and hopFirst and
+pair `return ?`.
+
+
 ## 2026-12-03: loops say what happens after them and where they leave
 
 **FIXED** (eb1a313, b9e75c2, 14d7e0a; 86b76a4 is a refactor):
