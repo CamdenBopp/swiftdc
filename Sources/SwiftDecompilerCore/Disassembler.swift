@@ -9799,7 +9799,8 @@ public struct Disassembler: Sendable {
     }
 
     static func inductionVariableName(_ id: Int) -> String {
-        ["i", "j", "k"].indices.contains(id) ? ["i", "j", "k"][id] : "i\(id)"
+        if let number = ValueTracer.loopExitRegister(id) { return "x\(number)" }
+        return ["i", "j", "k"].indices.contains(id) ? ["i", "j", "k"][id] : "i\(id)"
     }
 
     /// A constant rendered per its declared type: a `Bool` as `true`/`false`, a
@@ -16463,7 +16464,9 @@ public struct Disassembler: Sendable {
         if unprovenResultEligible, returnsDirectly {
             for insn in function.instructions where isReturn(insn) {
                 guard let raw = analysis.exitValues[insn.address],
-                      case let exit = sanitizeValue(raw), exit != .unknown, exit != .argument(0)
+                      case let exit = sanitizeValue(raw), exit != .unknown, exit != .argument(0),
+                      // `x0 = x0`, the loop's last x0, says nothing of a result.
+                      exit != .local(ValueTracer.loopExitRegisterBase)
                 else { continue }
                 if Self.isLeftoverResult(exit) { continue }
                 var calls = Set<UInt64>()

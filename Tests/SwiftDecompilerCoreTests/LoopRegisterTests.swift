@@ -91,3 +91,33 @@ private func updates(_ lines: [String]?) -> [String] {
     let spin = bodies.first { $0.key.hasPrefix("LapLeaf.spin(") }?.value
     #expect(updates(spin) == ["x0 = ((x0 + (x0 << 4)) ^ x8); x8 = (x8 - 1)"], "\(spin ?? [])")
 }
+
+/// The lines of a body that return.
+private func returns(_ lines: [String]?) -> [String] {
+    (lines ?? []).filter { $0.hasPrefix("return") }
+}
+
+@Test func aRegisterTheLoopCarriesIsNamedAfterItIfPresent() async throws {
+    guard let bodies = try await structured("libLapExit.dylib") else { return }
+    #expect(returns(bodies["_le_ret"]) == ["return // x0 = x5"])
+    #expect(returns(bodies["_le_plus"]) == ["return // x0 = (x5 + 1)"])
+    // Through a block only the loop's way out enters.
+    #expect(returns(bodies["_le_next"]) == ["return // x0 = x5"])
+    guard let swift = try await structured("libLoopBody.opt.dylib") else { return }
+    let sumAll = swift.first { $0.key.hasPrefix("LoopBody.sumAll(") }?.value
+    #expect(returns(sumAll) == ["return 0", "return x0"], "\(sumAll ?? [])")
+}
+
+@Test func aRegisterNoLongerHoldingTheLoopsValueIsNotNamedIfPresent() async throws {
+    guard let bodies = try await structured("libLapExit.dylib") else { return }
+    // x5 changed after the loop, so `x5` no longer means the loop's sum;
+    // a block another edge enters keeps what it knew; and a register each
+    // lap writes before reading carries nothing.
+    for name in ["_le_bump", "_le_after", "_le_joined", "_le_later", "_le_merge", "_le_scratch"] {
+        #expect(returns(bodies[name]) == ["return // x0 = ?"], "\(name): \(bodies[name] ?? [])")
+    }
+    // x0 is the loop's pointer, left as the last lap left it: `x0 = x0`
+    // says nothing of a result, which a Double sum leaves in d0.
+    guard let regs = try await structured("libLoopRegs.dylib") else { return }
+    #expect(returns(regs["_lr_float"]) == ["return // d0 = ?"])
+}

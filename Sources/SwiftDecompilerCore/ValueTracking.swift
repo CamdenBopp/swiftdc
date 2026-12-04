@@ -1760,10 +1760,18 @@ public struct ValueTracer: Sendable {
             blockByStart: blockByStart, inState: &inState, outState: outState,
             facts: facts
         )
+        var loopExits: [UInt64: [Int]] = [:]
         let registerUpdates = loopRegisterUpdates(
             blocks: blocks, predecessors: predecessors, blockByStart: blockByStart,
             converged: convergedBeforeNaming, outState: outState, facts: facts,
-            named: Set(loopBindings.updates.keys))
+            named: Set(loopBindings.updates.keys), exits: &loopExits)
+        // After such a loop, a register it carries is named for itself where
+        // the fixpoint lost it: `return x0` for the sum the lap builds in x0.
+        let namesLoopExitRegisters = !loopExits.isEmpty
+        if namesLoopExitRegisters {
+            seedLoopExitRegisters(loopExits, predecessors: predecessors, blockByStart: blockByStart,
+                                  inState: &inState, facts: facts)
+        }
 
         // Snapshot pass: replay from each block's fixed entry state, recording
         // call arguments and self-field accesses.
@@ -1924,6 +1932,7 @@ public struct ValueTracer: Sendable {
                     initializerEntry: entry?.isObjectiveCInitializer == true,
                     facts: facts
                 ) }
+                if namesLoopExitRegisters { Self.dropStaleLoopExitRegisters(&registers) }
                 if let overwrittenSelf, case .callResult(let site)? = registers[overwrittenSelf] {
                     result.objcSelfRebindings[insn.address] = site
                 }
@@ -4110,7 +4119,8 @@ public struct ValueTracer: Sendable {
     /// updates reads every register before assigning it.
     private func loopRegisterUpdates(
         blocks: [BasicBlock], predecessors: [UInt64: [UInt64]], blockByStart: [UInt64: BasicBlock],
-        converged: [UInt64: State], outState: [UInt64: State], facts: FunctionFacts, named: Set<UInt64>
+        converged: [UInt64: State], outState: [UInt64: State], facts: FunctionFacts, named: Set<UInt64>,
+        exits: inout [UInt64: [Int]]
     ) -> [UInt64: [String]] {
         var result: [UInt64: [String]] = [:]
         var sourcesByHeader: [UInt64: [UInt64]] = [:]
@@ -4204,8 +4214,104 @@ public struct ValueTracer: Sendable {
             // it summed nothing.
             let vectors = Self.carriedVectorRegisters(instructions).sorted { $0.key < $1.key }.map { "\($0.value) = ?" }
             result[closing.address] = vectors + order.compactMap { rendered[$0] }
+            // The way out at the closing branch, when nothing else enters it,
+            // holds each carried register as the last lap left it.
+            if let exit = Set(blockByStart[backFrom]?.successors ?? []).subtracting(body).first,
+               blockByStart[backFrom]?.successors.filter({ !body.contains($0) }).count == 1,
+               predecessors[exit] == [backFrom] {
+                exits[exit] = order.sorted()
+            }
         }
         return result
+    }
+
+    /// The first placeholder id for a general register's value where a
+    /// loop with register updates leaves: this base plus the register's
+    /// number. It renders as the register's name (`x0`), the name the
+    /// loop's updates assign.
+    static let loopExitRegisterBase = 1 << 21
+
+    /// The register a loop-exit placeholder names, or nil for any other id.
+    static func loopExitRegister(_ id: Int) -> Int? {
+        let number = id - loopExitRegisterBase
+        return (0...28).contains(number) ? number : nil
+    }
+
+    /// Seeds each loop's way out with the registers it carries, where the
+    /// fixpoint knows nothing of them, and carries them on through blocks
+    /// that only that path enters. The fixpoint's meet at the header
+    /// loses a register the lap changes; at the exit it holds the value
+    /// the last lap's update gave it, which is what the update's own name
+    /// means after the loop. A block another edge enters keeps what it had.
+    private func seedLoopExitRegisters(
+        _ exits: [UInt64: [Int]], predecessors: [UInt64: [UInt64]], blockByStart: [UInt64: BasicBlock],
+        inState: inout [UInt64: State], facts: FunctionFacts
+    ) {
+        for exit in exits.keys.sorted() {
+            guard let registers = exits[exit], var entry = inState[exit] else { continue }
+            for number in registers where (entry[.x(number)] ?? .unknown) == .unknown {
+                entry[.x(number)] = .local(Self.loopExitRegisterBase + number)
+            }
+            var pending: [(UInt64, State)] = [(exit, entry)]
+            var visited: Set<UInt64> = []
+            while let (address, seeded) = pending.popLast() {
+                guard visited.insert(address).inserted, let block = blockByStart[address],
+                      var known = inState[address] else { continue }
+                // Only what the fixpoint lost is filled in.
+                for (key, value) in seeded where (known[key] ?? .unknown) == .unknown
+                    && Self.mentionsLoopExitRegister(value) {
+                    known[key] = value
+                }
+                inState[address] = known
+                var state = known
+                for insn in block.instructions {
+                    transfer(insn, into: &state, record: nil, recordAccess: nil, facts: facts)
+                    Self.dropStaleLoopExitRegisters(&state)
+                }
+                for successor in block.successors.sorted() where predecessors[successor] == [address] {
+                    pending.append((successor, state))
+                }
+            }
+        }
+    }
+
+    /// Forgets every value that names a register at a loop's exit once
+    /// that register no longer holds it: `x0` then means both the
+    /// register here and the loop's last value of it, never one alone.
+    static func dropStaleLoopExitRegisters(_ state: inout State) {
+        var stale: Set<Int> = []
+        for value in state.values { collectLoopExitRegisters(value, into: &stale) }
+        guard !stale.isEmpty else { return }
+        stale = stale.filter { state[.x($0)] != .local(loopExitRegisterBase + $0) }
+        guard !stale.isEmpty else { return }
+        let staleKeys = state.compactMap { entry -> Location? in
+            var named: Set<Int> = []
+            collectLoopExitRegisters(entry.value, into: &named)
+            return named.isDisjoint(with: stale) ? nil : entry.key
+        }
+        for key in staleKeys { state[key] = .unknown }
+    }
+
+    static func mentionsLoopExitRegister(_ value: AbstractValue) -> Bool {
+        var named: Set<Int> = []
+        collectLoopExitRegisters(value, into: &named)
+        return !named.isEmpty
+    }
+
+    /// The registers whose loop-exit placeholders a value reads, through
+    /// every case that holds another value.
+    static func collectLoopExitRegisters(_ value: AbstractValue, into named: inout Set<Int>) {
+        switch value {
+        case .local(let id): if let number = loopExitRegister(id) { named.insert(number) }
+        case .binary(_, let lhs, let rhs):
+            collectLoopExitRegisters(lhs, into: &named); collectLoopExitRegisters(rhs, into: &named)
+        case .unary(_, let operand), .loadedFrom(let operand, _): collectLoopExitRegisters(operand, into: &named)
+        case .select(let condition, let yes, let no):
+            collectLoopExitRegisters(condition, into: &named)
+            collectLoopExitRegisters(yes, into: &named); collectLoopExitRegisters(no, into: &named)
+        case .aggregate(let values): for v in values { collectLoopExitRegisters(v, into: &named) }
+        default: break
+        }
     }
 
     /// The floating and vector registers a straight run of instructions

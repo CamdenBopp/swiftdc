@@ -1955,3 +1955,6 @@ done
 
 echo "==> a leaf whose lap prints though nothing else about it is known (lapleaf.swift, -O)"
 $SWIFTC -parse-as-library -O -emit-library -module-name LapLeaf lapleaf.swift -o libLapLeaf.opt.dylib
+
+echo "==> what a straight-line loop's registers hold after it: named, or declined where the register changed or another edge joins (lapexit.s)"
+$CLANG -arch arm64 -dynamiclib -undefined dynamic_lookup lapexit.s -o libLapExit.dylib
