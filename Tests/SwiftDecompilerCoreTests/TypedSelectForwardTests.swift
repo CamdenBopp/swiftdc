@@ -93,7 +93,13 @@ private let controls: [(name: String, calls: [String])] = [
 func aTypedOutcomeMissingOneProofStaysUnresolvedIfPresent(image: String) async throws {
     guard let functions = try await functions(in: image) else { return }
     for control in controls {
-        #expect(try body(control.name, in: functions) == control.calls + [unresolved], "\(control.name)")
+        // In the evolution build the merged body (`b pick`) reaches a pick
+        // that reads x1, where the resilient typed error's buffer is passed
+        // (`strb w8, [x1]`): the call shows that register as an unknown
+        // second argument.
+        let calls = image == evolution && control.name == "mergedCallee"
+            ? ["merged ….pick(arg0, ?)"] : control.calls
+        #expect(try body(control.name, in: functions) == calls + [unresolved], "\(control.name)")
     }
     // A path that skips the call reaches the same selects.
     let joined = try body("joined", in: functions)
