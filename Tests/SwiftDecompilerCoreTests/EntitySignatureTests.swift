@@ -332,6 +332,36 @@ struct EntitySignatureTests {
         #expect(try placed("$s4main4GridVyS2icis") == nil)           // setter
     }
 
+    /// A printed name no `Disassembler.demangle` produced has no tree, and
+    /// the text parse still decides it: a name the analysis builds itself,
+    /// or one from another image. `ZZText` is a module no fixture has, so
+    /// the process-wide bridge never holds these names.
+    @Test func aNameWithNoTreeIsReadFromItsText() {
+        #expect(SwiftEntitySignature.of(printed: "ZZText.Grid.subscript.getter : (Swift.Int) -> Swift.Int") == nil)
+        // A struct subscript's getter places self after its indices.
+        let maps = ["ZZText.Grid": FieldMap(typeName: "ZZText.Grid", instanceSize: 8, fields: [(0, 8, "a", "Si")])]
+        func placed(_ printed: String) -> String? {
+            let function = DisassembledFunction(
+                symbol: "_$s6ZZText4GridVyS2icig", demangledName: printed, startAddress: 0x1000, instructions: [], source: .symbol)
+            return Disassembler.swiftValueTypeSelfFields(
+                of: function, fieldMaps: maps, enumCaseIndex: EnumCaseIndex(), classTypeIndex: ClassTypeIndex())?.typeName
+        }
+        #expect(placed("ZZText.Grid.subscript.getter : (Swift.Int) -> Swift.Int") == "ZZText.Grid")
+        #expect(placed("ZZText.Grid.subscript.setter : (Swift.Int) -> Swift.Int") == nil)
+        // A subscript getter's type is its signature: it returns its element.
+        #expect(Disassembler.swiftReturnTypeName(forDemangledName: "ZZText.Grid.subscript.getter : (Swift.Int) -> Swift.Int")
+            == "Swift.Int")
+        // A constrained extension's static getter takes nothing: neither the
+        // extension's module nor its clause is part of the identifier.
+        #expect(Disassembler.getterTakesNoArguments(
+            "static (extension in ZZText):ZZText.Task< where A == Swift.Never, B == Swift.Never>.isCancelled.getter : Swift.Bool",
+            classTypeIndex: ClassTypeIndex()))
+        #expect(Disassembler.getterTakesNoArguments(
+            "static (extension in ZZText):ZZText.Task.isCancelled.getter : Swift.Bool", classTypeIndex: ClassTypeIndex()))
+        #expect(Disassembler.getterTakesNoArguments(
+            "static ZZText.Task< where A == Swift.Never>.isCancelled.getter : Swift.Bool", classTypeIndex: ClassTypeIndex()))
+    }
+
     /// Every Swift symbol of every fixture: the tree's facts beside the
     /// printed-name parse's, by disagreement class. Set
     /// `SWIFTDC_SIGNATURE_AUDIT` to a file to write the list, and
