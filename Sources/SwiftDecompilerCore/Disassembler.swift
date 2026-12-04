@@ -7678,6 +7678,13 @@ public struct Disassembler: Sendable {
 
     /// `swiftReturnTypeName(of:)` on a bare demangled name (an awaited callee's).
     static func swiftReturnTypeName(forDemangledName fullName: String) -> String? {
+        // The mangled name says which entity's result this is: a closure's
+        // own (not its enclosing function's last arrow, which a
+        // specialization's prefix hid from the text's closure test), a
+        // subscript getter's element, none for a setter or a coroutine.
+        if let signature = SwiftEntitySignature.of(printed: fullName) {
+            return swiftReturnTypeName(of: signature)
+        }
         // A protocol witness prints its conformance after the signature
         // (`… : Swift.Int in conformance M.T : Swift.Hashable in M`), and its
         // ` : ` would otherwise be taken for the getter's type separator. The
@@ -7727,6 +7734,24 @@ public struct Disassembler: Sendable {
               !returnType.contains(" with "), !returnType.contains(" for ")
         else { return nil }
         return returnType
+    }
+
+    /// `swiftReturnTypeName(forDemangledName:)` from the mangled tree: the
+    /// declared result of a function, an initializer, a closure (a
+    /// forwarder's is its closure's), a getter or a subscript getter, or of
+    /// the requirement a witness implements. Nil for Void, a function type
+    /// (two words), a setter, a coroutine, an entity with no function type
+    /// and a suffixed piece. A specialization's `Return = Owned To
+    /// Guaranteed` changes the result's ownership, not its type.
+    static func swiftReturnTypeName(of signature: SwiftEntitySignature) -> String? {
+        // The tree records no result for anything else: a setter's is `()`,
+        // a coroutine, a deallocator and an `init` accessor have none.
+        guard signature.wrappers.isDisjoint(with: [.suffix, .asyncFunctionPointer, .otherAttribute])
+        else { return nil }
+        guard let result = signature.result, !signature.resultIsFunctionType, !result.isEmpty, result != "()",
+              !result.contains(" with "), !result.contains(" for ")
+        else { return nil }
+        return result
     }
 
     /// Which single register a Swift function delivers its result in, inferred
@@ -10646,7 +10671,17 @@ public struct Disassembler: Sendable {
         // the x20 pointer, so they are excluded.
         let selfTypeName: String
         let parameters: [String]
-        if DisassembledFunction.subscriptAccessorKind(name) != nil {
+        let tree = SwiftEntitySignature.of(printed: name)
+        if let tree, [.subscriptGetter, .subscriptSetter, .subscriptModify, .subscriptRead].contains(tree.kind) {
+            // A subscript's getter takes its indices first and a loadable
+            // self's words after them; its other accessors take self's
+            // address in x20. The tree says which accessor this is and whose.
+            guard tree.kind == .subscriptGetter, tree.isInstanceMember, let type = tree.contextType,
+                  let indices = tree.formals
+            else { return nil }
+            selfTypeName = type
+            parameters = indices
+        } else if tree == nil, DisassembledFunction.subscriptAccessorKind(name) != nil {
             // A subscript's getter takes its indices as a method takes its
             // formals, and a loadable self's words after them: `Rect.
             // subscript.getter : (Swift.Int) -> Swift.Int` is `cmp x0, #0;

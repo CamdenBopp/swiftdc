@@ -59,6 +59,9 @@ struct SwiftEntitySignature: Sendable, Equatable {
         /// entity (outlined, distributed, back deployment, dynamic
         /// replacement, …).
         static let otherAttribute = Wrappers(rawValue: 1 << 9)
+        /// A function signature specialization that rewrites the result
+        /// (`Return = …`): the declared result is not what the body returns.
+        static let resultSpecialized = Wrappers(rawValue: 1 << 10)
     }
 
     let kind: Kind
@@ -181,6 +184,10 @@ extension SwiftEntitySignature {
                  .genericPartialSpecializationNotReAbstracted, .genericSpecializationInResilienceDomain,
                  .inlinedGenericFunction:
                 wrappers.insert(.specialization)
+                if child.kind == .functionSignatureSpecialization,
+                   child.children.contains(where: { $0.kind == .functionSignatureSpecializationReturn }) {
+                    wrappers.insert(.resultSpecialized)
+                }
             case .mergedFunction:
                 wrappers.insert(.merged)
             case .objCAttribute:

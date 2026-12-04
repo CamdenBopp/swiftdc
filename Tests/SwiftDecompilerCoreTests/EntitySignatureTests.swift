@@ -230,6 +230,59 @@ struct EntitySignatureTests {
         #expect(try !takesNothing("$s1Q3BoxC1vSivgTm"))              // a merged getter
     }
 
+    /// A result type from the tree: a closure's own, also behind a
+    /// specialization's prefix, which hid it from the printed name's closure
+    /// test. The text then took the enclosing function's last arrow, saw it
+    /// disagree with the closure's and declined. The names are from the
+    /// toolchain's host dylibs.
+    @Test func aResultTypeIsTheEntitysOwn() throws {
+        let disassembler = Disassembler()
+        func result(_ mangled: String) throws -> String? {
+            Disassembler.swiftReturnTypeName(forDemangledName: try #require(disassembler.demangle(mangled)))
+        }
+        // `function signature specialization <Arg[1] = Dead> of closure #6
+        // (…) -> Swift.Bool in static Optimizer.AliasAnalysis.register() -> ()`
+        let specialized = "$s9Optimizer13AliasAnalysisV8registeryyFZSbSo14BridgedContextV_So0ebC0VSo0E5ValueVAJtcfU4_Tf4ndnn_n"
+        #expect(try result(specialized) == "Swift.Bool")
+        // `partial apply forwarder for generic not re-abstracted
+        // specialization <Swift.String> of closure #1 (A.Element) ->
+        // Swift.Bool in … lastIndex(of: A.Element) -> A.Index?`
+        #expect(try result("$sSKsSQ7ElementRpzrlE9lastIndex2of0C0QzSgAB_tFSbABXEfU_SS_TG5TA") == "Swift.Bool")
+        // A specialization that changes its result's ownership keeps its type.
+        #expect(try result("$s19CompilerSwiftSyntax11SortedArray33_C10E6C1BC57BE70EF6A4BFC72F8F3AF7LLV12makeIterators08IndexingR0VySayxGGyFTf4n_g")
+            .map { $0.hasPrefix("Swift.IndexingIterator<") } == true)
+        // A subscript's getter returns its element; its setter and its
+        // coroutines nothing; a property coroutine's resume funclet nothing.
+        #expect(try result("$s4main4GridVyS2icig") == "Swift.Int")
+        #expect(try result("$s4main4GridVyS2icis") == nil)
+        #expect(try result("$s10AccessTwin5MeterC1nSivM") == nil)
+        #expect(try result("$s10AccessTwin5MeterC1nSivM.resume.0") == nil)
+        #expect(try result("$s4main1CC1fyS2iKF.cold.1") == nil)
+        // A function that returns a closure returns two words.
+        #expect(try result("$s10ClassParam11makeClosureySiycAA6HolderCF") == nil)
+        // A local class's deallocator has no function type.
+        #expect(try result("$s15EntitySignature9makeLocalyXlyF0D0L_CfD") == nil)
+        #expect(try result("$s10AsyncPlain4BankCScAAAScA15unownedExecutorScevgTW") == "Swift.UnownedSerialExecutor")
+    }
+
+    /// A struct subscript's getter takes its indices first and a loadable
+    /// self's words after them; its setter takes the new value and self's
+    /// address in x20, and is never placed as a value self, even with a
+    /// body that does not touch x20 (here, none).
+    @Test func onlyASubscriptGetterTakesItsSelfAfterItsIndices() throws {
+        let disassembler = Disassembler()
+        let maps = ["main.Grid": FieldMap(typeName: "main.Grid", instanceSize: 8, fields: [(0, 8, "a", "Si")])]
+        func placed(_ mangled: String) throws -> String? {
+            let printed = try #require(disassembler.demangle(mangled))
+            let function = DisassembledFunction(
+                symbol: "_" + mangled, demangledName: printed, startAddress: 0x1000, instructions: [], source: .symbol)
+            return Disassembler.swiftValueTypeSelfFields(
+                of: function, fieldMaps: maps, enumCaseIndex: EnumCaseIndex(), classTypeIndex: ClassTypeIndex())?.typeName
+        }
+        #expect(try placed("$s4main4GridVyS2icig") == "main.Grid")   // getter
+        #expect(try placed("$s4main4GridVyS2icis") == nil)           // setter
+    }
+
     /// Every Swift symbol of every fixture: the tree's facts beside the
     /// printed-name parse's, by disagreement class. Set
     /// `SWIFTDC_SIGNATURE_AUDIT` to a file to write the list, and
