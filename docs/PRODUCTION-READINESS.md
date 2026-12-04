@@ -61,9 +61,45 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-04: a no-payload enum method reads its own tag
+
+**FIXED** (this commit). A nonmutating method or getter of a no-payload
+enum never had its `self` seeded, so at -O and -Osize the whole body
+was lost: `Mode.scale(_ a: Int) -> Int { self == .one ? a * 5 : a + 9 }`
+read `return ?`, and at -Onone `return ((? != EnumSelf.Mode.one) ? …)`
+(the enum part of the ENTRY family; fixture enumself.swift, -Onone, -O
+and -Osize). Such a method takes its formals first and then the tag in
+the next integer register (`tst w1, #0xff` with a in x0). The entry now
+seeds scalar formals and that register, and the tag names the case it
+is compared with: `return ((self == EnumSelf.Mode.one) ? (arg0 + (arg0
+<< 2)) : (arg0 + 9))`.
+
+The name does not say `mutating`, and a mutating method takes the
+value's address in x20. The placement is taken only when the body reads
+the register before writing it and reads nothing through x20. A
+one-case enum, a resilient enum, a setter, an async method and a formal
+that is not one scalar register all decline.
+
+Measured with `Tools/blast-radius.sh <8b3a460f> <new> <out> --real
+--perf`: structured 22 files and 74 lines, pseudo 22 and 72, listing 22
+and 116, JSON 22 and 183. Every line is a `?` that became a value in a
+method or getter of a no-payload enum, each checked against its source:
+raw-value getters (`return (self & 255)` for CFA.Shade, Sample.Direction,
+ResilientSelf.Fixed and ParkedSelf.Mode; Reconstruction.Priority's 10,
+11, 12 and TypedCatch.Kind's 1, 2, 3 by case at -Onone),
+`ParkedSelf.Mode.weight` (`rawValue * 17 + k`), `SelfAgainKit.Mode.code`
+(`tag * 10 + 10`), `ReceiverKit.Flag.sum`, and one -Onone condition,
+`if (w8 != 0)` to `if (self != ResilientSelf.Fixed.one)`. No swift-syntax
+dylib changed. Cost +0.03% instructions, +0.18% footprint. Mutations:
+10 of 10 killed. Enforcing suite: 2,736 tests.
+
+**OPEN.** `Mode.sign(_ d: Double)` still reads `return ?` at -O (a
+compare chain through `fcmp`), a method with a String or struct formal
+is not seeded this way, and a payload enum's `self` is not placed.
+
 ## 2026-12-04: a call places a one-word payload enum argument
 
-**FIXED** (this commit). A call to a function taking a one-word payload
+**FIXED** (8b3a460f). A call to a function taking a one-word payload
 enum placed none of its arguments: `exprThen(e, 7)` over an `indirect
 enum Expr` read `WordEnum.exprThen(?, ?)`, the enum unplaced and the
 Int after it lost with it (fixture wordenum.swift, -Onone and -O).

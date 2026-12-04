@@ -2460,6 +2460,8 @@ public struct Disassembler: Sendable {
             symbolEntry
         } else if let valueSelf {
             .swiftValueInstance(seededRegisters: valueSelf.seeded)
+        } else if !isResumeFunclet, let enumSelf = Self.swiftEnumValueSelf(of: function, enumCaseIndex: context.enumCaseIndex) {
+            .swiftValueInstance(seededRegisters: enumSelf.seeded)
         } else if classSelfTypeName != nil || (!isResumeFunclet && symbolEntry == nil
                     && Self.swiftEnumSelfType(of: function, enumCaseIndex: context.enumCaseIndex) != nil) {
             {
@@ -10753,6 +10755,50 @@ public struct Disassembler: Sendable {
         return false
     }
 
+    /// The entry registers of a nonmutating method or getter of a
+    /// no-payload enum: its scalar formals, then `self`, the tag, in the
+    /// next integer register (`Mode.scale(_ a: Int)` is `tst w1, #0xff`
+    /// with a in x0). Unseeded, every such body read `return ?`.
+    ///
+    /// The name does not say `mutating`, and a mutating method takes the
+    /// value's address in x20 with that register dead, so the placement is
+    /// taken only where the body reads the register before writing it and
+    /// never reads through x20. A one-case enum takes no register, a
+    /// resilient one is passed by address, and a formal that is not one
+    /// scalar register declines the whole entry.
+    static func swiftEnumValueSelf(
+        of function: DisassembledFunction, enumCaseIndex: EnumCaseIndex
+    ) -> (typeName: String, seeded: [String: AbstractValue])? {
+        guard function.objcMethod == nil, let name = function.analysisName, isSwiftMangled(function.symbol),
+              let tree = SwiftEntitySignature.of(printed: name),
+              tree.kind == .function || tree.kind == .getter,
+              !tree.isAsync,
+              // An instance member's type only: nil for a static one.
+              let type = qualifiedSelfTypeFromDemangledName(name),
+              enumCaseIndex.isNoPayloadEnum(type), !enumCaseIndex.isResilient(type),
+              !function.instructions.contains(where: { $0.text.contains("[x20") })
+        else { return nil }
+        var seeded: [String: AbstractValue] = [:]
+        var integerIndex = 0, floatIndex = 0
+        for (index, parameter) in (tree.formals ?? []).enumerated() {
+            switch scalarParameterClass(parameter) {
+            case .integer:
+                guard integerIndex < generalArgumentRegisterCount else { return nil }
+                seeded["x\(integerIndex)"] = .argument(index); integerIndex += 1
+            case .floating:
+                guard floatIndex < generalArgumentRegisterCount else { return nil }
+                seeded["v\(floatIndex)"] = .argument(index); floatIndex += 1
+            case .aggregate?, nil:
+                return nil
+            }
+        }
+        guard integerIndex < generalArgumentRegisterCount else { return nil }
+        let selfRegister = "x\(integerIndex)"
+        guard readsAtEntry([selfRegister], in: function) else { return nil }
+        seeded[selfRegister] = .selfFieldValue(offset: 0)
+        return (type, seeded)
+    }
+
     static func swiftValueTypeSelfFields(
         of function: DisassembledFunction, fieldMaps: [String: FieldMap],
         enumCaseIndex: EnumCaseIndex, classTypeIndex: ClassTypeIndex
@@ -12568,9 +12614,12 @@ public struct Disassembler: Sendable {
             return function.replacingInstructions(instructions).retainingCFG(cfg)
         }
 
-        // The no-payload enum self is, when x20 holds its address.
+        // The no-payload enum self is, when x20 holds its address or a
+        // register holds its tag.
         let selfEnumType: String? = if case .swiftInstance? = entry {
             Self.swiftEnumSelfType(of: function, enumCaseIndex: enumCaseIndex)
+        } else if case .swiftValueInstance(let seeds)? = entry, seeds.values.contains(.selfFieldValue(offset: 0)) {
+            Self.swiftEnumValueSelf(of: function, enumCaseIndex: enumCaseIndex)?.typeName
         } else { nil }
 
         // Facts of the function's own signature, read once rather than at

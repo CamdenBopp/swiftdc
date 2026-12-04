@@ -2001,6 +2001,11 @@ for opt in Onone O; do
   $SWIFTC -parse-as-library -$opt -emit-library -module-name EnumArgs enumargs.swift -o libEnumArgs.$opt.dylib
 done
 
+echo "==> a no-payload enum method takes self's tag after its formals, and a mutating one behind x20 (enumself.swift, -Onone, -O and -Osize)"
+for opt in Onone O Osize; do
+  $SWIFTC -parse-as-library -$opt -emit-library -module-name EnumSelf enumself.swift -o libEnumSelf.$opt.dylib
+done
+
 echo "==> a payload enum of one word is one integer register, and one with a tag byte or one case is not (wordenum.swift, -Onone and -O)"
 for opt in Onone O; do
   $SWIFTC -parse-as-library -$opt -emit-library -module-name WordEnum wordenum.swift -o libWordEnum.$opt.dylib
