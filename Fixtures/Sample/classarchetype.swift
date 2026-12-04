@@ -29,6 +29,7 @@ public protocol ClassOnly: AnyObject { func tag() -> Int }
     for n in 0 ..< 5 { note(n) }; return b
 }
 // A superclass bound and a class-only protocol also make the value a
-// reference, but neither is the requirement read here. Declined.
+// reference. identityNode returns x in x0; the class-only protocol is not
+// read as a bound and declines.
 @inline(never) public func identityNode<T: Node>(_ x: T) -> T { for n in 0 ..< 6 { note(n) }; return x }
 @inline(never) public func identityClassOnly<T: ClassOnly>(_ x: T) -> T { for n in 0 ..< 7 { note(n) }; return x }

@@ -32,9 +32,9 @@ private func lastStatements(in image: String) async throws -> [String: String]? 
     // clause that binds another.
     #expect(plain["identityAny"] == "return ?")
     #expect(plain["secondOfTwo"] == "return ?")
-    // A superclass bound and a class-only protocol are not the
-    // requirement read.
-    #expect(plain["identityNode"] == "return ?")
+    // A superclass in the image binds its parameter too. A class-only
+    // protocol is not read as a bound.
+    #expect(plain["identityNode"] == "return arg0")
     #expect(plain["identityClassOnly"] == "return ?")
 
     // Optimized, the body is a specialization and the entry returns what
@@ -44,12 +44,16 @@ private func lastStatements(in image: String) async throws -> [String: String]? 
         #expect(optimized[name]?.hasPrefix("return swift_unknownObjectRetain(function signature specialization <") == true,
                 "\(name): \(optimized[name] ?? "")")
     }
-    for name in ["identityAny", "secondOfTwo", "identityNode", "identityClassOnly"] {
+    // A native class is retained with swift_retain.
+    #expect(optimized["identityNode"]?.hasPrefix("return swift_retain(function signature specialization <") == true,
+            "identityNode: \(optimized["identityNode"] ?? "")")
+    for name in ["identityAny", "secondOfTwo", "identityClassOnly"] {
         #expect(optimized[name]?.hasPrefix("return") == false, "\(name): \(optimized[name] ?? "")")
     }
     guard let size = try await lastStatements(in: "libClassArchetype.size.dylib") else { return }
     #expect(size["pick"] == "return swift_unknownObjectRetain((arg2 ? arg0 : arg1))")
-    for name in ["identityAny", "secondOfTwo", "identityNode"] {
+    #expect(size["identityNode"] == "return swift_retain(arg0)")
+    for name in ["identityAny", "secondOfTwo"] {
         #expect(size[name]?.hasPrefix("return") == false, "\(name): \(size[name] ?? "")")
     }
 }
@@ -84,4 +88,28 @@ private func lastStatements(in image: String) async throws -> [String: String]? 
     #expect(register("M.f<A, B where A: AnyObject>(A, B) -> B") == nil)
     #expect(register("M.f<A>(A) -> A") == nil)
     #expect(register("M.f<A where A: M.Node>(A) -> A") == nil)
+}
+
+/// A superclass bound makes a parameter one reference too, but a
+/// requirement spells a superclass and a protocol alike: only a name the
+/// class index proves a class, by its qualified name, binds it. The packs
+/// corpus's `sup<T: Base>(_ x: T) -> T` rendered no return while its twin
+/// `obj<T: AnyObject>` read `return swift_unknownObjectRetain(arg0)`.
+@Test func aSuperclassTheIndexProvesBindsItsParameter() {
+    let index = ClassTypeIndex(classNames: ["Node"], qualifiedClassNames: ["M.Node"],
+                               qualifiedNonClassNames: ["M.Value"])
+    func bound(_ name: String) -> Set<String> { Disassembler.classBoundGenericParameters(of: name, classTypeIndex: index) }
+    #expect(bound("M.f<A where A: M.Node>(A) -> A") == ["A"])
+    #expect(bound("M.f<A, B where A: M.P, B: M.Node>(A, B) -> B") == ["B"])
+    // A protocol, a struct, another module's type of the same simple
+    // name, and a bare name.
+    #expect(bound("M.f<A where A: M.ClassOnly>(A) -> A").isEmpty)
+    #expect(bound("M.f<A where A: M.Value>(A) -> A").isEmpty)
+    #expect(bound("M.f<A where A: N.Node>(A) -> A").isEmpty)
+    #expect(bound("M.f<A where A: Node>(A) -> A").isEmpty)
+    // A member type's superclass.
+    #expect(bound("M.f<A where A: Swift.Sequence, A.Element: M.Node>(A) -> A.Element").isEmpty)
+    #expect(Disassembler.swiftReturnRegister(of: DisassembledFunction(
+        symbol: "_$s1M1fyyF", demangledName: "M.f<A where A: M.Node>(A) -> A", startAddress: 0x1000,
+        instructions: [], source: .symbol), classTypeIndex: index) == .integer)
 }

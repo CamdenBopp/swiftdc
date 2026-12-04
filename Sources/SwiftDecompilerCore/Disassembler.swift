@@ -7612,7 +7612,8 @@ public struct Disassembler: Sendable {
         // returned in x0 like any class instance, where an unconstrained
         // one is returned by address (`identity<T: AnyObject>(_ x: T) -> T`
         // is `ptr (ptr, ptr %T)`).
-        if let name = function.analysisName, Self.classBoundGenericParameters(of: name).contains(returnType) {
+        if let name = function.analysisName,
+           Self.classBoundGenericParameters(of: name, classTypeIndex: classTypeIndex).contains(returnType) {
             return .integer
         }
         return swiftReturnRegister(forReturnType: returnType, enumCaseIndex: enumCaseIndex,
@@ -7621,11 +7622,16 @@ public struct Disassembler: Sendable {
 
     /// The type parameters a function's own generic clause binds to
     /// `AnyObject`, by the names its signature prints (`<A, B where A:
-    /// AnyObject>` gives A). Only that requirement, spelled whole: a
-    /// superclass bound, a protocol that happens to be class-only, and a
-    /// member type are not read as one. Empty for a specialization, whose
-    /// own clause comes first and names no parameter.
-    static func classBoundGenericParameters(of name: String) -> Set<String> {
+    /// AnyObject>` gives A), or to a superclass: a requirement whose
+    /// right side `classTypeIndex` proves a class by its qualified name
+    /// (`<A where A: M.Base>`). A requirement spells a superclass and a
+    /// protocol alike, so a name the index does not prove a class, a
+    /// protocol that happens to be class-only, and a member type are not
+    /// read as one. Empty for a specialization, whose own clause comes
+    /// first and names no parameter.
+    static func classBoundGenericParameters(
+        of name: String, classTypeIndex: ClassTypeIndex = ClassTypeIndex()
+    ) -> Set<String> {
         guard let signature = DisassembledFunction.splitSignature(name),
               let range = DisassembledFunction.outermostArgumentListRange(of: signature.head)
         else { return [] }
@@ -7637,7 +7643,12 @@ public struct Disassembler: Sendable {
         var bound: Set<String> = []
         for requirement in clause[requirements.upperBound...].components(separatedBy: ", ") {
             let sides = requirement.components(separatedBy: ": ")
-            if sides.count == 2, sides[1] == "AnyObject", parameters.contains(sides[0]) { bound.insert(sides[0]) }
+            guard sides.count == 2, parameters.contains(sides[0]) else { continue }
+            // Only a qualified name: a bare one may be another module's
+            // type that shares a local class's simple name.
+            if sides[1] == "AnyObject" || (sides[1].contains(".") && classTypeIndex.isClass(sides[1])) {
+                bound.insert(sides[0])
+            }
         }
         return bound
     }
