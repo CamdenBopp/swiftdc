@@ -9249,6 +9249,16 @@ public struct Disassembler: Sendable {
         return Substring(name[..<open.lowerBound] + name[name.index(after: close)...])
     }
 
+    /// The x register an indirect call or branch (`blr x0`, `braa x1, x2`)
+    /// goes through, nil for any other instruction.
+    static func indirectBranchRegister(_ text: String) -> Int? {
+        let parts = text.split(whereSeparator: { $0.isWhitespace || $0 == "," })
+        guard parts.count >= 2, ["blr", "blraa", "blrab", "blraaz", "blrabz", "br", "braa", "brab", "braaz", "brabz"]
+            .contains(String(parts[0])), parts[1].hasPrefix("x")
+        else { return nil }
+        return Int(parts[1].dropFirst())
+    }
+
     static let dispatchThunkPrefix = "dispatch thunk of "
 
 
@@ -13122,6 +13132,15 @@ public struct Disassembler: Sendable {
         /// Variadic sends whose variadic argument count is not provable: their
         /// fixed arguments render, followed by `…`.
         var unprovenVariadicSites: Set<UInt64> = []
+        // The register an indirect call goes through. It holds the
+        // target's address, not an argument: after `bl method lookup
+        // function for Node; blr x0` (a resilient `super.value()`, self in
+        // x20) the lookup's result read as the call's first argument.
+        let indirectBranchRegisters: [UInt64: Int] = function.instructions.reduce(into: [:]) { registers, insn in
+            guard insn.controlFlow == .call || insn.controlFlow == .branch,
+                  let register = Self.indirectBranchRegister(insn.text) else { return }
+            registers[insn.address] = register
+        }
         // In address order: each site records an `abi.argument-layout`
         // probe event, and Dictionary order changes with every process.
         for (address, site) in sites.sorted(by: { $0.key < $1.key }) {
@@ -13138,6 +13157,13 @@ public struct Disassembler: Sendable {
             if calleeByAddress[address] == Self.executorHopCallee, callTargets[address] == nil,
                values.count > Self.executorHopWords {
                 values = Array(values.prefix(Self.executorHopWords))
+            }
+            // An unnamed call lists nothing from its branch register on:
+            // that register is the target, and which registers after it are
+            // arguments is not known. The list ends in `…`.
+            if calleeByAddress[address] == nil, let register = indirectBranchRegisters[address],
+               register < values.count {
+                values = Array(values.prefix(register))
             }
             // Which layout decided this site's arguments. `positional` (the
             // registers as the call found them, trimmed of trailing unknowns)

@@ -58,3 +58,15 @@ private func layoutSoundStructured(_ prefix: String) async throws -> String? {
     let join = try #require(try await layoutSoundStructured("LayoutSound.joinWith("))
     #expect(join.contains("joined(separator:)(self: local_38, ?)"), Comment(rawValue: join))
 }
+
+/// The register an indirect call goes through is its target. After a
+/// resilient `super.value()`'s `bl method lookup function; blr x0`, the
+/// lookup's result read as the call's first argument.
+@Test func anIndirectCallsTargetRegisterIsNoArgumentIfPresent() async throws {
+    #expect(Disassembler.indirectBranchRegister("blr\tx0") == 0)
+    #expect(Disassembler.indirectBranchRegister("braa x3, x17") == 3)
+    #expect(Disassembler.indirectBranchRegister("bl 0x1000") == nil)
+    guard let value = try await layoutSoundStructured("LayoutSound.Derived.value(") else { return }
+    #expect(value.contains("indirect_call(?, recovered_args: […])"), Comment(rawValue: value))
+    #expect(!value.contains("recovered_args: [method lookup"), Comment(rawValue: value))
+}
