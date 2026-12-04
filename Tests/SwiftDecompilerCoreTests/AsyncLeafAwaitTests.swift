@@ -96,6 +96,17 @@ private let leafSlotFixture = "Fixtures/Sample/libAwaitLeafSlot.opt.dylib"
     #expect(try !leaf([0xF9400AC1, 0xD61F0020]))           // ldr x1, [x22, #16]; br x1
     #expect(try !leaf([0x1400_0400] + ret))                // b 0x2000, outside the body
     #expect(try leaf([0x1400_0001] + ret))                 // b 0x1004, inside it
+    // -O interleaves the result: ldr x1, [x22, #8]; add x0, x0, #1; br x1.
+    let load = UInt32(0xF940_06C1), br = UInt32(0xD61F_0020)
+    #expect(try leaf([load, 0x9100_0400, br]))
+    #expect(try !leaf([load, 0xAA00_03E1, br]))            // mov x1, x0 between
+    #expect(try !leaf([load, 0x1100_0401, br]))            // add w1, w0, #1 between
+    #expect(try !leaf([0xB940_0AC1, br]))                  // ldr w1, [x22, #8]
+    #expect(try !leaf([0xF940_0401, br]))                  // ldr x1, [x0, #8]
+    #expect(try !leaf([0xB400_0060, load, 0x9100_0400, br]))  // cbz x0 to the br
+    #expect(try !leaf([0xB400_0040, load, 0x9100_0400, br]))  // cbz x0 past the load
+    #expect(try !leaf([load, 0xB400_0040, 0x9100_0400, br]))  // a branch between, to the br
+    #expect(try leaf([0xD503_201F, load, 0xB4FF_FFC0, br]))  // cbz x0 back before the load
 }
 
 /// libAwaitLeafSlot.opt.dylib: at -O every chain awaits a leaf. Neither the
@@ -215,5 +226,25 @@ private let leafSlotFixture = "Fixtures/Sample/libAwaitLeafSlot.opt.dylib"
                 #expect(text.contains("return (awaited1 + 1)"), "\(way): \(text)")
             }
         }
+    }
+}
+
+/// AwaitLeafSlot's viaInc awaits leafInc, whose ResumeParent load is
+/// interleaved with its result (`ldr x1, [x22, #8]; add x0, x0, #1; br x1`).
+/// It is still a leaf, so the chain is carried: viaInc(5) is 12 natively,
+/// and its last funclet returns the awaited result times 2 (`<< 1`).
+@Test func anInterleavedResumeParentLoadIsStillALeafIfPresent() async throws {
+    guard FileManager.default.fileExists(atPath: leafSlotFixture) else { return }
+    let library = try #require(dlopen(leafSlotFixture, RTLD_NOW | RTLD_LOCAL))
+    defer { dlclose(library) }
+    typealias Entry = @convention(thin) (Int) async -> Int
+    let viaInc = try unsafeBitCast(#require(dlsym(library, "$s13AwaitLeafSlot6viaIncyS2iYaFTu")), to: Entry.self)
+    #expect(await viaInc(5) == 12)
+    let functions = try await withStableDependencies {
+        try await Disassembler(preset: .default).disassemble(path: leafSlotFixture)
+    }
+    let resume = try #require(functions.first { $0.symbol == "_$s13AwaitLeafSlot6viaIncyS2iYaFTQ1_" })
+    for text in [resume.render(), resume.renderPseudo(), resume.renderStructured()] {
+        #expect(text.contains("return (awaited1 << 1)"), Comment(rawValue: text))
     }
 }

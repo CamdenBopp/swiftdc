@@ -282,11 +282,12 @@ private func structured(_ path: String, _ filter: String) async throws -> String
 /// The whole chain of `twoAwaits` on the stripped -O build, verbatim: the
 /// await binds its result, the second await consumes it, the async return
 /// (a `br` through the context's ResumeParent) is a `return`, and `awaited1`
-/// crosses the second suspension through a context slot. Its single store
-/// does not prove immutability after the parent pointer is exported into a
-/// callee context. Without interprocedural memory effects that reload declines;
-/// direct awaited results retain their bindings. Neither the parent's GP
-/// formal nor the next callee's GP location is fixed by its printed signature.
+/// crosses the second suspension through a context slot. The parent pointer
+/// is handed to each callee as its Parent word, but both callees are leaves
+/// of this image that never read it (fetchOther's ResumeParent load is
+/// interleaved with its result), so resume #1's store of `awaited1` reaches
+/// resume #2. Neither the parent's GP formal nor the next callee's GP
+/// location is fixed by its printed signature.
 @Test func rendersAwaitChainVerbatimIfPresent() async throws {
     guard let text = try await structured(strippedFixture, "twoAwaits") else { return }
     #expect(text == """
@@ -300,7 +301,7 @@ private func structured(_ path: String, _ filter: String) async throws -> String
         }
         resume #2 of AsyncFns.twoAwaits(Swift.Int) async -> Swift.Int {
             // resume #2 of the async function @0x9e8: entered when the await in 0xa34 returns
-            return ?
+            return (awaited1 + awaited2)
         }
         """)
 }

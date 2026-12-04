@@ -3386,8 +3386,9 @@ public struct Disassembler: Sendable {
 
     /// Whether an awaited async function cannot reach its caller's context:
     /// one funclet of this image that suspends nowhere, makes no call and
-    /// branches only inside itself, except to return through `ldr xN, [x22,
-    /// #8]; br xN` (its ResumeParent). x22 is never written or copied, and
+    /// branches only inside itself, except to return through `br xN` with
+    /// xN last loaded by `ldr xN, [x22, #8]` in the straight line before it
+    /// (its ResumeParent). x22 is never written or copied, and
     /// is read only as a base: loads from offset 8 on and stores from 16
     /// on, its own context's slots. The Parent word at offset 0, the one
     /// way to the caller's context, is never read.
@@ -3396,8 +3397,35 @@ public struct Disassembler: Sendable {
               (index.chains[function.startAddress] ?? [function.startAddress]) == [function.startAddress]
         else { return false }
         let own = Set(function.instructions.map(\.address))
-        var previous: Instruction?
-        for insn in function.instructions {
+        let targets = Set(function.instructions.compactMap(\.branchTarget))
+        // Whether the register `br` at `position` jumps through was last
+        // written, in the straight line before it, by `ldr xN, [x22, #8]`:
+        // no instruction between them writes xN, and none after the load,
+        // the `br` included, is a branch target, so every path to the `br`
+        // falls through from the load. A conditional branch between them
+        // only leaves the line.
+        // -O interleaves the result (`ldr x1, [x22, #8]; add x0, x0, #1;
+        // br x1`).
+        func returnsThroughResumeParent(at position: Int, register: Int) -> Bool {
+            for back in stride(from: position, through: 0, by: -1) {
+                let insn = function.instructions[back]
+                if back < position {
+                    guard let detail = insn.detail else { return false }
+                    if detail.writtenRegisterKeys.contains("x\(register)") {
+                        guard detail.id == AARCH64_INS_LDR, detail.operands.count == 2, !detail.writeback,
+                              detail.operands[0].operand.register?.kind == .gpr,
+                              detail.operands[0].operand.register?.widthBits == 64,
+                              case .memory(let base?, nil, 8) = detail.operands[1].operand,
+                              base.kind == .gpr, base.number == 22
+                        else { return false }
+                        return true
+                    }
+                }
+                guard !targets.contains(insn.address) else { return false }
+            }
+            return false
+        }
+        for (position, insn) in function.instructions.enumerated() {
             guard let detail = insn.detail, index.suspensions[insn.address] == nil else { return false }
             // `dc zva, x0` and other system operations write memory through
             // a register operand, which the store check below does not see.
@@ -3409,11 +3437,9 @@ public struct Disassembler: Sendable {
                 if let target = insn.branchTarget {
                     guard own.contains(target) else { return false }
                 } else {
-                    // The return: the target was just loaded from ResumeParent.
+                    // The return: the target was loaded from ResumeParent.
                     guard let register = detail.operands.first?.operand.register, register.kind == .gpr,
-                          let load = previous?.detail, load.id == AARCH64_INS_LDR, load.operands.count == 2,
-                          load.operands[0].operand.register?.number == register.number,
-                          case .memory(let base?, nil, 8) = load.operands[1].operand, base.number == 22
+                          returnsThroughResumeParent(at: position, register: register.number)
                     else { return false }
                 }
             default: break
@@ -3432,7 +3458,6 @@ public struct Disassembler: Sendable {
                 default: break
                 }
             }
-            previous = insn
         }
         return true
     }
