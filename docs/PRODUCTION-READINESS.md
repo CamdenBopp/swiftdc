@@ -61,6 +61,50 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-03: five renders the re-score found worse are restored
+
+**FIXED** (ed908bf, 6700021, 8b79729, 969f5a0, f7bc540). The re-score
+at c7903f8 found renders that lost detail since c2d82b6. Each is fixed
+in its own commit:
+
+- **A call whose result fed only a declined condition was dropped**
+  (ed908bf). Resolving the compare inlined the call into the condition
+  and marked it consumed, and the compare then declined, so the call was
+  shown nowhere. frames2.c's big_args under UBSan lost `use(a)` once
+  afd1597 stopped binding its result through the handler's arguments. A
+  call now counts as consumed only when the condition text shows it.
+  condconsume.s reduces the shape.
+- **A run-time sized stack buffer left in x0 lost its unproven-result
+  comment** (6700021): `isCallFreeValue` did not list the
+  `.stackBuffer` value 6e2ef73 introduced. f2 vla reads `return // x0 =
+  buffer0` again.
+- **compiler-rt's 128-bit division helpers read `(…)`** (8b79729) after
+  afd1597 stopped trusting reserved names. `__divti3`, `__udivti3`,
+  `__modti3` and `__umodti3` take two doublewords in the arity table;
+  divFull reads `__divti3(arg1, arg0, arg2, (arg2 >>ˢ 63))` again.
+- **A generic value bound to a superclass is returned in x0** (969f5a0)
+  where the class index proves the bound a class by qualified name.
+  packs `sup` reads `return swift_retain(arg0)` like its twin `obj`. A
+  class-only protocol bound still declines.
+- **The first constant store of an async frame variable is shown**
+  (f7bc540) when a funclet of the same chain updates that slot:
+  sumStream reads `mem64[x22 + 0x40] = 0` before `t += v`.
+
+Measured with `Tools/blast-radius.sh <e2b7a55> <new> <out> --real
+--perf`: 38 files and 103 structured lines, 9 files and 23 pseudo lines.
+Most are calls restored before a condition that does not show them,
+such as `NarrowIntegerReturn.narrow(?)` in the narrow-integer oracle
+mains and `AsyncIsolation.sync(?, ?)`; none is printed twice. The rest
+are the divisions, the frame initialisations, the vla comment and the
+superclass returns. Cost over 4,376 renders: instructions -0.02%,
+footprint +0.32%. Mutation table: 15 of 15 killed. Enforcing suite:
+2,663 tests passed.
+
+**OPEN.** sumStream's last funclet still reads `return ?` with an
+unresolved indirect call. A class-only protocol bound declines. The
+-Onone form of the frame initialisation is not shown.
+
+
 ## 2026-12-03: a loop update says when its test is unsigned
 
 **FIXED** (this commit). The per-lap register updates printed each
