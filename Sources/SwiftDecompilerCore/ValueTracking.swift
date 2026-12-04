@@ -4170,50 +4170,21 @@ public struct ValueTracer: Sendable {
             // from one lap to the next. One it writes first is scratch.
             let carriedRegisters = Self.upwardExposedRegisters(instructions).intersection(written)
             var carried: [(register: Int, value: AbstractValue, reads: Set<Int>)] = []
-            var declined = false
             for (index, number) in written.enumerated() where carriedRegisters.contains(number) {
                 let own = Self.registerPlaceholderBase + index
                 let value = backOut[.x(number)] ?? .unknown
                 guard value != .local(own) else { continue }
                 carried.append((number, value, Self.placeholders(in: value)))
             }
-            guard !carried.isEmpty else { continue }
-            var rendered: [Int: String] = [:]
-            for (position, update) in carried.enumerated() {
-                // Each register an update reads means its value at the top of
-                // the lap: one written before it is read is no placeholder by
-                // then. An update that does not render still changes on every
-                // lap, and says so: left out, the loop read as if only the
-                // others changed.
-                if Self.expressionDepth(update.value) < 6,
-                   let text = Self.renderLapValue(update.value, registerOf: registerOf) {
-                    rendered[update.register] = "x\(update.register) = \(text)"
-                } else {
-                    rendered[update.register] = "x\(update.register) = ?"
-                    carried[position].reads = []
-                }
-            }
-            // Each update is printed before any update to a register it
-            // reads, so that every read sees the value at the top of the lap.
-            var order: [Int] = []
-            var remaining = carried
-            while !remaining.isEmpty {
-                guard let next = remaining.firstIndex(where: { candidate in
-                    !remaining.contains { other in
-                        other.register != candidate.register
-                            && other.reads.contains { registerOf[$0] == candidate.register }
-                    }
-                }) else { declined = true; break }
-                order.append(remaining[next].register)
-                remaining.remove(at: next)
-            }
-            guard !declined else { continue }
+            guard !carried.isEmpty, let ordered = Self.orderedLapUpdates(carried, registerOf: registerOf)
+            else { continue }
+            let order = ordered.map(\.register)
             // A floating or vector register the lap carries is not traced
             // here: a vectorised sum keeps its total in q registers, and
             // with only the pointer and counter printed the loop read as if
             // it summed nothing.
             let vectors = Self.carriedVectorRegisters(instructions).sorted { $0.key < $1.key }.map { "\($0.value) = ?" }
-            result[closing.address] = vectors + order.compactMap { rendered[$0] }
+            result[closing.address] = vectors + ordered.map(\.text)
             // The way out at the closing branch, when nothing else enters it,
             // holds each carried register as the last lap left it.
             if let exit = Set(blockByStart[backFrom]?.successors ?? []).subtracting(body).first,
@@ -4223,6 +4194,47 @@ public struct ValueTracer: Sendable {
             }
         }
         return result
+    }
+
+    /// Each update as text (`x0 = (x0 + mem64[x8])`), in an order that
+    /// prints every update before any update to a register it reads, so
+    /// that every read sees the value the placeholders stand for. Nil when
+    /// no such order exists (a swap).
+    static func orderedLapUpdates(
+        _ updates: [(register: Int, value: AbstractValue, reads: Set<Int>)], registerOf: [Int: Int]
+    ) -> [(register: Int, text: String)]? {
+        var carried = updates
+        var rendered: [Int: String] = [:]
+        for (position, update) in carried.enumerated() {
+            // Each register an update reads means its value at the top of
+            // the lap: one written before it is read is no placeholder by
+            // then. An update that does not render still changes on every
+            // lap, and says so: left out, the loop read as if only the
+            // others changed.
+            if expressionDepth(update.value) < 6,
+               let text = renderLapValue(update.value, registerOf: registerOf) {
+                rendered[update.register] = "x\(update.register) = \(text)"
+            } else {
+                rendered[update.register] = "x\(update.register) = ?"
+                carried[position].reads = []
+            }
+        }
+        // Each update is printed before any update to a register it
+        // reads, so that every read sees the value at the top of the lap.
+        var order: [(register: Int, text: String)] = []
+        var remaining = carried
+        while !remaining.isEmpty {
+            guard let next = remaining.firstIndex(where: { candidate in
+                !remaining.contains { other in
+                    other.register != candidate.register
+                        && other.reads.contains { registerOf[$0] == candidate.register }
+                }
+            }) else { return nil }
+            let register = remaining[next].register
+            order.append((register, rendered[register] ?? "x\(register) = ?"))
+            remaining.remove(at: next)
+        }
+        return order
     }
 
     /// The first placeholder id for a general register's value where a
