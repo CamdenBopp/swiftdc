@@ -7656,7 +7656,19 @@ public struct Disassembler: Sendable {
         // witness returns the requirement's declared type.
         let name = fullName.range(of: " in conformance ").map { String(fullName[..<$0.lowerBound]) } ?? fullName
         let returnType: String
-        if let arrow = name.range(of: " -> ", options: .backwards) {
+        let forwarded = name.hasPrefix("partial apply forwarder for ")
+            ? String(name.dropFirst("partial apply forwarder for ".count)) : name
+        if DisassembledFunction.isLocalFunctionName(forwarded) {
+            // A closure's or a local function's own result comes before its
+            // ` in <context>`; the last arrow is the enclosing function's.
+            // `closure #1 (Swift.Int) -> Swift.Bool in M.count(…) -> Swift.Int`
+            // returns a Bool, and so does its partial-apply forwarder. A
+            // function-typed result is two words.
+            guard let declared = DisassembledFunction.splitSignature(forwarded)?.result,
+                  !declared.contains(" -> ")
+            else { return nil }
+            returnType = declared
+        } else if let arrow = name.range(of: " -> ", options: .backwards) {
             returnType = String(name[arrow.upperBound...]).trimmingCharacters(in: .whitespaces)
             // The last arrow is the result's only when the result is not itself
             // a function type: `f() -> (Swift.Int) -> Swift.Int` returns a

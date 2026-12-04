@@ -33,3 +33,31 @@ import Testing
     #expect(ValueTracer.leavesNoRegisterResult(callee: "M.g(Swift.Int) -> Swift.Int", convention: .indirect(sizeBytes: 8)))
     #expect(!ValueTracer.leavesNoRegisterResult(callee: "M.g(Swift.Int) -> Swift.Int", convention: nil))
 }
+
+/// A closure's result is its own type, before its ` in <context>`, not
+/// the enclosing function's last arrow: `countAbove`'s closure returns a
+/// Bool in w0 though `countAbove` returns an Int, and both it and its
+/// forwarder declined their result (hofclosure.swift).
+@Test func aClosureReturnsItsOwnResultTypeIfPresent() async throws {
+    let path = "Fixtures/Sample/libHofClosure.dylib"
+    guard FileManager.default.fileExists(atPath: path) else { return }
+    let functions = try await withStableDependencies { try await Disassembler(preset: .default).disassemble(path: path) }
+    let forwarder = try #require(functions.first {
+        $0.displayName.hasPrefix("partial apply forwarder for closure #1 ") && $0.displayName.contains(" in HofClosure.countAbove(")
+    }).renderStructured()
+    // The forwarder masks the Bool it hands on (`and w0, w0, #1`).
+    #expect(forwarder.contains("return (closure #1 (arg0, context[0x10]) & 1)"), Comment(rawValue: forwarder))
+}
+
+@Test func aClosureResultTypeIsReadBeforeItsContext() {
+    #expect(Disassembler.swiftReturnTypeName(
+        forDemangledName: "closure #1 (Swift.Int) -> Swift.Bool in M.count(Swift.Int) -> Swift.Int") == "Swift.Bool")
+    #expect(Disassembler.swiftReturnTypeName(
+        forDemangledName: "closure #1 (Swift.Int) -> Swift.Int in M.f(Swift.Int) -> ()") == "Swift.Int")
+    #expect(Disassembler.swiftReturnTypeName(
+        forDemangledName: "closure #1 (Swift.Int) -> () in M.f(Swift.Int) -> Swift.Int") == nil)
+    #expect(Disassembler.swiftReturnTypeName(
+        forDemangledName: "closure #1 () -> (Swift.Int) -> Swift.Int in M.f() -> Swift.Int") == nil)
+    #expect(Disassembler.swiftReturnTypeName(forDemangledName:
+        "partial apply forwarder for closure #1 (Swift.Int) -> Swift.Bool in M.count(Swift.Int) -> Swift.Int") == "Swift.Bool")
+}
