@@ -18094,6 +18094,7 @@ public struct Disassembler: Sendable {
         } else {
             return nil
         }
+        var traced = key
         var position = index
         while position > 0, position < instructions.count {
             if blockStarts.contains(instructions[position].address) { return nil }
@@ -18103,13 +18104,31 @@ public struct Disassembler: Sendable {
             guard prior.controlFlow == nil || prior.controlFlow == .sequential, let detail = prior.detail
             else { return nil }
             if detail.operands.contains(where: {
-                if case .register(let written) = $0.operand { return $0.isWritten && written.key == key }
+                if case .register(let written) = $0.operand { return $0.isWritten && written.key == traced }
                 return false
             }) {
-                return nil
+                // A whole-register copy carries its source's value: -Onone
+                // stores the witness table through `mov x8, x0; stlr x8,
+                // [x9]`, and the search goes on for what wrote x0.
+                guard let source = Self.wholeRegisterCopySource(of: prior, into: traced) else { return nil }
+                traced = source
             }
         }
         return nil
+    }
+
+    /// The register `mov xD, xS` copies into `destination` (`x<n>`), when
+    /// that is all the instruction does and the source is one a call does
+    /// not preserve. A `mov wD, wS` keeps half the value and an immediate,
+    /// `sp` or `xzr` source is no register's value.
+    static func wholeRegisterCopySource(of instruction: Instruction, into destination: String) -> String? {
+        guard instruction.text.hasPrefix("mov"), let detail = instruction.detail, detail.operands.count >= 2,
+              case .register(let written) = detail.operands[0].operand, detail.operands[0].isWritten,
+              written.key == destination,
+              case .register(let read) = detail.operands[1].operand, detail.operands[1].isRead,
+              read.widthBits == 64, read.number <= 17
+        else { return nil }
+        return read.key
     }
 
     /// The `memN[...] = value` statements of a function the full enrichment

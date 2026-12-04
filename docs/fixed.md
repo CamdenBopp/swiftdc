@@ -13,6 +13,7 @@ document, [ABI-SPRINTS.md](ABI-SPRINTS.md)'s status column and `git log`.
 
 | Date | Commit | Closes | Behaviour | Guarded by |
 |---|---|---|---|---|
+| 2026-12-04 | this commit | LAZYWT at -Onone | A hidden call's result copied before it is stored (`mov x8, x0; stlr x8`) reads `?`, not the register just tested as zero. 271 accessors and 47 type instantiation helpers in the fixtures | LazyWitnessCacheTests |
 | 2026-12-04 | e034006e | found in passing (ENTRY family, enum self) | A nonmutating method or getter of a no-payload enum reads its tag from the register after its formals, instead of `return ?` | EnumSelfTests |
 | 2026-12-04 | 8b3a460f | follow-up of s08-2 | A call places a one-word payload enum argument and the Int after it, instead of `(?, ?)` | WordEnumTests |
 | 2026-12-04 | 28c48728 | s08-1, part 2 of 4 | A returned select of enum tags names its cases. Left: stores and ordered compares | EnumArgumentTests |

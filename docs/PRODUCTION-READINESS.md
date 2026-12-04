@@ -61,9 +61,37 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-04: a copied hidden call result is not its register
+
+**FIXED** (this commit). At -Onone a lazy protocol witness table
+accessor still read `if (x8 == 0) { mem64[cache] = x8 }`: the x8 tested
+is the cache and the x8 stored is `swift_getWitnessTable`'s result,
+copied by `mov x8, x0` before `stlr x8, [x9]` (sweep item LAZYWT;
+fixture lazywitnesscache.swift, now built at -Onone too). 9eac4af9
+declined the store when the hidden call wrote the stored register
+itself, which is the -O shape. `callLastWriting` now follows a
+whole-register copy (`mov xD, xS`, 64-bit, from a register a call does
+not preserve) back to the call, through more than one copy. Half a
+register, a constant, `sp`, `xzr`, a vector lane and arithmetic end the
+search as before. The store reads `mem64[cache] = ?`.
+
+Measured with `Tools/blast-radius.sh <e034006e> <new> <out> --real
+--perf`: structured, pseudo and listing 85 files and 640 lines each,
+JSON 85 and 1,280. 271 lazy witness accessors (`mem64[cache] = x8` to
+`= ?`), 47 `___swift_instantiateConcreteTypeFromMangledNameV2` bodies
+(`mem64[arg0] = x8` to `= ?`), and two stores in `Oracle.main` of
+x8-entry-Onone-resilient-oracle, `mov x5, x0; stur x5` and `mov x4, x1;
+stur x4` after hidden runtime calls. No swift-syntax dylib changed.
+Cost -0.00% instructions, -0.68% footprint. Mutations: 5 of 5 killed; a
+sixth guard nothing could kill was removed. Enforcing suite: 2,737
+tests.
+
+**OPEN.** The accessor's condition still reads `if (x8 == 0)`, a raw
+register, where the analysis knows `[cache] != 0`.
+
 ## 2026-12-04: a no-payload enum method reads its own tag
 
-**FIXED** (this commit). A nonmutating method or getter of a no-payload
+**FIXED** (e034006e). A nonmutating method or getter of a no-payload
 enum never had its `self` seeded, so at -O and -Osize the whole body
 was lost: `Mode.scale(_ a: Int) -> Int { self == .one ? a * 5 : a + 9 }`
 read `return ?`, and at -Onone `return ((? != EnumSelf.Mode.one) ? …)`

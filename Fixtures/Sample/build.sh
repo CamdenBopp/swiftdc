@@ -1978,8 +1978,9 @@ $SWIFTC -parse-as-library -Onone -emit-library -module-name HofClosure hofclosur
 echo "==> subscript accessors: the setter's new value, the getter's self after its indices, the coroutine's buffer (subscriptabi.swift, -O)"
 $SWIFTC -parse-as-library -O -emit-library -module-name SubscriptABI subscriptabi.swift -o libSubscriptABI.dylib
 
-echo "==> a lazy witness table accessor's cache store of a hidden call's result (lazywitnesscache.swift, -O)"
+echo "==> a lazy witness table accessor's cache store of a hidden call's result (lazywitnesscache.swift, -O and -Onone)"
 $SWIFTC -parse-as-library -O -emit-library -module-name LazyWitnessCache lazywitnesscache.swift -o libLazyWitnessCache.dylib
+$SWIFTC -parse-as-library -Onone -emit-library -module-name LazyWitnessCache lazywitnesscache.swift -o libLazyWitnessCache.Onone.dylib
 
 echo "==> call argument layouts come from the callee's ABI, not leftover registers (layoutsound.swift over resilient layoutsoundbase.swift, -O)"
 xcrun swiftc -O -parse-as-library -enable-library-evolution -emit-module -emit-library layoutsoundbase.swift \
