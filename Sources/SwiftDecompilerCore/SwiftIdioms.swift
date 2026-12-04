@@ -321,8 +321,23 @@ extension DisassembledFunction {
     /// whole-image render (libSwiftSyntax, 2026-11-27).
     typealias SplitSignature = (head: String, result: String, isAsync: Bool, isThrowing: Bool, thrownType: String?)
 
+    ///
+    /// The head is the printed text's. The result and the effects are the
+    /// mangled name's when the name came from `Disassembler.demangle`
+    /// (`SwiftEntitySignature.of(printed:)`), and the text's otherwise.
     static func splitSignature(_ name: String) -> SplitSignature? {
-        textSignature(name)
+        guard let text = textSignature(name) else { return nil }
+        // A suffixed piece (`.cold.1`), an async function pointer and an
+        // attribute the tree does not read are not the entity's own code.
+        guard let tree = SwiftEntitySignature.of(printed: name),
+              tree.wrappers.isDisjoint(with: [.suffix, .asyncFunctionPointer, .otherAttribute])
+        else { return text }
+        // An entity with no function type of its own has no signature,
+        // whatever arrow its name prints: a local class's deallocator,
+        // `__deallocating_deinit in Local #1 in M.f() -> Swift.AnyObject`,
+        // read its enclosing function's result as its own.
+        guard tree.declaresCallSignature, let result = tree.result else { return nil }
+        return (text.head, result, tree.isAsync, tree.isThrowing, tree.thrownType)
     }
 
     /// The printed name's parts as the text alone gives them.

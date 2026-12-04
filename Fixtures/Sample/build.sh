@@ -1983,3 +1983,8 @@ xcrun swiftc -O -parse-as-library -enable-library-evolution -emit-module -emit-l
 xcrun swiftc -O -parse-as-library -emit-library layoutsound.swift -module-name LayoutSound -I . -L . -lLayoutSoundBase \
     -o libLayoutSound.dylib
 $CLANG -arch arm64 -mmacosx-version-min=15.0 -O2 -dynamiclib layoutsound_c.c -o libLayoutSoundC.dylib
+
+echo "==> signature facts read from the mangled tree: local deallocators, throwing and constrained methods, tail calls to a subscript, an operator and an extension member (entitysignature.swift, -Onone and -O)"
+for o in Onone O; do
+  $SWIFTC -parse-as-library -$o -emit-library -module-name EntitySignature entitysignature.swift -o libEntitySignature.$o.dylib
+done

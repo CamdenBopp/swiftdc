@@ -91,6 +91,19 @@ struct SwiftEntitySignature: Sendable, Equatable {
     /// Declared in an extension with a `where` clause.
     let isConstrainedExtension: Bool
 
+    /// Whether the entity declares a function type of its own, whose
+    /// formals and result a call has: a function, an initializer, a
+    /// closure that prints its type, a subscript's getter or setter.
+    var declaresCallSignature: Bool {
+        switch kind {
+        case .function, .allocator, .constructor, .explicitClosure, .implicitClosure, .subscriptGetter,
+             .subscriptSetter:
+            return formals != nil && result != nil
+        default:
+            return false
+        }
+    }
+
     /// Whether x20 holds an instance of `contextType` at entry, by the
     /// entity alone: a non-static method, accessor or destructor of a
     /// nominal type, reached as itself. A specialization may drop or
@@ -132,14 +145,7 @@ extension SwiftEntitySignature {
     /// has been demangled by `Disassembler.demangle`, or when two that
     /// print it state different signatures: then the caller reads the text.
     static func of(printed name: String) -> SwiftEntitySignature? {
-        guard let candidates = PrintedNameBridge.shared.mangledNames(printing: name) else { return nil }
-        var found: SwiftEntitySignature?
-        for mangled in candidates {
-            guard let signature = of(mangled: mangled) else { return nil }
-            if let found, found != signature { return nil }
-            found = signature
-        }
-        return found
+        PrintedNameBridge.shared.signature(printing: name)
     }
 
     /// Reads a `.global` node.
@@ -572,8 +578,15 @@ private final class EntitySignatureCache: @unchecked Sendable {
 final class PrintedNameBridge: Sendable {
     static let shared = PrintedNameBridge()
 
+    /// The mangled names of one printed name, and once read, the one
+    /// signature they agree on (nil when they do not, or name no entity).
+    private struct Entry {
+        var mangled: [String]
+        var resolved: SwiftEntitySignature??
+    }
+
     private final class Shard: Sendable {
-        let entries = Mutex<[String: [String]]>([:])
+        let entries = Mutex<[String: Entry]>([:])
     }
 
     private static let shardCount = 64
@@ -590,16 +603,40 @@ final class PrintedNameBridge: Sendable {
     func register(mangled: String, printed: String) {
         shard(printed).entries.withLock { entries in
             if let known = entries[printed] {
-                guard !known.contains(mangled) else { return }
-                entries[printed] = (known + [mangled]).sorted()
+                guard !known.mangled.contains(mangled) else { return }
+                entries[printed] = Entry(mangled: (known.mangled + [mangled]).sorted(), resolved: nil)
             } else {
-                entries[printed] = [mangled]
+                entries[printed] = Entry(mangled: [mangled], resolved: nil)
             }
         }
     }
 
     /// The mangled names recorded for `printed`, sorted, or nil.
     func mangledNames(printing printed: String) -> [String]? {
-        shard(printed).entries.withLock { $0[printed] }
+        shard(printed).entries.withLock { $0[printed]?.mangled }
+    }
+
+    /// The signature every mangled name recorded for `printed` states: nil
+    /// when none is recorded, when one names no entity, or when two
+    /// disagree. Read once per printed name and kept, until another mangled
+    /// name is recorded for it.
+    func signature(printing printed: String) -> SwiftEntitySignature? {
+        let shard = shard(printed)
+        guard let entry = shard.entries.withLock({ $0[printed] }) else { return nil }
+        if let resolved = entry.resolved { return resolved }
+        var found: SwiftEntitySignature?
+        var agreed = true
+        for mangled in entry.mangled {
+            guard let signature = SwiftEntitySignature.of(mangled: mangled), found == nil || found == signature else {
+                agreed = false
+                break
+            }
+            found = signature
+        }
+        let resolved = agreed ? found : nil
+        shard.entries.withLock { entries in
+            if entries[printed]?.mangled == entry.mangled { entries[printed]?.resolved = .some(resolved) }
+        }
+        return resolved
     }
 }

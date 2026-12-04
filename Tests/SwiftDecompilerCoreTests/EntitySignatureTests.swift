@@ -115,6 +115,52 @@ struct EntitySignatureTests {
         #expect(SwiftEntitySignature.of(printed: "main.C.f(Swift.Int) throws -> Swift.Never") == nil)
     }
 
+    /// A deallocator declares no function type. The name of a local
+    /// class's prints its enclosing function's arrow, `__deallocating_deinit
+    /// in Local #1 in EntitySignature.makeLocal() -> Swift.AnyObject`, and
+    /// read as its signature it claimed `return ?` after
+    /// `swift_deallocClassInstance` (entitysignature.swift, -Onone).
+    @Test func aLocalDeallocatorReturnsNothingIfPresent() async throws {
+        let path = "Fixtures/Sample/libEntitySignature.Onone.dylib"
+        guard FileManager.default.fileExists(atPath: path) else { return }
+        let functions = try await withStableDependencies { try await Disassembler(preset: .default).disassemble(path: path) }
+        let deallocator = try #require(functions.first {
+            $0.displayName.hasPrefix("__deallocating_deinit in Local #1 in EntitySignature.makeLocal()")
+        })
+        let text = deallocator.renderStructured()
+        #expect(text.contains("swift_deallocClassInstance("), Comment(rawValue: text))
+        #expect(!text.contains("return"), Comment(rawValue: text))
+        let name = try #require(deallocator.demangledName)
+        #expect(DisassembledFunction.textSignature(name)?.result == "Swift.AnyObject")
+        #expect(DisassembledFunction.splitSignature(name) == nil)
+    }
+
+    /// The result and effects come from the tree: a local class's
+    /// allocator returns the local type, which the text cut at its ` in `.
+    /// A suffixed piece (`.cold.1`) is other code than the entity, and
+    /// keeps the text's answer.
+    @Test func aSignatureTakesTheTreesResult() throws {
+        let disassembler = Disassembler()
+        let allocator = try #require(disassembler.demangle("$s15EntitySignature9makeLocalyXlyF0D0L_CADycfC"))
+        #expect(DisassembledFunction.textSignature(allocator)?.result == "Local #1")
+        #expect(DisassembledFunction.splitSignature(allocator)?.result
+            == "Local #1 in EntitySignature.makeLocal() -> Swift.AnyObject")
+        let cold = try #require(disassembler.demangle("$s4main1CC1fyS2iKF.cold.1"))
+        #expect(DisassembledFunction.splitSignature(cold)?.result != "Swift.Int")
+        #expect(DisassembledFunction.splitSignature(cold)?.result == DisassembledFunction.textSignature(cold)?.result)
+    }
+
+    /// The bridge declines a printed name two mangled names state
+    /// different signatures for, and reads one they agree on.
+    @Test func theBridgeReadsOnlyAnAgreedSignature() {
+        let bridge = PrintedNameBridge()
+        bridge.register(mangled: "$s4main1CC1fyS2iKF", printed: "T")
+        #expect(bridge.signature(printing: "T") == SwiftEntitySignature.of(mangled: "$s4main1CC1fyS2iKF"))
+        bridge.register(mangled: "$s4main4GridVyS2icis", printed: "T")
+        #expect(bridge.signature(printing: "T") == nil)
+        #expect(bridge.signature(printing: "U") == nil)
+    }
+
     /// Every Swift symbol of every fixture: the tree's facts beside the
     /// printed-name parse's, by disagreement class. Set
     /// `SWIFTDC_SIGNATURE_AUDIT` to a file to write the list, and
