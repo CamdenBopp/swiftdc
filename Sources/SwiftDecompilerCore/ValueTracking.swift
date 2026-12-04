@@ -2614,10 +2614,16 @@ public struct ValueTracer: Sendable {
             for index in 1...18 { registers[.x(index)] = .unknown }
             registers[.x(30)] = .unknown
             // A callee handed the context in an argument register may write
-            // it. `site` is the argument snapshot taken above. x22 itself is
-            // callee-saved state at a `bl`, and an input only where
-            // `passedRegisters` carries it.
-            if site.arguments.contains(.asyncContext) || site.selfValue == .asyncContext {
+            // it. x22 itself is callee-saved state at a `bl`, and an input
+            // only where `passedRegisters` carries it. A runtime entry point
+            // with a fixed C arity takes only its parameters: x20 holding
+            // the context at `swift_task_dealloc` is not handed to it. A
+            // callee whose body reads only some registers takes only those.
+            let readMask = insn.branchTarget.flatMap { calleeReadRegisters[$0] }
+            if call.passedRegisters.contains(where: { location in
+                if let readMask, case .x(let number) = location, number <= 28, readMask & (1 << number) == 0 { return false }
+                return beforeCall[location] == .asyncContext
+            }) {
                 for key in registers.keys where Self.isContextSlot(key) { registers[key] = nil }
             }
             if let target = insn.branchTarget, let clobbered = calleeClobbers[target] {

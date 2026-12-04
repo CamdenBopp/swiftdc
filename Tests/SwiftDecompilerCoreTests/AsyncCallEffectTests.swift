@@ -114,3 +114,36 @@ private let asyncCallFixture = "Fixtures/Sample/libAsyncCallEffects.dylib"
     #expect(observed(passing: false) == .asyncContext)
     #expect(observed(passing: true) != .asyncContext)
 }
+
+/// A runtime entry point with a fixed C arity takes only its parameters.
+/// Resume funclets free the child context with x20 still holding their own
+/// (`ldr x20, [x22]; ...; bl swift_task_dealloc`, AwaitLeafSlot's carry):
+/// the slot stored before it is still 7 after it. Handing the context over
+/// in x0, or the same x20 at a callee with no bound C arity, forgets it.
+@Test func aFixedArityRuntimeCallKeepsTheContextItIsNotHanded() throws {
+    func exit(_ words: [UInt32], callee: String, bound: Bool = true) throws -> AbstractValue {
+        let engine = try #require(CapstoneEngine())
+        let bytes = words.flatMap { word in (0..<4).map { UInt8(truncatingIfNeeded: word >> ($0 * 8)) } }
+        let decoded = engine.disassemble(Data(bytes), address: 0x1000)
+        try #require(decoded.count == words.count)
+        var facts = Instruction.Facts()
+        facts.namedABIContract = bound
+        let function = DisassembledFunction(symbol: "resume", demangledName: nil, startAddress: 0x1000,
+            instructions: decoded.map {
+                Instruction(address: $0.address, text: $0.text, controlFlow: $0.controlFlow,
+                    branchTarget: $0.controlFlow == .call ? nil : $0.branchTarget, detail: $0.detail,
+                    callee: .kept($0.controlFlow == .call ? callee : nil),
+                    facts: $0.controlFlow == .call ? facts : Instruction.Facts())
+            }, source: .address)
+        let analysis = ValueTracer().analyze(function, entry: .asyncFunclet(base: nil, seededRegisters: ["x22": .asyncContext]))
+        return analysis.exitValues[0x1000 + UInt64(words.count - 1) * 4] ?? .unknown
+    }
+    // mov x20, x22; mov x9, #7; str x9, [x22, #0x10]; bl; ldr x0, [x22, #0x10]; ret
+    let viaSelf: [UInt32] = [0xAA1603F4, 0xD28000E9, 0xF9000AC9, 0x94000040, 0xF9400AC0, 0xD65F03C0]
+    #expect(try exit(viaSelf, callee: "swift_task_dealloc") == .immediate(7))
+    #expect(try exit(viaSelf, callee: "swift_task_dealloc", bound: false) == .unknown)
+    #expect(try exit(viaSelf, callee: "m.f() -> ()") == .unknown)
+    // mov x0, x22 in place of mov x20, x22: the context is the parameter.
+    let viaArgument: [UInt32] = [0xAA1603E0] + viaSelf.dropFirst()
+    #expect(try exit(viaArgument, callee: "swift_task_dealloc") == .unknown)
+}
