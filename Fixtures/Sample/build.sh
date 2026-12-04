@@ -982,7 +982,7 @@ echo "==> inactive register in an indirect typed throw (TypedErrorProbe, all lev
 echo "==> conditions comparing against a literal holding a quote (quoted_conditions.swift, -O)"
 $SWIFTC -parse-as-library -O -emit-library -module-name QuotedConditions quoted_conditions.swift -o libQuotedConditions.dylib
 
-echo "==> literals holding a quote or a backslash (literal_escapes.swift, -O and -Onone; literal_escapes.m, -O2)"
+echo "==> literals holding a quote, a backslash or a scalar a reader cannot see (literal_escapes.swift, -O and -Onone; literal_escapes.m, -O2)"
 $SWIFTC -parse-as-library -O -emit-library -module-name LiteralEscapes literal_escapes.swift -o libLiteralEscapes.dylib
 $SWIFTC -parse-as-library -Onone -emit-library -module-name LiteralEscapes literal_escapes.swift -o libLiteralEscapes.Onone.dylib
 $CLANG -fobjc-arc -O2 -dynamiclib -framework Foundation literal_escapes.m -o libObjCLiteralEscapes.dylib

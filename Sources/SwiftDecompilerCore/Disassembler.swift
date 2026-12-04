@@ -6521,6 +6521,11 @@ public struct Disassembler: Sendable {
         /// reads as a newline, and `a"b` rendered `"a"b"`, which does not
         /// parse. For printable ASCII, the only text a C string renders, the
         /// escapes are C's as well.
+        ///
+        /// A scalar a reader cannot see is escaped too: `"a\u{200b}b"`
+        /// printed raw reads `"ab"`, `"\u{feff}x"` reads `"x"`, and a
+        /// right-to-left override (U+202E) reorders the rest of the line,
+        /// the code after the literal included.
         static func escapedLiteralText(_ raw: String) -> String {
             var text = ""
             for scalar in raw.unicodeScalars {
@@ -6531,12 +6536,50 @@ public struct Disassembler: Sendable {
                 case 13: text += "\\r"
                 case 34: text += "\\\""
                 case 92: text += "\\\\"
-                case 1...31, 127, 0x2028, 0x2029: text += "\\u{\(String(scalar.value, radix: 16))}"
-                default: text.unicodeScalars.append(scalar)
+                case 1...31: text += "\\u{\(String(scalar.value, radix: 16))}"
+                case 32...126: text.unicodeScalars.append(scalar)
+                default:
+                    if unseenScalarRanges.contains(where: { $0.contains(scalar.value) }) {
+                        text += "\\u{\(String(scalar.value, radix: 16))}"
+                    } else {
+                        text.unicodeScalars.append(scalar)
+                    }
                 }
             }
             return text
         }
+
+        /// The scalars past ASCII that draw nothing, draw a space that is
+        /// not U+0020, break the line, or set the direction of the text
+        /// around them. Written out, not asked of the host's Unicode
+        /// tables, so every host escapes the same ones. A variation
+        /// selector and a combining mark change the character they follow
+        /// and are left as they are.
+        static let unseenScalarRanges: [ClosedRange<UInt32>] = [
+            0x7F...0x9F,        // DEL and the C1 controls (U+0085 is a line break)
+            0xA0...0xA0,        // no-break space
+            0xAD...0xAD,        // soft hyphen
+            0x34F...0x34F,      // combining grapheme joiner
+            0x61C...0x61C,      // Arabic letter mark
+            0x115F...0x1160,    // Hangul fillers
+            0x1680...0x1680,    // Ogham space mark
+            0x17B4...0x17B5,    // Khmer inherent vowels
+            0x180E...0x180E,    // Mongolian vowel separator
+            0x2000...0x200F,    // spaces, zero-width space and joiners, direction marks
+            0x2028...0x202F,    // line and paragraph separators, embeddings and overrides, narrow no-break space
+            0x205F...0x206F,    // math space, word joiner, invisible operators, isolates
+            0x2800...0x2800,    // blank braille pattern
+            0x3000...0x3000,    // ideographic space
+            0x3164...0x3164,    // Hangul filler
+            0xFEFF...0xFEFF,    // byte order mark
+            0xFFA0...0xFFA0,    // halfwidth Hangul filler
+            0xFFF9...0xFFFB,    // interlinear annotation controls
+            0x13430...0x1343F,  // Egyptian hieroglyph format controls
+            0x1BCA0...0x1BCA3,  // shorthand format controls
+            0x1D173...0x1D17A,  // musical format controls
+            0xE0001...0xE0001,  // language tag
+            0xE0020...0xE007F,  // tag characters
+        ]
 
         /// `→ name` form for inline operand annotation.
         func reference(at target: UInt64) -> String? { name(at: target).map { "→ \($0)" } }

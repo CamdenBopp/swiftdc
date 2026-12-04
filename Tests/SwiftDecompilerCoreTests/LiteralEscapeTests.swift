@@ -149,3 +149,56 @@ private func body(_ functions: [String: String], _ prefix: String) throws -> Str
     #expect(!Disassembler.ReferenceResolver.bytes(Array("café".utf8), agreeWithASCIIFlag: true))
     #expect(!Disassembler.ReferenceResolver.bytes(Array("ring".utf8), agreeWithASCIIFlag: false))
 }
+
+/// A scalar a reader cannot see is spelled out, and one they can is left:
+/// `"a\u{200B}b"` printed raw reads `"ab"`. Both ends of every range, and
+/// the scalar on each side of it.
+@Test func aLiteralEscapesTheScalarsAReaderCannotSee() throws {
+    func escaped(_ value: UInt32) throws -> String {
+        Disassembler.ReferenceResolver.escapedLiteralText(String(try #require(Unicode.Scalar(value))))
+    }
+    let unseen: [UInt32] = [
+        0x7F, 0x80, 0x85, 0x9F, 0xA0, 0xAD, 0x34F, 0x61C, 0x115F, 0x1160, 0x1680, 0x17B4, 0x17B5, 0x180E,
+        0x2000, 0x200B, 0x200F, 0x2028, 0x202E, 0x202F, 0x205F, 0x2066, 0x206F, 0x2800, 0x3000, 0x3164,
+        0xFEFF, 0xFFA0, 0xFFF9, 0xFFFB, 0x13430, 0x1343F, 0x1BCA0, 0x1BCA3, 0x1D173, 0x1D17A,
+        0xE0001, 0xE0020, 0xE007F,
+    ]
+    for value in unseen {
+        #expect(try escaped(value) == "\\u{\(String(value, radix: 16))}", "U+\(String(value, radix: 16))")
+    }
+    let seen: [UInt32] = [
+        0x7E, 0xA1, 0xAC, 0xAE, 0x34E, 0x350, 0x61B, 0x61D, 0x115E, 0x1161, 0x167F, 0x1681, 0x17B3, 0x17B6,
+        0x180D, 0x180F, 0x1FFF, 0x2010, 0x2027, 0x2030, 0x205E, 0x2070, 0x27FF, 0x2801, 0x2FFF, 0x3001,
+        0x3163, 0x3165, 0xFEFE, 0xFF00, 0xFF9F, 0xFFA1, 0xFFF8, 0xFFFC, 0x1342F, 0x13440, 0x1BC9F, 0x1BCA4,
+        0x1D172, 0x1D17B, 0xE0000, 0xE0002, 0xE001F, 0xE0080,
+        // A combining accent, a variation selector, a letter.
+        0x301, 0xFE0F, 0x65E5,
+    ]
+    for value in seen {
+        #expect(try escaped(value) == String(try #require(Unicode.Scalar(value))), "U+\(String(value, radix: 16))")
+    }
+    #expect(Disassembler.ReferenceResolver.escapedLiteralText("ab\u{202E}cd") == #"ab\u{202e}cd"#)
+    #expect(Disassembler.ReferenceResolver.escapedLiteralText("café \u{7}\t") == #"café \u{7}\t"#)
+}
+
+/// literal_escapes.swift: the unseen scalars of a small string, of a large
+/// one, and of the C string -Onone hands the literal initializer.
+@Test func unseenScalarsInSwiftLiteralsAreSpelledOutIfPresent() async throws {
+    let small = [
+        ("zeroWidth", #""a\u{200b}b""#), ("noBreak", #""a\u{a0}b""#), ("rightToLeft", #""ab\u{202e}cd""#),
+        ("nextLine", #""a\u{85}b""#), ("longUnseen", #""a long literal with a zero-width\u{200b}space in it""#),
+        ("visible", "\"e\u{301} \u{2764}\u{FE0F} 日本\""),
+    ]
+    if let functions = try await pseudo("Fixtures/Sample/libLiteralEscapes.dylib") {
+        for (name, literal) in small + [("byteOrder", #""\u{feff}x""#)] {
+            let text = try body(functions, "LiteralEscapes.\(name)(")
+            #expect(text.contains("LiteralEscapes.take(\(literal))"), "\(name): \(text)")
+        }
+    }
+    if let functions = try await pseudo("Fixtures/Sample/libLiteralEscapes.Onone.dylib") {
+        for (name, literal) in small {
+            let text = try body(functions, "LiteralEscapes.\(name)(")
+            #expect(text.contains("utf8CodeUnitCount:isASCII:)(\(literal), "), "\(name): \(text)")
+        }
+    }
+}

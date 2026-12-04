@@ -61,9 +61,38 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-04: a literal spells out the scalars a reader cannot see
+
+**FIXED** (this commit). A rendered literal printed every scalar past
+ASCII as it was, the invisible ones included: `take("a\u{200B}b")`
+rendered as a literal that reads `"ab"`, `"\u{FEFF}x"` as `"x"`, a
+no-break space as a space, and a right-to-left override (U+202E)
+reordered the rest of the rendered line, the code after the literal
+with it (sweep s09-2; fixture literal_escapes.swift, -O and -Onone).
+`escapedLiteralText` escaped only C0, DEL, U+2028 and U+2029.
+
+It now writes `\u{…}` for every scalar in a fixed table: the C1
+controls, the spaces other than U+0020, the zero-width and joining
+characters, the direction marks, embeddings, overrides and isolates,
+the fillers and the tag characters. The table is written out, not read
+from the host's Unicode data, so every host escapes the same scalars.
+A combining mark and a variation selector are left: they change the
+character before them.
+
+Measured with `Tools/blast-radius.sh <0871885a> <new> <out> --real
+--perf`: structured and pseudo 4 files and 26 lines each, listing 4 and
+36, JSON 4 and 98. Eleven literals of the fixture, and one of the
+toolchain: libSwiftParserDiagnostics compares against a no-break space,
+which printed `" "` and now prints `"\u{a0}"`. Cost −0.01%
+instructions. Mutations: 5 of 5 killed. Enforcing suite: 2,727 tests.
+
+**OPEN.** At -Onone a literal that begins with a byte order mark loses
+it (`"x"` for four bytes): the C string is decoded by Foundation, which
+drops a leading mark.
+
 ## 2026-12-04: a one-word payload enum formal is one integer register
 
-**FIXED** (this commit). A function taking a payload enum had no entry
+**FIXED** (0871885a). A function taking a payload enum had no entry
 convention at all, so its whole body read from raw registers:
 `eval(_ e: Expr)` over an `indirect enum` printed `if (w8 != 0) { if (w8
 == 0) {` at -Onone, two conditions that read as a contradiction because
