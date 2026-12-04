@@ -70,8 +70,11 @@ private func update(_ words: [UInt32], entered: Set<UInt64> = []) throws -> Stri
     let functions = try await withStableDependencies { try await Disassembler(preset: .default).disassemble(path: path) }
     let sum = functions.filter { $0.displayName.contains("AsyncSum.sumStream(") }
     let lines = sum.flatMap { $0.renderStructured().components(separatedBy: "\n") }.map { $0.trimmingCharacters(in: .whitespaces) }
-    #expect(lines.filter { $0.hasPrefix("mem64[x22") } == ["mem64[x22 + 0x40] = (mem64[x22 + 0x40] + mem64[x22 + 0x10])"],
-            "\(lines)")
+    // `var t = 0` in the first resume funclet, then `t += v` in the third.
+    #expect(lines.filter { $0.hasPrefix("mem64[x22") } == [
+        "mem64[x22 + 0x40] = 0",
+        "mem64[x22 + 0x40] = (mem64[x22 + 0x40] + mem64[x22 + 0x10])",
+    ], "\(lines)")
     // `keep` only spills its argument across the await.
     let keep = functions.filter { $0.displayName.contains("AsyncSum.keep(") }
     try #require(!keep.isEmpty)
@@ -87,4 +90,33 @@ private func update(_ words: [UInt32], entered: Set<UInt64> = []) throws -> Stri
     let functions = try await withStableDependencies { try await Disassembler(preset: .default).disassemble(path: path) }
     let total = try #require(functions.first { $0.symbol == "_x22_total" }).renderStructured()
     #expect(total.contains("mem64[arg0 + 0x40] = ") && !total.contains("mem64[x22"), "\(total)")
+}
+
+/// A constant stored to a frame slot that a funclet of the chain updates
+/// is that variable's first value: asyncsum.swift's `var t = 0` is `str
+/// xzr, [x22, #0x40]` in one funclet, and `t += v` updates the slot in
+/// another. A constant stored to any other slot may be a spill.
+@Test func aConstantStoredToAnUpdatedSlotIsItsInitialValue() throws {
+    let engine = try #require(CapstoneEngine())
+    func initialization(_ word: UInt32, values: [AbstractValue] = [.immediate(0)],
+                        updated: Set<Int64> = [0x40]) throws -> String? {
+        let data = Data((0..<4).map { UInt8(truncatingIfNeeded: word >> ($0 * 8)) })
+        let decoded = try #require(engine.disassemble(data, address: 0x1000).first)
+        let insn = Instruction(address: decoded.address, text: decoded.text, controlFlow: decoded.controlFlow,
+                               branchTarget: decoded.branchTarget, detail: decoded.detail)
+        return Disassembler.asyncFrameInitialization(insn, values: values, updatedSlots: updated)
+    }
+    let storeZero: UInt32 = 0xf90022df   // str xzr, [x22, #0x40]
+    #expect(try initialization(storeZero) == "mem64[x22 + 0x40] = 0")
+    // str x8, [x22, #0x40], x8 proven 5.
+    #expect(try initialization(0xf90022c8, values: [.immediate(5)]) == "mem64[x22 + 0x40] = 5")
+    // No funclet updates the slot.
+    #expect(try initialization(storeZero, updated: [0x48]) == nil)
+    #expect(try initialization(storeZero, updated: []) == nil)
+    // A value that is not a constant.
+    #expect(try initialization(0xf90022c8, values: [.argument(0)]) == nil)
+    // A 32-bit store: str wzr, [x22, #0x40].
+    #expect(try initialization(0xb90042df) == nil)
+    // Another base register: str xzr, [x21, #0x40].
+    #expect(try initialization(0xf90022bf) == nil)
 }
