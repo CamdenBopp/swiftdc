@@ -9247,6 +9247,7 @@ __cxa_vec_new2 135,136
 __cxa_vec_new3 135,136
 __darwin_check_fd_set_overflow 131,252
 __deregister_frame 131,261
+__divti3 131,238
 __docbDefaultSAXHandler 169
 __error 131,252
 __exp10 131,253
@@ -9280,6 +9281,7 @@ __memccpy_chk 131,247
 __memcpy_chk 131,247
 __memmove_chk 131,247
 __memset_chk 131,247
+__modti3 131,238
 __nextafterf16 131,253
 __oldXMLWDcompatibility 169
 __register_frame 131,261
@@ -9312,6 +9314,8 @@ __tanpif 131,253
 __tolower 131,247
 __toupper 131,247
 __truncf16 131,253
+__udivti3 131,238
+__umodti3 131,238
 __vsnprintf_chk 131,247
 __vsprintf_chk 131,247
 __xmlBufferAllocScheme 169

@@ -1221,7 +1221,11 @@ public extension DisassembledFunction {
              // secure/_string.h:39-77 and :140-188: three arguments and
              // the destination's object size.
              "__memcpy_chk", "__memmove_chk", "__memset_chk", "__strncpy_chk", "__stpncpy_chk",
-             "__strncat_chk", "__strlcpy_chk", "__strlcat_chk":
+             "__strncat_chk", "__strlcpy_chk", "__strlcat_chk",
+             // compiler-rt/lib/builtins/divti3.c, udivti3.c, modti3.c and
+             // umodti3.c: `(ti_int a, ti_int b)`, two 128-bit integers in
+             // x0:x1 and x2:x3. Swift's `dividingFullWidth` calls them.
+             "__divti3", "__udivti3", "__modti3", "__umodti3":
             return 4
         // swift/include/swift/Runtime/Metadata.h:690: `(self, flags,
         // numFields, fieldTypes, fieldOffsets)`; Metadata.h:388, `(request,

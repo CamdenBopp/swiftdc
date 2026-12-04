@@ -1947,3 +1947,8 @@ $CLANG -arch arm64 -dynamiclib condconsume.s -o libCondConsume.dylib
 
 echo "==> a run-time sized stack buffer left in x0 at the return (vlareturn.s)"
 $CLANG -arch arm64 -dynamiclib vlareturn.s -o libVLAReturn.dylib
+
+echo "==> compiler-rt 128-bit division helpers with reserved names (fullwidthdivide.swift, -O and -Osize)"
+for o in O Osize; do
+  $SWIFTC -parse-as-library -$o -emit-library -module-name FullWidthDivide fullwidthdivide.swift -o libFullWidthDivide.$o.dylib
+done
