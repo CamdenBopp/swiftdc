@@ -61,9 +61,45 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-04: a one-word payload enum formal is one integer register
+
+**FIXED** (this commit). A function taking a payload enum had no entry
+convention at all, so its whole body read from raw registers:
+`eval(_ e: Expr)` over an `indirect enum` printed `if (w8 != 0) { if (w8
+== 0) {` at -Onone, two conditions that read as a contradiction because
+`w8` is reloaded and decremented between them (sweep s08-2), and
+`exprThen(_ e: Expr, _ k: Int)` printed `return ?` at every level (the
+enum part of s08-5; fixture wordenum.swift, -Onone and -O).
+
+A payload enum lowers to its payload area and then any extra tag bits.
+One whose size is a word and that has a payload of a whole word (an
+`indirect` case's box, or one word-sized scalar) has no extra tag bits:
+it is one i64 in one integer register, and that word is the parameter.
+`EnumCaseIndex` now proves that from the field records and the layout
+calculator's size, and the entry seeds it. The bodies read `if
+(((arg0 >>ᵁ 62) & 3) != 0) { if (((arg0 >>ᵁ 62) & 3) == 1) {` and
+`return ((arg0 == 0) ? (3 * arg1) : (arg1 - 2))`. Still unseeded, as
+they must be: `Wide { signed(Int); unsigned(UInt) }` (a ninth tag byte,
+two registers), `Lone { only(Double) }` (lowers as its payload, d0), a
+resilient enum and a generic one.
+
+Measured with `Tools/blast-radius.sh <bc9316f1> <new> <out> --real
+--perf`: structured 3 files and 16 lines, pseudo 2 and 12, listing 3
+and 24, JSON 3 and 36. Six returns in the new fixture, and `wtTree` in
+libEnumFam.Onone, the same nest as `eval`, now `!= 0` then `== 1` on the
+tag (leaf is 0, node 1). Cost +0.03% instructions, +0.30% footprint.
+Mutations: 10 of 10 killed. Enforcing suite: 2,725 tests.
+
+**OPEN.**
+- A call's layout does not place such an enum yet, so a caller still
+  lists its arguments positionally.
+- A payload enum result is not rendered (`mkTree` reads `return ?`), and
+  a payload loaded from a case's box is not named (`wtTree(?)`).
+- A no-payload enum's value still prints as its tag (s08-1).
+
 ## 2026-12-04: the printed-name bridge keeps two strings a name
 
-**FIXED** (this commit). The bridge that maps a printed name to its
+**FIXED** (bc9316f1). The bridge that maps a printed name to its
 mangled names added about 20% to the peak footprint of the two
 whole-image views of libSwiftSyntax (the OPEN item of the entry below).
 A heap snapshot at 30 s of `disasm --structured` showed why: each

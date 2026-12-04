@@ -9074,6 +9074,17 @@ public struct Disassembler: Sendable {
                     integerIndex += 2
                     continue
                 }
+                // A payload enum that is one word with its tag inside it
+                // is one i64, one integer register, and that word is the
+                // parameter: `exprThen(_ e: Expr, _ k: Int)` reads the tag
+                // with `lsr x8, x0, #62` and k from x1. Declined, neither
+                // was seeded and the body read `return ?`.
+                if enumCaseIndex.isOneWordPayloadEnum(type) {
+                    guard integerIndex < Self.generalArgumentRegisterCount else { return provenPrefix() }
+                    registers["x\(integerIndex)"] = index
+                    integerIndex += 1
+                    continue
+                }
                 // A struct this image lays out takes its fields' registers
                 // (`SwiftLowering.aggregateRegisters`): no one of them is the
                 // parameter, but those after it are placed. Declined,
