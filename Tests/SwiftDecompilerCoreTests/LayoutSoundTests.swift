@@ -41,3 +41,20 @@ private func layoutSoundStructured(_ prefix: String) async throws -> String? {
     let priority = try #require(try await layoutSoundStructured("LayoutSound.priorityRaw("))
     #expect(priority.contains("Swift.TaskPriority.rawValue.getter(self: ?)"), Comment(rawValue: priority))
 }
+
+/// A constrained extension's clause (`Swift.Task< where A == Swift.Never, B
+/// == Swift.Never>`) is no part of how its members are called. It failed
+/// the identifier test, so `Task.checkCancellation()` read `(arg0, arg1)`,
+/// `Task.isCancelled.getter` read `(arg0)`, and the String separator of
+/// `joined(separator:)` read as two arguments.
+@Test func aConstrainedExtensionMemberTakesItsDeclaredFormalsIfPresent() async throws {
+    #expect(Disassembler.swiftCallArgumentLayout(
+        callee: "static Swift.Array< where A == Swift.String>.make(Swift.Int) -> ()",
+        enumCaseIndex: EnumCaseIndex(), classTypeIndex: ClassTypeIndex())?.slots.count == 1)
+    guard let check = try await layoutSoundStructured("LayoutSound.checkThenAdd(") else { return }
+    #expect(check.contains("B == Swift.Never>.checkCancellation()"), Comment(rawValue: check))
+    let cancelled = try #require(try await layoutSoundStructured("LayoutSound.cancelledOr("))
+    #expect(cancelled.contains("B == Swift.Never>.isCancelled.getter()"), Comment(rawValue: cancelled))
+    let join = try #require(try await layoutSoundStructured("LayoutSound.joinWith("))
+    #expect(join.contains("joined(separator:)(self: local_38, ?)"), Comment(rawValue: join))
+}

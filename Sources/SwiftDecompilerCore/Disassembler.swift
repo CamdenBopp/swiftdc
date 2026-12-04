@@ -9163,6 +9163,15 @@ public struct Disassembler: Sendable {
         base.removeLast(".getter".count)
         let isStatic = base.hasPrefix("static ")
         if isStatic { base.removeFirst("static ".count) }
+        // Neither the module of an extension nor the clause of a constrained
+        // one changes what the getter takes. Their spelling failed the
+        // identifier test below, so `static (extension in Swift):Swift.Task<
+        // where A == Swift.Never, B == Swift.Never>.isCancelled.getter` went
+        // positional and read the caller's leftover x0 as its argument.
+        while base.hasPrefix("(extension in "), let colon = base.firstIndex(of: ":") {
+            base = String(base[base.index(after: colon)...])
+        }
+        if let stripped = Self.strippingConstrainedExtensionClause(Substring(base)) { base = String(stripped) }
         // A subscript's getter takes its index: `Grid.subscript.getter :
         // (Swift.Int) -> Swift.Int` read `subscript.getter(self: arg0)`
         // for `g[i]`.
@@ -9216,6 +9225,28 @@ public struct Disassembler: Sendable {
         guard property != "subscript", property != "init", property != "deinit" else { return nil }
         let type = callee[marker.upperBound...].trimmingCharacters(in: .whitespaces)
         return type.isEmpty ? nil : type
+    }
+
+    /// A member's name without the clause of the constrained extension it
+    /// is declared in: `Swift.Task< where A == Swift.Never, B ==
+    /// Swift.Never>.isCancelled` is `Swift.Task.isCancelled`. Nil when the
+    /// name has no such clause, or one this cannot delimit.
+    static func strippingConstrainedExtensionClause(_ name: Substring) -> Substring? {
+        guard let open = name.range(of: "< where ") else { return nil }
+        var depth = 0
+        var close: String.Index?
+        var index = open.lowerBound
+        while index < name.endIndex {
+            if name[index] == "<" { depth += 1 } else if name[index] == ">" {
+                depth -= 1
+                if depth == 0 { close = index; break }
+            }
+            index = name.index(after: index)
+        }
+        guard let close, name.index(after: close) < name.endIndex, name[name.index(after: close)] == ".",
+              open.lowerBound > name.startIndex
+        else { return nil }
+        return Substring(name[..<open.lowerBound] + name[name.index(after: close)...])
     }
 
     static let dispatchThunkPrefix = "dispatch thunk of "
@@ -9419,10 +9450,23 @@ public struct Disassembler: Sendable {
         // value type stays positional: its `self` words come after the
         // formals, and the `anyContext` layout trims a word still holding its
         // entry value, which there is `self` itself.
+        // A constrained extension's clause (`Swift.Task< where A ==
+        // Swift.Never, B == Swift.Never>.checkCancellation()`) is no part of
+        // how its members are called either: it failed the identifier test,
+        // and the static call that takes nothing read `(arg0, arg1)`. Its
+        // context is generic, so in the `anyContext` layout nothing after
+        // the formals is read as `self`'s words, and the module is dropped
+        // there too: `BidirectionalCollection< where A.Element ==
+        // Swift.String>.joined(separator: Swift.String)` took the
+        // separator's two words as two arguments. A formal typed by one of
+        // the clause's parameters is no generic parameter of the member, so
+        // it is not placed and renders `?`.
         if name.hasPrefix("(extension in "), let close = name.range(of: "):") {
-            guard !anyContext else { return nil }
+            guard !anyContext || Self.strippingConstrainedExtensionClause(name[close.upperBound...]) != nil
+            else { return nil }
             name = name[close.upperBound...]
         }
+        if let stripped = Self.strippingConstrainedExtensionClause(name) { name = stripped }
         // A generic function's clause (`M.gen<A where A: P>`) names its type
         // parameters. A value of one is passed indirectly, one pointer, and the
         // metadata and witness tables follow the formals, which this lays out
