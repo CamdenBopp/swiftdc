@@ -329,7 +329,9 @@ private func structured(_ path: String, _ filter: String) async throws -> String
 /// parameter crosses it by proof: the entry hops to the generic executor
 /// first, so its formal is in x0, and the only store of the context pointer
 /// in the chain is the frame record's own save (AsyncEntryHopTests,
-/// AsyncFrameRecordTests).
+/// AsyncFrameRecordTests). `onMainAwait`'s await-return funclet stores the
+/// awaited result to slot 40 before the hop back to the main actor, and the
+/// hop's continuation, entered only from it, returns that slot plus 1.
 @Test func rendersExecutorHopsAndSpilledParametersIfPresent() async throws {
     guard let throwing = try await structured(strippedFixture, "fetchOrThrow") else { return }
     #expect(throwing.contains("await hop_to_executor(generic)"))
@@ -337,7 +339,7 @@ private func structured(_ path: String, _ filter: String) async throws -> String
     #expect(throwing.contains("return arg0"))
     guard let main = try await structured(strippedFixture, "onMainAwait") else { return }
     #expect(main.contains("await hop_to_executor(?)"))
-    #expect(main.contains("return ?"))
+    #expect(main.contains("return (awaited1 + 1)"), Comment(rawValue: main))
 }
 
 /// Negative: at -Onone the funclets reload the context through stack spills

@@ -217,3 +217,83 @@ func observedArguments(_ text: String) -> Set<String> {
         return named.filter { $0 != "Swift.Int" } + parenthesized(after: "args(", in: line)
     })
 }
+
+// adr x0, 0x2000; b swift_task_switch: the entry hops to its continuation.
+private let hopToSecond: [UInt32] = [seedADR(0, at: 0x1000, to: 0x2000), seedBranch(from: 0x1004, to: 0x4000, link: false)]
+// mov x8, #9; str x8, [x22, #24]
+private let storeNineAt24: [UInt32] = [0xd2800128, 0xf9000ec8]
+// ldr x0, [x22, #24]; ldr x1, [x22, #8]; br x1
+private let return24: [UInt32] = [0xf9400ec0, 0xf94006c1, 0xd61f0020]
+
+/// A three-funclet chain of executor hops. The second funclet runs `body`,
+/// then hops to the third (`adr x0, 0x3000; b swift_task_switch`) unless
+/// `body` ends in its own transfer; the third runs `third`.
+private func carryChain(_ body: [UInt32], hops: Bool = true, third: [UInt32] = return24,
+                        recorder: ProbeRecorder? = nil) throws -> (index: AsyncFuncletIndex, slots: [UInt64: [Int: AbstractValue]]) {
+    let tail = UInt64(0x2000 + body.count * 4)
+    let second = body + (hops ? [seedADR(0, at: tail, to: 0x3000), seedBranch(from: tail + 4, to: 0x4000, link: false)] : [])
+    return try seedChain([0x1000: hopToSecond, 0x2000: second, 0x3000: third],
+        names: [0x4000: "swift_task_switch", 0x5000: "swift_task_future_wait"],
+        continuations: [0x2000, 0x3000], expecting: [0x1000, 0x2000, 0x3000], recorder: recorder)
+}
+
+/// A slot a resume funclet stores reaches the funclet entered only from its
+/// suspension: the third reads the second's 9. The second is entered before
+/// the store, so it is not seeded with it, and the context word the hop
+/// leaves in slot 8 is not a portable value.
+@Test func aResumeFuncletsStoreReachesTheFuncletItSuspendsInto() throws {
+    let recorder = ProbeRecorder()
+    let chain = try carryChain(storeNineAt24, recorder: recorder)
+    #expect(chain.index.funclets[0x3000]?.predecessor == 0x2000)
+    #expect(chain.slots[0x3000] == [24: .immediate(9)])
+    #expect(chain.slots[0x2000] == nil)
+    #expect(recorder.records.filter { $0.event == .slotProven }.map(\.function?.start) == [0x3000])
+}
+
+/// The carry follows the chain funclet by funclet. The entry stores 7 to
+/// slot 24 and the second funclet stores 9 over it: two stores, so no
+/// chain-wide slot, yet the second is entered holding the entry's 7, and
+/// the 9 reaches the fourth through a third that does not touch the slot.
+@Test func aCarriedSlotHoldsFromEachStoreToTheNext() throws {
+    let entry: [UInt32] = [0xd28000e8, 0xf9000ec8, seedADR(0, at: 0x1008, to: 0x2000),
+                           seedBranch(from: 0x100c, to: 0x4000, link: false)]
+    // ldr x9, [x22, #24]; mov x8, #9; str x8, [x22, #24]; adr x0, 0x3000; b swift_task_switch
+    let second: [UInt32] = [0xf9400ec9] + storeNineAt24 + [seedADR(0, at: 0x200c, to: 0x3000),
+                                                           seedBranch(from: 0x2010, to: 0x4000, link: false)]
+    let third: [UInt32] = [seedADR(0, at: 0x3000, to: 0x6000), seedBranch(from: 0x3004, to: 0x4000, link: false)]
+    let chain = try seedChain([0x1000: entry, 0x2000: second, 0x3000: third, 0x6000: return24],
+        names: [0x4000: "swift_task_switch"], continuations: [0x2000, 0x3000, 0x6000],
+        expecting: [0x1000, 0x2000, 0x3000, 0x6000])
+    #expect(chain.slots[0x2000]?[24] == .immediate(7))
+    #expect(chain.slots[0x3000]?[24] == .immediate(9))
+    #expect(chain.slots[0x6000]?[24] == .immediate(9))
+}
+
+/// Each condition the carry keeps: a frame address is not a value the next
+/// funclet can name; a store on one path only does not hold at the
+/// suspension; a runtime wait out of the storing funclet may complete into
+/// the context. Every one leaves the slot exactly unknown.
+@Test func aResumeFuncletsStoreIsCarriedOnlyWhenProven() throws {
+    // mov x8, sp; str x8, [x22, #24]
+    #expect(try carryChain([0x910003e8, 0xf9000ec8]).slots[0x3000]?[24] == nil)
+    // cbz x1, 0x200c; mov x8, #9; str x8, [x22, #24]
+    #expect(try carryChain([0xb4000061] + storeNineAt24).slots[0x3000]?[24] == nil)
+    // adr x2, 0x3000; b swift_task_future_wait
+    let waited = try carryChain(storeNineAt24 + [seedADR(2, at: 0x2008, to: 0x3000),
+                                                 seedBranch(from: 0x200c, to: 0x5000, link: false)], hops: false)
+    #expect(waited.index.transfers[0x2000]?.map(\.kind) == [.runtimeWait("swift_task_future_wait")])
+    #expect(waited.slots[0x3000]?[24] == nil)
+}
+
+/// A loop: the third funclet stores 5 and hops back to the second, so the
+/// second is entered from two sites and has no one predecessor. It takes
+/// no carried slot (from the entry, slot 24 holds nothing yet). The third
+/// is still entered only from the second, after its 9.
+@Test func aFuncletEnteredFromTwoSitesTakesNoCarriedSlot() throws {
+    // mov x8, #5; str x8, [x22, #24]; adr x0, 0x2000; b swift_task_switch
+    let back: [UInt32] = [0xd28000a8, 0xf9000ec8, 0x10ff7fc0, seedBranch(from: 0x300c, to: 0x4000, link: false)]
+    let chain = try carryChain([0xf9400ec9] + storeNineAt24, third: back)  // ldr x9, [x22, #24] first
+    #expect(chain.index.funclets[0x2000]?.predecessor == nil)
+    #expect(chain.slots[0x2000]?[24] == nil)
+    #expect(chain.slots[0x3000]?[24] == .immediate(9))
+}

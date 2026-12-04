@@ -172,3 +172,48 @@ private let leafSlotFixture = "Fixtures/Sample/libAwaitLeafSlot.opt.dylib"
     #expect(AsyncContextEscapes.frameRecordSave(in: computed) == nil)
     #expect(AsyncContextEscapes.frameRecordStores(in: computed).isEmpty)
 }
+
+/// The machine's answer for AwaitLeafSlot's carry: leafVal(x) is 3x, so
+/// carry(7) is 22 and carry(19) is 58. A Swift test runs in a task, so the
+/// async function pointer record is called directly.
+@Test func nativeCarryReturnsTheAwaitedResultPlusOneIfPresent() async throws {
+    guard FileManager.default.fileExists(atPath: leafSlotFixture) else { return }
+    let library = try #require(dlopen(leafSlotFixture, RTLD_NOW | RTLD_LOCAL))
+    defer { dlclose(library) }
+    typealias Carry = @convention(thin) (Int) async -> Int
+    let carry = try unsafeBitCast(#require(dlsym(library, "$s13AwaitLeafSlot5carryyS2iYaFTu")), to: Carry.self)
+    #expect(await carry(7) == 22)
+    #expect(await carry(19) == 58)
+}
+
+/// carry's first resume funclet stores the awaited result to slot 24 and
+/// its second loads it back and returns it plus 1. The second is entered
+/// only from the first's await of sink(), a leaf, so the slot it reads is
+/// the one the first stored: `return (awaited1 + 1)`. One function at a
+/// time recovers no chain and claims nothing.
+@Test func aSlotAResumeFuncletStoresReachesTheNextIfPresent() async throws {
+    guard FileManager.default.fileExists(atPath: leafSlotFixture) else { return }
+    let image = try BinaryLoader.load(path: leafSlotFixture)
+    let listing = try await withStableDependencies {
+        try await Disassembler(preset: .default).disassemble(path: leafSlotFixture)
+    }
+    let filtered = try await withStableDependencies {
+        try await Disassembler(preset: .default).disassemble(path: leafSlotFixture, functionFilter: "carry")
+    }
+    let streamed = await withStableDependencies {
+        await Disassembler(preset: .default).disassembleStreaming(machO: image, transform: { $0 })
+    }
+    let each = await withStableDependencies {
+        await Disassembler(preset: .default).analyzeEachFunction(at: Set(listing.map(\.startAddress)), in: image, transform: { $0 })
+    }
+    for (way, functions) in [("listing", listing), ("filtered", filtered), ("streamed", streamed), ("each", Array(each.values))] {
+        let resume = try #require(functions.first { $0.symbol == "_$s13AwaitLeafSlot5carryyS2iYaFTQ1_" }, "\(way)")
+        for text in [resume.render(), resume.renderPseudo(), resume.renderStructured()] {
+            if way == "each" {
+                #expect(!text.contains("awaited1") && !text.contains("return ("), "\(way): \(text)")
+            } else {
+                #expect(text.contains("return (awaited1 + 1)"), "\(way): \(text)")
+            }
+        }
+    }
+}

@@ -3134,13 +3134,15 @@ public struct Disassembler: Sendable {
         case awaitedCall(binding: String?)
     }
 
-    /// Resume funclet → slot offset → value definitely initialized before
-    /// every entry suspension. A candidate requires a unique portable store
-    /// originating in entry, definite matching transfer facts, no possible
-    /// chain mutation, and a chain that suspends only through executor hops.
-    /// Entry receives no seeds; its forward states preserve
-    /// the temporal order of its own loads and stores. Later-funclet stores
-    /// decline until their inter-funclet ordering can be independently proved.
+    /// Resume funclet → slot offset → value definitely in that slot when the
+    /// funclet is entered. Every resume takes a slot whose one store in the
+    /// chain is in entry, before every entry suspension. A resume entered
+    /// through exactly one suspension also takes the portable slots its
+    /// predecessor's state holds there, so a later funclet's store reaches
+    /// the funclets after it. Either needs no possible chain mutation and a
+    /// chain that suspends only through executor hops and awaits of leaves.
+    /// Entry receives no seeds; its forward states preserve the temporal
+    /// order of its own loads and stores.
     func asyncChainSlots(
         index: AsyncFuncletIndex, function: (UInt64) -> DisassembledFunction?,
         enumCaseIndex: EnumCaseIndex, classTypeIndex: ClassTypeIndex,
@@ -3186,6 +3188,32 @@ public struct Disassembler: Sendable {
                 }
             }
         }
+        // A funclet's convention, under the same proof the main pass uses.
+        // Nil when the context convention is unknown.
+        func funcletConvention(_ funclet: DisassembledFunction) -> MethodEntryConvention? {
+            let base: MethodEntryConvention? = Self.swiftScalarArgumentRegisters(
+                of: funclet, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex
+            ).map { .swiftFunction(scalarArguments: $0) }
+            // An entry that hops to the generic executor first takes no
+            // isolation prefix: its formals are where its name puts them.
+            return Self.asyncConvention(
+                for: funclet, base: base, index: index,
+                provenEntry: Self.hopsToGenericExecutorOnEntry(funclet, isExecutorHop: { index.suspensions[$0]?.isExecutorHop == true }) ? base : nil)
+        }
+        func funcletTracer(_ funclet: DisassembledFunction, entry: UInt64, convention: MethodEntryConvention?,
+                           seeds: [Int: AbstractValue]) -> ValueTracer {
+            var tracer = ValueTracer(asyncContextSlots: seeds)
+            tracer.callFactsCache = callFactsCache
+            // Every funclet of the chain runs in the entry's context.
+            tracer.ownContextSize = contextSize(entry)
+            tracer.taskAllocationSites = Set(funclet.instructions.compactMap { insn in
+                insn.controlFlow == .call && DisassembledFunction.calleeName(of: insn) == "swift_task_alloc"
+                    ? insn.address : nil
+            })
+            tracer.entryFloatWidths = Self.entryFloatingWidths(convention,
+                argumentTypes: TypeInference.argumentTypes(of: funclet, classTypeIndex: classTypeIndex))
+            return tracer
+        }
         var result: [UInt64: [Int: AbstractValue]] = [:]
         // In address order: each chain records probe events, and Dictionary
         // order changes with every process.
@@ -3205,15 +3233,7 @@ public struct Disassembler: Sendable {
                     continue
                 }
                 if address == entry { entryName = funclet.displayName }
-                // The entry's parameters, under the same proof the main pass uses.
-                let base: MethodEntryConvention? = Self.swiftScalarArgumentRegisters(
-                    of: funclet, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex
-                ).map { .swiftFunction(scalarArguments: $0) }
-                // An entry that hops to the generic executor first takes no
-                // isolation prefix: its formals are where its name puts them.
-                let convention = Self.asyncConvention(
-                    for: funclet, base: base, index: index,
-                    provenEntry: Self.hopsToGenericExecutorOnEntry(funclet, isExecutorHop: { index.suspensions[$0]?.isExecutorHop == true }) ? base : nil)
+                let convention = funcletConvention(funclet)
                 guard convention != nil else {
                     escapedFrom = Int.min
                     Probe.inFunction(funclet.startAddress, funclet.displayName) {
@@ -3221,16 +3241,7 @@ public struct Disassembler: Sendable {
                     }
                     continue
                 }
-                var tracer = ValueTracer()
-                tracer.callFactsCache = callFactsCache
-                // Every funclet of the chain runs in the entry's context.
-                tracer.ownContextSize = contextSize(entry)
-                tracer.taskAllocationSites = Set(funclet.instructions.compactMap { insn in
-                    insn.controlFlow == .call && DisassembledFunction.calleeName(of: insn) == "swift_task_alloc"
-                        ? insn.address : nil
-                })
-                tracer.entryFloatWidths = Self.entryFloatingWidths(convention,
-                    argumentTypes: TypeInference.argumentTypes(of: funclet, classTypeIndex: classTypeIndex))
+                var tracer = funcletTracer(funclet, entry: entry, convention: convention, seeds: [:])
                 if address == entry {
                     entrySuspensions = funclet.instructions.compactMap {
                         index.suspensions[$0.address] != nil ? $0.address : nil
@@ -3301,21 +3312,61 @@ public struct Disassembler: Sendable {
                                  ["reason": .label("unproved-transfer-effect")])
                 }
             }
-            let proven = (unprovedTransfer == nil ? stores : [:]).filter { slot, _ in escapedFrom.map { slot < $0 } ?? true }
-                .reduce(into: [Int: AbstractValue]()) { proven, pair in
-                    let (slot, values) = pair
-                    guard values.count == 1, let value = values.first, isPortable(value),
-                          !entrySuspensions.isEmpty,
-                          entrySuspensions.allSatisfy({ entryTransferFacts[$0]?[slot] == value })
-                    else { return }
-                    proven[slot] = value
+            func admissible(_ slot: Int, _ value: AbstractValue) -> Bool {
+                unprovedTransfer == nil && (escapedFrom.map { slot < $0 } ?? true) && isPortable(value)
+            }
+            let proven = stores.reduce(into: [Int: AbstractValue]()) { proven, pair in
+                let (slot, values) = pair
+                guard values.count == 1, let value = values.first, admissible(slot, value),
+                      !entrySuspensions.isEmpty,
+                      entrySuspensions.allSatisfy({ entryTransferFacts[$0]?[slot] == value })
+                else { return }
+                proven[slot] = value
+            }
+            // `proven` holds at every resume: its one store is in entry,
+            // before every way out of it. A resume entered through exactly
+            // one suspension also takes what its predecessor's state holds
+            // at that suspension, so a slot a resume stores reaches the
+            // funclets after it. The chain is in discovery order, so a
+            // predecessor is seeded before its successors. Each resume is
+            // traced again seeded only with admitted facts, so nothing
+            // unproven reaches a later funclet. A resume entered from two
+            // sites (a loop) takes `proven` alone, which holds on any path.
+            // Entry takes no seeds: it uses its own forward state.
+            let carryAdmitted = unprovedTransfer == nil && escapedFrom != Int.min
+            var siteFacts = carryAdmitted ? entryTransferFacts : [:]
+            var seeds: [UInt64: [Int: AbstractValue]] = [:]
+            for address in chain where address != entry {
+                var carried = proven
+                if let predecessor = index.funclets[address]?.predecessor {
+                    let sites = (index.transfers[predecessor] ?? []).filter { $0.resume == address }.map(\.site)
+                    if let first = sites.first, let facts = siteFacts[first] {
+                        for (slot, value) in facts.sorted(by: { $0.key < $1.key })
+                        where admissible(slot, value) && sites.allSatisfy({ siteFacts[$0]?[slot] == value }) {
+                            // `proven` and the carried state disagree: decline.
+                            if let known = carried[slot], known != value { carried[slot] = .unknown } else { carried[slot] = value }
+                        }
+                        carried = carried.filter { $0.value != .unknown }
+                    }
                 }
-            // Entry uses its own forward state. Only later funclets receive
-            // facts proven at every transition out of entry.
+                seeds[address] = carried
+                // Traced again only when a later funclet is entered from it.
+                guard carryAdmitted,
+                      chain.contains(where: { index.funclets[$0]?.predecessor == address }),
+                      let funclet = function(address), let convention = funcletConvention(funclet)
+                else { continue }
+                var tracer = funcletTracer(funclet, entry: entry, convention: convention, seeds: carried)
+                let sites = Set((index.transfers[address] ?? []).map(\.site))
+                tracer.asyncSlotFactBranches = sites
+                let analysis = Probe.muted { tracer.analyze(funclet, entry: convention, cfg: FunctionCFG(funclet)) }
+                guard !analysis.asyncUnboundedMemoryWrites else { continue }
+                for site in sites { siteFacts[site] = analysis.asyncSlotFactsAtBranches[site] }
+            }
             for resume in chain where resume != entry {
-                if !proven.isEmpty { result[resume] = proven }
+                let slots = seeds[resume] ?? [:]
+                if !slots.isEmpty { result[resume] = slots }
                 Probe.inFunction(resume, entryName ?? "async chain") {
-                    for (offset, value) in proven.sorted(by: { $0.key < $1.key }) {
+                    for (offset, value) in slots.sorted(by: { $0.key < $1.key }) {
                         Probe.record(.slotProven, ["offset": .int(offset), "value": .abstractValue(value)])
                     }
                 }
