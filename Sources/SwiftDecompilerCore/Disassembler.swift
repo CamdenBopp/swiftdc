@@ -2991,6 +2991,17 @@ public struct Disassembler: Sendable {
             if awaitedCalleeThrowsUntyped(into: function.startAddress, index: index) {
                 seeded["x20"] = .awaitError(info.ordinal)
             }
+            // A typed-throwing callee resumes here on both outcomes, with
+            // its result or its error in x0 and the flag in x20. The
+            // result is seeded only where the funclet tests that flag
+            // before anything else: the tracer drops it on the thrown
+            // edge (`ValueTracer.awaitOutcomeBranch`).
+            if awaitedTypedThrowingCallee(into: function.startAddress, index: index, fieldMaps: fieldMaps,
+                                          enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex) != nil,
+               ValueTracer.awaitOutcomeBranch(in: function.instructions) != nil {
+                seeded["x0"] = .awaitResult(info.ordinal)
+                seeded["x20"] = .awaitThrew(info.ordinal)
+            }
             return .asyncFunclet(base: nil, seededRegisters: seeded)
         case .unknown, nil:
             return nil
@@ -3091,6 +3102,30 @@ public struct Disassembler: Sendable {
         return callee
     }
 
+    /// The callee an await-return funclet continues, where its signature
+    /// throws a typed error and both outcomes arrive in x0: a result of
+    /// one integer register, and an error that lowers to one integer
+    /// register too (`combineResultAndTypedErrorType` gives them the same
+    /// one). A float on either side, a wider error and an indirect one
+    /// change which register holds what, and are declined. Only a struct
+    /// this image lays out has such a lowering, so an untyped throw (no
+    /// thrown type, or `any Error`) and an executor hop (no such callee)
+    /// are never taken.
+    static func awaitedTypedThrowingCallee(
+        into resume: UInt64, index: AsyncFuncletIndex, fieldMaps: [String: FieldMap],
+        enumCaseIndex: EnumCaseIndex, classTypeIndex: ClassTypeIndex
+    ) -> String? {
+        guard let (_, suspension) = index.suspension(into: resume),
+              let callee = suspension.calleeName, !callee.contains("closure #"),
+              let thrown = DisassembledFunction.splitSignature(callee)?.thrownType,
+              swiftReturnRegister(forDemangledName: callee) == .integer,
+              let registers = SwiftLowering.directValueRegisters(
+                  of: thrown, fieldMaps: fieldMaps, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex),
+              registers.count == 1, registers[0].isFloat == false
+        else { return nil }
+        return callee
+    }
+
     /// What to say at each suspension instruction of `function`: an executor
     /// hop, or an awaited call with the name its result gets (empty when the
     /// result is not provable, so the call renders as a bare `await`).
@@ -3108,6 +3143,12 @@ public struct Disassembler: Sendable {
                 let ordinal = index.funclets[suspension.resume]?.ordinal
                 let delivered = awaitedResultRegister(into: suspension.resume, index: index) != nil
                     || awaitedResultFields(
+                        into: suspension.resume, index: index, fieldMaps: fieldMaps,
+                        enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex) != nil
+                    // Delivered where the callee returns. The resume
+                    // names it on that edge, and only where it opens on
+                    // the test that separates the two.
+                    || awaitedTypedThrowingCallee(
                         into: suspension.resume, index: index, fieldMaps: fieldMaps,
                         enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex) != nil
                 let binding = delivered ? ordinal.map(awaitResultName) : nil
@@ -11449,7 +11490,7 @@ public struct Disassembler: Sendable {
     /// Whether a value is, or is built from, a typed-throwing call's flag.
     static func mentionsTypedFlag(_ value: AbstractValue) -> Bool {
         switch value {
-        case .callThrew, .callLeftError, .armedErrorRegister: true
+        case .callThrew, .callLeftError, .armedErrorRegister, .awaitThrew: true
         case .loadedFrom(let base, _): mentionsTypedFlag(base)
         case .unary(_, let operand): mentionsTypedFlag(operand)
         case .binary(_, let lhs, let rhs): mentionsTypedFlag(lhs) || mentionsTypedFlag(rhs)
@@ -11515,7 +11556,8 @@ public struct Disassembler: Sendable {
         switch (lhs, rhs) {
         case (.callThrew, .immediate(0)), (.immediate(0), .callThrew),
              (.callLeftError, .immediate(0)), (.immediate(0), .callLeftError),
-             (.armedErrorRegister, .immediate(0)), (.immediate(0), .armedErrorRegister): return op == .notEqual
+             (.armedErrorRegister, .immediate(0)), (.immediate(0), .armedErrorRegister),
+             (.awaitThrew, .immediate(0)), (.immediate(0), .awaitThrew): return op == .notEqual
         default: return nil
         }
     }
@@ -11811,7 +11853,7 @@ public struct Disassembler: Sendable {
                 // Async plumbing: the context pointer, the continuation, and an
                 // unproven context slot are not source values.
                 return .unknown
-            case .callThrew, .callLeftError, .armedErrorRegister:
+            case .callThrew, .callLeftError, .armedErrorRegister, .awaitThrew:
                 // A typed call's x21 flag is no value: only the forwarding
                 // exit reads it, from the tracer's own facts.
                 return .unknown
@@ -14989,7 +15031,7 @@ public struct Disassembler: Sendable {
                 return Self.callErrorName(site, among: analysis.callErrorSites)
             case .awaitError(let ordinal):
                 return awaitedErrorName(ordinal)
-            case .callThrew, .callLeftError, .armedErrorRegister:
+            case .callThrew, .callLeftError, .armedErrorRegister, .awaitThrew:
                 // A flag, never a value (`sanitizeValue` drops it first).
                 return unknownRenderedValue()
             case .local(let id):

@@ -61,6 +61,61 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-04: a typed-throws await names its result on the return edge
+
+**FIXED** (this commit; sprint E09-a, queue row 91). An awaited callee
+declared `async throws(Code) -> Int` resumes its caller with x0 holding
+the Int or the error's one word, and x20 saying which. cb9cbb58 declined
+to name x0 at all, because both outcomes share it, so
+`do { onValue(try await codeAsync(x)) } catch { onError(error.raw &+
+1000) }` read `if (x20 == 0) { onValue(?) } else { onError(?) }`
+(fixture typedawaitedge.swift, `useCode`, `nonisolated(nonsending)` so
+no executor hop follows the await).
+
+The resume funclet separates the outcomes itself: it opens on `cbz x20`
+or `cbnz x20`. `ValueTracer.awaitOutcomeBranch` finds that branch: a
+64-bit `cbz`/`cbnz` of x20 closing the straight line from the funclet's
+first instruction, with no write of x20 and no branch landing in the
+line. Only then does `asyncConvention` seed x0 as the awaited result and
+x20 as a flag (`AbstractValue.awaitThrew`, probe leaf `await-threw`),
+and the tracer's error edge, which already drops a typed call's result
+on the thrown edge of `cbnz x21`, drops the awaited result and every
+copy of it on the thrown edge here. `awaitedTypedThrowingCallee` admits
+a callee whose result is one integer register and whose error is a
+struct this image lays out as one integer register; a Double result, a
+two-word error, a float error, a closure and an error whose layout is
+not in the image are declined. The render:
+
+```
+let awaited1 = await TypedAwaitEdge.codeAsync(?)
+…
+if (error == nil) {
+    TypedAwaitEdge.onValue(awaited1)
+} else {
+    TypedAwaitEdge.onError(?)
+}
+```
+
+at -Onone and -O. Measured with `Tools/blast-radius.sh <a55c8620> <new>
+<out> --real --perf`: three files in each view (structured 16 lines,
+pseudo 12, listing 18, JSON 31). Two are the new fixture at -Onone and
+-O. The third is libTypedThrowsAwait.opt, whose await is now bound
+(`let awaited1 = await …codeAsync(?)`) and whose `cbz x20` gains `cond:
+error == nil`; both of its continuations sit behind an executor hop and
+still read `onValue(?)` and `onError(?)`. No swift-syntax dylib changed.
+Cost +0.03% instructions, +0.53% footprint. Mutations: 25 run, 20
+killed; the five survivors were guards nothing could distinguish (the
+register-kind check, the executor-hop check, the untyped-error name
+list, and an exemption for a branch landing on the first instruction,
+which was also the unsafe direction) and were removed, and a `tbz x20`
+case was added for the fifth. Enforcing suite: 2,742 tests.
+
+**OPEN.** The error's word on the thrown edge is `?` (sprint E03-c, row
+241). A typed await followed by an executor hop names nothing after the
+hop: the value crosses in a context slot. At -Osize the fixture's
+entries lose their suspension to an outlined body (OSIZEASYNC), so
+nothing is named there.
+
 ## 2026-12-04: a copied hidden call result is not its register
 
 **FIXED** (a55c8620). At -Onone a lazy protocol witness table

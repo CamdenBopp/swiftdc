@@ -358,6 +358,11 @@ $CLANG -arch arm64 -dynamiclib vectorcalleepreservation.s -o libVectorPreservati
 echo "==> an awaited typed-throws callee (typedthrowsawait.swift, -O)"
 $SWIFTC -parse-as-library -O -emit-library -module-name TypedThrowsAwait typedthrowsawait.swift -o libTypedThrowsAwait.opt.dylib
 
+echo "==> an awaited typed-throws callee with no hop after it: the resume opens on the x20 test (typedawaitedge.swift, -Onone, -O and -Osize)"
+for opt in Onone O Osize; do
+  $SWIFTC -parse-as-library -$opt -emit-library -module-name TypedAwaitEdge typedawaitedge.swift -o libTypedAwaitEdge.$opt.dylib
+done
+
 echo "==> awaits whose result is not in x0 alone: generic, 5-word, String, Int?, Task.value, async let (awaitresults.swift, -O and -Onone)"
 $SWIFTC -parse-as-library -O -emit-library -module-name AwaitResults awaitresults.swift -o libAwaitResults.opt.dylib
 $SWIFTC -parse-as-library -Onone -emit-library -module-name AwaitResults awaitresults.swift -o libAwaitResults.onone.dylib

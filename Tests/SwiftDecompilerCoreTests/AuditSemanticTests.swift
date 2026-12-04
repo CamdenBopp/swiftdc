@@ -243,7 +243,11 @@ func structuredLoops(_ text: String) -> [(header: String, body: [String], after:
     }
     let text = functions.map { $0.renderStructured() }.joined(separator: "\n")
     #expect(text.contains("await TypedThrowsAwait.codeAsync(?)"), Comment(rawValue: text))
-    #expect(!text.contains("awaited1"), Comment(rawValue: text))
+    // The await itself is named since sprint E09-a: the resume opens on
+    // the x20 test. Both outcomes then hop, and nothing after the hop
+    // may read the name.
+    #expect(text.components(separatedBy: "awaited1").count == 2, Comment(rawValue: text))
+    #expect(text.contains("TypedThrowsAwait.onError(?)"), Comment(rawValue: text))
 }
 
 /// The control: plain `throws` returns its error in x20, so x0 at the

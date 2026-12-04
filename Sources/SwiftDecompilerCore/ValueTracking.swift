@@ -367,6 +367,11 @@ public indirect enum AbstractValue: Equatable, Sendable {
     /// error, or nil where the callee returned. An async function hands its
     /// error back in x20.
     case awaitError(Int)
+    /// x20 at the entry of the await-return funclet numbered `ordinal`,
+    /// where the awaited callee's signature throws a typed error that is
+    /// direct: a flag, nonzero where the callee threw. On that path x0 is
+    /// the error's payload and not the result (`AbstractValue.awaitResult`).
+    case awaitThrew(Int)
 }
 
 /// What is known about how a callee delivers its result, keyed by call site.
@@ -1646,9 +1651,17 @@ public struct ValueTracer: Sendable {
         // Per block that calls a typed-throwing function and closes on a
         // test of x21: the edge the error takes. It depends on the
         // instructions alone, so it is fixed before the first lap.
-        let errorEdges = Dictionary(blocks.compactMap { block in
+        var errorEdges = Dictionary(blocks.compactMap { block in
             Self.errorEdge(of: block, facts: facts).map { (block.startAddress, $0) }
         }, uniquingKeysWith: { first, _ in first })
+        // An await-return funclet of a typed-throwing callee: the edge its
+        // x20 test sends the thrown outcome down, where x0 and its copies
+        // are not the awaited result.
+        if case .asyncFunclet(_, let seeds)? = entry, case .awaitThrew(let ordinal)? = seeds["x20"],
+           let outcome = Self.awaitOutcomeBranch(in: function.instructions),
+           let block = blocks.first(where: { $0.instructions.last?.address == outcome.branch }) {
+            errorEdges[block.startAddress] = ErrorEdge(result: .awaitResult(ordinal), successor: outcome.thrown)
+        }
         var worklist = blocks.map(\.startAddress)
         var queued = Set(worklist)
         var iterations = 0
@@ -8168,8 +8181,40 @@ public struct ValueTracer: Sendable {
     /// The error edge of a block's closing `cbz`/`cbnz` on x21, for the
     /// typed-throwing call at `site` whose flag that x21 is.
     struct ErrorEdge: Equatable {
-        let site: UInt64
+        /// What the callee did not produce on this edge: the call's
+        /// result, or the awaited one.
+        let result: AbstractValue
         let successor: UInt64
+    }
+
+    /// The conditional branch on which an await-return funclet separates
+    /// its awaited callee's two outcomes, and the address the thrown one
+    /// continues at: a 64-bit `cbz`/`cbnz` of x20 that closes the
+    /// straight line from the funclet's first instruction, with nothing
+    /// in that line writing x20 and no branch of the funclet landing in
+    /// it. x20 there is still the flag the funclet was entered with. Nil
+    /// for any other shape (a `csel` on x20, a spill and reload): the
+    /// outcomes are not separated, and the awaited value is not seeded.
+    static func awaitOutcomeBranch(in instructions: [Instruction]) -> (branch: UInt64, thrown: UInt64)? {
+        let targets = Set(instructions.compactMap(\.branchTarget))
+        for insn in instructions {
+            guard let detail = insn.detail, !targets.contains(insn.address) else { return nil }
+            switch insn.controlFlow {
+            case nil, .sequential?, .call?:
+                if detail.writtenRegisterKeys.contains("x20") { return nil }
+            case .conditionalBranch?:
+                guard detail.id == AARCH64_INS_CBZ || detail.id == AARCH64_INS_CBNZ,
+                      let tested = detail.operands.first?.operand.register,
+                      tested.widthBits == 64, tested.key == "x20", let target = insn.branchTarget
+                else { return nil }
+                let next = insn.address &+ 4
+                guard target != next else { return nil }
+                return (insn.address, detail.id == AARCH64_INS_CBNZ ? target : next)
+            default:
+                return nil
+            }
+        }
+        return nil
     }
 
     /// The edge on which a block's closing 64-bit `cbz`/`cbnz` finds x21
@@ -8194,17 +8239,11 @@ public struct ValueTracer: Sendable {
             if insn.controlFlow == .call {
                 let call = facts.call(insn)
                 guard call.throwsTypedError, !call.provablyDoesNotThrow else { return nil }
-                return ErrorEdge(site: insn.address, successor: detail.id == AARCH64_INS_CBNZ ? target : next)
+                return ErrorEdge(result: .callResult(insn.address), successor: detail.id == AARCH64_INS_CBNZ ? target : next)
             }
             guard let written = insn.detail?.writtenRegisterKeys, !written.contains("x21") else { return nil }
         }
         return nil
-    }
-
-    /// Whether `value` is, or is computed from, the x0 the call at `site`
-    /// returned.
-    private static func mentionsResult(ofCallAt site: UInt64, in value: AbstractValue) -> Bool {
-        contains(.callResult(site), in: value)
     }
 
     /// A predecessor's state along one edge: on its zero edge, the tested
@@ -8218,7 +8257,7 @@ public struct ValueTracer: Sendable {
         guard onErrorEdge || zeroRegister != nil else { return state }
         var refined = state
         if onErrorEdge, let error {
-            for key in state.compactMap({ key, value in mentionsResult(ofCallAt: error.site, in: value) ? key : nil }) {
+            for key in state.compactMap({ key, value in contains(error.result, in: value) ? key : nil }) {
                 refined[key] = nil
             }
         }
