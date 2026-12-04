@@ -7674,7 +7674,12 @@ public struct Disassembler: Sendable {
             // a function type: `f() -> (Swift.Int) -> Swift.Int` returns a
             // two-word closure, not the Int its last arrow names. A getter of
             // a function-typed property spells the same arrow after its ` : `.
-            if let getter = name.range(of: ".getter : "), getter.upperBound <= arrow.lowerBound { return nil }
+            // A subscript's getter is the exception: its type is its
+            // signature, and the check below compares its result.
+            if let getter = name.range(of: ".getter : "), getter.upperBound <= arrow.lowerBound,
+               !(DisassembledFunction.isStorageEntityName(name) && DisassembledFunction.isSubscriptAccessorName(name)) {
+                return nil
+            }
             // A storage accessor with no signature of its own: a subscript's
             // modify or read coroutine prints the element after its arrow, and
             // returns a continuation and a yielded address.
@@ -10504,7 +10509,21 @@ public struct Disassembler: Sendable {
         // the x20 pointer, so they are excluded.
         let selfTypeName: String
         let parameters: [String]
-        if let signature = DisassembledFunction.splitSignature(name)?.head {
+        if DisassembledFunction.subscriptAccessorKind(name) != nil {
+            // A subscript's getter takes its indices as a method takes its
+            // formals, and a loadable self's words after them: `Rect.
+            // subscript.getter : (Swift.Int) -> Swift.Int` is `cmp x0, #0;
+            // csel x0, x1, x2, eq`. Its setter and coroutines take self's
+            // address in x20.
+            guard DisassembledFunction.subscriptAccessorKind(name) == "getter",
+                  let signature = DisassembledFunction.splitSignature(name)?.head,
+                  let marker = signature.range(of: ".subscript.getter : "),
+                  let paramsRange = DisassembledFunction.outermostArgumentListRange(of: signature),
+                  signature.index(before: paramsRange.lowerBound) == marker.upperBound
+            else { return nil }
+            selfTypeName = String(signature[..<marker.lowerBound])
+            parameters = DisassembledFunction.splitTopLevelArguments(signature[paramsRange])
+        } else if let signature = DisassembledFunction.splitSignature(name)?.head {
             guard let paramsRange = DisassembledFunction.outermostArgumentListRange(of: signature)
             else { return nil }
             let qualifiedMethod = signature[..<signature.index(before: paramsRange.lowerBound)]
