@@ -725,16 +725,26 @@ public extension DisassembledFunction {
     /// The note on a call to a direct Objective-C method.
     static let directObjCMethodNote = "objc-direct"
 
-    /// `self.member` for a self dispatch to `callee`.
+    /// `self.member` for a self dispatch to `callee`. A class method or an
+    /// allocating initializer takes the metatype, not the instance, so its
+    /// receiver is `type(of: self)`: `Self.kind()` read `self.kind()`.
     static func selfDispatchCall(_ callee: String) -> String {
         let stripped = strippedCallee(callee)
         let parts = stripped.split(separator: ".").map(String.init)
+        let receiver = selfDispatchReceivesMetatype(callee) ? "type(of: self)" : "self"
         // An accessor keeps its property: `self.value.getter`, never the
         // accessor keyword alone.
         if parts.count >= 2, accessorKeywords.contains(parts[parts.count - 1]) {
-            return "self.\(parts[parts.count - 2]).\(parts[parts.count - 1])"
+            return "\(receiver).\(parts[parts.count - 2]).\(parts[parts.count - 1])"
         }
-        return "self.\(parts.last ?? stripped)"
+        return "\(receiver).\(parts.last ?? stripped)"
+    }
+
+    /// Whether a vtable entry takes the class's metatype in x20, not an
+    /// instance: a class method or property (`static M.C.kind() -> Int`)
+    /// or a required initializer's allocating entry.
+    static func selfDispatchReceivesMetatype(_ callee: String) -> Bool {
+        callee.hasPrefix("static ") || callee.contains(".__allocating_init(")
     }
 
     private static let accessorKeywords: Set<String> = [

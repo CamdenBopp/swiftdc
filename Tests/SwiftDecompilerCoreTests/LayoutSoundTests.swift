@@ -82,3 +82,14 @@ private func layoutSoundStructured(_ prefix: String) async throws -> String? {
     let apply = try #require(functions.first { $0.displayName == "_layout_apply" }).renderStructured()
     #expect(apply.contains("indirect_call(?, recovered_args: [arg1, arg2, …])"), Comment(rawValue: apply))
 }
+
+/// A required initializer or a class method reached through self's vtable
+/// takes the metatype in x20: `type(of: self).init(sides:)` read
+/// `self.__allocating_init(sides:)(…)`.
+@Test func aMetatypeSelfDispatchNamesTypeOfSelfIfPresent() async throws {
+    #expect(DisassembledFunction.selfDispatchCall("static M.C.kind() -> Swift.Int") == "type(of: self).kind")
+    #expect(DisassembledFunction.selfDispatchCall("M.C.area(Swift.Int) -> Swift.Int") == "self.area")
+    guard let clone = try await layoutSoundStructured("LayoutSound.Shape.clone(") else { return }
+    #expect(clone.contains("return type(of: self).__allocating_init(sides:)((self.sides + 1))"),
+            Comment(rawValue: clone))
+}

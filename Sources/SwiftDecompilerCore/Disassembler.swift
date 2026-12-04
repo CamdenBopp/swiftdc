@@ -5372,6 +5372,7 @@ public struct Disassembler: Sendable {
         selfTypeName: String? = nil,
         vtableIndex: VTableIndex = VTableIndex(),
         callArguments: [UInt64: [AbstractValue]] = [:],
+        selfRegisterValues: [UInt64: AbstractValue] = [:],
         selfFieldClass: (Int) -> String? = { _ in nil },
         argumentClass: (Int) -> String? = { _ in nil },
         argumentFieldClass: (Int, Int) -> String? = { _, _ in nil },
@@ -5390,7 +5391,15 @@ public struct Disassembler: Sendable {
                let selfTypeName,
                let address = vtableIndex.methodAddress(type: selfTypeName, offset: offset),
                let name = resolver.name(at: address, ownedBy: selfTypeName) {
-                return (address, Self.namingItsProperty(name, ownedBy: selfTypeName), true)
+                let named = Self.namingItsProperty(name, ownedBy: selfTypeName)
+                // A class method's or a required initializer's slot takes the
+                // metatype in x20. It is `type(of: self)` only when x20 is
+                // the isa the slot was loaded from; any other receiver
+                // leaves the call unresolved.
+                if DisassembledFunction.selfDispatchReceivesMetatype(named), selfRegisterValues[site] != .selfIsaSnapshot {
+                    return nil
+                }
+                return (address, named, true)
             }
             if let dispatch = fieldVTableMethod(value) { return (dispatch.address, dispatch.name, false) }
             if let witness = existentialWitnessCall(value, site: site) { return (nil, witness, false) }
@@ -11944,6 +11953,7 @@ public struct Disassembler: Sendable {
             in: function, targets: analysis.indirectControlFlowTargets,
             resolver: resolver, selfTypeName: selfTypeName, vtableIndex: vtableIndex,
             callArguments: analysis.callSites.mapValues(\.arguments),
+            selfRegisterValues: analysis.callSites.mapValues(\.x20Value),
             selfFieldClass: { offset in Self.declaredClassOfField(at: offset, in: fieldMap) },
             argumentClass: { classArgumentTypes[$0] },
             argumentFieldClass: { argument, offset in
