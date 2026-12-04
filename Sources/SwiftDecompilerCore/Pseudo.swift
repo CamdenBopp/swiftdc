@@ -235,7 +235,7 @@ public extension DisassembledFunction {
         // A Swift method's receiver arrives in x20, not x0, so show it as an
         // explicit `self:` rather than letting it vanish from the call.
         if insn.isSelfDispatch {
-            let call = "\(selfDispatchCall(insn.calleeDisplayName ?? callee))(\(arguments.joined(separator: ", ")))"
+            let call = "\(selfDispatchCall(insn.calleeDisplayName ?? callee, typeOfSelf: insn.facts.selfDispatchTakesTypeOfSelf))(\(arguments.joined(separator: ", ")))"
             guard let binding = insn.awaitBinding else { return call }
             return binding.isEmpty ? "await \(call)" : "let \(binding) = await \(call)"
         }
@@ -726,12 +726,13 @@ public extension DisassembledFunction {
     static let directObjCMethodNote = "objc-direct"
 
     /// `self.member` for a self dispatch to `callee`. A class method or an
-    /// allocating initializer takes the metatype, not the instance, so its
-    /// receiver is `type(of: self)`: `Self.kind()` read `self.kind()`.
-    static func selfDispatchCall(_ callee: String) -> String {
+    /// allocating initializer takes the metatype, not the instance, so from
+    /// an instance method its receiver is `type(of: self)` (`typeOfSelf`):
+    /// `Self.kind()` read `self.kind()`. From a class method it is `self`.
+    static func selfDispatchCall(_ callee: String, typeOfSelf: Bool) -> String {
         let stripped = strippedCallee(callee)
         let parts = stripped.split(separator: ".").map(String.init)
-        let receiver = selfDispatchReceivesMetatype(callee) ? "type(of: self)" : "self"
+        let receiver = typeOfSelf ? "type(of: self)" : "self"
         // An accessor keeps its property: `self.value.getter`, never the
         // accessor keyword alone.
         if parts.count >= 2, accessorKeywords.contains(parts[parts.count - 1]) {

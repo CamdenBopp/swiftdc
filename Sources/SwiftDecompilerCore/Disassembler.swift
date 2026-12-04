@@ -189,6 +189,11 @@ public struct Instruction: Sendable {
         /// For a call through self's own vtable slot (`dispatch=self`): an
         /// override in a subclass runs instead when self is one.
         public var isSelfDispatch: Bool
+        /// For a self dispatch whose entry takes the class's metatype (a
+        /// class method or an allocating initializer) from a caller whose
+        /// `self` is an instance: its receiver is `type(of: self)`. In a
+        /// class method `self` already is the metatype.
+        public var selfDispatchTakesTypeOfSelf: Bool = false
         /// For a call to a direct Objective-C method (`objc-direct`): it takes
         /// no `_cmd`, so its keyword arguments start at x1.
         public var isDirectObjCMethod: Bool = false
@@ -5760,6 +5765,9 @@ public struct Disassembler: Sendable {
             if insn.controlFlow == .branch, target != insn.branchTarget { changesCFG = true }
             var facts = insn.facts
             facts.isSelfDispatch = resolved.isSelfDispatch
+            facts.selfDispatchTakesTypeOfSelf = resolved.isSelfDispatch
+                && DisassembledFunction.selfDispatchReceivesMetatype(resolved.name)
+                && !DisassembledFunction.selfDispatchReceivesMetatype(function.displayName)
             facts.arcIdentityContract = resolver.arcIdentityContract(for: value, named: resolved.name)
             facts.namedABIContract = resolver.namedABIContract(for: value, named: resolved.name)
             facts.nonThrowingABIContract = ValueTracer.hasKnownNonThrowingABIName(resolved.name) && facts.namedABIContract
@@ -12202,14 +12210,14 @@ public struct Disassembler: Sendable {
                 Probe.record(.jumpTable, at: address, ["cases": .int(targets.count)])
             }
         }
-        let selfDispatchSites = Set(function.instructions.filter(\.isSelfDispatch).map(\.address))
+        let selfDispatchSites = Dictionary(uniqueKeysWithValues: function.instructions.filter(\.isSelfDispatch)
+            .map { ($0.address, $0.facts.selfDispatchTakesTypeOfSelf) })
         /// A call through self's own vtable slot is `self.member(…)`: the named
         /// implementation is only the one that runs when self is exactly its class.
         func displayCallee(_ callee: String, at site: UInt64) -> String {
             let display = demangleCache.presentation(of: callee)
-            return selfDispatchSites.contains(site)
-                ? DisassembledFunction.selfDispatchCall(display)
-                : DisassembledFunction.strippedCallee(display)
+            return selfDispatchSites[site].map { DisassembledFunction.selfDispatchCall(display, typeOfSelf: $0) }
+                ?? DisassembledFunction.strippedCallee(display)
         }
         // An async function returns by branching through its own context's
         // ResumeParent slot. Proven only when the tracer followed the pointer

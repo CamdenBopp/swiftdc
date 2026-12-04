@@ -159,7 +159,7 @@ func structuredLoops(_ text: String) -> [(header: String, body: [String], after:
 /// self dispatch to the getter was named after the type: `self.Int()`.
 @Test func anAccessorCallNamesItsPropertyNotItsTypeIfPresent() async throws {
     #expect(DisassembledFunction.strippedCallee("M.Box.value.getter : Swift.Int") == "M.Box.value.getter")
-    #expect(DisassembledFunction.selfDispatchCall("M.Box.value.getter : Swift.Int") == "self.value.getter")
+    #expect(DisassembledFunction.selfDispatchCall("M.Box.value.getter : Swift.Int", typeOfSelf: false) == "self.value.getter")
     #expect(DisassembledFunction.strippedCallee("M.f(Swift.Int) -> Swift.Int") == "M.f")
     #expect(DisassembledFunction.strippedCallee("M.P.a.modify : Swift.Int with unmangled suffix \".resume.0\"")
         == "M.P.a.modify with unmangled suffix \".resume.0\"")

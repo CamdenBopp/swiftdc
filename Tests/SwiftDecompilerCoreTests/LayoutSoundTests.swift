@@ -87,8 +87,10 @@ private func layoutSoundStructured(_ prefix: String) async throws -> String? {
 /// takes the metatype in x20: `type(of: self).init(sides:)` read
 /// `self.__allocating_init(sides:)(…)`.
 @Test func aMetatypeSelfDispatchNamesTypeOfSelfIfPresent() async throws {
-    #expect(DisassembledFunction.selfDispatchCall("static M.C.kind() -> Swift.Int") == "type(of: self).kind")
-    #expect(DisassembledFunction.selfDispatchCall("M.C.area(Swift.Int) -> Swift.Int") == "self.area")
+    #expect(DisassembledFunction.selfDispatchCall("static M.C.kind() -> Swift.Int", typeOfSelf: true) == "type(of: self).kind")
+    // From a class method, self already is the metatype.
+    #expect(DisassembledFunction.selfDispatchCall("static M.C.kind() -> Swift.Int", typeOfSelf: false) == "self.kind")
+    #expect(DisassembledFunction.selfDispatchCall("M.C.area(Swift.Int) -> Swift.Int", typeOfSelf: false) == "self.area")
     guard let clone = try await layoutSoundStructured("LayoutSound.Shape.clone(") else { return }
     #expect(clone.contains("return type(of: self).__allocating_init(sides:)((self.sides + 1))"),
             Comment(rawValue: clone))

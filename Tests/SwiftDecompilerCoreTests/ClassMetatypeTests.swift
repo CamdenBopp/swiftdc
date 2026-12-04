@@ -96,3 +96,49 @@ func aThinMetatypeAndAnAsyncClassMethodAreNotSeededIfPresent(image: String) asyn
         #expect(Disassembler.classMetatypeEntry(other, selfType: "Base") == (other, false))
     }
 }
+
+/// A metatype slot names its method only while x20 still holds the
+/// metatype the slot was read from: `ldr x8, [x20, #0x58]; mov x20, x0;
+/// blr x8` passes something else, so the call is not `self.tag`. The body
+/// stands in for `Base.twice`'s, so its own metatype binding applies.
+@Test func aMetatypeSlotCalledWithAnotherReceiverIsNotNamedIfPresent() async throws {
+    let path = "Fixtures/Sample/\(unoptimized)"
+    guard FileManager.default.fileExists(atPath: path) else { return }
+    try await withStableDependencies {
+        let listed = try await Disassembler().disassemble(path: path)
+        let image = try BinaryLoader.load(path: path)
+        let engine = try #require(CapstoneEngine())
+        let twice = try #require(listed.first { $0.displayName.hasPrefix("static ClassMetatype.Base.twice(") })
+        let names = Dictionary(listed.map { ($0.startAddress, $0.displayName) }, uniquingKeysWith: { first, _ in first })
+        let resolver = Disassembler.ReferenceResolver(names: names, stringRanges: [], machO: image, demangleSymbol: { _ in nil })
+        let context = Disassembler.PerFunctionContext(resolver: resolver, swiftTargets: Set(names.keys),
+            objcIndex: ObjCMetadataIndex(methods: [:], fieldMaps: [:]), fieldMaps: [:],
+            selfIndex: SelfTypeIndex.build(in: image), vtableIndex: VTableIndex.build(in: image), enumCaseIndex: EnumCaseIndex(),
+            payloadEnumIndex: PayloadEnumCaseIndex(), classTypeIndex: ClassTypeIndex.build(in: image),
+            classParameterFields: ClassParameterFieldIndex(), asyncIndex: .empty, asyncChainSlots: [:])
+        func render(replacingReceiver: Bool) -> String {
+            let words: [UInt32] = [
+                0xa9bf_7bfd,                                   // stp x29, x30, [sp, #-16]!
+                0x9100_03fd,                                   // mov x29, sp
+                0xf940_2e88,                                   // ldr x8, [x20, #0x58]
+                replacingReceiver ? 0xaa00_03f4 : 0xd503_201f, // mov x20, x0 | nop
+                0xd63f_0100,                                   // blr x8
+                0xa8c1_7bfd,                                   // ldp x29, x30, [sp], #16
+                0xd65f_03c0,                                   // ret
+            ]
+            let bytes = Data(words.flatMap { word in (0..<4).map { UInt8(truncatingIfNeeded: word >> ($0 * 8)) } })
+            let instructions = engine.disassemble(bytes, address: twice.startAddress).map {
+                Instruction(address: $0.address, text: $0.text, controlFlow: $0.controlFlow,
+                    branchTarget: $0.branchTarget, detail: $0.detail, callee: .kept(nil))
+            }
+            let function = DisassembledFunction(symbol: twice.symbol, demangledName: twice.demangledName,
+                startAddress: twice.startAddress, instructions: instructions, source: .symbol)
+            return Disassembler().analyzeFunction(function, context: context).renderStructured()
+        }
+        let kept = render(replacingReceiver: false)
+        #expect(kept.contains("self.tag(arg0)"), Comment(rawValue: kept))
+        let replaced = render(replacingReceiver: true)
+        #expect(!replaced.contains(".tag("), Comment(rawValue: replaced))
+        #expect(replaced.contains("unresolved call"), Comment(rawValue: replaced))
+    }
+}
