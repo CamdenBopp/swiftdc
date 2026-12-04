@@ -61,6 +61,30 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-04: a parenthesised metadata value is not an argument list
+
+**FIXED** (this commit). The flat and structured views printed `()` for
+any parenthesised expression made of one metadata reference:
+`swift_dynamicCast(local_40, local_30, (), 0x4068, 6)` for the source
+type of a cast from `Any`, `mem64[x23] = ()` for the type word of an
+existential being filled, and `return (() & -2)` (sweep s12-1; fixture
+anymeta.swift, -O). The listing and JSON were right. `strippingNestedPlumbing`
+drops trailing metadata from every parenthesised group, and took
+`(type metadata for Any + 8)` for an argument list of one. It now drops
+them only from a group that follows a callee.
+
+Measured with `Tools/blast-radius.sh <3ecb315d> <new> <out> --real
+--perf`: structured 14 files and 28 lines, pseudo 26 files and 98
+lines, listing and JSON none. Every line replaces `()` with the operand:
+20 existential type-word stores, 13 `swift_task_create` result types
+(`(type metadata for () + 8)`), 7 cast source types, 3 returns. Cost
++0.02% instructions. Mutations: 3 of 3 killed. Enforcing suite: 2,721
+tests.
+
+**OPEN.** The cast's target stays a raw address when it is a type of
+this module (`0x4068` is `type metadata for AnyMeta.Col`, s12-4), so the
+call is not yet rendered `as?`.
+
 ## 2026-12-04: signature facts come from the mangled tree
 
 **FIXED** (c096f68d…4636552e, 22 commits):

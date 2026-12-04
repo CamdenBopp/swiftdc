@@ -1988,3 +1988,6 @@ echo "==> signature facts read from the mangled tree: local deallocators, throwi
 for o in Onone O; do
   $SWIFTC -parse-as-library -$o -emit-library -module-name EntitySignature entitysignature.swift -o libEntitySignature.$o.dylib
 done
+
+echo "==> a cast from Any passes its source metadata's address point, a parenthesised sum (anymeta.swift, -O)"
+$SWIFTC -parse-as-library -O -emit-library -module-name AnyMeta anymeta.swift -o libAnyMeta.O.dylib

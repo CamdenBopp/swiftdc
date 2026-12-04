@@ -448,8 +448,22 @@ extension DisassembledFunction {
         let suffix = expression[range.upperBound...]
         let arguments = splitTopLevelArguments(expression[range])
             .map { strippingNestedPlumbing($0) }
-        let kept = strippingGenericPlumbing(arguments)
+        // Only a call has arguments to drop. A group nothing calls is an
+        // expression or a tuple, and what it holds is a value: the source
+        // metadata of a cast, `(type metadata for Any + 8)`, rendered `()`
+        // in `swift_dynamicCast(local_40, local_30, (), 0x4068, 6)`.
+        let kept = isCallGroup(after: prefix) ? strippingGenericPlumbing(arguments) : arguments
         return prefix + kept.joined(separator: ", ") + suffix
+    }
+
+    /// Whether the `(` that ends `prefix` opens a call's arguments: it
+    /// comes straight after a callee's last character (a name, or the `)`,
+    /// `]` or `>` that ends one, as in `init(_:)(…)` and `f<A>(…)`). After
+    /// nothing, a space or an operator it opens a parenthesised expression.
+    static func isCallGroup(after prefix: Substring) -> Bool {
+        // `prefix` ends with the group's own `(`.
+        guard let last = prefix.dropLast().last else { return false }
+        return last.isLetter || last.isNumber || "_)]>$`\"?!".contains(last)
     }
 
     /// Split an argument list on commas that sit at bracket/paren/angle depth zero
