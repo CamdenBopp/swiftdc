@@ -23,3 +23,21 @@ private func layoutSoundStructured(_ prefix: String) async throws -> String? {
     let priority = try #require(try await layoutSoundStructured("LayoutSound.priorityRaw("))
     #expect(!priority.contains("currentPriority.getter(self:"), Comment(rawValue: priority))
 }
+
+/// An imported struct its library does not declare `@frozen` is resilient:
+/// its instance getter takes `self` by address in x20 and nothing in x0.
+/// Laid out by position, `d.timeIntervalSince1970` after `let k = token()`
+/// read `Date.timeIntervalSince1970.getter(r0)`, and `TaskPriority.rawValue`
+/// took the previous call's result as its argument.
+@Test func aResilientSystemGetterTakesOnlySelfIfPresent() async throws {
+    #expect(Disassembler.resilientSystemGetterReceiver(
+        "Foundation.Date.timeIntervalSince1970.getter : Swift.Double") == "Foundation.Date")
+    #expect(Disassembler.resilientSystemGetterReceiver("Swift.String.count.getter : Swift.Int") == nil)
+    // A generic one passes its metadata too; `TaskGroup` is frozen.
+    #expect(Disassembler.resilientSystemGetterReceiver("Swift.AsyncStream.count.getter : Swift.Int") == nil)
+    #expect(Disassembler.resilientSystemGetterReceiver("Swift.TaskGroup.isEmpty.getter : Swift.Bool") == nil)
+    guard let stamped = try await layoutSoundStructured("LayoutSound.stampedSeconds(") else { return }
+    #expect(stamped.contains("Foundation.Date.timeIntervalSince1970.getter(self: ?)"), Comment(rawValue: stamped))
+    let priority = try #require(try await layoutSoundStructured("LayoutSound.priorityRaw("))
+    #expect(priority.contains("Swift.TaskPriority.rawValue.getter(self: ?)"), Comment(rawValue: priority))
+}

@@ -8100,6 +8100,28 @@ public struct Disassembler: Sendable {
         return isStatic || head.hasSuffix(".init")
     }
 
+    /// The receiver of an instance property getter of a non-generic struct
+    /// or enum a system Swift library exports (`SDKMetadataAccessors`) and
+    /// does not declare `@frozen`, without an extension's module;
+    /// nil for any other callee. Outside its module such a type is
+    /// resilient: the getter takes `self` by address in x20 and nothing in
+    /// x0-x7.
+    static func resilientSystemGetterReceiver(_ callee: String) -> String? {
+        guard !callee.hasPrefix("static "), !callee.contains(".subscript"),
+              let property = DisassembledFunction.swiftAccessorProperty(callee), property.isGetter,
+              let accessor = callee.range(of: ".\(property.property).getter : ")
+        else { return nil }
+        var type = callee[..<accessor.lowerBound]
+        while type.hasPrefix("(extension in "), let colon = type.firstIndex(of: ":") {
+            type = type[type.index(after: colon)...]
+        }
+        guard type.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" || $0 == "." }),
+              let entry = SDKMetadataAccessors.types[String(type)], entry.keyArguments == 0,
+              entry.kind == "s" || entry.kind == "e", sdkFrozenMutatingMembers(String(type)) == nil
+        else { return nil }
+        return String(type)
+    }
+
     /// The `mutating` members of a struct or an enum a system module
     /// declares `@frozen`, nil for any other type. `_Concurrency` is built
     /// with module ABI name `Swift`: its types demangle as `Swift.Task`,
@@ -13191,6 +13213,20 @@ public struct Disassembler: Sendable {
                 valueSelfBySite[address] = value
                 argumentsByAddress[address] = []
                 strategy = "value-getter-self"
+                continue
+            }
+            // So is an imported struct or enum its system library does not
+            // declare `@frozen`: `Date.timeIntervalSince1970` is `(ptr
+            // swiftself)`. Laid out by position it read the caller's
+            // leftover x0, `Date.timeIntervalSince1970.getter(arg0)` for
+            // `d.timeIntervalSince1970` in `f(_ n: Int, _ d: Date)`. Only
+            // where this image does not describe the type: inside its own
+            // module a resilient type is loadable.
+            if let callee = calleeByAddress[address],
+               let receiver = Self.resilientSystemGetterReceiver(callee), typeFieldMaps[receiver] == nil {
+                if selfValueBySite[address] == nil { selfValueBySite[address] = .unknown }
+                argumentsByAddress[address] = []
+                strategy = "resilient-getter-self"
                 continue
             }
             // A possibly resilient receiver is passed by address in x20,
