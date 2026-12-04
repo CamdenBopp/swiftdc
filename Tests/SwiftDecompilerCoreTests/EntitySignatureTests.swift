@@ -1,0 +1,183 @@
+import Testing
+import Foundation
+import Demangling
+@testable import SwiftDecompilerCore
+
+/// `SwiftEntitySignature` reads a symbol's kind, context, formals, result
+/// and effects from the demangler's tree. Each case is a mangled name the
+/// toolchain emits, with what `swift-demangle` prints for it.
+struct EntitySignatureTests {
+    private func signature(_ mangled: String) throws -> SwiftEntitySignature {
+        try #require(SwiftEntitySignature.of(mangled: mangled))
+    }
+
+    /// `main.C.f(Swift.Int) throws -> Swift.Int`: the `throws` after the
+    /// list is an effect, and the context is the class.
+    @Test func aThrowingMethodKeepsItsContextAndFormals() throws {
+        let s = try signature("$s4main1CC1fyS2iKF")
+        #expect(s.kind == .function)
+        #expect(s.contextType == "main.C")
+        #expect(s.isInstanceMember)
+        #expect(s.formals == ["Swift.Int"])
+        #expect(s.result == "Swift.Int")
+        #expect(s.isThrowing && !s.isAsync && s.thrownType == nil)
+    }
+
+    /// `main.Grid.subscript.setter : (Swift.Int) -> Swift.Int`: the printed
+    /// type is the subscript's. The setter takes the element first, then the
+    /// index, and returns nothing.
+    @Test func aSubscriptSetterTakesItsNewValueFirst() throws {
+        let s = try signature("$s4main4GridVyS2icis")
+        #expect(s.kind == .subscriptSetter)
+        #expect(s.contextType == "main.Grid")
+        #expect(s.formals == ["Swift.Int", "Swift.Int"])
+        #expect(s.result == "()")
+    }
+
+    /// `static (extension in Swift):Swift.Task< where B == Swift.Never>
+    /// .isCancelled.getter : Swift.Bool`: a static getter of a constrained
+    /// extension takes nothing.
+    @Test func aConstrainedExtensionGetterTakesNothing() throws {
+        let s = try signature("$sScTss5NeverORs_rlE11isCancelledSbvgZ")
+        #expect(s.kind == .getter)
+        #expect(s.isStatic && !s.isInstanceMember)
+        #expect(s.contextType == "Swift.Task")
+        #expect(s.isConstrainedExtension)
+        #expect(s.formals == [])
+        #expect(s.result == "Swift.Bool")
+    }
+
+    /// `closure #1 () -> Swift.Int in ClassParam.makeClosure(ClassParam.Holder)
+    /// -> () -> Swift.Int`: the closure's result is its own Int, and its
+    /// forwarder declares the same.
+    @Test func aClosureResultIsItsOwn() throws {
+        let closure = try signature("$s10ClassParam11makeClosureySiycAA6HolderCFSiycfU_")
+        #expect(closure.kind == .explicitClosure)
+        #expect(closure.formals == [])
+        #expect(closure.result == "Swift.Int" && !closure.resultIsFunctionType)
+        #expect(closure.contextType == nil && !closure.isInstanceMember)
+        let forwarder = try signature("$s10ClassParam11makeClosureySiycAA6HolderCFSiycfU_TA")
+        #expect(forwarder.kind == .explicitClosure)
+        #expect(forwarder.wrappers == .partialApplyForwarder)
+        #expect(forwarder.result == "Swift.Int")
+    }
+
+    /// The enclosing function returns a closure: two words.
+    @Test func aFunctionTypedResultIsMarked() throws {
+        let s = try signature("$s10ClassParam11makeClosureySiycAA6HolderCF")
+        #expect(s.result == "() -> Swift.Int" && s.resultIsFunctionType)
+        #expect(s.formals == ["ClassParam.Holder"])
+    }
+
+    /// A protocol witness reads its requirement, and is no instance member
+    /// by its name.
+    @Test func aWitnessReadsItsRequirement() throws {
+        let s = try signature("$s10AsyncPlain4BankCScAAAScA15unownedExecutorScevgTW")
+        #expect(s.kind == .getter)
+        #expect(s.wrappers == .protocolWitness)
+        #expect(s.contextType == "Swift.Actor")
+        #expect(s.result == "Swift.UnownedSerialExecutor")
+        #expect(!s.isInstanceMember)
+    }
+
+    /// A modify coroutine's resume funclet is other code than the accessor.
+    @Test func aSuffixIsAWrapper() throws {
+        let s = try signature("$s10AccessTwin5MeterC1nSivM.resume.0")
+        #expect(s.kind == .modify && s.wrappers == .suffix)
+        #expect(!s.isInstanceMember)
+        #expect(s.result == nil)
+    }
+
+    /// Metadata and descriptors name no entity this reads.
+    @Test func metadataHasNoSignature() {
+        #expect(SwiftEntitySignature.of(mangled: "$s10AccessTwin5MeterCMa") == nil)
+        #expect(SwiftEntitySignature.of(mangled: "$s10AccessTwin5MeterCMn") == nil)
+        #expect(SwiftEntitySignature.of(mangled: "not mangled") == nil)
+    }
+
+    /// A printed name reaches its tree only through the mangled name it was
+    /// printed from, and two mangled names printing the same text with
+    /// different signatures reach neither.
+    @Test func thePrintedNameBridgeDeclinesAConflict() throws {
+        let bridge = PrintedNameBridge()
+        bridge.register(mangled: "$s4main1CC1fyS2iKF", printed: "T")
+        #expect(bridge.mangledNames(printing: "T") == ["$s4main1CC1fyS2iKF"])
+        bridge.register(mangled: "$s4main1CC1fyS2iKF", printed: "T")
+        #expect(bridge.mangledNames(printing: "T") == ["$s4main1CC1fyS2iKF"])
+        bridge.register(mangled: "$s4main4GridVyS2icis", printed: "T")
+        #expect(bridge.mangledNames(printing: "T") == ["$s4main1CC1fyS2iKF", "$s4main4GridVyS2icis"])
+
+        // Through the shared bridge, as `Disassembler.demangle` fills it.
+        let disassembler = Disassembler()
+        let printed = try #require(disassembler.demangle("_$s4main1CC1fyS2iKF"))
+        #expect(printed == "main.C.f(Swift.Int) throws -> Swift.Int")
+        #expect(SwiftEntitySignature.of(printed: printed) == SwiftEntitySignature.of(mangled: "$s4main1CC1fyS2iKF"))
+        #expect(SwiftEntitySignature.of(printed: "main.C.f(Swift.Int) throws -> Swift.Never") == nil)
+    }
+
+    /// Every Swift symbol of every fixture: the tree's facts beside the
+    /// printed-name parse's, by disagreement class. Set
+    /// `SWIFTDC_SIGNATURE_AUDIT` to a file to write the list, and
+    /// `SWIFTDC_SIGNATURE_AUDIT_PATHS` (colon-separated) to audit other
+    /// binaries instead.
+    @Test func treeAndTextAuditIfPresent() throws {
+        let environment = ProcessInfo.processInfo.environment
+        let paths: [String]
+        if let listed = environment["SWIFTDC_SIGNATURE_AUDIT_PATHS"] {
+            paths = listed.split(separator: ":").map(String.init)
+        } else {
+            let directory = "Fixtures/Sample"
+            guard let names = try? FileManager.default.contentsOfDirectory(atPath: directory),
+                  names.contains("libSubscriptABI.dylib")
+            else { return }
+            paths = names.filter { $0.hasSuffix(".dylib") }.sorted().map { "\(directory)/\($0)" }
+        }
+        var seen = Set<String>()
+        var read = 0
+        var byClass: [String: [String]] = [:]
+        for path in paths {
+            guard let machO = try? BinaryLoader.load(path: path) else { continue }
+            for symbol in machO.symbols where symbol.name.hasPrefix("_$s") {
+                let mangled = String(symbol.name.dropFirst())
+                guard seen.insert(mangled).inserted,
+                      let node = try? demangleAsNode(mangled), node.kind == .global
+                else { continue }
+                let printed = node.print(using: .default)
+                guard let tree = SwiftEntitySignature.read(global: node) else {
+                    // A name the tree reads no entity from that the text
+                    // parse splits anyway.
+                    if DisassembledFunction.textSignature(printed) != nil {
+                        let shape = node.children.map { "\($0.kind)" }.joined(separator: " ")
+                        byClass["tree-none:\(shape)", default: []].append("\(mangled)\t\(printed)")
+                    }
+                    continue
+                }
+                read += 1
+                for disagreement in tree.textDisagreements(printed: printed) {
+                    byClass[disagreement, default: []].append("\(mangled)\t\(printed)")
+                }
+            }
+        }
+        #expect(read > 0)
+        // On the fixtures the two agree but for a local class's members.
+        // Its deinit and deallocator (`__deallocating_deinit in Local #1 in
+        // M.f() -> Swift.AnyObject`) read their enclosing function's
+        // signature from the text, and its initializers' result, the local
+        // type `Local #1 in M.f() -> Swift.AnyObject`, is cut at its ` in `.
+        // The tree reads no entity from names that are data, thunks
+        // between conventions and default argument generators (`tree-none`).
+        if environment["SWIFTDC_SIGNATURE_AUDIT_PATHS"] == nil {
+            let disagreements = Set(byClass.keys.filter { !$0.hasPrefix("tree-none:") })
+            let known: Set = ["tree-nil:deallocator", "tree-nil:destructor", "result:allocator", "result:constructor"]
+            #expect(disagreements.isSubset(of: known), "\(disagreements.sorted())")
+        }
+        if let output = environment["SWIFTDC_SIGNATURE_AUDIT"] {
+            var report = "symbols \(seen.count), signatures read \(read)\n"
+            for (label, names) in byClass.sorted(by: { $0.key < $1.key }) {
+                report += "\n== \(label): \(names.count)\n"
+                for name in names.sorted() { report += name + "\n" }
+            }
+            try report.write(toFile: output, atomically: true, encoding: .utf8)
+        }
+    }
+}

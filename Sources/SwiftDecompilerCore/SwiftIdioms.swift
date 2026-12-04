@@ -322,6 +322,11 @@ extension DisassembledFunction {
     typealias SplitSignature = (head: String, result: String, isAsync: Bool, isThrowing: Bool, thrownType: String?)
 
     static func splitSignature(_ name: String) -> SplitSignature? {
+        textSignature(name)
+    }
+
+    /// The printed name's parts as the text alone gives them.
+    static func textSignature(_ name: String) -> SplitSignature? {
         SplitSignatureCache.shared.value(for: name) { parseSignature(name) }
     }
 

@@ -18073,6 +18073,11 @@ public struct Disassembler: Sendable {
             if preset != .default {
                 demangleCache.rememberPresentation(node.print(using: preset.options), for: printed)
             }
+            // The analysis keeps printed names; this is how one finds the
+            // tree it was printed from (`SwiftEntitySignature.of(printed:)`).
+            if !printed.isEmpty, s.hasPrefix("$s") {
+                PrintedNameBridge.shared.register(mangled: s, printed: printed)
+            }
             return printed.isEmpty ? nil : printed
         }
     }
