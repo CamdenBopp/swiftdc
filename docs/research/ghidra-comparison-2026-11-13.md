@@ -156,6 +156,54 @@ from memory. No row scored worse; one new comment was wrong (a UBSan
 float function shown an `x0` that was a leftover, fixed after this
 scoring).
 
+## Re-score at c7903f8 (2026-12-03)
+
+swiftdc's columns were re-scored on the same pinned corpus at c7903f8,
+77 commits after c2d82b6. All 173 dylibs still match `MANIFEST.tsv`.
+898 of 5,992 rendered functions changed text; 431 of them are scored
+rows, and 253 changed score, 252 up and 1 down. Ghidra's columns are
+unchanged. Tables and `RUN.tsv` are in
+`Tools/ghidra-compare/scores/2026-12-03/`; the rubric gained an addendum
+for `return // x0 = ?`, per-lap loop updates, `do { } while`, pair
+stores, async frame stores and the renumbered specialization header.
+
+| | swiftdc c2d82b6 | swiftdc c7903f8 | Ghidra 12.2 |
+|---|---|---|---|
+| Swift areas: interface wrong | 1% | 1% | 12% |
+| Swift areas: body wrong | 12% | 10% | 35% |
+| Swift areas: body correct | 28% | 30% | 40% |
+| All areas: interface correct | 68% | 68% | 78% |
+| All areas: interface wrong | 10% | 3% | 10% |
+| All areas: body correct | 34% | 35% | 54% |
+| All areas: body wrong | 17% | 9% | 30% |
+| All areas: body partial or declined | 48% | 55% | 16% |
+
+swiftdc counts, 2,601 builds: interface 1760 / 256 / 585 to 1776 / 85 /
+740 (correct / wrong / declined); body 895 / 970 / 448 / 288 to 921 /
+1154 / 245 / 281 (correct / partial / wrong / declined).
+
+Most of the movement is wrong claims turning into declines. 171
+interface rows left WRONG, nearly all C functions with no signature
+whose bare `return` became `return // x0 = ?`: frames 166 to 50,
+switch 55 to 15, globals 19 to 4. Body WRONG halved for the same reason
+and because sanitizer hooks now show `(…)` where their arguments were
+dropped or invented. Correct bodies rose by 26: Swift awaited values
+(checkCancel, callGA, withHandler, Bank.plain, callMain), generic
+receivers named as stack buffers (useOpaque, useColl, isInt, compo),
+the pair store in `bump`, and intmath's 32-bit byte swap and shift.
+
+One row went down. coll3.mod3 at -O went from PARTIAL to WRONG: its
+new per-lap update printed `cmp; cinc lo`, an unsigned test, as a
+plain `<`. That is a soundness defect in the loop-update printer, fixed
+in the next commit.
+
+The scorers also found detail that got worse without moving a score,
+each now OPEN in PRODUCTION-READINESS.md: big_args at f2_ubsan drops
+its `use(a)` call; vla at -O2 lost a true `return // x0 = …` comment;
+divFull's `__divti3` arguments became `(…)`; sumStream's `t = 0` store
+is still missing; and sup at g2 -O still lacks the `return` on its
+tail call where its twin obj now has it.
+
 ## Re-score at c2d82b6 (2026-11-30)
 
 swiftdc's columns were re-scored on the same pinned corpus at c2d82b6,

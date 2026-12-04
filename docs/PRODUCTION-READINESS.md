@@ -61,6 +61,45 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-03: the Ghidra comparison re-scored at c7903f8
+
+**MEASURED.** Same pinned corpus (173 dylibs, all matching the
+manifest), swiftdc's columns only, for the 431 scored rows whose render
+changed since c2d82b6; 253 changed score, 252 up and 1 down. Body
+correct 895 to 921 of 2,601, body wrong 448 to 245 (17% to 9%),
+interface wrong 256 to 85 (10% to 3%). On the six Swift areas the body
+is correct on 320 of 1,077 (was 300) and wrong on 109 (was 126).
+Tables: `Tools/ghidra-compare/scores/2026-12-03/`; write-up:
+[research/ghidra-comparison-2026-11-13.md](research/ghidra-comparison-2026-11-13.md#re-score-at-c7903f8-2026-12-03).
+Recompute with `Tools/ghidra-compare/tally.py
+Tools/ghidra-compare/scores/2026-12-03`.
+
+Most of the gain is wrong claims becoming declines: signatureless C
+functions end in `return // x0 = ?` where they ended in a bare
+`return`, and sanitizer hooks show `(…)` where arguments were dropped or
+invented.
+
+The re-score found these, each checked against the disassembly:
+
+- **OPEN (soundness), fixed next.** coll3.mod3 at -O: the per-lap update
+  printed `cmp x13, x12; cinc x8, x8, lo` as `(… < 0x5555555555555556) ?
+  …`, a signed test for an unsigned one. The loop-update printer used
+  the operator's plain symbol.
+- **OPEN (completeness).** big_args at f2_ubsan drops `use(a)` (`mov x0,
+  x21; bl _use; adds x1, x0, x20`); c2d82b6 showed `let r0 = use(?, …)`.
+- **OPEN (completeness).** vla at f2 -O2, -Os, bti, omit, cov and nosp
+  lost `return // x0 = (local_20 - (((arg0 << 3) + 15) & -16))`, which
+  was true (`sub x0, x9, x8; mov sp, x0; bl _sink`, and the in-image
+  sink leaves x0).
+- **OPEN (completeness).** divFull at -O and -Osize: `__divti3`'s
+  arguments went from the right `(arg1, arg0, arg2, arg2 >> 63)` to
+  `(…)`.
+- **OPEN (completeness).** sumStream at -O renders `t += v` as a frame
+  store, but not `t = 0` (`str xzr, [x22, #0x40]`).
+- **OPEN (completeness).** sup at g2 -O and evo has no `return` on its
+  `b swift_retain` tail call, where its twin obj now returns it.
+
+
 ## 2026-12-03: a write inside the function's own context does not reach its child's
 
 **FIXED** (this commit). A resume funclet that wrote its own context
