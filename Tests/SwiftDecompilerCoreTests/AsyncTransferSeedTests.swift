@@ -193,16 +193,27 @@ private func awaitChain() throws -> (index: AsyncFuncletIndex, slots: [UInt64: [
                                ("_$s14AsyncChildSeed6hoppedSiyYaFTY0_", true)] {
             let resume = try #require(functions.first { $0.symbol == symbol }, "\(way): \(symbol)")
             for text in [resume.render(), resume.renderPseudo(), resume.renderStructured()] {
-                #expect(text.contains("AsyncChildSeed.observe("), "\(way): \(text)")
                 // One function at a time recovers no suspension edges, so
                 // no chain and no seed: the hop's 7 is not claimed there.
-                if kept, way != "each" {
-                    #expect(text.contains("observe(7)"), "\(way): \(text)")
-                } else if !kept {
-                    #expect(!text.contains("observe(7)"), "\(way): \(text)")
-                }
-                #expect(!text.contains("observe(11)"), "\(way): \(text)")
+                // A declined slot is exactly unknown, not another value.
+                #expect(observedArguments(text) == (kept && way != "each" ? ["7"] : ["?"]), "\(way): \(text)")
             }
         }
     }
+}
+
+/// What each `observe(…)` in a render is passed: `observe(7)`, `observe(?)`.
+/// A listing's call line names the callee's signature, `observe(Swift.Int)`,
+/// and the argument in its `args(…)` note.
+func observedArguments(_ text: String) -> Set<String> {
+    func parenthesized(after marker: String, in line: Substring) -> [String] {
+        line.components(separatedBy: marker).dropFirst().compactMap { rest in
+            rest.firstIndex(of: ")").map { String(rest[..<$0]) }
+        }
+    }
+    return Set(text.split(separator: "\n").flatMap { line -> [String] in
+        let named = parenthesized(after: ".observe(", in: line)
+        guard named.contains("Swift.Int") else { return named }
+        return named.filter { $0 != "Swift.Int" } + parenthesized(after: "args(", in: line)
+    })
 }

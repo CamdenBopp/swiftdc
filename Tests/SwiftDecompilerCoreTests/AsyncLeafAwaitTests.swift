@@ -58,9 +58,8 @@ private let leafSlotFixture = "Fixtures/Sample/libAwaitLeafSlot.opt.dylib"
                                ("_$s14AsyncLeafAwait5twiceSiyYaFTQ0_", false)] {
             let resume = try #require(functions.first { $0.symbol == symbol }, "\(way): \(symbol)")
             for text in [resume.render(), resume.renderPseudo(), resume.renderStructured()] {
-                #expect(text.contains("AsyncLeafAwait.observe("), "\(way): \(text)")
-                #expect(text.contains("observe(7)") == kept, "\(way): \(text)")
-                #expect(!text.contains("observe(11)"), "\(way): \(text)")
+                // A declined slot is exactly unknown, not another value.
+                #expect(observedArguments(text) == (kept ? ["7"] : ["?"]), "\(way): \(text)")
             }
         }
     }
