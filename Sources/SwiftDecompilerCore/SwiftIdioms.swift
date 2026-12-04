@@ -282,6 +282,39 @@ extension DisassembledFunction {
         return declaration[..<accessor].hasSuffix(".subscript")
     }
 
+    /// The accessor of a subscript accessor's name (`getter`, `setter`,
+    /// `modify`, …), or nil for any other name.
+    static func subscriptAccessorKind(_ name: String) -> String? {
+        guard isSubscriptAccessorName(name), let colon = topLevelRange(of: " : ", in: name),
+              let dot = name[..<colon.lowerBound].lastIndex(of: ".")
+        else { return nil }
+        return String(name[name.index(after: dot)..<colon.lowerBound])
+    }
+
+    /// The signature of a subscript accessor other than its getter. Its
+    /// printed type is the subscript's, indices to element, and is not the
+    /// accessor's convention. A setter is `(newValue, indices…) -> ()`, self
+    /// in x20 (swift/lib/SIL/IR/SILFunctionType.cpp, the setter's lowered
+    /// type puts the value first): read as `(indices) -> Element`, `Grid.
+    /// subscript.setter` named its new value as the index and returned it,
+    /// `self.x = arg0; return self.x` after `str x0, [x20, #8]; ret`. A
+    /// modify or read coroutine takes its frame buffer in x0 before the
+    /// indices and returns a continuation; it has no signature here, as a
+    /// property's coroutine has none.
+    private static func subscriptSetterSignature(
+        _ name: String, arrow: Range<String.Index>, accessor: String
+    ) -> SplitSignature? {
+        guard accessor == "setter" else { return nil }
+        let head = String(name[..<arrow.lowerBound]).trimmingCharacters(in: .whitespaces)
+        let element = String(name[arrow.upperBound...]).trimmingCharacters(in: .whitespaces)
+        guard !element.isEmpty, strippingEffects(head) == head,
+              let indices = outermostArgumentListRange(of: head)
+        else { return nil }
+        let rest = head[indices].trimmingCharacters(in: .whitespaces)
+        let parameters = rest.isEmpty ? element : element + ", " + rest
+        return (head[..<indices.lowerBound] + parameters + head[indices.upperBound...], "()", false, false, nil)
+    }
+
     /// A printed signature's parts. Parsed once for each distinct name: a
     /// callee's name is asked for its parts at every call to it and by a
     /// dozen passes, and the scan for its top-level arrow was 11% of a
@@ -320,8 +353,11 @@ extension DisassembledFunction {
         // runs for every name, at every call site.
         let colon: [UInt8] = [0x20, 0x3a, 0x20]
         if name[..<arrow.lowerBound].utf8.indices.contains(where: { name.utf8[$0...].starts(with: colon) }),
-           isStorageEntityName(name), !isSubscriptAccessorName(name) {
-            return nil
+           isStorageEntityName(name) {
+            guard isSubscriptAccessorName(name) else { return nil }
+            if let accessor = subscriptAccessorKind(name), accessor != "getter" {
+                return subscriptSetterSignature(name, arrow: arrow, accessor: accessor)
+            }
         }
         var result = String(name[arrow.upperBound...])
         if let context = topLevelRange(of: " in ", in: result) {

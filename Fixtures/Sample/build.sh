@@ -1970,3 +1970,6 @@ $SWIFTC -parse-as-library -O -emit-library -module-name ReownResult reownresult.
 
 echo "==> closures emitted at a generic function's abstraction and their forwarders (hofclosure.swift, -Onone)"
 $SWIFTC -parse-as-library -Onone -emit-library -module-name HofClosure hofclosure.swift -o libHofClosure.dylib
+
+echo "==> subscript accessors: the setter's new value, the getter's self after its indices, the coroutine's buffer (subscriptabi.swift, -O)"
+$SWIFTC -parse-as-library -O -emit-library -module-name SubscriptABI subscriptabi.swift -o libSubscriptABI.dylib

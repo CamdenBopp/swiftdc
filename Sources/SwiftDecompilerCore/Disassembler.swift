@@ -7675,6 +7675,12 @@ public struct Disassembler: Sendable {
             // two-word closure, not the Int its last arrow names. A getter of
             // a function-typed property spells the same arrow after its ` : `.
             if let getter = name.range(of: ".getter : "), getter.upperBound <= arrow.lowerBound { return nil }
+            // A storage accessor with no signature of its own: a subscript's
+            // modify or read coroutine prints the element after its arrow, and
+            // returns a continuation and a yielded address.
+            if DisassembledFunction.isStorageEntityName(name), DisassembledFunction.splitSignature(name) == nil {
+                return nil
+            }
             if let declared = DisassembledFunction.splitSignature(name)?.result, declared != returnType {
                 return nil
             }

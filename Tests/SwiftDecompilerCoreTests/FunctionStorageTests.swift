@@ -79,8 +79,14 @@ func aFunctionTypedGetterTakesNothingAndReturnsAValueIfPresent(image: String) as
     // A subscript accessor: indices to element.
     let getter = split("M.Grid.subscript.getter : (Swift.Int, Swift.Int) -> Swift.Int")
     #expect(getter?.head == "M.Grid.subscript.getter : (Swift.Int, Swift.Int)" && getter?.result == "Swift.Int")
-    #expect(split("M.Grid.subscript.setter : (Swift.Int) -> Swift.Int")?.result == "Swift.Int")
-    // A property that only has `subscript` in its path is storage.
+    // Its setter takes the new value before the indices and returns
+    // nothing; its coroutines take a frame buffer first and have none.
+    let setter = split("M.Grid.subscript.setter : (scaled: Swift.Int) -> Swift.Double")
+    #expect(setter?.head == "M.Grid.subscript.setter : (Swift.Double, scaled: Swift.Int)" && setter?.result == "()")
+    #expect(split("M.Grid.subscript.modify : (Swift.Int) -> Swift.Int") == nil)
+    #expect(split("M.Grid.subscript.read : (Swift.Int) -> Swift.Int") == nil)
+    #expect(Disassembler.swiftReturnTypeName(forDemangledName: "M.Grid.subscript.setter : (Swift.Int) -> Swift.Int") == nil)
+    #expect(Disassembler.swiftReturnTypeName(forDemangledName: "M.Grid.subscript.modify : (Swift.Int) -> Swift.Int") == nil)    // A property that only has `subscript` in its path is storage.
     #expect(split("M.subscript.Helper.combine.getter : (Swift.Int) -> Swift.Int") == nil)
     // A function, and a closure inside an accessor, are functions.
     #expect(split("M.f(Swift.Int) -> Swift.Int")?.result == "Swift.Int")
