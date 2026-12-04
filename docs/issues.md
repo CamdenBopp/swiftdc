@@ -30,7 +30,6 @@ in queue order, as of 2026-12-04. The first plainly open sprint is #87.
 - #53 L01-e: Seed one typed pointer field in a direct struct (completeness). Status: the field already seeded (`arg0.p`), now guarded at three levels; the probe found a soundness defect instead, fixed: a pointer's metatype wa
 - #67 E03-b: Map one direct typed-error payload from the combined schema (completeness). Status: the card's case (an enum error beside a float and an integer result) already named its case since E03-a and is now pinned at three levels; f
 - #87 A05-e: Name a by-address awaited result after proven initialization (completeness). Status: open, with a guard: the buffer's address is a leading argument in x0 and the callee initializes it only on a normal return, but nothing swif
-- #91 E09-a: Separate direct typed outcomes across an await (completeness). Status: open
 - #92 F05-c: Recover struct-taking sends only when a call-site declaration becomes applicable (completeness). Status: open
 - #93 L04-b: Flatten a tuple stored as one struct field (completeness). Status: open
 - #94 C07-c: Place retained self after a method becomes thin (completeness). Status: open
