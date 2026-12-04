@@ -961,7 +961,35 @@ struct ControlFlowStructure {
     /// inlined into it — a `bool`-returning `[recv isSomething]` that only feeds
     /// the branch — so the caller can drop those from the straight-line body
     /// rather than print the send twice.
+    ///
+    /// A call is consumed only when the condition text shows it. Resolving
+    /// an operand inlines its call before the compare is checked, and a
+    /// compare that then declines (`adds x1, x0, x20; b.vs`, an overflow
+    /// test, renders `?`) dropped the call from the body and showed it
+    /// nowhere: frames2.c's `big_args` under -fsanitize=undefined lost
+    /// `use(a)` entirely.
     func condition(of block: BasicBlock) -> (text: String, consumed: Set<UInt64>) {
+        let raw = unfilteredCondition(of: block)
+        guard !raw.consumed.isEmpty else { return raw }
+        // Calls that spell the same text are kept together or not at all:
+        // with fewer copies in the text than calls, which one it shows is
+        // unknown.
+        var byExpression: [String: [UInt64]] = [:]
+        for address in raw.consumed {
+            guard let call = block.instructions.first(where: { $0.address == address }),
+                  let expression = Self.callValueExpression(call)
+            else { continue }
+            byExpression[expression, default: []].append(address)
+        }
+        var kept = Set<UInt64>()
+        for (expression, calls) in byExpression
+        where raw.text.components(separatedBy: expression).count - 1 >= calls.count {
+            kept.formUnion(calls)
+        }
+        return (raw.text, kept)
+    }
+
+    private func unfilteredCondition(of block: BasicBlock) -> (text: String, consumed: Set<UInt64>) {
         var consumed: Set<UInt64> = []
         guard let terminator = block.instructions.last else { return ("?", consumed) }
         // Prefer the value tracer's reconstructed comparison when the enrichment

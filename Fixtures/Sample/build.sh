@@ -1941,3 +1941,6 @@ $CLANG -arch arm64 -dynamiclib -undefined dynamic_lookup asyncexitshapes.s -o li
 
 echo "==> read-only data shaped like an async function pointer record: a C table, an unnamed datum, a spawn's operation, a record (asyncrecordshape.s)"
 $CLANG -arch arm64 -dynamiclib asyncrecordshape.s -L"$(xcrun --show-sdk-path)/usr/lib/swift" -lswift_Concurrency -o libAsyncRecordShape.dylib
+
+echo "==> a call whose result feeds only a declined overflow test (condconsume.s)"
+$CLANG -arch arm64 -dynamiclib condconsume.s -o libCondConsume.dylib
