@@ -52,6 +52,10 @@ public struct AsyncFuncletInfo: Sendable, Equatable {
     /// functions). Empty when no chain was found to reach it at all.
     public let sharedBy: [UInt64]
 
+    /// Internal proof, independent of whether a resume funclet was recovered.
+    /// False means unknown; externally constructed metadata starts unknown.
+    var suspendsNowhere = false
+
     public var isEntry: Bool { ordinal == 0 && kind == nil }
 
     public init(
@@ -159,6 +163,8 @@ struct AsyncFuncletIndex: Sendable {
     private(set) var transfers: [UInt64: [TransferEdge]] = [:]
     /// Declared resume funclets no predecessor was found for, sorted.
     private(set) var orphans: [UInt64] = []
+    /// Entries whose only reachable exits return through their own header.
+    private(set) var returnOnlyEntries: Set<UInt64> = []
     /// Whether the hint sections were present (the oracle), as opposed to the
     /// code-only fallback.
     let hintSectionsPresent: Bool
@@ -173,7 +179,7 @@ struct AsyncFuncletIndex: Sendable {
 
     func info(for address: UInt64, parentName: (UInt64) -> String?) -> AsyncFuncletInfo? {
         guard let funclet = funclets[address] else { return nil }
-        return AsyncFuncletInfo(
+        var result = AsyncFuncletInfo(
             parent: funclet.parent,
             parentName: funclet.parent.flatMap(parentName),
             ordinal: funclet.ordinal,
@@ -183,6 +189,131 @@ struct AsyncFuncletIndex: Sendable {
             resumedBy: funclet.resumedBy,
             sharedBy: funclet.sharedBy
         )
+        result.suspendsNowhere = returnOnlyEntries.contains(address)
+        return result
+    }
+
+    /// A chain of one proves only that no resume was grouped. This independent
+    /// body proof accepts exits through the entry context's ResumeParent, with
+    /// x22 preserved across every instruction and bound synchronous call.
+    /// Stack-reloaded x22 and unsupported exits deliberately remain unknown.
+    static func leavesOnlyByReturning(_ body: [Instruction], calleeKeepsContext: (UInt64) -> Bool) -> Bool {
+        guard !body.isEmpty else { return false }
+        var positions: [UInt64: Int] = [:]
+        for (position, insn) in body.enumerated() {
+            guard positions.updateValue(position, forKey: insn.address) == nil else { return false }
+        }
+        var pending = [0], seen: Set<Int> = [], returns = 0
+        // Even an unreachable write makes the context identity proof fail:
+        // do not infer dataflow through an unmodelled x22 assignment.
+        for insn in body {
+            guard let detail = insn.detail, !detail.writtenRegisterKeys.contains("x22") else { return false }
+            // Taking the context as a value can expose an alias that writes
+            // the header without using x22 as its base. A direct stack save
+            // is the standard unwind record; x22 reloads are declined above.
+            if detail.operands.contains(where: { $0.isRead && $0.operand.register?.key == "x22" }) {
+                guard let memory = detail.operands.first(where: { $0.operand.isMemory }),
+                      memory.isWritten,
+                      case .memory(let base?, nil, _) = memory.operand,
+                      base.kind == .stackPointer else { return false }
+            }
+            // A direct overwrite of the header cannot be called a return to
+            // the entry's caller merely because the final load uses offset 8.
+            for operand in detail.operands where operand.isWritten {
+                if case .memory(let base?, let index, let offset) = operand.operand,
+                   base.key == "x22", index != nil || offset < 16 || detail.writeback { return false }
+            }
+        }
+        // A saved context must not be reloaded or exposed to a call that
+        // could rewrite its header through an alias. Keep only the simple
+        // unwind-save shape: no exported frame address, all frame reloads
+        // after the final call, and no later memory write or backedge.
+        let savesContext = body.contains { insn in
+            insn.detail?.operands.contains(where: { $0.isRead && $0.operand.register?.key == "x22" }) == true
+        }
+        if savesContext {
+            let lastCall = body.lastIndex { $0.controlFlow == .call } ?? -1
+            var reloadedFrame = false
+            for (position, insn) in body.enumerated() {
+                guard let detail = insn.detail else { return false }
+                let exportsFrame = detail.operands.contains { operand in
+                    guard operand.isRead, let register = operand.operand.register else { return false }
+                    return register.kind == .stackPointer || register.key == "x29"
+                } && !detail.writtenRegisterKeys.isSubset(of: ["sp", "x29"])
+                guard !exportsFrame else { return false }
+                if detail.operands.contains(where: { operand in
+                    guard operand.isRead, case .memory(let base?, _, _) = operand.operand else { return false }
+                    return base.kind == .stackPointer || base.key == "x29"
+                }) {
+                    guard position > lastCall else { return false }
+                    reloadedFrame = true
+                }
+                if reloadedFrame, detail.operands.contains(where: { $0.isWritten && $0.operand.isMemory }) { return false }
+                if let target = insn.branchTarget, insn.controlFlow != .call, target <= insn.address { return false }
+            }
+        }
+        while let position = pending.popLast() {
+            guard seen.insert(position).inserted else { continue }
+            let insn = body[position]
+            guard let detail = insn.detail else { return false }
+            let mnemonic = insn.text.prefix { !$0.isWhitespace }
+            guard !["brk", "hlt", "udf", "svc", "hvc", "smc", "eret", "drps", "dc", "sys", "sysl"].contains(mnemonic) else { return false }
+            func next() -> Bool {
+                guard position + 1 < body.count,
+                      body[position + 1].address == insn.address + 4 else { return false }
+                pending.append(position + 1)
+                return true
+            }
+            switch insn.controlFlow {
+            case .return?: return false
+            case .call?:
+                // An unresolved indirect call may be an outlining helper with
+                // no ordinary callee-saved-register contract.
+                guard let target = insn.branchTarget, calleeKeepsContext(target), next() else { return false }
+            case .conditionalBranch?:
+                guard let target = insn.branchTarget, let landing = positions[target], next() else { return false }
+                pending.append(landing)
+            case .branch?:
+                if let target = insn.branchTarget {
+                    guard let landing = positions[target] else { return false }
+                    pending.append(landing)
+                    continue
+                }
+                guard detail.id == AARCH64_INS_BR,
+                      let register = detail.operands.first?.operand.register,
+                      register.kind == .gpr, register.widthBits == 64,
+                      let load = resumeParentLoad(of: register.key, before: position, in: body)
+                else { return false }
+                // A branch from outside the load/return window can bypass the
+                // load while still reaching its br with a different target.
+                for (source, other) in body.enumerated() where source < load || source > position {
+                    if let target = other.branchTarget, let landing = positions[target],
+                       landing > load, landing <= position { return false }
+                }
+                returns += 1
+            case .sequential?:
+                guard next() else { return false }
+            case nil: return false
+            }
+        }
+        return returns > 0
+    }
+
+    /// The last definition must be the exact 64-bit, non-writeback header
+    /// load; a call or a different definition invalidates the return window.
+    private static func resumeParentLoad(of register: String, before position: Int, in body: [Instruction]) -> Int? {
+        guard position > 0 else { return nil }
+        for back in stride(from: position - 1, through: 0, by: -1) {
+            guard let detail = body[back].detail, body[back].controlFlow != .call else { return nil }
+            guard detail.writtenRegisterKeys.contains(register) else { continue }
+            guard detail.id == AARCH64_INS_LDR, detail.operands.count == 2, !detail.writeback,
+                  let destination = detail.operands[0].operand.register,
+                  destination.kind == .gpr, destination.widthBits == 64, destination.key == register,
+                  case .memory(let base?, nil, 8) = detail.operands[1].operand,
+                  base.kind == .gpr, base.widthBits == 64, base.number == 22 else { return nil }
+            return back
+        }
+        return nil
     }
 
     /// Memory instructions that never write memory. Any other one (a store,
@@ -538,6 +669,7 @@ struct AsyncFuncletIndex: Sendable {
             var resumesOwnContext: Bool { isExecutorHop || runtimeWait != nil }
         }
         var materialisations: [UInt64: [Materialisation]] = [:]
+        var returnOnly: Set<UInt64> = []
         var allocatesContext: Set<UInt64> = []
         var checkedHeaderHelpers: Set<UInt64> = []
         var headerHelpers: [UInt64: ContextHeaderHelper] = [:]
@@ -901,6 +1033,38 @@ struct AsyncFuncletIndex: Sendable {
                 }
             }
             if !merged.isEmpty { materialisations[start] = merged }
+            // A chain of one establishes absence of recovered resumes, not
+            // absence of suspension. Establish the stronger claim separately.
+            func keepsContextAcrossCall(_ target: UInt64, remaining: Int = 8, seen: Set<UInt64> = []) -> Bool {
+                guard remaining > 0, !seen.contains(target),
+                      !declaredAsyncEntries.contains(target), let name = nameOf(target) else { return false }
+                let marked = name.hasPrefix("OUTLINED_FUNCTION_") || name.hasPrefix("_OUTLINED_FUNCTION_")
+                guard let fragment = terminalFragment(at: target) else { return !marked }
+                // A caller-frame helper must not expose a saved context alias.
+                if fragment.breaksCallingConvention,
+                   body.contains(where: { $0.detail?.operands.contains(where: {
+                       $0.isRead && $0.operand.register?.key == "x22"
+                   }) == true }) { return false }
+                for insn in fragment.body {
+                    guard let detail = insn.detail else { return false }
+                    if detail.writtenRegisterKeys.contains("x22") { return false }
+                    if detail.operands.contains(where: { $0.isRead && $0.operand.register?.key == "x22" }) { return false }
+                    if detail.operands.contains(where: { operand in
+                        if operand.isWritten, case .memory(let base?, let index, let offset) = operand.operand,
+                           base.key == "x22" { return index != nil || offset < 16 || detail.writeback }
+                        return false
+                    }) { return false }
+                }
+                if fragment.isTailCall {
+                    guard let next = fragment.terminator.branchTarget else { return false }
+                    return keepsContextAcrossCall(next, remaining: remaining - 1, seen: seen.union([target]))
+                }
+                return true
+            }
+            if declaredAsyncEntries.contains(start), !merged.contains(where: \.handedOver),
+               Self.leavesOnlyByReturning(body, calleeKeepsContext: { keepsContextAcrossCall($0) }) {
+                returnOnly.insert(start)
+            }
         }
 
         // Fallback (no hint sections): a function is an async funclet only with
@@ -1026,6 +1190,7 @@ struct AsyncFuncletIndex: Sendable {
                 }
             }
             index.chains[entry] = chain
+            if chain.count == 1, returnOnly.contains(entry) { index.returnOnlyEntries.insert(entry) }
         }
 
         // Declared resume funclets nothing reached: grouped under no parent,

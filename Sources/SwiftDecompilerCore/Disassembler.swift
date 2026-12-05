@@ -637,7 +637,11 @@ public struct DisassembledFunction: Sendable {
         func hex(_ a: UInt64) -> String { "0x" + String(a, radix: 16) }
         if info.isEntry {
             let resumes = info.chain.dropFirst()
-            if resumes.isEmpty { return "// async function: no suspension point" }
+            if resumes.isEmpty {
+                return info.suspendsNowhere
+                    ? "// async function: no suspension point"
+                    : "// async function: suspension points, if any, were not recovered"
+            }
             let list = resumes.enumerated().map { "resume #\($0.offset + 1) @\(hex($0.element))" }
             return "// async function: \(resumes.count) resume funclet(s): \(list.joined(separator: ", "))"
         }

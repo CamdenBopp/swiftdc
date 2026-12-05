@@ -53,6 +53,8 @@ private struct AsyncFuncletDTO: Encodable {
     /// Entries of every chain that resumes into this funclet, when more than
     /// one does (identical code folding) and so none owns it.
     let sharedBy: [String]?
+    /// Present only for an entry independently proven to suspend nowhere.
+    let suspendsNowhere: Bool?
 }
 
 private struct FunctionDTO: Encodable {
@@ -119,7 +121,8 @@ private extension DisassembledFunction {
                 AsyncFuncletDTO(
                     parent: $0.parent.map(hex), ordinal: $0.ordinal, kind: $0.kind?.rawValue,
                     predecessor: $0.predecessor.map(hex), chain: $0.chain.map(hex),
-                    resumedBy: $0.resumedBy, sharedBy: $0.sharedBy.isEmpty ? nil : $0.sharedBy.map(hex)
+                    resumedBy: $0.resumedBy, sharedBy: $0.sharedBy.isEmpty ? nil : $0.sharedBy.map(hex),
+                    suspendsNowhere: $0.suspendsNowhere ? true : nil
                 )
             },
             instructions: instructions.map {

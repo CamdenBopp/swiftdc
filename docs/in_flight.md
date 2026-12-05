@@ -17,7 +17,7 @@ Seven read-only agents each reproduced one finding and proposed a diff in the se
 
 1. s03-2: landed 2026-12-04, see fixed.md.
 2. s16-1: landed 2026-12-04, see fixed.md.
-3. OSIZEASYNC: the false "no suspension point" header. Agent found it at -O too (a resume funclet shared by code folding), 78 fixture entries in all; diff prints "its suspension points were not recovered" unless the body is proven to leave only through ResumeParent. 44 -Onone leaves would lose a true header until a follow-up.
+3. OSIZEASYNC: the header landed 2026-12-05, see fixed.md; the outlined await is in issues.md.
 4. s09-1: imported `String.hasPrefix` never labels its receiver. Diff prints a leading `self:`; four pinned tests change.
 5. s08-1 remainder: enum tags in stores (`self.dir = 2`) and in field and ordered compares. Three diffs, stores first.
 6. Sprint #92, F05-c: landed 2026-12-05, see fixed.md.
@@ -37,17 +37,4 @@ Six more read-only agents, same rules, on the Objective-C backlog. All six repor
 - Sprints #228 and #229, U02-a and U02-b: an ObjC completion block and its Swift continuation.
 - s17-5: ObjC constant literals printed as addresses (a lead, reproduction first).
 - s17-3: stored properties of a Swift subclass of NSObject not named (a lead, reproduction first).
-
-## OSIZEASYNC: "no suspension point" claimed for an unrecovered chain
-
-- Source: sweep triage item OSIZEASYNC (s04-1, s03-1), ranked with s03-2.
-- Started: 2026-12-04, investigation only. No source edited.
-- Reproduced: at e034006e, 16 async functions in the s03 and s04 -Osize sweep fixtures print `// async function: no suspension point` above a body that hops or awaits (`P1.leaf`, `P1.chain`, `P1.catcher`). Their resume funclets print "its parent async function was not recovered".
-- Plan: the soundness half first. `asyncHeaderLine` makes the claim only when the body is proven to leave solely through its ResumeParent return (the proof `isLeafAsyncCallee` already holds, hoisted in a refactor commit of its own), and otherwise says the suspension points were not recovered. Recovering chains through `OUTLINED_FUNCTION` bodies is a separate, later item.
-- Left: everything. Parked until the owner says whether the sweep soundness items or the sprint queue (#87) come next.
-
-## Codex: OSIZEASYNC patch requested
-
-- Also asked of Codex 2026-12-04: OSIZEASYNC as a patch with tests and mutants, from the agent's uncompiled diff, into `work/control-flow-lab/osizeasync/` in its worktree.
-- The six control-flow fixes landed 2026-12-05 (a8ddcf48 to b84ab11d), see fixed.md.
 

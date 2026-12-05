@@ -61,6 +61,46 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-05: "no suspension point" is printed only on proof
+
+**FIXED** (this commit; OSIZEASYNC, the soundness half). An async
+function whose resume chain was not recovered printed `// async
+function: no suspension point` above a body that awaits. All eight
+entries of libTypedAwaitEdge.Osize.dylib did (the suspension is in an
+outlined body), and so did `AsyncIsolation.outer`, `hiddenCaller`,
+`literalCaller`, `longOuter` and `boxOuter` in
+libAsyncIsolation.O.concurrent.dylib (a resume funclet shared by code
+folding). Sweep item OSIZEASYNC (s04-1, s03-1).
+
+`asyncHeaderLine` read an empty list of recovered resumes as absence.
+`AsyncFuncletIndex` now proves absence on its own: from the entry, every
+reachable exit must be a 64-bit load of ResumeParent from the unchanged
+entry context followed by `br`. An unknown exit, a tail call out of the
+body, an unresolved call, a trap, a reachable fallthrough, a replaced or
+aliased context and a write to the context header each decline. Without
+the proof the header reads `// async function: suspension points, if
+any, were not recovered`. JSON carries `suspendsNowhere: true` for a
+proof and no key otherwise. Chain recovery is unchanged.
+
+Blast radius against b84ab11d (`Tools/blast-radius.sh --real --perf`):
+157 header lines in each text view, in 26 async fixture files, and
+nothing else. JSON: 137 added `suspendsNowhere` keys and no other
+change. The 157 are the false claims this fixes plus true leaves the
+proof cannot reach: a 96-image census counts 81 of those (46 at -Onone,
+where the context is reloaded from a stack slot, and 35 optimized or
+assembly leaves behind the alias guards). They read "if any" now, which
+is a decline; recovering them is OPEN in issues.md
+(async-absence-proof-reach). Instructions +0.08% in total.
+
+Verified: `AsyncSuspensionAbsenceTests` (six tests). `Tools/mutate.py
+work/osz/mutants.json`: 13 mutants, each seen red: missing recovery
+rendered as absence, the proof dropped when metadata is attached,
+context replacement allowed, the wrong header word loaded, a branch past
+the return-target load, unresolved calls trusted, a header overwrite,
+context aliases, reachable fallthrough, an outlined callee that replaces
+the context, a trap before the return, stack-saved aliases, and the JSON
+key dropped. Suite: 2,773 tests.
+
 ## 2026-12-05: a rotated inner loop that ends at the outer exit leaves the outer loop
 
 **FIXED** (b84ab11d). An inner `while` whose false path is the
