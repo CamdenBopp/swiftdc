@@ -159,3 +159,26 @@ private func asyncBody(at start: UInt64, resume: UInt64, stored: Bool = true, ca
         #expect(index.suspensions.isEmpty == !recovers)
     }
 }
+
+/// A chain's length is the function's count only where the image declares
+/// its resume funclets and each has a parent.
+@Test func aChainIsWholeOnlyWhereEveryDeclaredResumeHasAParent() throws {
+    let body = try asyncBody(at: 0x1000, resume: 0x3000)
+    func info(hints: AsyncFuncletIndex.HintSections?, starts: Set<UInt64>) -> AsyncFuncletInfo? {
+        AsyncFuncletIndex.build(hints: hints, functionStarts: starts,
+                                instructions: { $0 == 0x1000 ? body : [] }, nameOf: { _ in nil })
+            .info(for: 0x1000, parentName: { _ in nil })
+    }
+    let declared = try #require(info(hints: .init(entries: [0x1000], awaitReturns: [0x3000]), starts: [0x1000, 0x3000]))
+    #expect(declared.chain == [0x1000, 0x3000])
+    #expect(declared.chainIsWhole)
+    // A declared resume funclet nothing reaches is some chain's.
+    let orphaned = try #require(info(hints: .init(entries: [0x1000], awaitReturns: [0x3000, 0x5000]),
+                                     starts: [0x1000, 0x3000, 0x5000]))
+    #expect(orphaned.chain == [0x1000, 0x3000])
+    #expect(!orphaned.chainIsWhole)
+    // Without the hint sections nothing declares the funclets.
+    let undeclared = try #require(info(hints: nil, starts: [0x1000, 0x3000]))
+    #expect(undeclared.chain == [0x1000, 0x3000])
+    #expect(!undeclared.chainIsWhole)
+}

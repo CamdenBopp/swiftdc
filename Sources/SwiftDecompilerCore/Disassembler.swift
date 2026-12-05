@@ -653,7 +653,16 @@ public struct DisassembledFunction: Sendable {
                     : "// async function: suspension points, if any, were not recovered"
             }
             let list = resumes.enumerated().map { "resume #\($0.offset + 1) @\(hex($0.element))" }
-            return "// async function: \(resumes.count) resume funclet(s): \(list.joined(separator: ", "))"
+            // A chain is what the handoffs found. Its length is the
+            // function's count only where every declared resume funclet of
+            // the image has a parent: a loop over an awaited Objective-C
+            // completion-handler method at -Onone read `1 resume
+            // funclet(s)` over three, the other two printed below it as
+            // funclets whose parent was not recovered.
+            let count = info.chainIsWhole
+                ? "\(resumes.count) resume funclet(s)"
+                : "\(resumes.count) resume funclet(s) recovered, more may exist"
+            return "// async function: \(count): \(list.joined(separator: ", "))"
         }
         guard let parent = info.parent else {
             let kind = info.kind.map { " (\($0.rawValue))" } ?? ""

@@ -55,6 +55,9 @@ private struct AsyncFuncletDTO: Encodable {
     let sharedBy: [String]?
     /// Present only for an entry independently proven to suspend nowhere.
     let suspendsNowhere: Bool?
+    /// Present only where `chain` is proven to be every funclet of the
+    /// function; absent, it is what was recovered and may be short.
+    let chainIsWhole: Bool?
 }
 
 private struct FunctionDTO: Encodable {
@@ -122,7 +125,8 @@ private extension DisassembledFunction {
                     parent: $0.parent.map(hex), ordinal: $0.ordinal, kind: $0.kind?.rawValue,
                     predecessor: $0.predecessor.map(hex), chain: $0.chain.map(hex),
                     resumedBy: $0.resumedBy, sharedBy: $0.sharedBy.isEmpty ? nil : $0.sharedBy.map(hex),
-                    suspendsNowhere: $0.suspendsNowhere ? true : nil
+                    suspendsNowhere: $0.suspendsNowhere ? true : nil,
+                    chainIsWhole: $0.chainIsWhole ? true : nil
                 )
             },
             instructions: instructions.map {

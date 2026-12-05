@@ -2077,6 +2077,13 @@ for opt in Onone O Osize; do
       -o libObjCAsyncCompletion.$opt.dylib
 done
 
+echo "==> a loop over an awaited Objective-C completion-handler method: resume funclets the chain misses (asyncloopcount.swift, -Onone/-O)"
+for opt in Onone O; do
+  $SWIFTC -parse-as-library -$opt -emit-library -module-name AsyncLoopCount \
+      -import-objc-header objcasynccompletion.h asyncloopcount.swift objcasynccompletion.o \
+      -o libAsyncLoopCount.$opt.dylib
+done
+
 echo "==> enum tags stored to and compared in enum-typed fields (enumstore.swift, -Onone/-O/-Osize)"
 for opt in Onone O Osize; do
   $SWIFTC -parse-as-library -$opt -emit-library -module-name EnumStore enumstore.swift -o libEnumStore.$opt.dylib

@@ -61,6 +61,49 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-05: an async header states a funclet total only where it is proven
+
+**FIXED** (this commit; issues.md async-header-undercount, found by the
+generated fixtures of 2026-12-05 and minimised by the checker).
+`asyncHeaderLine` printed the length of the recovered chain as the
+function's count: `// async function: 1 resume funclet(s): resume #1
+@0xdd8` for `loopFetch` in `libAsyncLoopCount.Onone.dylib`, a loop over
+an awaited Objective-C completion-handler method, where the symbol table
+has three (`…TY0_`, `…TQ1_`, `…TY2_`). The other two printed below it as
+funclets whose parent was not recovered. The chain is what the handoff
+scan found, and nothing said it was all of them.
+
+`AsyncFuncletInfo.chainIsWhole` is the proof: the image has the hint
+sections, which declare every resume funclet, and none of them is
+without a parent. A parentless one belongs to some chain that stops
+short of it, and nothing says which, so one in the image withholds the
+total from every header of that image. Without the proof the header
+reads `1 resume funclet(s) recovered, more may exist: resume #1 @0xdd8`.
+JSON carries `"chainIsWhole": true` where it is proven and nothing
+otherwise.
+
+Blast radius against b630af8f's binary: 36 headers in 14 images gain
+`recovered, more may exist` and nothing else changes in the three text
+views (`libAsyncLoopCount.Onone`, `libObjCAsyncCompletion` at -O and
+-Osize, six `libAsyncIsolation` variants and their three -Osize oracles,
+`libNonsendingPrefix.concurrent.size`, `libHopReal`,
+`libClassProtoWitness`, the outlined-context oracle). Each of those
+images has a declared resume funclet with no parent. JSON: 1,255 added
+`"chainIsWhole" : true` lines in 102 files. Cost -0.01% instructions.
+
+This withholds a false total; it recovers no funclet. The missed
+resumes at -Onone (the continuation's resume address stored through a
+reloaded context) stay with sprints #228 and #229, and the -Osize ones
+with OSIZEASYNC.
+
+Verified: `aStatedResumeFuncletCountIsTheSymbolTablesIfPresent` (every
+stated count against the `TQn_`/`TYn_` symbols, seven images),
+`aChainThatStopsShortStatesNoTotalIfPresent`,
+`aChainIsWholeOnlyWhereEveryDeclaredResumeHasAParent`. Seven mutations
+killed: every chain whole, orphans ignored, hint sections ignored, the
+header ignoring the proof, the header always hedging, the JSON always
+claiming, the JSON never claiming. Suite 2,803 passed.
+
 ## 2026-12-05: a tag stored to an enum field reads as its case
 
 **FIXED in part** (b630af8f; sweep item s08-1, stores; from the enum

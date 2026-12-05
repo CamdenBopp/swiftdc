@@ -56,6 +56,11 @@ public struct AsyncFuncletInfo: Sendable, Equatable {
     /// False means unknown; externally constructed metadata starts unknown.
     var suspendsNowhere = false
 
+    /// Internal proof that `chain` is every funclet of the function: the
+    /// image declares its resume funclets and each one has a parent. False
+    /// means unknown, and the chain is then only what was recovered.
+    var chainIsWhole = false
+
     public var isEntry: Bool { ordinal == 0 && kind == nil }
 
     public init(
@@ -190,6 +195,11 @@ struct AsyncFuncletIndex: Sendable {
             sharedBy: funclet.sharedBy
         )
         result.suspendsNowhere = returnOnlyEntries.contains(address)
+        // A declared resume funclet with no parent belongs to some chain
+        // that stops short of it, and nothing says which: with one in the
+        // image no chain's length is a count. Without the hint sections
+        // nothing declares the funclets at all.
+        result.chainIsWhole = hintSectionsPresent && orphans.isEmpty
         return result
     }
 
