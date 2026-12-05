@@ -61,6 +61,34 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-04: a send before a selector-stub send is printed
+
+**FIXED** (this commit; found by the sprint #245 agent). `- (long)dropThenOne:(long)x
+{ [self pairFrom:x]; return [self oneFrom:x]; }` at -O1 and -Os is `bl
+objc_msgSend$pairFrom:` then `b objc_msgSend$oneFrom:`, and rendered
+only `return [self oneFrom:arg0]`: the first send was not printed at all
+(fixture objcpairforward.m). `mixed:`, `localSend:` and `passOn:` lost
+their `[self pairFrom:arg0]` the same way. -O0 was right.
+
+`pairFrom:` returns two longs, so after it x1 holds the result's second
+member. The loop that decides which call results are already printed
+inside a later call's arguments keeps the receiver, the `_cmd` slot and
+one argument per colon. x1 is the `_cmd` slot, and for a selector stub
+(`objc_msgSend$sel`) the stub loads x1 itself, so whatever x1 held is no
+argument and prints nowhere. The stale member there counted as a use of
+the first send, which was then marked printed. The slot is now blank for
+a selector-stub callee.
+
+Measured with `Tools/blast-radius.sh <585e8219> <new> <out> --real
+--perf`: two files, the new fixture at -O1 and -Os, eight lines in the
+structured, pseudo and JSON views and none in the listing. Each is a
+`[self pairFrom:arg0]` that was missing. No other fixture and no
+swift-syntax dylib changed. Cost -0.04% instructions, -0.42% footprint.
+Mutations: 4 run, 4 killed. Enforcing suite: 2,749 tests.
+
+**OPEN.** `passOn:` still prints `[self takePair:?]` for a pair passed
+by value (sprint #92).
+
 ## 2026-12-04: a call to an in-image C variadic ends in `…`
 
 **FIXED** (585e8219; sweep item s16-1). On Apple arm64 every variadic

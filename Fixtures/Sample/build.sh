@@ -1051,6 +1051,11 @@ $CLANG -O1 -fobjc-arc -dynamiclib -framework Foundation objchfaresult.m -o libOb
 echo "==> a message that returns two integer words in x0 and x1 (objcpairresult.m, -O0 and -O1)"
 $CLANG -O0 -fobjc-arc -dynamiclib -framework Foundation objcpairresult.m -o libObjCPairResult.O0.dylib
 $CLANG -O1 -fobjc-arc -dynamiclib -framework Foundation objcpairresult.m -o libObjCPairResult.O1.dylib
+
+echo "==> a two-word message result handed on, stored, or dropped before another send (objcpairforward.m, -O0, -O1 and -Os)"
+$CLANG -O0 -fobjc-arc -dynamiclib -undefined dynamic_lookup -framework Foundation objcpairforward.m -o libObjCPairForward.O0.dylib
+$CLANG -O1 -fobjc-arc -dynamiclib -undefined dynamic_lookup -framework Foundation objcpairforward.m -o libObjCPairForward.O1.dylib
+$CLANG -Os -fobjc-arc -dynamiclib -undefined dynamic_lookup -framework Foundation objcpairforward.m -o libObjCPairForward.Os.dylib
 echo "==> a nil message's indirect result, with authored byte coverage controls (objcnilbuffer.m and .s, -O0, -O and -Os)"
 $CLANG -arch arm64 -O0 -fobjc-arc -dynamiclib -framework Foundation objcnilbuffer.m objcnilbuffer.s -o libObjCNilBuffer.O0.dylib
 $CLANG -arch arm64 -O -fobjc-arc -dynamiclib -framework Foundation objcnilbuffer.m objcnilbuffer.s -o libObjCNilBuffer.O.dylib

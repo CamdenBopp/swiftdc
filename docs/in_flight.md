@@ -25,9 +25,7 @@ Seven read-only agents each reproduced one finding and proposed a diff in the se
 
 Verdicts only (in issues.md): s12-2, s08-3, s07-2.
 
-### Dropped send, found by the sprint #245 agent (do before #245)
-
-A two-long message send followed by a selector-stub send is not printed at all. `- (long)dropThenOne:(long)x { [self pairFrom:x]; return [self oneFrom:x]; }` at -O1, -O2, -Os renders only `return [self oneFrom:arg0]`, though the body is `bl objc_msgSend$pairFrom:` then `b objc_msgSend$oneFrom:`. Reproduced by the integrator 2026-12-04 on the 8d5e1d96 release binary. Agent's account, not yet checked: the stale second member of the first send sits in the `_cmd` argument slot of the second, and the consumed-statement loop takes that as a use and marks the first send printed; likely since F08-a (cf313e7b). Proposed diff `agents/sprint245/fix-dropped-send.diff`, uncompiled. Omitted code, so it lands as its own commit ahead of #245.
+### Dropped send: landed 2026-12-04, see fixed.md.
 
 ### Objective-C batch, dispatched 2026-12-04 at the owner's request
 
@@ -47,3 +45,10 @@ Six more read-only agents, same rules, on the Objective-C backlog. All six repor
 - Reproduced: at e034006e, 16 async functions in the s03 and s04 -Osize sweep fixtures print `// async function: no suspension point` above a body that hops or awaits (`P1.leaf`, `P1.chain`, `P1.catcher`). Their resume funclets print "its parent async function was not recovered".
 - Plan: the soundness half first. `asyncHeaderLine` makes the claim only when the body is proven to leave solely through its ResumeParent return (the proof `isLeafAsyncCallee` already holds, hoisted in a refactor commit of its own), and otherwise says the suspension points were not recovered. Recovering chains through `OUTLINED_FUNCTION` bodies is a separate, later item.
 - Left: everything. Parked until the owner says whether the sweep soundness items or the sprint queue (#87) come next.
+
+## Codex control-flow lab: six structurer fixes awaiting integration
+
+- Source: the owner pointed the integrator at `/Users/camden/compiler-control-flow` (branch `codex/control-flow-lab`, Codex thread 01a2432a) on 2026-12-04.
+- State: uncommitted in that worktree over 4270db50. Its report (`work/control-flow-lab/REPORT.txt` there) lists six behaviours in `Structurer.swift`: a side-entry cycle keeps explicit edges, no duplicate wrapper label at the depth boundary, rotation only on a real two-way test (no `while (br x16)`), a switch join edge that leaves the enclosing loop, entry-unreachable predecessors kept out of a loop body, and an enclosing-loop exit reached from a rotated inner loop's false path. Codex reports a green enforcing suite (2,753 tests) and a native execution oracle; none of it is checked by the integrator.
+- Asked of Codex 2026-12-04 (queued message): the six as separate patches onto 8b94c6f0 with a mutation table and a record each, in `work/control-flow-lab/split/` there, `DONE` when written.
+- Left: everything on this side. Each lands as its own commit in the main checkout: apply, build, mutants, suite, release blast radius and cost, docs, gate.

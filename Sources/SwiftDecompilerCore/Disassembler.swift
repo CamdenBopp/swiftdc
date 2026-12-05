@@ -17294,6 +17294,14 @@ public struct Disassembler: Sendable {
                    !isVariadicObjCSelector(selector) {
                     rendered = Array(rendered.prefix(2 + selector.filter { $0 == ":" }.count))
                 }
+                // A selector stub loads x1 itself, so what x1 held before
+                // the send is no argument and prints nowhere: the second
+                // member of an earlier two-word result left there
+                // (`bl objc_msgSend$pairFrom:; ...; b objc_msgSend$oneFrom:`)
+                // was taken as printed, and the first send vanished.
+                if let callee = calleeByAddress[insn.address], callee.hasPrefix("objc_msgSend$"), rendered.count > 1 {
+                    rendered[1] = .unknown
+                }
                 for value in rendered {
                     collectCallResults(in: value, into: &consumedCallResults)
                 }
