@@ -63,7 +63,7 @@ results do not replace previously recorded release performance measurements.
 
 ## 2026-12-04: a call to an in-image C variadic ends in `…`
 
-**FIXED** (this commit; sweep item s16-1). On Apple arm64 every variadic
+**FIXED** (585e8219; sweep item s16-1). On Apple arm64 every variadic
 argument goes on the stack. `vsum(3, 10, 20, 30)` stores 10, 20 and 30
 at `[sp]`, `[sp, #8]` and `[sp, #16]` and passes 3 in w0, and it printed
 `vsum(3)` at -O0, -O2 and -Os: a complete call missing three arguments

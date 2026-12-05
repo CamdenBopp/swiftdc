@@ -13,7 +13,7 @@ document, [ABI-SPRINTS.md](ABI-SPRINTS.md)'s status column and `git log`.
 
 | Date | Commit | Closes | Behaviour | Guarded by |
 |---|---|---|---|---|
-| 2026-12-04 | this commit | s16-1 | A call to an in-image C variadic ends in `…` instead of printing complete with its named arguments (`vsum(3)`). 105 outlined -Osize calls gain the `…` too. Left: naming the stacked values | VaStartCalleeTests |
+| 2026-12-04 | 585e8219 | s16-1 | A call to an in-image C variadic ends in `…` instead of printing complete with its named arguments (`vsum(3)`). 105 outlined -Osize calls gain the `…` too. Left: naming the stacked values | VaStartCalleeTests |
 | 2026-12-04 | bb53f307 | s03-2 | An await issued from its own resume funclet (a rotated loop at -O) prints `await`, not a plain call. Left: the entry's await loses its `awaited1` name when two awaits share the funclet | AwaitSelfResumeTests |
 | 2026-12-04 | 8d5e1d96 | sprint #91, E09-a (no-hop shape) | A typed-throws await names its result on the return edge of the resume's `x20` test and nowhere on the thrown edge. Left: the error's word (E03-c), the hop case, -Osize | TypedAwaitEdgeTests |
 | 2026-12-04 | a55c8620 | LAZYWT at -Onone | A hidden call's result copied before it is stored (`mov x8, x0; stlr x8`) reads `?`, not the register just tested as zero. 271 accessors and 47 type instantiation helpers in the fixtures | LazyWitnessCacheTests |
