@@ -46,11 +46,8 @@ Six more read-only agents, same rules, on the Objective-C backlog. All six repor
 - Plan: the soundness half first. `asyncHeaderLine` makes the claim only when the body is proven to leave solely through its ResumeParent return (the proof `isLeafAsyncCallee` already holds, hoisted in a refactor commit of its own), and otherwise says the suspension points were not recovered. Recovering chains through `OUTLINED_FUNCTION` bodies is a separate, later item.
 - Left: everything. Parked until the owner says whether the sweep soundness items or the sprint queue (#87) come next.
 
-## Codex control-flow lab: six structurer fixes awaiting integration
+## Codex: OSIZEASYNC patch requested
 
-- Source: the owner pointed the integrator at `/Users/camden/compiler-control-flow` (branch `codex/control-flow-lab`, Codex thread 01a2432a) on 2026-12-04.
-- State: uncommitted in that worktree over 4270db50. Its report (`work/control-flow-lab/REPORT.txt` there) lists six behaviours in `Structurer.swift`: a side-entry cycle keeps explicit edges, no duplicate wrapper label at the depth boundary, rotation only on a real two-way test (no `while (br x16)`), a switch join edge that leaves the enclosing loop, entry-unreachable predecessors kept out of a loop body, and an enclosing-loop exit reached from a rotated inner loop's false path. Codex reports a green enforcing suite (2,753 tests) and a native execution oracle; none of it is checked by the integrator.
-- Asked of Codex 2026-12-04 (queued message): the six as separate patches onto 8b94c6f0 with a mutation table and a record each, in `work/control-flow-lab/split/` there, `DONE` when written. DELIVERED 2026-12-04: an ordered series 01 to 06 (01 carries the shared test interpreter; 04 before 06), all labelled soundness, tests are embedded block graphs in ControlFlowTraceTests.swift, one mutant each. Codex built each stage and ran its own tests; no full suite at these states.
-- RESTARTED 2026-12-05 after sprint #92 (b53d65a4): `work/cf/run.sh`, log `work/cf/run.out`, applies the six cumulatively over that commit, and at each stage builds, runs the focused tests, the stage's mutant, the enforcing suite, a release build and a blast radius against the stage before. It commits nothing and stops at the first failure.
-- Left: review each stage's blast radius, write the docs, commit each stage on its own (reverse-apply to the base, then one patch per commit), gate.
 - Also asked of Codex 2026-12-04: OSIZEASYNC as a patch with tests and mutants, from the agent's uncompiled diff, into `work/control-flow-lab/osizeasync/` in its worktree.
+- The six control-flow fixes landed 2026-12-05 (a8ddcf48 to b84ab11d), see fixed.md.
+
