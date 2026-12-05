@@ -63,7 +63,7 @@ results do not replace previously recorded release performance measurements.
 
 ## 2026-12-05: a block header's address survives its pre-indexed store
 
-**FIXED, no render change yet** (this commit; first of three toward
+**FIXED, no render change yet** (c9683b93; first of three toward
 sprints #228 and #229, delivered by Codex).
 An await of an imported Objective-C async method builds its completion
 block in the async frame. At -O the header store is pre-indexed through
