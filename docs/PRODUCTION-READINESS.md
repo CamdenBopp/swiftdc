@@ -63,7 +63,7 @@ results do not replace previously recorded release performance measurements.
 
 ## 2026-12-05: a rotated inner loop that ends at the outer exit leaves the outer loop
 
-**FIXED** (this commit). An inner `while` whose false path is the
+**FIXED** (b84ab11d). An inner `while` whose false path is the
 enclosing loop's exit fell off the end of the outer body, which repeats
 the outer loop where the graph leaves it
 (`rotatedInnerLoopLeavesEnclosingStop`).
