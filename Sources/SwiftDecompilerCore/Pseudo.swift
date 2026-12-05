@@ -70,6 +70,10 @@ public extension DisassembledFunction {
             }
         }
         if hideRuntime { statements = Self.foldSwiftIdioms(statements) }
+        let entryBindings = (instructions.first?.facts.entrySnapshotBindings ?? []).filter { binding in
+            statements.contains { Self.readsWord(binding.name, in: $0) }
+        }
+        statements.insert(contentsOf: entryBindings.map(\.statement), at: 0)
         if instructions.isEmpty {
             lines.append("    \(Self.noDecodedInstructionNote)")
         } else if statements.isEmpty {

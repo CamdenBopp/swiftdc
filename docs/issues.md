@@ -83,7 +83,6 @@ Ranked order from the triage, for the items still listed: s19-1, TASKPRIO, s15-2
 - s07-5/s10-1: closure-typed formals unseeded. [open, reported by a sweep, not reproduced by the integrator]
 - s07-6: closure-making functions `return ?`; context metadata bare address. [open, reported by a sweep, not reproduced by the integrator]
 - s07-7: -Onone closure captures (x1, x2 after formals) unseeded; drops receiver. [open, reported by a sweep, not reproduced by the integrator]
-- s06-1: every non-retain call drops values built from a by-value self field (`invalidateSelfFieldAliases`, ValueTracking ~2572) -> consuming methods with a deinit `return ?`. [open, reported by a sweep, not reproduced by the integrator]
 - s06-2: any `[x20` in a body reclassifies a by-value method as x20-self (`swiftValueTypeSelfFields` ~10345 guard). [open, reported by a sweep, not reproduced by the integrator]
 - s06-3/s13-7: load through a class reference held in a struct argument field not a field read. [open, reported by a sweep, not reproduced by the integrator]
 - s16-4: store with extended register offset (`str w2, [x0, w1, sxtw #2]`) not rendered. [open, reported by a sweep, not reproduced by the integrator]
@@ -123,6 +122,9 @@ Ranked order from the triage, for the items still listed: s19-1, TASKPRIO, s15-2
 - s09-8: small-string literals raw in stores/untyped positions; StaticString printed as address, length and flags dropped. [open, reported by a sweep, not reproduced by the integrator]
 
 ## Found in passing
+
+- entry-snapshot-name: a by-value self's entry field prints as `entry_self_<offset>` (`let entry_self_8 = self.second`), where the field's own name would read better (`entry_second`). Source: the s06-1 fold-in, 2026-12-05. Evidence: `SnapshotLedger.total(_:)` in `libARCValueSelf.O.dylib`. Cosmetic; the value renderer has the offset and not the binding. [open, seen on the s06-1 commit]
+- entry-snapshot-other-fields: only whole-word `Int`/`UInt` fields of a by-value self keep their entry value across a call. A `Double`, `Bool` or narrower field in its own register is still forgotten, so a method computing from one after a call reads `return ?`. Source: the s06-1 fold-in, 2026-12-05. [open, not reproduced: read from `wordIntegerFieldOffsetsInRegisters`]
 
 Noticed while doing other work. Each says how it was found and whether it
 was reproduced.

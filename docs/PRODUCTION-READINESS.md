@@ -61,6 +61,56 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-05: a by-value self's entry fields survive a call
+
+**FIXED** (this commit; sweep item s06-1, delivered by Codex).
+A call forgot every register that held a field of `self`, because the
+call may write the field and the name `self.a` would then mean the new
+value. For a `self` passed by value in registers the word is still the
+entry value, and forgetting it lost the result of any method that
+computes from its fields after a call: `SnapshotLedger.total(_:)`
+(`madd x19, x2, x1, x0` around the deinit's release) read `return ?`.
+
+Each whole-word integer field the entry seeds in a register now gets a
+binding, `let entry_self_0 = self.first`, printed at the top of the
+function when something uses it. At a call, a register holding such a
+field keeps its word under that name, and a value built from a field
+with no binding is forgotten as before. The name `self.first` is still
+never carried across a call. A value-self entry seeds no pointer to
+self, so a field value in such a function is always an entry seed,
+never something stored later. Metatype and enum entries of the same
+convention seed no field and bind nothing.
+
+`arc_value_self_snapshot.swift` at -Onone, -O and -Osize, with an
+oracle that runs it (`total=17; difference=-1; changed=12;
+branched=(7,7)`): `total` reads `return (arg0 + (entry_self_8 *
+entry_self_0))`, `difference` `return (entry_self_0 - entry_self_8)`,
+`branched` the sum on both paths, and `changed`, which replaces
+`first` and returns the old value plus the new, `return (entry_self_0
++ arg0)`.
+
+Blast radius against 55f2441e's binary, all four views: 8 files, 75
+structured lines. Three are the new fixture. `F4.Scale.makeMixer()` at
+three levels now names its two captures (`mem64[x0 + 0x10] =
+entry_self_0`, where it printed `x20`); `LazyWitnessCache.Key.hashValue`
+reads `Hasher._combine(self: local_68, entry_self_0)` for `?`;
+`SelfRole.Tiny.read()` reads `return entry_self_0` for `return ?`. Each
+was checked against its source. No swift-syntax line moved. Cost: +0.42%
+instructions over 4,604 renders, footprint -0.06%.
+
+The listing carries the binding as an `entry-snapshot=` note on the
+first instruction and JSON as `entrySnapshotBindings`.
+
+Verified: `consumingValueSelfSnapshotsSurviveDeinitWithoutClaimingCurrentFieldIfPresent`,
+`aConsumingMethodReturnsItsEntryFieldsIfPresent` and
+`onlyASeededWordFieldKeepsItsEntryValue`. Nine mutations killed: no
+snapshot at calls, no snapshot equivalence at joins, no pseudo
+bindings, no structured bindings, no listing and JSON notes, a field
+outside the bound offsets frozen, the current field name kept across
+the call, bindings without a seeded register, bindings for any layout.
+The first run left two of these alive; the guards test was written to
+kill them. Suite 2,790 passed.
+
 ## 2026-12-05: a bound objc_storeStrong writes its frame slot
 
 **FIXED** (55f2441e; sprint #124, and the nullary half of #120).

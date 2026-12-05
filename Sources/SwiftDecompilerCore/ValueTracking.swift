@@ -259,6 +259,11 @@ public indirect enum AbstractValue: Equatable, Sendable {
     /// is the field's address; this lets an ivar/object value flow into a later
     /// message-send argument as `self->_name`.
     case selfFieldValue(offset: Int)
+    /// An entry field of a register-passed value `self`, saved across a call.
+    /// It is the incoming scalar, not necessarily the current field of a
+    /// consuming method: `self.a = x` can change what `self.a` means later.
+    /// Renderers bind this value at entry before using it after the call.
+    case entrySelfFieldValue(offset: Int)
     /// The function pointer at a byte offset into `self`'s class metadata vtable —
     /// the target of a `ldr x8,[x20]; ldr x8,[x8,#off]; blr x8` dispatch. Named
     /// against `self`'s type via `VTableIndex` at enrichment time.
@@ -813,6 +818,10 @@ public struct ValueTracer: Sendable {
     /// class argument may name (`Disassembler.wholeWordFieldWidths`). Only a
     /// load of exactly a field's width reads that field.
     var argumentObjectFields: [Int: [Int: Int]] = [:]
+    /// Trivial scalar fields of a register-passed value `self` whose incoming
+    /// values may be bound at entry when a later call invalidates the current
+    /// field name. Only a complete local field layout supplies these offsets.
+    var valueSelfSnapshotOffsets: Set<Int> = []
     /// Loader-owned slots bound to `___chkstk_darwin`: a `blr` through one
     /// is the stack probe, which preserves everything but x9 and the flags.
     var stackProbeSlots: Set<UInt64> = []
@@ -2673,7 +2682,11 @@ public struct ValueTracer: Sendable {
             // marker, a memory helper included, since its destination may be
             // a field.
             if !call.writesNoFields, !(insn.branchTarget.map(fieldPreservingCallees.contains) ?? false) {
-                Self.invalidateSelfFieldAliases(in: &registers)
+                if valueSelfSnapshotOffsets.isEmpty {
+                    Self.invalidateSelfFieldAliases(in: &registers)
+                } else {
+                    Self.freezeValueSelfFieldAliases(in: &registers, offsets: valueSelfSnapshotOffsets)
+                }
                 if !argumentObjectFields.isEmpty { invalidateArgumentFieldAliases(in: &registers) }
             }
             if !handledAsMemoryHelper { applyCallToResultBuffers(insn, site: site, into: &registers) }
@@ -3134,6 +3147,22 @@ public struct ValueTracer: Sendable {
         guard var accumulator = states.first else { return [:] }
         for state in states.dropFirst() {
             accumulator = accumulator.intersecting(with: state)
+        }
+        // One path may have crossed a call and frozen an incoming value-self
+        // field while another has not. Both still carry the same entry word;
+        // the joined name must be the snapshot, never the current field.
+        if states.count > 1, let first = states.first {
+            for key in first.keys where accumulator[key] == nil && holdsValue(key) {
+                let values = states.compactMap { $0[key] }
+                guard values.count == states.count else { continue }
+                let offsets = values.reduce(into: Set<Int>()) { $0.formUnion(entrySnapshotOffsets(in: $1)) }
+                guard !offsets.isEmpty else { continue }
+                let normalized = values.compactMap { entrySnapshot($0, offsets: offsets) }
+                if normalized.count == values.count, let value = normalized.first,
+                   normalized.allSatisfy({ $0 == value }) {
+                    accumulator[key] = value
+                }
+            }
         }
         keepSelfIsa(from: states, into: &accumulator)
         keepErrorRegister(from: states, into: &accumulator)
@@ -7086,6 +7115,54 @@ public struct ValueTracer: Sendable {
         // goes stale. `ldr x27, [x20]; bl …; ldr x23, [x27, #0x58]` still
         // reads the class's second generic argument.
         for key in keys { registers[key] = registers[key] == .selfFieldValue(offset: 0) ? .selfIsaSnapshot : nil }
+    }
+
+    /// A by-value `self` arrives as scalar register words. Its incoming
+    /// fields remain physical values across a call when saved in preserved
+    /// registers, but the name `self.a` may now denote a different value.
+    /// Preserve only the proven trivial entry scalars under explicit bindings;
+    /// all other self-field expressions retain the ordinary invalidation.
+    private static func freezeValueSelfFieldAliases(in registers: inout State, offsets: Set<Int>) {
+        for key in registers.keys {
+            guard let value = registers[key], containsSelfFieldValue(value) else { continue }
+            registers[key] = entrySnapshot(value, offsets: offsets)
+        }
+    }
+
+    static func entrySnapshot(_ value: AbstractValue, offsets: Set<Int>) -> AbstractValue? {
+        switch value {
+        case .selfFieldValue(let offset):
+            return offsets.contains(offset) ? .entrySelfFieldValue(offset: offset) : nil
+        case .unary(let op, let operand):
+            return entrySnapshot(operand, offsets: offsets).map { .unary(op, $0) }
+        case .binary(let op, let lhs, let rhs):
+            guard let lhs = entrySnapshot(lhs, offsets: offsets),
+                  let rhs = entrySnapshot(rhs, offsets: offsets) else { return nil }
+            return .binary(op, lhs, rhs)
+        case .select(let condition, let yes, let no):
+            guard let condition = entrySnapshot(condition, offsets: offsets),
+                  let yes = entrySnapshot(yes, offsets: offsets),
+                  let no = entrySnapshot(no, offsets: offsets) else { return nil }
+            return .select(condition: condition, whenTrue: yes, whenFalse: no)
+        case .aggregate(let words):
+            let frozenWords = words.compactMap { entrySnapshot($0, offsets: offsets) }
+            return frozenWords.count == words.count ? .aggregate(frozenWords) : nil
+        default:
+            return value
+        }
+    }
+
+    private static func entrySnapshotOffsets(in value: AbstractValue) -> Set<Int> {
+        switch value {
+        case .entrySelfFieldValue(let offset): return [offset]
+        case .unary(_, let operand): return entrySnapshotOffsets(in: operand)
+        case .binary(_, let lhs, let rhs): return entrySnapshotOffsets(in: lhs).union(entrySnapshotOffsets(in: rhs))
+        case .select(let condition, let yes, let no):
+            return entrySnapshotOffsets(in: condition).union(entrySnapshotOffsets(in: yes)).union(entrySnapshotOffsets(in: no))
+        case .aggregate(let words):
+            return words.reduce(into: Set<Int>()) { $0.formUnion(entrySnapshotOffsets(in: $1)) }
+        default: return []
+        }
     }
 
     /// Forget every value read from a field of a class argument. Unlike

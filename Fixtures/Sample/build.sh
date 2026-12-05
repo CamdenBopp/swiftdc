@@ -2050,3 +2050,9 @@ for opt in O0 O1 Os; do
   $CLANG -$opt -fobjc-arc -dynamiclib -undefined dynamic_lookup -framework Foundation objc_super_local.m -o libObjCSuperLocal.ARC.$opt.dylib
   $CLANG -$opt -fno-objc-arc -dynamiclib -undefined dynamic_lookup -framework Foundation objc_super_local.m -o libObjCSuperLocal.MRC.$opt.dylib
 done
+
+echo "==> consuming value-self scalar snapshots cross deinit calls (arc_value_self_snapshot.swift, -Onone, -O and -Osize; native oracle)"
+for opt in Onone O Osize; do
+  $SWIFTC -parse-as-library -$opt -emit-library -module-name ARCSnapshot arc_value_self_snapshot.swift -o libARCValueSelf.$opt.dylib
+done
+$CLANG -arch arm64 -O2 arc_value_self_oracle.c -o arc-value-self-oracle

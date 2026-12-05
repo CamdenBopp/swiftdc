@@ -13,15 +13,8 @@ touches, what has been verified, and what is left.
 
 ## Handed to Codex
 
+- Finished Codex deliveries the integrator has not looked at yet: `compiler-objc-async` (`work/objc-async/rebased`), `compiler-objc-behavior`, `compiler-objc-literals`. `compiler-objc-blocks` is still being worked on.
 - 2026-12-05: tuple-receiver-element (issues.md), delivery expected in its worktree under `work/control-flow-lab/tuple-receiver/`.
-
-## s06-1: a consuming value self's fields across a call (Codex, compiler-arc-values)
-
-- Source: sweep item s06-1; Codex's delivery in its worktree `/Users/camden/compiler-arc-values`, `work/arc-values/01.patch`, based on 849e1381. The owner asked on 2026-12-05 to fold it in.
-- Reported by Codex, not yet verified by the integrator: `SnapshotLedger.total(_:)` computes `madd x19, x2, x1, x0` before its deinit call and read `return ?`; the patch freezes word-sized integer entry fields of a register-passed value self as `entry_self_<offset>` bindings and reads `return (arg0 + (entry_self_8 * entry_self_0))`. A control that assigns `self.first` after saving it must not print the saved word as `self.first`.
-- Read by the integrator 2026-12-05: `entrySnapshot`'s default arm keeps any other value that still contains a self field unfrozen across the call, where the old code forgot it. That arm must decline. The entry bindings are found by searching rendered text, which can only add a true but unused binding.
-- Left: apply after the super init commits (the build.sh hunk needs a hand merge), fix the default arm with a test, run the five mutants, suite, blast radius, commit, gate.
-- Other finished Codex deliveries not yet looked at: `compiler-objc-async` (`work/objc-async/rebased`), `compiler-objc-behavior`, `compiler-objc-literals`. `compiler-objc-blocks` is still being worked on.
 
 ## Agent investigations, dispatched 2026-12-04
 

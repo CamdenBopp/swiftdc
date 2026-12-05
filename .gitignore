@@ -90,3 +90,5 @@ Fixtures/Sample/narrow-integer-return-*-oracle
 Fixtures/Sample/async-outlined-context-*-oracle
 
 Fixtures/Sample/typed-error-inactive-*-oracle
+
+Fixtures/Sample/arc-value-self-oracle

@@ -97,6 +97,10 @@ public extension DisassembledFunction {
         if result.lines.first == header {
             result.lines.insert(contentsOf: foldedSymbolNote(indent: "    "), at: 1)
         }
+        let entryBindings = (instructions.first?.facts.entrySnapshotBindings ?? []).filter { binding in
+            result.lines.contains { Self.readsWord(binding.name, in: $0) }
+        }
+        result.lines.insert(contentsOf: entryBindings.map { "    \($0.statement)" }, at: 1)
         if let fallThroughNote, result.lines.last == "}" {
             result.lines.insert("    \(fallThroughNote)", at: result.lines.count - 1)
         }

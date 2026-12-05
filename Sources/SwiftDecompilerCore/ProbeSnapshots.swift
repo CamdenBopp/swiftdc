@@ -67,6 +67,7 @@ public extension ProbeValue {
             case .selfPointer: return leaf("self-pointer")
             case .selfField(let offset): return leaf("self-field", ["offset": .int(offset)])
             case .selfFieldValue(let offset): return leaf("self-field-value", ["offset": .int(offset)])
+            case .entrySelfFieldValue(let offset): return leaf("entry-self-field-value", ["offset": .int(offset)])
             case .selfVTableMethod(let offset): return leaf("self-vtable-method", ["offset": .int(offset)])
             case .selfIsaSnapshot: return leaf("self-isa-snapshot", [:])
             case .loadedThrough(let slot, let offset): return leaf("loaded-through", ["slot": .address(slot), "offset": .int(offset)])

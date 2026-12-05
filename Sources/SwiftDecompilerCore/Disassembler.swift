@@ -156,6 +156,9 @@ public struct Instruction: Sendable {
         /// or a binding: an assignment to self's storage, `self = …`, a
         /// yield or an executor hop. The note is the statement.
         public var statement: Statement?
+        /// Scalar entry fields of a register-passed value `self` that a
+        /// later call preserved as snapshots, not as current self fields.
+        var entrySnapshotBindings: [EntrySnapshotBinding] = []
         /// For a suspension's tail call (`await=…`): the name its result is
         /// read under in the resume funclet, empty when that is not proven.
         /// Nil for a call that is not a suspension.
@@ -305,6 +308,13 @@ public struct Instruction: Sendable {
             case .executorHop(let executor): "await hop_to_executor(\(executor))"
             }
         }
+    }
+
+    struct EntrySnapshotBinding: Sendable, Equatable {
+        let offset: Int
+        let name: String
+        let expression: String
+        var statement: String { "let \(name) = \(expression)" }
     }
 
     /// How a path ends. A `ret` that no rule classifies has no exit.
@@ -11412,6 +11422,25 @@ public struct Disassembler: Sendable {
         return false
     }
 
+    /// The fields of a by-value `self` that keep their entry value under a
+    /// name across a call: each whole-word integer field the entry seeded
+    /// in a register. A metatype or enum entry of the same convention
+    /// seeds no field, so a class of `Int` fields binds nothing in its
+    /// static methods.
+    static func entrySnapshotBindings(
+        entry: MethodEntryConvention?, fieldMap: FieldMap?
+    ) -> [Instruction.EntrySnapshotBinding] {
+        guard case .swiftValueInstance(let seeds)? = entry,
+              let fieldMap, let offsets = fieldMap.wordIntegerFieldOffsetsInRegisters
+        else { return [] }
+        return offsets.compactMap { offset in
+            guard seeds.values.contains(.selfFieldValue(offset: offset)),
+                  let field = fieldMap.fields.first(where: { $0.offset == offset }) else { return nil }
+            return Instruction.EntrySnapshotBinding(
+                offset: offset, name: "entry_self_\(offset)", expression: "self.\(field.name)")
+        }
+    }
+
     /// The entry convention of a class method: its ordinary formals, with
     /// x20 the class metadata, the word an instance holds at offset 0, so a
     /// load through it is a vtable slot. Only a method whose formals are
@@ -11954,6 +11983,8 @@ public struct Disassembler: Sendable {
 
         var tracer = ValueTracer(calleeConventions: calleeConventions, asyncContextSlots: asyncContextSlots,
                                  entryHasResultBuffer: entryHasResultBuffer)
+        let entrySnapshotBindings = Self.entrySnapshotBindings(entry: entry, fieldMap: fieldMap)
+        tracer.valueSelfSnapshotOffsets = Set(entrySnapshotBindings.map(\.offset))
         tracer.callFactsCache = callFactsCache
         tracer.entryFloatWidths = Self.entryFloatingWidths(entry, argumentTypes: argumentTypes,
             objcMethod: function.objcMethod, fieldMap: fieldMap, argumentFieldMaps: argumentFieldMaps)
@@ -15169,6 +15200,8 @@ public struct Disassembler: Sendable {
                     return "\(receiverName)[0x\(String(offset, radix: 16))]"
                 }
                 return fieldPath(name)
+            case .entrySelfFieldValue(let offset):
+                return "entry_self_\(offset)"
             case .selfVTableMethod(let offset):
                 // A bare method pointer (rarely rendered on its own — the call it
                 // feeds is named at the dispatch site). Name it when resolvable.
@@ -17638,7 +17671,7 @@ public struct Disassembler: Sendable {
         // Whether each exit's indirect result renders as its return value.
         let everyExitRendersResult = !analysis.exitIndirectResults.isEmpty
             && analysis.exitIndirectResults.keys.allSatisfy { indirectReturn(at: $0) != nil }
-        let instructions = function.instructions.map { insn -> Instruction in
+        var instructions = function.instructions.map { insn -> Instruction in
             var sourceNotes: [String] = []
             var sourceType = insn.sourceType
             // Each exit is a note and a fact, appended in step; the
@@ -18264,6 +18297,25 @@ public struct Disassembler: Sendable {
                 calleeDisplayName: callee.map { demangleCache.presentation(of: $0) },
                 callee: .kept(insn.callee), facts: facts
             )
+        }
+        let usedEntryBindings = entrySnapshotBindings.filter { binding in
+            instructions.contains { insn in
+                [insn.exit?.statement, insn.statement?.text, insn.binding?.statement, insn.annotation]
+                    .compactMap { $0 }.contains { DisassembledFunction.readsWord(binding.name, in: $0) }
+            }
+        }
+        if !usedEntryBindings.isEmpty, let first = instructions.first {
+            var facts = first.facts
+            facts.entrySnapshotBindings = usedEntryBindings
+            let notes = usedEntryBindings.map { "entry-snapshot=\($0.name):\($0.expression)" }
+            let annotation = ([first.annotation] + notes).compactMap { $0 }.joined(separator: "  ")
+            instructions[0] = Instruction(
+                address: first.address, text: first.text, annotation: annotation,
+                controlFlow: first.controlFlow, branchTarget: first.branchTarget,
+                callArguments: first.callArguments, callSelf: first.callSelf,
+                resultConsumed: first.resultConsumed, sourceType: first.sourceType,
+                detail: first.detail, calleeDisplayName: first.calleeDisplayName,
+                callee: .kept(first.callee), facts: facts)
         }
         return function.replacingInstructions(instructions).retainingCFG(cfg)
     }
