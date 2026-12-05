@@ -13,7 +13,7 @@ document, [ABI-SPRINTS.md](ABI-SPRINTS.md)'s status column and `git log`.
 
 | Date | Commit | Closes | Behaviour | Guarded by |
 |---|---|---|---|---|
-| 2026-12-05 | this commit | escaped-local-store (part, -O0), toward #245 | The same pair local at -O0, where the result is two `str` in a row: `let local_38 = r0` | `aPairStoredAsTwoWordsIntoAnEscapedLocalIsShownIfPresent`, `membersStoredApartOrNarrowedFillNoLocalIfPresent` |
+| 2026-12-05 | `932ec681` | escaped-local-store (part, -O0), toward #245 | The same pair local at -O0, where the result is two `str` in a row: `let local_38 = r0` | `aPairStoredAsTwoWordsIntoAnEscapedLocalIsShownIfPresent`, `membersStoredApartOrNarrowedFillNoLocalIfPresent` |
 | 2026-12-05 | `b15624f2` | escaped-local-store (part), toward #245 | A send's whole two-word result stored by one `stp` to a local the next call takes by address is printed: `let local_30 = r0`. -O0, one-word and computed values stay open | `aWholePairSendStoredIntoAnEscapedLocalIsShownIfPresent` |
 | 2026-12-05 | `014cf0c0` | s17-5 (boxed BOOL arguments) | A direct load of the CoreFoundation boolean object reads `@YES` or `@NO`: `[? take:@YES]` for `[? take:__kCFBooleanTrue]`. Returned literals and the other constant classes stay open | `aBoxedBooleanArgumentUsesExactObjectBindIfPresent`, `aSameNamedBindFromAnotherLibraryIsNoBoxedBooleanIfPresent` |
 | 2026-12-05 | `bdbebf51` | s06-1 | A by-value `self`'s whole-word integer fields keep their entry value across a call under a binding: `return (arg0 + (entry_self_8 * entry_self_0))` for `return ?` | `aConsumingMethodReturnsItsEntryFieldsIfPresent`, `consumingValueSelfSnapshotsSurviveDeinitWithoutClaimingCurrentFieldIfPresent`, `onlyASeededWordFieldKeepsItsEntryValue` |

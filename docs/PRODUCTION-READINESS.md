@@ -63,7 +63,7 @@ results do not replace previously recorded release performance measurements.
 
 ## 2026-12-05: the same local at -O0, stored as two words
 
-**FIXED in part** (this commit; issues.md `escaped-local-store`, toward
+**FIXED in part** (932ec681; issues.md `escaped-local-store`, toward
 sprint #245; after Codex's 02.patch).
 At -O0 the pair is two stores, one after the other: `bl
 objc_msgSend$pairFrom:; mov x8, x1; add x2, sp, #8; str x0, [sp, #8];
