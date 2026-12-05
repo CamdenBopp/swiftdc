@@ -63,7 +63,7 @@ results do not replace previously recorded release performance measurements.
 
 ## 2026-12-05: a struct with a tuple field is placed in its registers
 
-**FIXED** (this commit; sprint #93, placement). A struct with a stored
+**FIXED** (ae1f61d6; sprint #93, placement). A struct with a stored
 tuple field had no direct layout, so it and every formal after it were
 unseeded: `halves(_ h: H, _ k: Int)` returns `k &* 5` and read
 `return ?` at -Onone, -O and -Osize (tuplefield.swift).
