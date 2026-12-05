@@ -13,7 +13,7 @@ touches, what has been verified, and what is left.
 
 ## Handed to Codex
 
-- Finished Codex deliveries the integrator has not looked at yet: `compiler-objc-async` (`work/objc-async/rebased`), `compiler-objc-behavior`, `compiler-objc-literals`. `compiler-objc-blocks` is still being worked on.
+- Finished Codex deliveries the integrator has not looked at yet: `compiler-objc-async` (`work/objc-async/rebased`), `compiler-objc-behavior`. `compiler-objc-blocks` is still being worked on.
 - 2026-12-05: tuple-receiver-element (issues.md), delivery expected in its worktree under `work/control-flow-lab/tuple-receiver/`.
 
 ## Agent investigations, dispatched 2026-12-04

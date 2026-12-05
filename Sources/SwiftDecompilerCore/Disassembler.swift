@@ -6287,8 +6287,26 @@ public struct Disassembler: Sendable {
             if symbol.hasPrefix(Self.classSymbolPrefix) {
                 return String(symbol.dropFirst(Self.classSymbolPrefix.count))
             }
+            if let literal = boxedBoolean(boundAt: slot) { return literal }
             if let demangled = demangleSymbol(symbol) { return demangled }
             return symbol.hasPrefix("_") ? String(symbol.dropFirst()) : symbol
+        }
+
+        /// A boxed Objective-C BOOL: the CoreFoundation object `@YES` or
+        /// `@NO` is, bound by its exact symbol from that library. The
+        /// pointer variable `kCFBooleanTrue` is a different bind, and the
+        /// same name from another library is that library's symbol. The
+        /// caller has shown the program cannot rewrite `slot`.
+        func boxedBoolean(boundAt slot: UInt64) -> String? {
+            guard let offset = machO.fileOffset(of: slot),
+                  let bind = chainedFixups.validatedFunctionReference(at: UInt64(offset), in: machO),
+                  ["Foundation", "CoreFoundation"].contains(bind.libraryName.split(separator: "/").last.map(String.init) ?? "")
+            else { return nil }
+            switch bind.rawSymbol {
+            case "___kCFBooleanTrue": return "@YES"
+            case "___kCFBooleanFalse": return "@NO"
+            default: return nil
+            }
         }
 
         /// Super2 starts above the current class, so its search reference

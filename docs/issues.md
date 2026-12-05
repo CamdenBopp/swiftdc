@@ -92,7 +92,7 @@ Ranked order from the triage, for the items still listed: s19-1, TASKPRIO, s15-2
 - s05-5: await of a same-image generic through its AFP record unresolved. [open, reported by a sweep, not reproduced by the integrator]
 - s17-3: stored properties of NSObject-subclass Swift classes never named (`Wvd` field-offset globals not mapped; register-indexed load `[x19, x20]`). [open, reported by a sweep, not reproduced by the integrator]
 - s17-4: `[super sel]` result vetoed by SDK aggregate table though the superclass is proven from __objc_superrefs. [open, reported by a sweep, not reproduced by the integrator]
-- s17-5: ObjC constant literals (__objc_arrayobj/intobj/dictobj/doubleobj) as raw addresses; `@YES` GOT bind `?`. [open, reported by a sweep, not reproduced by the integrator]
+- s17-5: ObjC constant literals (__objc_arrayobj/intobj/dictobj/doubleobj) as raw addresses [open, reported by a sweep, not reproduced by the integrator]. A returned `@YES` reads `return ?` (`_flReturnYes` in `libObjCLiteralBoolean.Os.dylib`) [open, seen 2026-12-05]. Boxed BOOL arguments are fixed, see fixed.md.
 - s17-6: fmadd/fmsub not modelled. [open, reported by a sweep, not reproduced by the integrator]
 - s04-5/s02-6: await through an async function pointer record (`ldp w9,w0,[x8]`) unresolved though the record is statically decodable. [open, reported by a sweep, not reproduced by the integrator]
 - s02-5: nonsending callee args read from x0 though callee entry proves x2 (risk of WRONG). [open, reported by a sweep, not reproduced by the integrator]

@@ -61,6 +61,42 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-05: a boxed BOOL argument reads @YES or @NO
+
+**FIXED** (this commit; part of sweep item s17-5, delivered by Codex).
+`@YES` and `@NO` are the CoreFoundation objects `__kCFBooleanTrue` and
+`__kCFBooleanFalse`, loaded from a GOT slot. `flPassYes` in
+`libObjCLiteralBoolean.Os.dylib` read `[? take:__kCFBooleanTrue]`.
+
+`ReferenceResolver.loadedName(at:)` now names a slot bound to exactly
+`___kCFBooleanTrue` or `___kCFBooleanFalse` from Foundation or
+CoreFoundation as `@YES` or `@NO`, under the guard it already had: the
+slot is one the program cannot rewrite. The delivery put the rule
+beside `loadedName` with a second copy of that guard, which no test
+could reach; it is inside `loadedName` instead.
+
+Controls, each pinned: the pointer variable `kCFBooleanTrue` (a second
+load) stays `?`; another Foundation bind keeps its name
+(`kCFTypeArrayCallBacks`); a writable global initialised to the same
+object stays `?`; and `___kCFBooleanTrue` bound from a library that is
+not CoreFoundation (`objcliteralboolean_other.m`) keeps the symbol
+name. Fixture at -O0, -Os and -Os for macOS 11 (the older bind
+encoding).
+
+Blast radius against bdbebf51's binary, four views: 3 files, 12
+structured lines, all the six `take:` arguments of the new fixture. No
+other fixture and no swift-syntax line moved. Cost: +0.14% instructions
+over 4,624 renders.
+
+A returned `@YES` still reads `return ?`, and the other constant object
+classes are untouched: both stay open in s17-5.
+
+Verified: `aBoxedBooleanArgumentUsesExactObjectBindIfPresent` and
+`aSameNamedBindFromAnotherLibraryIsNoBoxedBooleanIfPresent`. Five
+mutations killed: the rule removed, the two values swapped, any other
+bind taken as `@YES`, the name taken from any library, and a writable
+slot named. Suite 2,792 passed.
+
 ## 2026-12-05: a by-value self's entry fields survive a call
 
 **FIXED** (bdbebf51; sweep item s06-1, delivered by Codex).

@@ -13,6 +13,7 @@ document, [ABI-SPRINTS.md](ABI-SPRINTS.md)'s status column and `git log`.
 
 | Date | Commit | Closes | Behaviour | Guarded by |
 |---|---|---|---|---|
+| 2026-12-05 | this commit | s17-5 (boxed BOOL arguments) | A direct load of the CoreFoundation boolean object reads `@YES` or `@NO`: `[? take:@YES]` for `[? take:__kCFBooleanTrue]`. Returned literals and the other constant classes stay open | `aBoxedBooleanArgumentUsesExactObjectBindIfPresent`, `aSameNamedBindFromAnotherLibraryIsNoBoxedBooleanIfPresent` |
 | 2026-12-05 | `bdbebf51` | s06-1 | A by-value `self`'s whole-word integer fields keep their entry value across a call under a binding: `return (arg0 + (entry_self_8 * entry_self_0))` for `return ?` | `aConsumingMethodReturnsItsEntryFieldsIfPresent`, `consumingValueSelfSnapshotsSurviveDeinitWithoutClaimingCurrentFieldIfPresent`, `onlyASeededWordFieldKeepsItsEntryValue` |
 | 2026-12-05 | `55f2441e` | #124, #120 (nullary) | A bound `objc_storeStrong` at an exact frame slot stores its value there: ARC -O0 `self = [super init]` is adopted, and values reloaded from strong locals are named | `aBoundStrongStoreAdoptsOnlyProvenSuperResultIfPresent`, `aSameNamedUnboundStrongStoreIsOpaque`, `aStrongStoreKeepsItsValueOnlyInAnUnreachedSlot`, `onlyAReloadThatDeliveredTheResultIsReplacementEvidence` |
 | 2026-12-05 | `47c7ce3b` | super init 02 (toward #120) | MRC -O0 `self = [super init]` is adopted through a reload of the result from the self local | `aReloadOfTheSuperResultReplacesFormerSelfSlotIfPresent`, `onlyAReloadThatDeliveredTheResultIsReplacementEvidence` |

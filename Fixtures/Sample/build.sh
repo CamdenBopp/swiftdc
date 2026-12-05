@@ -2056,3 +2056,12 @@ for opt in Onone O Osize; do
   $SWIFTC -parse-as-library -$opt -emit-library -module-name ARCSnapshot arc_value_self_snapshot.swift -o libARCValueSelf.$opt.dylib
 done
 $CLANG -arch arm64 -O2 arc_value_self_oracle.c -o arc-value-self-oracle
+
+echo "==> boxed Objective-C BOOL literals through exact CoreFoundation GOT binds (objcliteralboolean.m, -O0 and -Os)"
+for opt in O0 Os; do
+  $CLANG -$opt -fobjc-arc -dynamiclib -undefined dynamic_lookup -framework Foundation -mmacosx-version-min=14.0 objcliteralboolean.m -o libObjCLiteralBoolean.$opt.dylib
+done
+$CLANG -Os -fobjc-arc -dynamiclib -undefined dynamic_lookup -framework Foundation -mmacosx-version-min=11.0 objcliteralboolean.m -o libObjCLiteralBooleanLegacy.Os.dylib
+# The same symbol name from a library that is not CoreFoundation.
+$CLANG -Os -dynamiclib objcliteralboolean_fake.c -install_name @rpath/libObjCLiteralFake.dylib -o libObjCLiteralFake.dylib
+$CLANG -Os -fobjc-arc -dynamiclib -undefined dynamic_lookup objcliteralboolean_other.m libObjCLiteralFake.dylib -o libObjCLiteralBooleanOther.Os.dylib
