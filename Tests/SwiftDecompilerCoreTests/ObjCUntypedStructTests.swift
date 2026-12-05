@@ -51,13 +51,13 @@ func untypedSendOfAStructTakingSelectorDeclinesItsArgumentsIfPresent(path: Strin
 /// superclass declares `span:(NSRange) count:(long)`. With no signature it
 /// once rendered `span:3 count:4`, the range's two words, and then
 /// declined both. The inherited declaration (sprint F05-b) puts the range
-/// in x2 and x3 and the count in x4: the struct is still not one value,
-/// and the count is 5.
+/// in x2 and x3 and the count in x4: the range is its two members and
+/// the count is 5.
 @Test(arguments: ["Fixtures/Sample/libObjCUntypedStruct.dylib", "Fixtures/Sample/libObjCUntypedStruct.opt.dylib"])
 func inheritedSendOfAStructTakingSelectorDeclinesItsArgumentsIfPresent(path: String) async throws {
     guard FileManager.default.fileExists(atPath: path) else { return }
     let found = try await sends(in: path)
-    #expect(found["-[SDUntypedStructLeaf sendInheritedSpan]"] == "[self span:? count:5]",
+    #expect(found["-[SDUntypedStructLeaf sendInheritedSpan]"] == "[self span:(3, 4) count:5]",
             "\(path): \(found["-[SDUntypedStructLeaf sendInheritedSpan]"] ?? "no function")")
 }
 

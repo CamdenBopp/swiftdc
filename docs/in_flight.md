@@ -20,7 +20,7 @@ Seven read-only agents each reproduced one finding and proposed a diff in the se
 3. OSIZEASYNC: the false "no suspension point" header. Agent found it at -O too (a resume funclet shared by code folding), 78 fixture entries in all; diff prints "its suspension points were not recovered" unless the body is proven to leave only through ResumeParent. 44 -Onone leaves would lose a true header until a follow-up.
 4. s09-1: imported `String.hasPrefix` never labels its receiver. Diff prints a leading `self:`; four pinned tests change.
 5. s08-1 remainder: enum tags in stores (`self.dir = 2`) and in field and ordered compares. Three diffs, stores first.
-6. Sprint #92, F05-c: mostly delivered already; the struct argument's own value is still `?`. Diff names a two-word integer struct (`take:(3, 4)`).
+6. Sprint #92, F05-c: landed 2026-12-05, see fixed.md.
 7. Sprint #93, L04-b: a struct with a tuple field gets no layout. Two diffs: placement, then naming `arg0.pair.0`. Receivers excluded.
 
 Verdicts only (in issues.md): s12-2, s08-3, s07-2.
@@ -31,7 +31,7 @@ Verdicts only (in issues.md): s12-2, s08-3, s07-2.
 
 Six more read-only agents, same rules, on the Objective-C backlog. All six reported on 2026-12-04; each has notes in `agents/<name>/INTEGRATOR-NOTES.md`, and none of their diffs is compiled or checked by the integrator. Sprint #245 lands first of these when it is verified.
 
-- Sprint #245, F08-e: landed 2026-12-04, see fixed.md. The ivar store at -O0 and the pointer store landed too. Left, in issues.md: a local struct handed on by address, and sprint #92.
+- Sprint #245, F08-e: landed 2026-12-04, see fixed.md, with the ivar store at -O0, the pointer store and sprint #92. Left, in issues.md: escaped-local-store.
 - Sprints #120 and #124, F07-a and F07-b: `super init` adoption through an ARC local and through `objc_storeStrong`. REPORTED: a decline at -O0 only (ARC and non-ARC), never a false `self =`; -O1 and above adopt. Three diffs in `agents/super-init/`: a prerequisite the cards do not name (the `objc_super` header's address must not escape at a bound `objc_msgSendSuper2`, Codex disassembled this host's runtime on 2026-12-04 (libobjcMsgSend.dylib in the arm64e shared cache, macOS 27.2: `ldp x0, x17, [x0]` at entry replaces x0 with the receiver, and no path stores the header's address or writes through it; report in its worktree under `work/control-flow-lab/super2/`, read by the integrator, who disassembled the entry and the miss path again with `dyld_info -disassemble` and got the same instructions; all 36 loaded libobjcMsgSend images were compared by Codex; no plain arm64 slice or objc4 source was available, so a non-PAC runtime build is unchecked); wide at -O0), then #120 (narrow), then #124 (wide at ARC -O0). A non-nullary super send with `&self` spilled stays declined.
 - Sprints #183 and #186, F11-a and F11-b: global and stack blocks and their invoke targets.
 - Sprints #228 and #229, U02-a and U02-b: an ObjC completion block and its Swift continuation.

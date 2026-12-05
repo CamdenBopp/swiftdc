@@ -61,6 +61,52 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-05: sprint F05-c, a two-long struct passed to a typed send is its two members
+
+**FIXED** (this commit; sprint #92, and the `passOn:` part of sprint
+F08-e's remainder). `[self take:(Pair){3, 4} tail:9]` is `mov w2, #3;
+mov w3, #4; mov w4, #9; b objc_msgSend$take:tail:`. It rendered `[self
+take:? tail:9]` at -O0, -O1 and -Os (fixture objcpairargument.m,
+`-[F5Typed sendSelf]`): the declaration placed the tail, and the struct
+itself had no value. The card's tail and its declines had landed
+earlier (7ed69918, ffd5fdbf, f0167590).
+
+`ObjCArgumentABI.Placement.aggregate` now records the x registers a
+struct passed by value takes. `twoWordRegisterArguments` names the
+arguments that are a struct of exactly two 64-bit integers in two
+registers, and `enrichCallArguments` makes each the pair of those two
+registers, in declaration order. One unknown register declines the
+pair. The pair prints as `.aggregate` always has:
+
+    [self take:(3, 4) tail:9]
+    [self take:(arg0, (arg0 + 1)) tail:9]
+    [self->_typed take:(7, 8) tail:13]
+    let r0 = [self pair]
+    [self take:(r0.x0, r0.x1) tail:9]
+
+Still declined, each pinned: a member loaded from memory the trace does
+not hold, the method's own struct parameter handed on, an HFA, two ints
+in one word, a pointer member, a pair that spilled to the stack, a
+receiver of no proven class, and a selector two declarations disagree
+on.
+
+Blast radius against 5e31d9ba (`Tools/blast-radius.sh --real --perf`):
+74 lines in each of the three text views, in 13 fixture files and no
+toolchain dylib. Every one is a `?` that became the pair: the new
+fixture's six senders at three levels, `ctake:` in its clash build,
+`passOn:` and `sendResult` binding their send (`let r0 = …`), and
+`span:(3, 4) count:5` for `NSMakeRange(3, 4)` in objc_aggregate_args.m
+and objc_untyped_struct.m. Cost: instructions +0.02% in total,
+footprint +0.27%.
+
+Verified: `ObjCPairArgumentTests` (four tests), with the pinned renders
+in `ObjCAggregateArgumentTests` and `ObjCUntypedStructTests` updated.
+`Tools/mutate.py work/s92/mutants.json`: the shape check off, the range
+taken after the register advance, the low register twice, the two
+crossed and the hunk off were each killed. Two guards whose mutants
+survived were removed as redundant (a register count beside the shape
+check, and a stack test beside the register range). Suite: 2,758 tests.
+
 ## 2026-12-04: a two-word message result stored through a pointer
 
 **FIXED** (5e31d9ba; remainder of sprint F08-e). `*out = [self

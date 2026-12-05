@@ -14156,6 +14156,18 @@ public struct Disassembler: Sendable {
                             explicit[argument] = site.stackArguments[offset / 8]
                         }
                     }
+                    // A struct of two 64-bit integers in two x registers is
+                    // its two members, one a register: `[self take:(Pair){3,
+                    // 4} tail:9]` sets x2 and x3 and read `take:? tail:9`.
+                    // `sanitizeValue` keeps the pair only when both members
+                    // are known, so one proved register never stands for
+                    // the struct.
+                    for (argument, first) in ObjCArgumentABI.twoWordRegisterArguments(
+                        encoding: encoding, argumentCount: types.count) {
+                        explicit[argument] = .aggregate([first, first + 1].map {
+                            $0 < values.count ? values[$0] : .unknown
+                        })
+                    }
                     argumentsByAddress[address] = ([receiver, selectorValue] + explicit).map(sanitizeValue)
                     laidOutTypes[address] = ["", ""] + types.map { type in
                         switch type {

@@ -59,9 +59,28 @@ enum ObjCArgumentABI {
             switch placement {
             case .scalar(let location):
                 location.hasPrefix("stack@") ? Int(location.dropFirst("stack@".count)) : nil
-            case .aggregate(let stack): stack
+            case .aggregate(let stack, _): stack
             }
         }.sorted()
+    }
+
+    /// The explicit arguments that are a struct of exactly two 64-bit
+    /// integers passed in two consecutive x registers, each with its first
+    /// register: `take:(Pair)p tail:(long)n` gives `[0: 2]`, the pair in
+    /// x2-x3. Each register is then one member, in declaration order. No
+    /// other struct has an entry: an HFA is in v registers, two ints share
+    /// one word, a pointer member is not an integer, a nested struct has
+    /// other member names, and a pair that spilled is on the stack.
+    static func twoWordRegisterArguments(encoding: String, argumentCount: Int) -> [Int: Int] {
+        guard let types = parameterTypes(encoding: encoding, argumentCount: argumentCount),
+              let placements = placements(types) else { return [:] }
+        var result: [Int: Int] = [:]
+        for (argument, placement) in placements.enumerated() {
+            guard case .aggregate(_, let registers?) = placement,
+                  isTwoIntegerWords(types[argument]) else { continue }
+            result[argument] = registers.lowerBound
+        }
+        return result
     }
 
     /// How one explicit argument travels.
@@ -69,8 +88,9 @@ enum ObjCArgumentABI {
         /// A scalar in one register (`x2`, `v0`) or at `stack@<offset>`.
         case scalar(String)
         /// A struct: in registers, as the address of a copy, or on the stack
-        /// starting at `stack`.
-        case aggregate(stack: Int?)
+        /// starting at `stack`. `xRegisters` are the x registers that hold
+        /// its value, for a struct passed by value in them.
+        case aggregate(stack: Int?, xRegisters: Range<Int>?)
     }
 
     /// How many of v0–v7 a method's explicit arguments arrive in, its
@@ -112,10 +132,10 @@ enum ObjCArgumentABI {
                     // later floating argument goes in a v register.
                     if fp + members <= maxRegisters {
                         fp += members
-                        result.append(.aggregate(stack: nil))
+                        result.append(.aggregate(stack: nil, xRegisters: nil))
                     } else {
                         fp = maxRegisters
-                        result.append(.aggregate(stack: onStack(size: members * memberSize, alignment: memberSize)))
+                        result.append(.aggregate(stack: onStack(size: members * memberSize, alignment: memberSize), xRegisters: nil))
                     }
                 case .composite(let size):
                     // C.10-C.11: one or two consecutive x registers if they
@@ -124,11 +144,11 @@ enum ObjCArgumentABI {
                     // and no later argument goes in an x register.
                     let words = (size + 7) / 8
                     if gp + words <= maxRegisters {
+                        result.append(.aggregate(stack: nil, xRegisters: gp ..< gp + words))
                         gp += words
-                        result.append(.aggregate(stack: nil))
                     } else {
                         gp = maxRegisters
-                        result.append(.aggregate(stack: onStack(size: words * 8, alignment: 8)))
+                        result.append(.aggregate(stack: onStack(size: words * 8, alignment: 8), xRegisters: nil))
                     }
                 case .byReference:
                     // B.3: the address of a copy the caller makes, in an x
@@ -136,9 +156,9 @@ enum ObjCArgumentABI {
                     // run out.
                     if gp < maxRegisters {
                         gp += 1
-                        result.append(.aggregate(stack: nil))
+                        result.append(.aggregate(stack: nil, xRegisters: nil))
                     } else {
-                        result.append(.aggregate(stack: onStack(size: 8, alignment: 8)))
+                        result.append(.aggregate(stack: onStack(size: 8, alignment: 8), xRegisters: nil))
                     }
                 }
                 continue

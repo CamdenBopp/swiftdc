@@ -1056,6 +1056,11 @@ echo "==> a two-word message result handed on, stored, or dropped before another
 $CLANG -O0 -fobjc-arc -dynamiclib -undefined dynamic_lookup -framework Foundation objcpairforward.m -o libObjCPairForward.O0.dylib
 $CLANG -O1 -fobjc-arc -dynamiclib -undefined dynamic_lookup -framework Foundation objcpairforward.m -o libObjCPairForward.O1.dylib
 $CLANG -Os -fobjc-arc -dynamiclib -undefined dynamic_lookup -framework Foundation objcpairforward.m -o libObjCPairForward.Os.dylib
+echo "==> a two-long struct passed by value to a typed send, and the shapes that stay declined (objcpairargument.m, -O0, -O1 and -Os, and with a clashing category)"
+for level in O0 O1 Os; do
+  $CLANG -arch arm64 -$level -fobjc-arc -dynamiclib -framework Foundation objcpairargument.m -o libObjCPairArgument.$level.dylib
+  $CLANG -arch arm64 -$level -fobjc-arc -dynamiclib -framework Foundation -DF05C_CLASH objcpairargument.m -o libObjCPairArgumentClash.$level.dylib
+done
 echo "==> a nil message's indirect result, with authored byte coverage controls (objcnilbuffer.m and .s, -O0, -O and -Os)"
 $CLANG -arch arm64 -O0 -fobjc-arc -dynamiclib -framework Foundation objcnilbuffer.m objcnilbuffer.s -o libObjCNilBuffer.O0.dylib
 $CLANG -arch arm64 -O -fobjc-arc -dynamiclib -framework Foundation objcnilbuffer.m objcnilbuffer.s -o libObjCNilBuffer.O.dylib

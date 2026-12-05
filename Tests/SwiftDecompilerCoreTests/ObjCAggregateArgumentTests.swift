@@ -36,7 +36,8 @@ func objcStructArgumentsKeepLaterArgumentsInPlaceIfPresent(path: String) async t
         "-[SDAggregateProbe sendFrame]": "[self frame:? tag:9]",
         "-[SDAggregateProbe sendSpilledRect]":
             "[self a:1.5 b:2.5 c:3.5 d:4.5 e:5.5 f:6.5 rect:? after:11.5 n:12]",
-        "-[SDAggregateProbe sendSpan]": "[self span:? count:5]",
+        // An NSRange is two integer words in x2 and x3: its two members.
+        "-[SDAggregateProbe sendSpan]": "[self span:(3, 4) count:5]",
         "-[SDAggregateProbe sendSpilledRange]": "[self a:1 b:2 c:3 d:4 e:5 range:? tail:8]",
         "-[SDAggregateProbe sendBig]": "[self big:? n:4]",
         // -O merges count's store with the HFA's after it: not count alone.
