@@ -24,13 +24,6 @@ touches, what has been verified, and what is left.
 - 02, checked 2026-12-05 on 7536b471 and handed back to Codex: its renders are right (four sends at -O and two at -Onone name their block in the right slot; `run:` and `scale:` stay `?`), but nine of sixteen mutations survive: four guards in `AsyncFuncletIndex` (only way here, own context, agreement across paths, one block per call) and five in the render step. The survivor list, the integrator's pin test and the table are in `work/si/async2-state/` (`HANDBACK.md`). Nothing of 02 is in the main tree.
 - Left: Codex's new 02 and 03 (expected in `compiler-objc-async/work/objc-async/v2/`), then the usual: mutate, suite, blast radius against `$S/async1/bin/new`, commit, gate. Not blocking other work.
 
-## s08-1 remainder, part a: an enum tag stored to an enum field
-
-- Source: issues.md s08-1; the enum agent's `fix-a.diff` (session scratchpad `agents/enum-s08/`). Taken up 2026-12-05 on 7536b471.
-- Reproduced by the integrator with the 7536b471 binary: `Ship.turnSouth()` reads `self.dir = 2` at three levels, where the source stores `.south` (tag 2, raw value 3).
-- Change so far (uncommitted, main tree): the diff applied in `Disassembler.swift` (a whole-field store to a field whose record names an indexed no-payload enum renders the case, or a select of cases); fixture `enumstore.swift` at three levels; `EnumStoreTests.swift`. Renders read against the source: `self.dir = EnumStore.Dir.south`, `self.level = EnumStore.Level.high`, `self.dir = (!arg0 ? EnumStore.Dir.west : EnumStore.Dir.east)`; `self.maybe = 2`, `self.maybe = 4`, `self.byte = 2` and `self.count = 2` keep their numbers.
-- Left: six mutations (`work/si/m-enum-a.json`), suite, blast radius against `$S/async1/bin/new`, docs, commit, gate. Not covered by this part: a store through a class argument (`arg0.dir = 2`), a global (`mem8[0x8238] = 2`), and the compares (fix-b1, fix-b2).
-
 ## Agent investigations, dispatched 2026-12-04
 
 Seven read-only agents each reproduced one finding and proposed a diff in the session scratchpad (`agents/<name>/`, with `REPORT.md` or `INTEGRATOR-NOTES.md`). None of the diffs has been compiled. All seven reported on 2026-12-04; the integrator has checked only s03-2 so far. Each lands as its own item, built, tested and mutated by the integrator, in this order (soundness first):

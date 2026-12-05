@@ -13,6 +13,7 @@ document, [ABI-SPRINTS.md](ABI-SPRINTS.md)'s status column and `git log`.
 
 | Date | Commit | Closes | Behaviour | Guarded by |
 |---|---|---|---|---|
+| 2026-12-05 | this commit | s08-1 (stores to a self field) | A tag stored to a field declared a no-payload enum reads as its case: `self.dir = EnumStore.Dir.south` for `self.dir = 2`. Argument fields, globals and compares stay open | `aTagStoredToAnEnumFieldIsItsCaseIfPresent` |
 | 2026-12-05 | `55394b88` | operator-name-angle (found in passing) | A function named `<`, `>`, `<=`, `>=` or `..<` has a signature again: its angle is no nesting, so a call to it prints arguments instead of its printed type | `anOperatorNamesAngleIsNoNesting`, `treeAndTextAuditIfPresent` |
 | 2026-12-05 | `c9683b93` | toward #228, #229 (1 of 3) | A pre-indexed store through a copy of the async context in x0 to x7 keeps the advanced address, so a completion block built in the frame is known at its send. No render changes yet | `preindexedBlockHeaderKeepsExactAsyncContextOffset`, `preindexedResultBufferKeepsAsyncReturnIfPresent`, `aPreindexedStoreBelowTheContextNamesNoAddress` |
 | 2026-12-05 | `932ec681` | escaped-local-store (part, -O0), toward #245 | The same pair local at -O0, where the result is two `str` in a row: `let local_38 = r0` | `aPairStoredAsTwoWordsIntoAnEscapedLocalIsShownIfPresent`, `membersStoredApartOrNarrowedFillNoLocalIfPresent` |

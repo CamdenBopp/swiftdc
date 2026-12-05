@@ -15835,6 +15835,17 @@ public struct Disassembler: Sendable {
             if objcFieldSyntax, field.type == "B", case .immediate(let raw) = value, raw <= 1 {
                 return "\(path) = \(raw == 0 ? "NO" : "YES")"
             }
+            // A field declared a no-payload enum holds its case's tag, not its
+            // raw value: `dir = .south` of `Dir: Int { north = 1, east, south,
+            // west }` stores 2, and `self.dir = 2` read as `.east`. Only a
+            // field whose record names an enum this image indexes: an
+            // Optional of it and a tag out of range keep the number. A store
+            // that spans several fields was rendered above and is not here.
+            if let whole = field.names.first,
+               let enumType = fieldMap?.fieldTypeNames[whole] {
+                if let enumCase = enumCaseOperand(value, enumType: enumType) { return "\(path) = \(enumCase)" }
+                if let select = enumCaseSelect(value, enumType: enumType, depth: 0) { return "\(path) = \(select)" }
+            }
             let typed = field.type.flatMap { floatingFieldValue(value, mangledType: $0) } ?? value
             return "\(path) = \(renderValue(typed, depth: 0))"
         }

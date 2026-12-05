@@ -2076,3 +2076,8 @@ for opt in Onone O Osize; do
       -import-objc-header objcasynccompletion.h objcasynccompletion.swift objcasynccompletion.o \
       -o libObjCAsyncCompletion.$opt.dylib
 done
+
+echo "==> enum tags stored to and compared in enum-typed fields (enumstore.swift, -Onone/-O/-Osize)"
+for opt in Onone O Osize; do
+  $SWIFTC -parse-as-library -$opt -emit-library -module-name EnumStore enumstore.swift -o libEnumStore.$opt.dylib
+done

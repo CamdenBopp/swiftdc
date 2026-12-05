@@ -61,6 +61,42 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-05: a tag stored to an enum field reads as its case
+
+**FIXED in part** (this commit; sweep item s08-1, stores; from the enum
+agent's diff).
+A no-payload enum's value is its case's tag, the declaration index, not
+its raw value. `dir = .south` of `enum Dir: Int { case north = 1, east,
+south, west }` is `mov w8, #2; strb w8, [x20, #0x10]`, and
+`Ship.turnSouth()` in `libEnumStore.O.dylib` read `self.dir = 2`, which
+a reader takes for raw value 2, `.east`. Misleading rather than false,
+and it is filed under soundness for that reason.
+
+A store to a field whose record names a no-payload enum this image
+indexes now renders the case of that tag, or a select of cases:
+`self.dir = EnumStore.Dir.south`, `self.level = EnumStore.Level.high`,
+`self.dir = (!arg0 ? EnumStore.Dir.west : EnumStore.Dir.east)`. The
+diff carried four more conditions; no test failed without any of them
+(an earlier branch already renders a store that spans several fields,
+and the case lookup itself declines a type it does not index), and they
+were removed.
+
+Controls, each pinned at three levels: an `Int` field beside the enum
+keeps `self.count = 2`; an `Optional<Dir>` keeps `self.maybe = 2` and
+`self.maybe = 4`; a `UInt8` keeps `self.byte = 2`; four enum fields
+zeroed by one 32-bit store stay `self.{a, b, c, d} = 0` at -O and
+-Osize.
+
+Blast radius against 55394b88's binary, four views: only `libEnumStore` at its three levels changes, 72 lines in each text view. Every changed line is a store of a tag to an enum field that now names its case (0 to `Dir.north`, `Level.low` or `Odd.five`, whose raw value is 5; 1, 2, 3 to `east`, `south`, `west`; 2 to `Level.high`; the select). Cost +0.05% instructions over 4,656 renders.
+
+Left open in s08-1: a store through a class argument (`arg0.dir = 2`
+in `argShipSet`), a store to a global (`mem8[0x8238] = 2`), and enum
+fields in equality and ordered compares.
+
+Verified: `aTagStoredToAnEnumFieldIsItsCaseIfPresent`. Two mutations
+killed: the constant case omitted, the select of cases omitted. The two were run again on the final code, after
+the last redundant condition was removed. Suite 2,800 passed.
+
 ## 2026-12-05: an operator's `<` or `>` is no angle bracket
 
 **FIXED** (55394b88; found while adding a fixture with a `Comparable`
@@ -105,7 +141,6 @@ Verified: `anOperatorNamesAngleIsNoNesting` (nine names) and
 after a dot nests, a closing angle after a dot closes, an operator's
 name never ends, any angle starts an operator's name. Suite 2,799
 passed.
-
 ## 2026-12-05: a block header's address survives its pre-indexed store
 
 **FIXED, no render change yet** (c9683b93; first of three toward
