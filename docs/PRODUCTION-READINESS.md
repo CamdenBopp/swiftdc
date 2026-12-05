@@ -63,7 +63,7 @@ results do not replace previously recorded release performance measurements.
 
 ## 2026-12-05: a tuple element in its own register is named
 
-**FIXED** (this commit; sprint #93, element names). After the placement
+**FIXED** (697be608; sprint #93, element names). After the placement
 fix a formal's register that held one element of a tuple field had no
 name: `first(_ t: T, _ k: Int)` returns `t.pair.0 &+ k &+ 101` and read
 `return ?` (tuplefield.swift, three levels).

@@ -13,7 +13,7 @@ document, [ABI-SPRINTS.md](ABI-SPRINTS.md)'s status column and `git log`.
 
 | Date | Commit | Closes | Behaviour | Guarded by |
 |---|---|---|---|---|
-| 2026-12-05 | this commit | sprint #93, element names | A formal's register that is one tuple element is named: `arg0.pair.0`, `arg0.pair.a`, `arg0.nest.1.1` | `aTupleElementInItsOwnRegisterIsNamedIfPresent`, `aTupleElementIsNamedOnlyAtItsExactBytes` |
+| 2026-12-05 | `697be608` | sprint #93, element names | A formal's register that is one tuple element is named: `arg0.pair.0`, `arg0.pair.a`, `arg0.nest.1.1` | `aTupleElementInItsOwnRegisterIsNamedIfPresent`, `aTupleElementIsNamedOnlyAtItsExactBytes` |
 | 2026-12-05 | `ae1f61d6` | sprint #93, placement | A struct with a stored tuple field is placed in its registers, so the formal after it is read: `return (5 * arg1)` | `aStructWithATupleFieldPlacesTheFormalAfterItIfPresent`, `aTupleFieldIsPlacedOnlyWhereTheLayoutAgrees`, `aTupleOfFixedScalarsHasItsStorage` |
 | 2026-12-05 | `d6db18e3` | s09-1 | An imported `String.hasPrefix` labels its receiver: `hasPrefix(self: "lit", ?)` | `anImportedStringReceiverIsLabelledIfPresent` |
 | 2026-12-05 | `3ad66554` | OSIZEASYNC (soundness half) | "no suspension point" prints only when every exit is proven to be the ResumeParent return; otherwise "suspension points, if any, were not recovered" | `AsyncSuspensionAbsenceTests` |
