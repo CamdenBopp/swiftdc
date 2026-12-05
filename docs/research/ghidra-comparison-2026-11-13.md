@@ -156,6 +156,67 @@ from memory. No row scored worse; one new comment was wrong (a UBSan
 float function shown an `x0` that was a leftover, fixed after this
 scoring).
 
+## Re-score at efecd5db (2026-12-05)
+
+swiftdc's columns were re-scored on the same pinned corpus at efecd5db,
+115 commits after c7903f8. All 173 dylibs still match `MANIFEST.tsv`.
+480 of 5,991 rendered functions changed text; 193 of them are scored
+rows, and 68 changed score, 60 up and 8 down. Ghidra's columns are
+unchanged. Tables and `RUN.tsv` are in
+`Tools/ghidra-compare/scores/2026-12-05/`; the rubric gained an addendum
+for the hedged async header, `entry_self_N`, a result stored to an
+escaped local, enum case stores, `block(…)`, `@YES`/`@NO` and operator
+calls.
+
+| | swiftdc c7903f8 | swiftdc efecd5db | Ghidra 12.2 |
+|---|---|---|---|
+| Swift areas: interface wrong | 1% | 1% | 12% |
+| Swift areas: body wrong | 10% | 9% | 35% |
+| Swift areas: body correct | 30% | 31% | 40% |
+| All areas: interface correct | 68% | 68% | 78% |
+| All areas: interface wrong | 3% | 3% | 10% |
+| All areas: body correct | 35% | 37% | 54% |
+| All areas: body wrong | 9% | 9% | 30% |
+| All areas: body partial or declined | 55% | 54% | 16% |
+
+swiftdc counts, 2,601 builds: interface 1776 / 85 / 740 to 1770 / 85 /
+746 (correct / wrong / declined); body 921 / 1154 / 245 / 281 to 967 /
+1138 / 232 / 264 (correct / partial / wrong / declined).
+
+Correct bodies rose by 46. Twenty-eight are Objective-C methods at -O0
+(objcrt, PARTIAL to CORRECT), sixteen are in packs (thirteen one-line
+subscripts from DECLINED, `KC.subscript` and `sup` from WRONG), and two
+are `Pair.sum` in noncopyable. Body WRONG fell by 13: collections lost
+six (`_consumeAndCreateNew(?)` shows its argument as unresolved where
+the list was empty, `hasByte`'s tail call returns, and coll3.mod3's
+loop test is `<ᵁ` again, the row the last re-score sent down), actors
+three (`sumStream`'s `t = 0` store is back), frames two, strings one,
+and packs a net one.
+
+Eight rows went down, none for a new false statement in the scorers'
+reading of the binary:
+
+- `vla` in six frames builds, interface CORRECT to DECLINED. The true
+  `return // x0 = buffer0` comment the last re-score recorded as lost
+  is back, and the rubric reads an x0 comment as no result claim. The
+  body cells did not move.
+- `S2.subscript(i:j:)` at g2 -O and evo, body DECLINED to WRONG.
+  `return ?` became `return (arg0 + arg1)` over `adds x0, x0, x1; b.vs`
+  to a trap. The sum is right. These tables have scored a checked add
+  shown without its trap as WRONG since makeColl, so the row follows
+  the precedent; swiftdc's own convention is that `+` is Swift's
+  trapping add and `&+` the wrapping one.
+
+Detail lost without moving a score, each now in issues.md: at -Onone a
+call that takes the address of a local prints `(?)` where it named the
+local (`contains(local_39)`, `firstIndex(of:)(local_50)`,
+`init(local_40)`, and the buffers of four `Task.init` and
+`Task.detached` calls); `NSString.init(string:)` at -Onone ends
+`return ?` where `return r0` was true; `big3` at callers -O2 stores `?`
+where it stored the true raw `w1`. Several prose examples inside the
+area tables quote renders that have since changed; the tables keep
+them as written and each re-score paragraph says which.
+
 ## Re-score at c7903f8 (2026-12-03)
 
 swiftdc's columns were re-scored on the same pinned corpus at c7903f8,
