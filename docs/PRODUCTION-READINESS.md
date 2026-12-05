@@ -63,7 +63,7 @@ results do not replace previously recorded release performance measurements.
 
 ## 2026-12-04: a send before a selector-stub send is printed
 
-**FIXED** (this commit; found by the sprint #245 agent). `- (long)dropThenOne:(long)x
+**FIXED** (22586876; found by the sprint #245 agent). `- (long)dropThenOne:(long)x
 { [self pairFrom:x]; return [self oneFrom:x]; }` at -O1 and -Os is `bl
 objc_msgSend$pairFrom:` then `b objc_msgSend$oneFrom:`, and rendered
 only `return [self oneFrom:arg0]`: the first send was not printed at all
