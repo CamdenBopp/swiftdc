@@ -63,7 +63,7 @@ results do not replace previously recorded release performance measurements.
 
 ## 2026-12-05: a pair result stored to a local the next call takes
 
-**FIXED in part** (this commit; issues.md `escaped-local-store`, toward
+**FIXED in part** (b15624f2; issues.md `escaped-local-store`, toward
 sprint #245; delivered by Codex).
 `FWPair p = [self pairFrom:x]; [self take:&p];` is `bl
 objc_msgSend$pairFrom:; stp x0, x1, [sp]; mov x2, sp; bl
