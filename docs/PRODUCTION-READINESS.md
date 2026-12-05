@@ -63,7 +63,7 @@ results do not replace previously recorded release performance measurements.
 
 ## 2026-12-05: a reload of the super result adopts it at MRC -O0
 
-**FIXED** (this commit; toward sprint #120). At -O0 without ARC the
+**FIXED** (47c7ce3b; toward sprint #120). At -O0 without ARC the
 result of `[super init]` is stored over the frame's `self` local and
 read back for the nil test, the ivar store and the return. The adoption
 proof rejected any read of a slot that once held the receiver, so
