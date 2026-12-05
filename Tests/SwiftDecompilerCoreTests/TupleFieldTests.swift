@@ -109,3 +109,79 @@ func aStructWithATupleFieldPlacesTheFormalAfterItIfPresent(level: String) async 
     // Control without a tuple.
     #expect(try body("plain").contains("return ((arg0.a + arg1) + 127)"))
 }
+
+/// One element of a tuple field, by where it starts: a label or a
+/// position under the field's name. Padding, the middle of an element, a
+/// length that is not the element's and a field whose layout disagrees
+/// with the tuple's name nothing.
+@Test func aTupleElementIsNamedOnlyAtItsExactBytes() throws {
+    func map(_ fields: [(Int, Int, String, String)]) -> FieldMap {
+        FieldMap(
+            typeName: "M.S", instanceSize: fields.map { $0.0 + $0.1 }.max() ?? 0,
+            fields: fields.map { (offset: $0.0, bytes: $0.1, name: $0.2, typeEncoding: "") }
+        ).withFieldTypeNames(Dictionary(uniqueKeysWithValues: fields.map { ($0.2, $0.3) }))
+    }
+    func name(_ map: FieldMap, _ offset: Int, bytes: Int? = nil) -> String? {
+        SwiftLowering.tupleElementLeaf(in: map, offset: offset, bytes: bytes).map {
+            "\($0.path.joined(separator: ".")): \($0.type)"
+        }
+    }
+    let labelled = map([(0, 8, "head", "Swift.Int"), (8, 16, "pair", "(a: Swift.Int32, b: Swift.Double)")])
+    #expect(name(labelled, 8) == "pair.a: Swift.Int32")
+    #expect(name(labelled, 16) == "pair.b: Swift.Double")
+    #expect(name(labelled, 8, bytes: 4) == "pair.a: Swift.Int32")
+    // Not a tuple field, padding, the middle of the Double, and a
+    // register of eight bytes over the four-byte element.
+    #expect(name(labelled, 0) == nil)
+    #expect(name(labelled, 12) == nil)
+    #expect(name(labelled, 20) == nil)
+    #expect(name(labelled, 8, bytes: 8) == nil)
+    // The image's size or offset for the field disagrees with the tuple.
+    #expect(name(map([(0, 24, "pair", "(Swift.Int, Swift.Int)")]), 0) == nil)
+    #expect(name(map([(0, 1, "a", "Swift.Int8"), (1, 4, "pair", "(Swift.Int16, Swift.Int16)")]), 1) == nil)
+
+    // The registers of a receiver name an element only when asked: both
+    // halves of `(Int32, Int32)` in one register are never one element.
+    func offsets(_ map: FieldMap, naming: Bool) -> [Int?]? {
+        var map = map
+        map.isGeneric = false
+        return SwiftLowering.directReceiverRegisters(
+            of: map, fieldMaps: ["M.S": map], enumCaseIndex: EnumCaseIndex(), classTypeIndex: ClassTypeIndex(),
+            namingTupleElements: naming)?.map(\.offset)
+    }
+    let mixed = map([(0, 16, "pair", "(Swift.Int, Swift.Double)"), (16, 8, "k", "Swift.Int")])
+    #expect(offsets(mixed, naming: false) == [nil, nil, 16])
+    #expect(offsets(mixed, naming: true) == [0, 8, 16])
+    #expect(offsets(map([(0, 8, "pair", "(Swift.Int32, Swift.Int32)")]), naming: true) == [nil])
+}
+
+/// tuplefield.swift at three levels: a register that is one element of a
+/// tuple field is that element. A register holding two elements, and a
+/// receiver, name nothing.
+@Test(arguments: levels)
+func aTupleElementInItsOwnRegisterIsNamedIfPresent(level: String) async throws {
+    let path = "Fixtures/Sample/libTupleField.\(level).dylib"
+    guard FileManager.default.fileExists(atPath: path) else { return }
+    let functions = try await withStableDependencies { try await Disassembler().disassemble(path: path) }
+    func body(_ name: String) throws -> String {
+        try #require(functions.first { $0.displayName.hasPrefix("TupleField.\(name)(") }, "no \(name)").renderStructured()
+    }
+    #expect(try body("first").contains("return ((arg0.pair.0 + arg1) + 101)"))
+    #expect(try body("second").contains("TupleField.note(arg0.pair.1)"))
+    #expect(try body("labelled").contains("TupleField.sink(arg0.pair.a)"))
+    if level != "Osize" {
+        // -Osize ends in an outlined tail whose return is not recovered.
+        let labelled = try body("labelled")
+        #expect(labelled.contains("arg0.pair.b") && labelled.contains("- arg0.tail"), Comment(rawValue: labelled))
+    }
+    #expect(try body("nested").contains("return ((arg0.nest.1.1 + arg1) + 105)"))
+    #expect(try body("padded").contains("return ((arg0.pair.1 + arg1) + 107)"))
+    #expect(try body("packed").contains("return ((arg0.pair.0 + arg1) + 109)"))
+    // pair.1 is the upper half of x0, which holds pair.0 too.
+    #expect(try body("upperHalf").contains("return ?"))
+    // A receiver's register that is pair.0 would print as `self.pair`.
+    for name in ["T.method", "L.method"] {
+        let text = try body(name)
+        #expect(text.contains("return ?") && !text.contains("self."), Comment(rawValue: text))
+    }
+}

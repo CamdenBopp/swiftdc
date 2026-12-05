@@ -61,6 +61,25 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-05: a tuple element in its own register is named
+
+**FIXED** (this commit; sprint #93, element names). After the placement
+fix a formal's register that held one element of a tuple field had no
+name: `first(_ t: T, _ k: Int)` returns `t.pair.0 &+ k &+ 101` and read
+`return ?` (tuplefield.swift, three levels).
+`SwiftLowering.tupleElementLeaf` finds the element that starts at an
+offset of a tuple field, by label or position, and
+`directReceiverRegisters(namingTupleElements:)` gives the entry such an
+offset only for a register that is exactly that element.
+`argumentFieldName` prints it: `return ((arg0.pair.0 + arg1) + 101)`,
+`note(arg0.pair.1)`, `sink(arg0.pair.a)`, `arg0.nest.1.1`. A register
+holding two elements (`(Int32, Int32)` in x0) stays `?`, and a receiver
+is not asked, because its renderer would print the whole field
+(issues.md, tuple-receiver-element). Blast radius against ae1f61d6: 44
+structured lines in 6 files, the fixture and `intsThenS_WithTuple` in
+libStructFamily at three levels; no toolchain line moved. Instructions
+-0.09%. `Tools/blast-radius.sh <ae1f61d6> <new> <out> --real --perf`.
+
 ## 2026-12-05: a struct with a tuple field is placed in its registers
 
 **FIXED** (ae1f61d6; sprint #93, placement). A struct with a stored

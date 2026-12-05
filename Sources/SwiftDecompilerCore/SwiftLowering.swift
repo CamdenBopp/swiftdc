@@ -362,9 +362,15 @@ extension SwiftLowering {
     /// index a class-typed field read as a struct with nothing in it, took
     /// no register, and the field after it was named in its place
     /// (`PtrRef.r.getter` returned `self.f`).
+    ///
+    /// `namingTupleElements` also gives a register that is exactly one
+    /// element of a tuple field its offset (`tupleElementLeaf`). Only a
+    /// caller that renders such an offset as the element may ask: a
+    /// receiver's register at the start of `pair` would read `self.pair`.
     static func directReceiverRegisters(
         of map: FieldMap, fieldMaps: [String: FieldMap],
-        enumCaseIndex: EnumCaseIndex, classTypeIndex: ClassTypeIndex
+        enumCaseIndex: EnumCaseIndex, classTypeIndex: ClassTypeIndex,
+        namingTupleElements: Bool = false
     ) -> [(offset: Int?, isFloat: Bool)]? {
         // A generic struct's methods take its metadata too, where a field
         // would be. A class has no value layout, so it yields no registers.
@@ -377,6 +383,9 @@ extension SwiftLowering {
             let path = scalarFieldPath(
                 in: map, offset: register.begin, bytes: register.end - register.begin, fieldMaps: fieldMaps,
                 enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex)
+                ?? (namingTupleElements
+                    ? tupleElementLeaf(in: map, offset: register.begin, bytes: register.end - register.begin)?.path
+                    : nil)
             return (path != nil ? register.begin : nil, register.isFloat)
         }
     }
@@ -419,6 +428,26 @@ extension SwiftLowering {
                 classTypeIndex: classTypeIndex, depth: depth + 1)
         else { return nil }
         return ([field.name] + rest.path, rest.type)
+    }
+
+    /// The element of a tuple field of `map` that starts at `offset`, and is
+    /// exactly `bytes` long when a length is given: `(["pair", "0"],
+    /// "Swift.Int")` at offset 0 of `T { pair: (Int, Double) }`. Nil when
+    /// the bytes are in no tuple field, the tuple's storage is not proven
+    /// (`tupleStorage`, checked against the field's own size and offset as
+    /// `collectScalars` checks it), or no element starts there: padding,
+    /// or the middle of an element.
+    static func tupleElementLeaf(
+        in map: FieldMap, offset: Int, bytes: Int? = nil
+    ) -> (path: [String], type: String)? {
+        guard let field = map.fields.first(where: { $0.offset <= offset && offset < $0.offset + $0.bytes }),
+              let type = map.fieldTypeNames[field.name],
+              let tuple = tupleStorage(of: type),
+              tuple.size == field.bytes, field.offset % tuple.alignment == 0,
+              let leaf = tuple.leaves.first(where: { $0.offset == offset - field.offset }),
+              bytes == nil || bytes == leaf.bytes
+        else { return nil }
+        return ([field.name] + leaf.path, leaf.type)
     }
 
     /// How far a field path is followed: a recursive layout ends here.

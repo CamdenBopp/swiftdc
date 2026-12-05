@@ -9197,7 +9197,8 @@ public struct Disassembler: Sendable {
                     if let map = Self.namedFieldMap(type, in: fieldMaps),
                        let layout = map.mixedScalarFieldBanksInRegisters.map({ $0.map { (offset: Optional($0.offset), isFloat: $0.isFloat) } })
                         ?? SwiftLowering.directReceiverRegisters(
-                            of: map, fieldMaps: fieldMaps, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex) {
+                            of: map, fieldMaps: fieldMaps, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex,
+                            namingTupleElements: true) {
                         var (integer, float) = (integerIndex, floatIndex)
                         for field in layout {
                             if field.isFloat { fields["v\(float)"] = field.offset.map { (index, $0) }; float += 1 }
@@ -11757,6 +11758,13 @@ public struct Disassembler: Sendable {
                 in: map, offset: offset, bytes: field.bytes, fieldMaps: typeFieldMaps,
                 enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex), path.count > 1 {
                 return "arg\(argument).\(path.joined(separator: "."))"
+            }
+            // A register that is one element of a tuple field: `arg0.pair.0`.
+            // The entry seeds such an offset only for a register that is
+            // exactly that element (`directReceiverRegisters`).
+            if let map = argumentFieldMaps[argument],
+               let leaf = SwiftLowering.tupleElementLeaf(in: map, offset: offset) {
+                return "arg\(argument).\(leaf.path.joined(separator: "."))"
             }
             if case .success(let hit)? = (argumentFieldMaps[argument] ?? classArgumentFieldMaps[argument])?
                 .lookup(offset: offset, bytes: 1) {

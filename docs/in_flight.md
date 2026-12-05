@@ -11,15 +11,6 @@ Each entry says: the id and where it came from, when it started, what was
 reproduced and on which binary, the change so far and the files it
 touches, what has been verified, and what is left.
 
-## Sprint #93, L04-b: a tuple stored as one struct field
-
-- Source: sprint card L04-b; agent notes in the scratchpad, `agents/sprint93/INTEGRATOR-NOTES.md`.
-- Started: 2026-12-05 on d6db18e3.
-- Reproduced: a struct with a stored tuple field gets no direct layout, so it and every formal after it are unseeded: `halves(_ h: H, _ k: Int)` returns `k &* 5` and reads `return ?` at -Onone, -O and -Osize (new fixture tuplefield.swift).
-- Plan: two commits. First placement (`SwiftLowering.tupleStorage`, the tuple's scalars become pieces), then naming (`arg0.pair.0`). Receivers are excluded and stay open.
-- Placement landed 2026-12-05 (fixed.md).
-- Left: the naming commit (`arg0.pair.0`, agent diff `fix-2-naming.diff`, not yet applied). `sThenInts_WithTuple` in structfamily.swift still returns `?` because its result reads the tuple's elements. Receivers that hold one tuple element stay open after it.
-
 ## Agent investigations, dispatched 2026-12-04
 
 Seven read-only agents each reproduced one finding and proposed a diff in the session scratchpad (`agents/<name>/`, with `REPORT.md` or `INTEGRATOR-NOTES.md`). None of the diffs has been compiled. All seven reported on 2026-12-04; the integrator has checked only s03-2 so far. Each lands as its own item, built, tested and mutated by the integrator, in this order (soundness first):
@@ -30,7 +21,7 @@ Seven read-only agents each reproduced one finding and proposed a diff in the se
 4. s09-1: landed 2026-12-05, see fixed.md.
 5. s08-1 remainder: enum tags in stores (`self.dir = 2`) and in field and ordered compares. Three diffs, stores first.
 6. Sprint #92, F05-c: landed 2026-12-05, see fixed.md.
-7. Sprint #93, L04-b: a struct with a tuple field gets no layout. Two diffs: placement, then naming `arg0.pair.0`. Receivers excluded.
+7. Sprint #93, L04-b: landed 2026-12-05, see fixed.md; the receiver remainder is in issues.md.
 
 Verdicts only (in issues.md): s12-2, s08-3, s07-2.
 
