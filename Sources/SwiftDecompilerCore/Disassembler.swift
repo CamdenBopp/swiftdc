@@ -12705,6 +12705,9 @@ public struct Disassembler: Sendable {
         // Missing body summaries and demangled names are not external ABI
         // proof. Both receiver consumers use the same exact loader binding.
         var importedStringReceiverSites: Set<UInt64> = []
+        /// The sites whose `self` is that proven String receiver: its two
+        /// words render as one String, never as a pair of words.
+        var stringReceiverSelfSites: Set<UInt64> = []
         /// The calls bound to a function of a library the system does not
         /// ship, whose build this image holds no record of.
         // The imported structs whose defining library shows them passed by
@@ -13870,9 +13873,17 @@ public struct Disassembler: Sendable {
                     let hasContextRole = receiverSummary.map { $0.provenEntryRegisterReads & (1 << 20) != 0 } ?? false
                     if selfValueBySite[address] == nil, !hasContextRole, leadingLayout?.unplaced == 0, !isGeneric {
                         if importedStringReceiverSites.contains(address), integer == 2 {
+                            // The receiver, not a second argument: listed
+                            // after the formal, `"lit".hasPrefix(s)` read
+                            // `hasPrefix(?, "lit")` and `s.hasPrefix("pre")`
+                            // read `hasPrefix("pre", ?)`, and nothing said
+                            // which side is `self`. Unknown, it is still
+                            // there: `hasPrefix(self: ?, "pre")`.
                             let raw = (integer ..< integer + 2).map { $0 < values.count ? values[$0] : .unknown }
-                            following = [stringReceiver(raw)]
-                            followingTypes = ["Swift.String"]
+                            let value = stringReceiver(raw)
+                            selfValueBySite[address] = value
+                            valueSelfBySite[address] = value
+                            stringReceiverSelfSites.insert(address)
                         } else if let summary = receiverSummary, let receiver, receiver.floats == 0,
                                   receiver.integers > 0, integer + receiver.integers <= 8,
                                   (integer ..< integer + receiver.integers).allSatisfy({ summary.provenEntryRegisterReads & (1 << $0) != 0 }) {
@@ -15027,6 +15038,17 @@ public struct Disassembler: Sendable {
             resolver.name(at: address) ?? objcIndex?.classObjectNames[address]
                 ?? asyncFunctionPointerName(at: address) ?? "0x" + String(address, radix: 16)
         }
+        /// A call's `self` as it prints after `self: `. A proven String
+        /// receiver's two words are one String: its literal, its field of
+        /// self, or the call that returned it.
+        func renderSelf(_ value: AbstractValue, at site: UInt64, depth: Int) -> String {
+            guard stringReceiverSelfSites.contains(site), case .aggregate(let words) = value, words.count == 2,
+                  let text = swiftStringLiteral(words[0], words[1])
+                    ?? selfStringField(words[0], words[1])
+                    ?? stringCallResult(words[0], words[1]).map({ renderValue(.callResult($0), depth: depth) })
+            else { return renderValue(value, depth: depth) }
+            return text
+        }
         func renderValue(_ rawValue: AbstractValue, depth: Int) -> String {
             // Precision is consumed by physical projections, not printed.
             // Peel it without another renderer frame: a chain of FP calls
@@ -15451,7 +15473,7 @@ public struct Disassembler: Sendable {
                     callee: callee, arguments: arguments, takesCommand: !directObjCSites.contains(addr)) {
                     return send.rendered
                 }
-                let parts = selfValueBySite[addr].map { ["self: \(renderValue($0, depth: depth + 1))"] } ?? []
+                let parts = selfValueBySite[addr].map { ["self: \(renderSelf($0, at: addr, depth: depth + 1))"] } ?? []
                 return "\(displayCallee(callee, at: addr))(\((parts + arguments).joined(separator: ", ")))"
             }
         }
@@ -15592,7 +15614,7 @@ public struct Disassembler: Sendable {
             // the call: the exits passed none, and the 9 in x2 vanished from
             // `return W.take(?)`. Only those words: an x20 `self` the tracer
             // records for a site stays on the paths that already showed it.
-            let selfText = selfText ?? site.flatMap { valueSelfBySite[$0] }.map { renderValue($0, depth: depth + 1) }
+            let selfText = selfText ?? site.flatMap { site in valueSelfBySite[site].map { renderValue($0, depth: depth + 1) } }
             let parts = (selfText.map { ["self: \($0)"] } ?? []) + arguments
             return "\(site.map { displayCallee(callee, at: $0) } ?? DisassembledFunction.strippedCallee(callee))(\(parts.joined(separator: ", ")))"
         }
@@ -17705,7 +17727,7 @@ public struct Disassembler: Sendable {
                 // `return C.me()`, a call with no receiver.
                 let call = callExpression(
                     callee: callee, values: argumentsByAddress[insn.address] ?? [], site: insn.address,
-                    selfText: selfValueBySite[insn.address].map { renderValue($0, depth: 0) })
+                    selfText: selfValueBySite[insn.address].map { renderSelf($0, at: insn.address, depth: 0) })
                 let raw = AbstractValue.callResult(insn.address)
                 let projected = returnsNarrowInteger ? typedReturnValue(raw) : raw
                 if returnsNarrowInteger, projected != raw {
@@ -18201,7 +18223,7 @@ public struct Disassembler: Sendable {
                 )
             }
 
-            let selfText = selfValueBySite[insn.address].map { renderValue($0, depth: 0) }
+            let selfText = selfValueBySite[insn.address].map { renderSelf($0, at: insn.address, depth: 0) }
 
             let rendered: [String] = (argumentsByAddress[insn.address]).map { values in
                 // Clamp a fixed-ABI callee's arguments to its real arity before

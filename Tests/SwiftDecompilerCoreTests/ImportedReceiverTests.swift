@@ -55,10 +55,11 @@ private let importedReceiverFixtures = [
                 let call = try #require(function.instructions.first {
                     $0.controlFlow == .call && DisassembledFunction.calleeName(of: $0)?.contains("String.hasPrefix") == true
                 })
-                #expect(call.callSelf == nil, "\(path): \(name)")
-                #expect(call.callArguments == ["\"ab\"", "\"abc\""], "\(path): \(name)")
+                // The receiver's words follow the formal's: `"abc".hasPrefix("ab")`.
+                #expect(call.callSelf == "\"abc\"", "\(path): \(name)")
+                #expect(call.callArguments == ["\"ab\""], "\(path): \(name)")
                 for text in [function.renderPseudo(), function.renderStructured()] {
-                    #expect(text.contains("Swift.String.hasPrefix(\"ab\", \"abc\")"), Comment(rawValue: text))
+                    #expect(text.contains("Swift.String.hasPrefix(self: \"abc\", \"ab\")"), Comment(rawValue: text))
                     #expect(!text.contains("0x1238"), Comment(rawValue: text))
                 }
             }
@@ -115,8 +116,9 @@ private let importedReceiverFixtures = [
             // String.hasPrefix takes its receiver's words after the formal;
             // a Meter receiver is the method's value self.
             for (name, callee, expected, receiver) in [
-                ("_imported_string_prefix_paired", "String.hasPrefix", ["\"abc\"", "ImportedSelf.makeReceiverString()"], nil),
-                ("_imported_string_prefix_mismatched", "String.hasPrefix", ["\"abc\"", "?"], nil),
+                // The receiver is the bound result of makeReceiverString().
+                ("_imported_string_prefix_paired", "String.hasPrefix", ["\"abc\""], "r0"),
+                ("_imported_string_prefix_mismatched", "String.hasPrefix", ["\"abc\""], "?"),
                 ("_imported_scalar_receiver_word", "Meter.scaled", ["7"], "?"),
                 // The whole receiver is the bound result of makeReceiverScalar().
                 ("_imported_scalar_receiver_whole", "Meter.scaled", ["7"], "r0"),
@@ -131,7 +133,8 @@ private let importedReceiverFixtures = [
                 #expect(call.callArguments == expected, Comment(rawValue: function.renderPseudo()))
                 #expect(call.callSelf == receiver, Comment(rawValue: function.renderPseudo()))
                 if receiver == "r0" {
-                    #expect(function.renderPseudo().contains("let r0 = ImportedSelf.makeReceiverScalar()"),
+                    let maker = callee == "String.hasPrefix" ? "makeReceiverString" : "makeReceiverScalar"
+                    #expect(function.renderPseudo().contains("let r0 = ImportedSelf.\(maker)()"),
                             Comment(rawValue: function.renderPseudo()))
                 }
             }

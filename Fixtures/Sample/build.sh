@@ -1895,6 +1895,10 @@ $SWIFTC -O -parse-as-library -emit-library -module-name FrameSelf caller_frame_a
 $SWIFTC -Osize -parse-as-library -emit-library -module-name FrameSelf caller_frame_alias.swift "$CALLER_FRAME_ALIAS_TMP/entry.o" -o libCallerFrameAlias.size.dylib
 rm -rf "$CALLER_FRAME_ALIAS_TMP"
 
+echo "==> an imported String method's receiver, after its formals (stringreceiverlabel.swift, -Onone, -O and -Osize)"
+$SWIFTC -Onone -parse-as-library -emit-library -module-name ReceiverLabel stringreceiverlabel.swift -o libStringReceiverLabel.Onone.dylib
+$SWIFTC -O -parse-as-library -emit-library -module-name ReceiverLabel stringreceiverlabel.swift -o libStringReceiverLabel.O.dylib
+$SWIFTC -Osize -parse-as-library -emit-library -module-name ReceiverLabel stringreceiverlabel.swift -o libStringReceiverLabel.Osize.dylib
 echo "==> Imported receiver ABI and unchanged ordinary self (imported_receiver.swift/.s, -Onone/-O/-Osize)"
 IMPORTED_RECEIVER_TMP=$(mktemp -d)
 $CLANG -arch arm64 -mmacosx-version-min=15.0 -c imported_receiver.s -o "$IMPORTED_RECEIVER_TMP/entry.o"

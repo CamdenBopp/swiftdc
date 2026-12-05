@@ -61,6 +61,46 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-05: an imported String method labels its receiver
+
+**FIXED** (this commit; s09-1). `"prefix-literal-long".hasPrefix(s)`
+read `Swift.String.hasPrefix(?, "prefix-literal-long")` and
+`s.hasPrefix("pre")` read `hasPrefix("pre", ?)` at -Onone, -O and -Osize
+(stringreceiverlabel.swift): the receiver was listed after the formal
+with no label, so nothing said which side was `self`. Sweep item s09-1.
+The values were right; the role was missing.
+
+An imported `String.hasPrefix` takes its formal in x0 and x1 and its
+receiver in x2 and x3. `enrichCallArguments` appended the receiver to
+the argument list (`following`). It is now the site's `self`, and
+`renderSelf` prints its two words as one String where they are a
+literal, a stored String of self or one call's whole result; any other
+pair prints as its words. Only sites bound to the libswiftCore import
+are marked, so an in-image two-word struct keeps `self: (a, b)`.
+
+Blast radius against 3ad66554 (`Tools/blast-radius.sh --real --perf`):
+92 lines in the structured and pseudo views, 120 in the listing and 321
+in JSON, in 10 files. Every one is a `hasPrefix` call whose last
+argument became `self:`. In the new fixture, libImportedReceiver (three
+levels), libStringHighReceiver and libTfSelf; in the toolchain,
+`hasPrefix(self: ?, "TARGET_OS_")` in libSwiftIfConfig and its stripped
+twin. A receiver that is a call's result is now bound first (`let r0 =
+High.makeString(3)` then `hasPrefix(self: r0, "-")`) where it was
+spelled inside the argument list. Instructions +0.04% in total.
+
+Still open (issues.md, receiver-other-imports): `hasSuffix` and
+`lowercased()` show no receiver, and an in-image String extension method
+prints `()`.
+
+Verified: `anImportedStringReceiverIsLabelledIfPresent` (three levels),
+with the pins in `ImportedReceiverTests` and `StringArityTests` moved to
+the labelled form. `Tools/mutate.py work/s09/mutants.json`: ten mutants
+each seen red, among them the receiver not set as `self`, the site not
+marked, the mark not checked (a Pair whose words spell the small string
+"pre" printed as `"pre"`), and the literal, field and call-result
+spellings each dropped. Two render sites nothing reaches with a String
+receiver were left as they were. Suite: 2,774 tests.
+
 ## 2026-12-05: "no suspension point" is printed only on proof
 
 **FIXED** (3ad66554; OSIZEASYNC, the soundness half). An async

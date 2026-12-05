@@ -18,7 +18,7 @@ Seven read-only agents each reproduced one finding and proposed a diff in the se
 1. s03-2: landed 2026-12-04, see fixed.md.
 2. s16-1: landed 2026-12-04, see fixed.md.
 3. OSIZEASYNC: the header landed 2026-12-05, see fixed.md; the outlined await is in issues.md.
-4. s09-1: imported `String.hasPrefix` never labels its receiver. Diff prints a leading `self:`; four pinned tests change.
+4. s09-1: landed 2026-12-05, see fixed.md.
 5. s08-1 remainder: enum tags in stores (`self.dir = 2`) and in field and ordered compares. Three diffs, stores first.
 6. Sprint #92, F05-c: landed 2026-12-05, see fixed.md.
 7. Sprint #93, L04-b: a struct with a tuple field gets no layout. Two diffs: placement, then naming `arg0.pair.0`. Receivers excluded.
