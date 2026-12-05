@@ -61,6 +61,44 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-05: a global block literal names its invoke function
+
+**FIXED** (this commit; sprint #183, F11-a. Codex delivered the first
+patch and the fixture; the integrator reduced the proof and added three
+controls). A block that captures nothing is a constant in the image,
+and its address printed as a number: `dispatch_async(?, 0x4050)` in
+`libObjCGlobalBlocks.O2.dylib`, `[? enumerateObjectsUsingBlock:0x4070]`.
+It now reads `dispatch_async(?, block(__pass_dispatch_block_invoke))`,
+and `block(sub_838)` in the stripped image.
+
+`ReferenceResolver.globalBlockInvoke(at:)` names the invoke only where
+the image proves a global block at that exact address: the isa word is a
+chained bind of `__NSConcreteGlobalBlock` from libSystem, the flags word
+is plain bytes with `BLOCK_IS_GLOBAL` set, the invoke word is a fixed
+pointer to a function start, and the descriptor is a fixed pointer whose
+size word is at least a block header's 32 bytes. Anything short of that
+keeps the address. A stack block is sprint #186.
+
+Blast radius against efecd5db's binary: only the eight new
+`libObjCGlobalBlocks` images change, 56 lines in each of `--structured`
+and `--pseudo`, 60 in the listing, 176 in JSON. Every changed line is an
+address replaced by `block(<invoke>)` in a positive function. The
+controls print their address as before. Cost +0.08% instructions over
+4,708 renders.
+
+Verified: `fixedGlobalBlockHeadersNameTheirInvokeIfPresent` (eight
+images; eleven functions keep their address, among them a look-alike isa,
+an invoke in data, an invoke past a function start, flags without the
+global bit, flags under a fixup, a short descriptor, a writable literal,
+a writable descriptor, an interior address, the stack block class),
+`globalBlockInvokeRequiresAFunctionStartIfPresent`,
+`anotherLibrarysBlockClassSymbolNamesNoBlockIfPresent`. Sixteen
+mutations killed, one per proof: the isa bind, any library, any symbol
+of libSystem, the global flag, the fixup overlap, invoke and descriptor
+swapped each way, the function-start test, each storage test, each
+source of the descriptor size, its bound, and the render itself. Suite
+2,806 passed.
+
 ## 2026-12-05: an async header states a funclet total only where it is proven
 
 **FIXED** (efecd5db; issues.md async-header-undercount, found by the

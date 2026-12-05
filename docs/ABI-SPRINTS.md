@@ -268,7 +268,7 @@ moves up and the move is recorded here.
 | 180 | [O06-c](research/abi-sprints-2026-11-23/04-foreign-ownership.md) | Preserve signed-access temporary writeback | completeness | M | open |
 | 181 | [G07-d](research/abi-sprints-2026-11-23/02-generics-closures.md) | Preserve value-pack element addresses as an address array | completeness | M | open |
 | 182 | [A02-b](research/abi-sprints-2026-11-23/03-async-errors.md) | Admit byte-accurate scoped transport state | completeness | M | open |
-| 183 | [F11-a](research/abi-sprints-2026-11-23/04-foreign-ownership.md) | Identify a global block literal and its invoke target | completeness | M | open |
+| 183 | [F11-a](research/abi-sprints-2026-11-23/04-foreign-ownership.md) | Identify a global block literal and its invoke target | completeness | M | fixed in this commit: see [readiness](PRODUCTION-READINESS.md#2026-12-05-a-global-block-literal-names-its-invoke-function) |
 | 184 | [G07-e](research/abi-sprints-2026-11-23/02-generics-closures.md) | Gate one generic value-parameter role by descriptor version | completeness | S/M | open |
 | 185 | [A08-b](research/abi-sprints-2026-11-23/03-async-errors.md) | Establish one versioned switch-effect contract | completeness | M/L | open |
 | 186 | [F11-b](research/abi-sprints-2026-11-23/04-foreign-ownership.md) | Identify a stack block from reaching header stores | completeness | M | open |

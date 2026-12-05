@@ -2088,3 +2088,12 @@ echo "==> enum tags stored to and compared in enum-typed fields (enumstore.swift
 for opt in Onone O Osize; do
   $SWIFTC -parse-as-library -$opt -emit-library -module-name EnumStore enumstore.swift -o libEnumStore.$opt.dylib
 done
+
+echo "==> Objective-C global block literals and false headers (objcglobalblocks.m, -O0/-O1/-O2/-Os; objcglobalblocks_other.c binds another library's class symbol)"
+$CLANG -arch arm64 -O1 -fblocks -dynamiclib objcglobalblocks_support.c -o libObjCGlobalBlocksSupport.dylib -install_name @rpath/libObjCGlobalBlocksSupport.dylib
+for opt in O0 O1 O2 Os; do
+  $CLANG -arch arm64 -fobjc-arc -fblocks -$opt -dynamiclib -framework Foundation objcglobalblocks.m -L. -lObjCGlobalBlocksSupport -o libObjCGlobalBlocks.$opt.dylib
+  strip -x -o libObjCGlobalBlocks.$opt.stripped.dylib libObjCGlobalBlocks.$opt.dylib
+done
+$CLANG -arch arm64 -O1 -dynamiclib objcglobalblocks_fakeruntime.c -o libObjCGlobalBlocksFakeRuntime.dylib -install_name @rpath/libObjCGlobalBlocksFakeRuntime.dylib
+$CLANG -arch arm64 -O1 -dynamiclib objcglobalblocks_other.c -L. -lObjCGlobalBlocksFakeRuntime -o libObjCGlobalBlocksOther.dylib

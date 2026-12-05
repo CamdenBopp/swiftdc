@@ -6470,6 +6470,60 @@ public struct Disassembler: Sendable {
         /// on the first lookup and shared by every copy of the resolver.
         let enumAccessors = MetadataSymbolizer.EnumAccessorIndex()
 
+        /// The linker's function starts, read on the first block lookup and
+        /// shared by every copy of the resolver.
+        let blockInvokeStarts = BlockInvokeStarts()
+
+        /// BLOCK_IS_GLOBAL (Block_private.h): the literal is static storage.
+        private static let blockIsGlobal: UInt32 = 1 << 28
+        /// `struct Block_layout` up to its descriptor pointer: isa, flags,
+        /// reserved, invoke, descriptor. A descriptor's size is never less.
+        private static let blockHeaderBytes: UInt64 = 32
+        /// Where a two-level image's block classes come from.
+        private static let blockRuntimeLibrary = "/usr/lib/libSystem.B.dylib"
+
+        /// The invoke function of the global block literal at `address`, or
+        /// nil where the image does not prove one there.
+        ///
+        /// `struct Block_layout { void *isa; int flags; int reserved;
+        /// invoke; descriptor; }` (Block_private.h). Proven only when all of
+        /// it is fixed by the image: the isa slot is a strong zero-addend
+        /// bind of `__NSConcreteGlobalBlock` from libSystem; the flags word
+        /// is plain bytes with BLOCK_IS_GLOBAL set; the invoke slot lies in
+        /// memory dyld leaves read-only and is a rebase to an address
+        /// LC_FUNCTION_STARTS lists; and the descriptor slot is a rebase to
+        /// read-only bytes whose size word covers the header. A struct that
+        /// only looks like a block (another isa, or another library's
+        /// symbol of that name), a literal in writable data (the program
+        /// can replace its invoke), a flags word that is itself a fixup, a
+        /// descriptor the program can rewrite, and an invoke that is no
+        /// function start all decline.
+        func globalBlockInvoke(at address: UInt64) -> UInt64? {
+            guard holdsFixedPointer(at: address &+ 16),
+                  let isaOffset = machO.fileOffset(of: address),
+                  let isa = chainedFixups.validatedFunctionReference(at: UInt64(isaOffset), in: machO),
+                  isa.rawSymbol == "__NSConcreteGlobalBlock", isa.libraryName == Self.blockRuntimeLibrary,
+                  let flags = plainBits(at: address &+ 8, as: UInt32.self), flags & Self.blockIsGlobal != 0,
+                  let invoke = pointerTarget(at: address &+ 16),
+                  blockInvokeStarts.contains(invoke, in: machO),
+                  let descriptor = pointerTarget(at: address &+ 24),
+                  let size = literalWord(at: descriptor &+ 8)
+                    ?? (holdsFixedPointer(at: descriptor &+ 8) ? plainBits(at: descriptor &+ 8, as: UInt64.self) : nil),
+                  size >= Self.blockHeaderBytes
+            else { return nil }
+            return invoke
+        }
+
+        /// The bytes the file holds at `address`, where no part of them is
+        /// a fixup: a fixup's bytes on disk are its encoding, not a value.
+        /// Whether the program can rewrite them is the caller's question.
+        private func plainBits<Word: FixedWidthInteger>(at address: UInt64, as type: Word.Type) -> Word? {
+            guard let offset = machO.fileOffset(of: address).flatMap({ Int(exactly: $0) }),
+                  !chainedFixups.overlapsPointer(at: UInt64(offset), bytes: MemoryLayout<Word>.size, in: machO)
+            else { return nil }
+            return UnrecordedTypes.read(offset, as: Word.self, in: machO)
+        }
+
         /// `@"literal"` for a `__cfstring` entry.
         ///
         /// Layout is `struct __NSConstantString { void *isa; int32 flags; int32 _;
@@ -6908,6 +6962,22 @@ public struct Disassembler: Sendable {
                 ($0.value >= 0x20 && $0.value < 0x7f) || [9, 10, 13].contains($0.value)
             }) else { return nil }
             return s.count > 48 ? escapedLiteralText(String(s.prefix(48))) + "…" : escapedLiteralText(s)
+        }
+    }
+
+    /// The addresses LC_FUNCTION_STARTS lists, for the question "is this
+    /// block's invoke pointer a function": the linker's own record, not the
+    /// segmentation's boundaries, which symbols and guesses add to.
+    final class BlockInvokeStarts: @unchecked Sendable {
+        private let lock = NSLock()
+        private var starts: Set<UInt64>?
+
+        func contains(_ address: UInt64, in machO: MachOFile) -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            let built = starts ?? Set(Disassembler.linkerFunctionStarts(of: machO))
+            starts = built
+            return built.contains(address)
         }
     }
 
@@ -15109,7 +15179,17 @@ public struct Disassembler: Sendable {
         /// a debug build before the depth bound was reached.
         func renderAddress(_ address: UInt64) -> String {
             resolver.name(at: address) ?? objcIndex?.classObjectNames[address]
-                ?? asyncFunctionPointerName(at: address) ?? "0x" + String(address, radix: 16)
+                ?? asyncFunctionPointerName(at: address) ?? globalBlockName(at: address)
+                ?? "0x" + String(address, radix: 16)
+        }
+        /// `block(<invoke>)` for the address of a global block literal the
+        /// image proves (`ReferenceResolver.globalBlockInvoke`). The value
+        /// is the block object, so it is not spelled as its invoke function
+        /// alone: that is what a C function pointer argument prints as.
+        func globalBlockName(at address: UInt64) -> String? {
+            guard let invoke = resolver.globalBlockInvoke(at: address),
+                  let name = resolver.name(at: invoke) else { return nil }
+            return "block(\(name))"
         }
         /// A call's `self` as it prints after `self: `. A proven String
         /// receiver's two words are one String: its literal, its field of
