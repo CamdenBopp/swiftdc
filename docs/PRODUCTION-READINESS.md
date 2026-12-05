@@ -63,7 +63,7 @@ results do not replace previously recorded release performance measurements.
 
 ## 2026-12-05: an async header states a funclet total only where it is proven
 
-**FIXED** (this commit; issues.md async-header-undercount, found by the
+**FIXED** (efecd5db; issues.md async-header-undercount, found by the
 generated fixtures of 2026-12-05 and minimised by the checker).
 `asyncHeaderLine` printed the length of the recovered chain as the
 function's count: `// async function: 1 resume funclet(s): resume #1
