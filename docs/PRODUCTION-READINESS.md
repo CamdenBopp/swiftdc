@@ -61,6 +61,28 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-04: a two-word message result stored into an ivar at -O0
+
+**FIXED** (this commit; remainder of sprint F08-e). `_kept = [self
+pairFrom:x]` at -O0 spills both members to adjacent slots and moves them
+as one vector: `str x0, [sp, #8]; str x1, [sp, #0x10]; ldur q0, [sp,
+#8]; str q0, [x8, #0x10]`. It rendered `self->_kept = …` where -O1 and
+-Os, which store with `stp x0, x1`, already named the send (fixture
+objcpairforward.m, `keep:`, `keepTwice:`, `keepAndReturn:`).
+
+The tracer already carries the vector as an aggregate of its two words.
+The field store now reads a one-register 16-byte store whose two lanes
+are the first and second member of one send, in order, into an ivar of
+two longs, as that send: `self->_kept = r0`. Crossed lanes, a changed
+member (`keepBumped:`), a two-double send and a field that is not two
+longs stay `= …`.
+
+Measured with `Tools/blast-radius.sh <459287d8> <new> <out> --real
+--perf`: one file, the fixture at -O0, eight lines in each of the
+structured, pseudo and listing views and 16 in JSON: the four stores of
+those three methods. Cost -0.03% instructions, +0.09% footprint.
+Mutations: 4 run, 4 killed. Enforcing suite: 2,753 tests.
+
 ## 2026-12-04: sprint F08-e, a two-word message result handed on whole
 
 **FIXED** (459287d8; sprint F08-e, queue row 245). `- (FWPair)forward:(long)x

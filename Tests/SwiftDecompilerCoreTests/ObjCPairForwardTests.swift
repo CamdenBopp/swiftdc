@@ -76,13 +76,18 @@ func aWholeTwoWordSendResultIsReturnedIfPresent(image: String) async throws {
 }
 
 /// Stored whole into an ivar of two longs: `stp x0, x1, [x19, #off]` at
-/// -O1 and -Os. -O0 goes through a vector register and stays `…`.
-@Test(arguments: ["libObjCPairForward.O1.dylib", "libObjCPairForward.Os.dylib"])
+/// -O1 and -Os. At -O0 the two members are spilled to adjacent slots and
+/// moved as one vector (`ldur q0, [sp, #8]; str q0, [x8, #0x10]`), which
+/// read `self->_kept = …`.
+@Test(arguments: images)
 func aWholeTwoWordSendResultIsStoredIfPresent(image: String) async throws {
     guard let bodies = try await bodies(in: image) else { return }
     for body in try #require(bodies["-[FWBox keep:]"]) {
         #expect(body.contains("let r0 = [self pairFrom:arg0]") && body.contains("self->_kept = r0"),
                 "\(image):\n\(body)")
+    }
+    for body in try #require(bodies["-[FWBox keepAndReturn:]"]) {
+        #expect(body.contains("self->_kept = r0"), "\(image):\n\(body)")
     }
 }
 
@@ -104,7 +109,7 @@ func aPartialOrUnprovenTwoWordResultIsNotTheWholeSendIfPresent(image: String) as
         #expect(!body.contains("return ["), "\(image):\n\(body)")
     }
     for (name, store) in [("keepCrossed:", "self->_kept = …"), ("keepTagged:", "self->_tagged = …"),
-                          ("keepPointBits:", "self->_kept = …")] {
+                          ("keepPointBits:", "self->_kept = …"), ("keepBumped:", "self->_kept = …")] {
         for body in try #require(bodies["-[FWBox \(name)]"], "\(name)") {
             #expect(body.contains(store), "\(image) \(name):\n\(body)")
         }

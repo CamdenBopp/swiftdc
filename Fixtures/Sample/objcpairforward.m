@@ -52,6 +52,15 @@ __attribute__((noinline)) long fwTwo(long a, long b) { return a * 7 + b; }
 - (void)keep:(long)x { _kept = [self pairFrom:x]; }
 // TRUE: *out = [self pairFrom:x].
 - (void)keep:(long)x into:(FWPair *)out { *out = [self pairFrom:x]; }
+// Into an element of an array of pairs. TRUE: out[i] = [self pairFrom:x].
+- (void)keep:(long)x at:(long)i into:(FWPair *)out { out[i] = [self pairFrom:x]; }
+// The second element. TRUE: out[1] = [self pairFrom:x], 16 bytes at out + 16.
+- (void)keep:(long)x second:(FWPair *)out { out[1] = [self pairFrom:x]; }
+// Through a pointer, crossed and with one member changed. TRUE: {b, a}; {a, b + 1}.
+- (void)keepCrossed:(long)x into:(FWPair *)out { FWPair p = [self pairFrom:x]; *out = (FWPair){p.b, p.a}; }
+- (void)keepBumped:(long)x into:(FWPair *)out { FWPair p = [self pairFrom:x]; p.b += 1; *out = p; }
+// One member through a pointer. TRUE: *out = pairFrom(x).b.
+- (void)keepTail:(long)x into:(long *)out { *out = [self pairFrom:x].b; }
 // A local struct whose address escapes. TRUE: p = [self pairFrom:x]; fwConsume(&p).
 - (void)local:(long)x { FWPair p = [self pairFrom:x]; fwConsume(&p); }
 
@@ -92,6 +101,8 @@ __attribute__((noinline)) long fwTwo(long a, long b) { return a * 7 + b; }
 - (FWPair)mixed:(long)x { FWPair p = [self pairFrom:x], q = [self pairFrom:x + 1]; return (FWPair){p.a, q.b}; }
 // Stored crossed. TRUE: _kept = {b, a}.
 - (void)keepCrossed:(long)x { FWPair p = [self pairFrom:x]; _kept = (FWPair){p.b, p.a}; }
+// One member changed before the store. TRUE: _kept = {a, b + 1}.
+- (void)keepBumped:(long)x { FWPair p = [self pairFrom:x]; p.b += 1; _kept = p; }
 // Only one member stored. TRUE: _tail = pairFrom(x).b.
 - (void)keepTail:(long)x { _tail = [self pairFrom:x].b; }
 // A long handed on (already right today).

@@ -15661,6 +15661,14 @@ public struct Disassembler: Sendable {
                        ObjCArgumentABI.isTwoIntegerWords(ObjCArgumentABI.withoutMemberNames(type)) {
                         return "\(path) = \(renderValue(.callResult(site), depth: 0))"
                     }
+                    // The same two members packed into one vector register:
+                    // at -O0 the pair is spilled to two slots and moved with
+                    // `ldur q0, [sp, #8]; str q0, [x8, #0x10]`.
+                    if words.count == 1, case .aggregate(let lanes) = words[0], lanes.count == 2,
+                       let site = wholeTwoWordSend(lanes[0], lanes[1]),
+                       ObjCArgumentABI.isTwoIntegerWords(ObjCArgumentABI.withoutMemberNames(type)) {
+                        return "\(path) = \(renderValue(.callResult(site), depth: 0))"
+                    }
                     return "\(path) = …"
                 default:
                     break
