@@ -63,7 +63,7 @@ results do not replace previously recorded release performance measurements.
 
 ## 2026-12-05: a global block literal names its invoke function
 
-**FIXED** (this commit; sprint #183, F11-a. Codex delivered the first
+**FIXED** (535b4c66; sprint #183, F11-a. Codex delivered the first
 patch and the fixture; the integrator reduced the proof and added three
 controls). A block that captures nothing is a constant in the image,
 and its address printed as a number: `dispatch_async(?, 0x4050)` in
