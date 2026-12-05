@@ -63,7 +63,7 @@ results do not replace previously recorded release performance measurements.
 
 ## 2026-12-05: a tag stored to an enum field reads as its case
 
-**FIXED in part** (this commit; sweep item s08-1, stores; from the enum
+**FIXED in part** (b630af8f; sweep item s08-1, stores; from the enum
 agent's diff).
 A no-payload enum's value is its case's tag, the declaration index, not
 its raw value. `dir = .south` of `enum Dir: Int { case north = 1, east,
