@@ -11,12 +11,9 @@ Each entry says: the id and where it came from, when it started, what was
 reproduced and on which binary, the change so far and the files it
 touches, what has been verified, and what is left.
 
-## Sprint #124 and #120 (nullary): a bound objc_storeStrong (super init 03)
+## Handed to Codex
 
-- Source: third patch from the Codex thread (`work/control-flow-lab/superinit/03.patch`), adapted. Stages 01 and 02 landed 2026-12-05 (fixed.md).
-- State 2026-12-05: applied in the tree with seven mutants seen red. Its first suite run failed 29 pins of `[? …]` receivers in six ARC -O0 test files; each new receiver was checked against its source and the pins moved. Release build and blast radius done (190 structured lines, 16 files, all read).
-- Left: the full suite with the moved pins, commit, gate.
-- Handed to Codex 2026-12-05: tuple-receiver-element (issues.md), delivery expected in its worktree under `work/control-flow-lab/tuple-receiver/`.
+- 2026-12-05: tuple-receiver-element (issues.md), delivery expected in its worktree under `work/control-flow-lab/tuple-receiver/`.
 
 ## s06-1: a consuming value self's fields across a call (Codex, compiler-arc-values)
 

@@ -63,7 +63,7 @@ results do not replace previously recorded release performance measurements.
 
 ## 2026-12-05: a bound objc_storeStrong writes its frame slot
 
-**FIXED** (this commit; sprint #124, and the nullary half of #120).
+**FIXED** (55f2441e; sprint #124, and the nullary half of #120).
 Under ARC at -O0 every strong local is written by
 `objc_storeStrong(&local, value)`. The tracer took the call as opaque:
 the local's address escaped, the frame's facts were lost, and nothing
