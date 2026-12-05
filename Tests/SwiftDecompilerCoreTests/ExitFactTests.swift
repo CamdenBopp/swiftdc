@@ -71,6 +71,9 @@ private func isStatementNote(_ note: String) -> Bool {
     if note.hasPrefix("await hop_to_executor(") { return true }
     if note.hasPrefix("self = ") { return true }
     if note.range(of: #"^mem\d+\["#, options: .regularExpression) != nil { return true }
+    // A whole call result stored into a local whose address is passed on:
+    // `let local_30 = r0`.
+    if note.range(of: #"^let local_[0-9a-f]+ = r\d+$"#, options: .regularExpression) != nil { return true }
     if note.range(of: #"^arg\d+\.\S+ = "#, options: .regularExpression) != nil { return true }
     // What a straight-line loop's registers become on each lap:
     // `x0 = (x0 + mem64[x8]); x8 = (x8 + 8)`.

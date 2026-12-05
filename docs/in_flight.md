@@ -16,6 +16,13 @@ touches, what has been verified, and what is left.
 - Finished Codex deliveries the integrator has not looked at yet: `compiler-objc-async` (`work/objc-async/rebased`), `compiler-objc-behavior`. `compiler-objc-blocks` is still being worked on.
 - 2026-12-05: tuple-receiver-element (issues.md), delivery expected in its worktree under `work/control-flow-lab/tuple-receiver/`.
 
+## escaped-local-store, toward #245 (Codex, compiler-objc-behavior)
+
+- Source: issues.md `escaped-local-store`; Codex's `work/objc-behavior/01.patch` and `02.patch`, based on 849e1381. Taken up 2026-12-05 on 4ee87465.
+- Reported by Codex: `-[FWBox localSend:]` in `libObjCPairForward.O1.dylib` and `.Os` stores a whole pair result with one `stp` and passes the slot's address to the next send; the store is not printed. 01 prints `let r0 = [self pairFrom:arg0]`, `let local_30 = r0`. 02 does the same for the two adjacent `str` of -O0, and has one surviving mutant (the adjacent-slot guard).
+- 01, state 2026-12-05: applied and simplified in the main tree (uncommitted). Six conditions of the delivery had no test that failed without them and were removed; controls `localStoreBetween:` and `localLater:` added; six mutations killed (`work/si/m-pair1d.json`). First suite run failed only `exitFactsMatchTheirAnnotationsOnTheFixturesIfPresent`, whose note reader did not know `let local_30 = r0`; taught, second suite running (`work/si/pair-suite2.log`). Blast radius read: 6 lines, all `localSend:`. Docs written.
+- Left: commit 01 when the suite is green, gate; then 02 (-O0, two `str`) the same way, with a test for its surviving adjacent-slot guard or without that guard.
+
 ## Agent investigations, dispatched 2026-12-04
 
 Seven read-only agents each reproduced one finding and proposed a diff in the session scratchpad (`agents/<name>/`, with `REPORT.md` or `INTEGRATOR-NOTES.md`). None of the diffs has been compiled. All seven reported on 2026-12-04; the integrator has checked only s03-2 so far. Each lands as its own item, built, tested and mutated by the integrator, in this order (soundness first):

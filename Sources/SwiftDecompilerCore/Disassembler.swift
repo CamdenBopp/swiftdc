@@ -17421,6 +17421,36 @@ public struct Disassembler: Sendable {
         for write in analysis.memoryWrites.values where write.kind == "address" {
             if let site = wholeTwoWordSendStored(by: write) { storedCalls.insert(site) }
         }
+        // A whole pair a typed message returns, stored by one `stp` into a
+        // frame slot whose address the next call takes, is that local's
+        // initialisation and no dead spill: `stp x0, x1, [sp]; mov x2, sp;
+        // bl objc_msgSend$take:` is `let local_30 = r0`. Only in a body
+        // with no branch, where the store's scope needs no proof, only when
+        // nothing is written between the store and the call, and only the
+        // very next call: one in between could reach the local through an
+        // address taken earlier.
+        let straightLineLocalPair = !function.instructions.contains {
+            $0.controlFlow == .branch || $0.controlFlow == .conditionalBranch
+        }
+        var escapedLocalPairStores: [UInt64: (site: UInt64, name: String)] = [:]
+        for (storeAddress, write) in analysis.memoryWrites where write.kind == "frame" {
+            guard straightLineLocalPair,
+                  case .frame(let base) = write.base,
+                  let site = wholeTwoWordSendStored(by: write),
+                  let storeIndex = instructionIndexByAddress[storeAddress]
+            else { continue }
+            let (slot, overflow) = base.addingReportingOverflow(write.displacement)
+            guard !overflow else { continue }
+            for next in function.instructions.dropFirst(storeIndex + 1) {
+                if analysis.memoryWrites[next.address] != nil { break }
+                guard next.controlFlow == .call else { continue }
+                if argumentsByAddress[next.address]?.contains(.frame(slot)) == true {
+                    escapedLocalPairStores[storeAddress] = (site, renderValue(.frame(slot), depth: 0))
+                    storedCalls.insert(site)
+                }
+                break
+            }
+        }
         reusedResultSites = Set(reusedCalls).subtracting(wordSites)
         for (index, site) in wordSites.union(reusedCalls).union(storedCalls).sorted().enumerated() {
             boundResultSites[site] = "r\(index)"
@@ -17754,6 +17784,11 @@ public struct Disassembler: Sendable {
             if let detail = insn.detail, ValueTracer.plainStoreIDs.contains(detail.id.rawValue) {
                 let level: String
                 if let write = analysis.memoryWrites[insn.address] {
+                    let escapedLocal = escapedLocalPairStores[insn.address].flatMap { local -> String? in
+                        guard let result = boundResultSites[local.site] else { return nil }
+                        return "let \(local.name) = \(result)"
+                    }
+                    if let escapedLocal { noteStatement(.assignment(escapedLocal)) }
                     let shown = write.kind == "address"
                         || (write.kind == "result" && !(signatureKnown && everyExitRendersResult))
                     // A store to the function's own frame that updates the

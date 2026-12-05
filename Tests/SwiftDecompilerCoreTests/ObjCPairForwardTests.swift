@@ -17,6 +17,47 @@ private func bodies(in image: String) async throws -> [String: [String]]? {
 
 private func count(_ needle: String, in text: String) -> Int { text.components(separatedBy: needle).count - 1 }
 
+/// At -O1/-Os the two words of pairFrom: are stored together in a private
+/// frame slot, whose address the following typed take: message receives.
+/// The local's initialization is part of the behavior, not a dead spill.
+@Test(arguments: ["libObjCPairForward.O1.dylib", "libObjCPairForward.Os.dylib"])
+func aWholePairSendStoredIntoAnEscapedLocalIsShownIfPresent(image: String) async throws {
+    guard let bodies = try await bodies(in: image) else { return }
+    for body in try #require(bodies["-[FWBox localSend:]"]) {
+        #expect(body.contains("let r0 = [self pairFrom:arg0]"), "\(image):\n\(body)")
+        #expect(body.contains("let local_30 = r0"), "\(image):\n\(body)")
+        #expect(body.contains("[self take:local_30]"), "\(image):\n\(body)")
+        #expect(count("pairFrom:", in: body) == 1, "\(image):\n\(body)")
+    }
+    for name in ["localCrossed:", "localBumped:"] {
+        for body in try #require(bodies["-[FWBox \(name)]"]) {
+            #expect(body.contains("[self pairFrom:arg0]"), "\(image) \(name):\n\(body)")
+            #expect(!body.contains("let local_30 = "), "\(image) \(name):\n\(body)")
+            #expect(body.contains("[self take:local_30]"), "\(image) \(name):\n\(body)")
+        }
+    }
+    for body in try #require(bodies["-[FWBox localOther:]"]) {
+        #expect(body.contains("[self pairFrom:arg0]"), "\(image):\n\(body)")
+        #expect(body.contains("[self take:local_30]"), "\(image):\n\(body)")
+        #expect(!body.contains("let local_40 = "), "the send receives another local: \(image):\n\(body)")
+    }
+    // An ivar written between the store and the send: nothing after the
+    // first write is looked at.
+    for body in try #require(bodies["-[FWBox localStoreBetween:]"]) {
+        #expect(body.contains("self->_tail = arg0") && body.contains("[self take:local_30]"), "\(image):\n\(body)")
+        #expect(!body.contains("let local_30 = "), "\(image):\n\(body)")
+    }
+    // Another send between the store and the one that takes the address.
+    for body in try #require(bodies["-[FWBox localLater:]"]) {
+        #expect(body.contains("[self oneFrom:arg0]") && body.contains("[self take:local_30]"), "\(image):\n\(body)")
+        #expect(!body.contains("let local_30 = "), "\(image):\n\(body)")
+    }
+    for body in try #require(bodies["-[FWBox localBranch:flag:]"]) {
+        #expect(body.contains("[self pairFrom:arg0]"), "\(image):\n\(body)")
+        #expect(!body.contains("let local_30 = "), "branch scope is unproven: \(image):\n\(body)")
+    }
+}
+
 /// A two-word send followed by a selector-stub send was not printed at
 /// all: `[self pairFrom:x]; return [self oneFrom:x];` read `return [self
 /// oneFrom:arg0]` at -O1 and -Os. The second member the first send left

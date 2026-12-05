@@ -66,6 +66,36 @@ __attribute__((noinline)) long fwTwo(long a, long b) { return a * 7 + b; }
 
 // A local struct handed to a method by address. TRUE: p = [self pairFrom:x]; [self take:&p].
 - (void)localSend:(long)x { FWPair p = [self pairFrom:x]; [self take:&p]; }
+// A different pair is materialized after the send. Neither the crossed
+// members nor a changed member are the whole result of pairFrom:.
+- (void)localCrossed:(long)x { FWPair p = [self pairFrom:x]; FWPair q = {p.b, p.a}; [self take:&q]; }
+- (void)localBumped:(long)x { FWPair p = [self pairFrom:x]; p.b += 1; [self take:&p]; }
+// An ivar is written between the pair's store and the send that takes
+// its address. TRUE: p = [self pairFrom:x]; _tail = x; [self take:&p]. The
+// local rule looks no further than the first write, so it declines.
+- (void)localStoreBetween:(long)x { FWPair p = [self pairFrom:x]; _tail = x; [self take:&p]; }
+// Another send sits between the pair's store and the send that takes its
+// address. TRUE: p = [self pairFrom:x]; [self oneFrom:x]; [self take:&p].
+// Only the very next call is looked at, so the local rule declines.
+- (void)localLater:(long)x { FWPair p = [self pairFrom:x]; [self oneFrom:x]; [self take:&p]; }
+// The next send receives `other`, not the pair just returned. The later C
+// call keeps that result local live, so the two frame addresses differ.
+- (void)localOther:(long)x {
+    FWPair other = {7, 8};
+    FWPair p = [self pairFrom:x];
+    [self take:&other];
+    fwConsume(&p);
+}
+// The whole pair is materialized on only one CFG path. The straight-line
+// local rule must decline until it proves the binding's scope at a join.
+- (void)localBranch:(long)x flag:(BOOL)flag {
+    if (flag) {
+        FWPair p = [self pairFrom:x];
+        [self take:&p];
+    } else {
+        [self oneFrom:x];
+    }
+}
 - (void)take:(FWPair *)p { p->a = 0; }
 // The pair handed on by value: x2 and x3. TRUE: [self takePair:[self pairFrom:x]].
 - (void)passOn:(long)x { [self takePair:[self pairFrom:x]]; }

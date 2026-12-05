@@ -61,6 +61,50 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-05: a pair result stored to a local the next call takes
+
+**FIXED in part** (this commit; issues.md `escaped-local-store`, toward
+sprint #245; delivered by Codex).
+`FWPair p = [self pairFrom:x]; [self take:&p];` is `bl
+objc_msgSend$pairFrom:; stp x0, x1, [sp]; mov x2, sp; bl
+objc_msgSend$take:` at -O1 and -Os. No frame store is printed, so
+`-[FWBox localSend:]` read `[self pairFrom:arg0]` and `[self
+take:local_30]` with nothing joining them.
+
+A frame store of a send's whole two-word result is now printed when the
+very next call takes that slot's exact address: `let r0 = [self
+pairFrom:arg0]`, `let local_30 = r0`, `[self take:local_30]`. Only in a
+body with no branch, and only when nothing is written between the store
+and the call.
+
+Against the delivery, six conditions were removed because no test
+failed without them (the send before the store, the private-frame
+range, the `objc_msgSend$` consumer, a five-instruction window, the
+store's shape, a second proof of the result) and two controls were
+added. The fact-against-note test needed the new note's shape
+(`let local_30 = r0`); the first suite run failed on that alone.
+
+Controls, each pinned at -O1 and -Os: the members crossed
+(`localCrossed:`), one member changed (`localBumped:`), another local's
+address passed (`localOther:`), a body with a branch
+(`localBranch:flag:`), an ivar written in between
+(`localStoreBetween:`), another send in between (`localLater:`).
+
+Blast radius against 4ee87465's binary, four views: 2 files, 6
+structured lines, all in `localSend:` at -O1 and -Os. No swift-syntax
+line moved. Cost: -0.03% instructions over 4,624 renders.
+
+Left open in `escaped-local-store`: the two `str` of -O0 (Codex's
+02.patch, next), a one-word result or a computed value stored to an
+escaping local, and a C call as the consumer (`fwConsume(…)` has no
+proven arguments).
+
+Verified: `aWholePairSendStoredIntoAnEscapedLocalIsShownIfPresent`. Six
+mutations killed: the statement omitted, any frame address taken as the
+slot, a body with branches allowed, a write in between ignored, any
+later call taken for the next, a store that is no whole result
+accepted. Suite 2,793 passed.
+
 ## 2026-12-05: a boxed BOOL argument reads @YES or @NO
 
 **FIXED** (014cf0c0; part of sweep item s17-5, delivered by Codex).
