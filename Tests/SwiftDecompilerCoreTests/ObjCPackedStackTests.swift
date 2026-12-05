@@ -29,6 +29,7 @@ func packedStackArgumentsAreReadOnlyFromTheirOwnStoreIfPresent(path: String) asy
     guard FileManager.default.fileExists(atPath: path) else { return }
     let optimized = path.hasSuffix(".opt.dylib")
     let found = try await sends(in: path)
+    let receiver = optimized ? "?" : "arg0"
     let expected: [String: String] = [
         // -O0 stores g and h apart: g's own four-byte store is g. h at sp+4
         // is not read from the eight-byte slots.
@@ -37,10 +38,12 @@ func packedStackArgumentsAreReadOnlyFromTheirOwnStoreIfPresent(path: String) asy
             : "return [self ints:1 b:2 c:3 d:4 e:5 f:6 g:7 h:?]",
         "-[Packer sendLongs]": "return [self longs:1 b:2 c:3 d:4 e:5 f:6 g:7 h:8]",
         "-[Packer sendMixed]": "return [self mixed:1 b:2 c:3 d:4 e:5 f:6 g:7 h:8]",
-        "_untypedInts": "[? ints:1 b:2 c:3 d:4 e:5 f:6 g:? h:?]",
-        "_untypedLongs": "[? longs:1 b:2 c:3 d:4 e:5 f:6 g:7 h:8]",
-        "_untypedMixed": "[? mixed:1 b:2 c:3 d:4 e:5 f:6 g:7 h:8]",
-        "_untypedPairs": "[? pairs:1 b:2 c:3 d:4 e:5 f:6 g:? h:?]",
+        // -O0 under ARC keeps the receiver in a strong local, whose
+        // bound objc_storeStrong stores the first parameter there.
+        "_untypedInts": "[\(receiver) ints:1 b:2 c:3 d:4 e:5 f:6 g:? h:?]",
+        "_untypedLongs": "[\(receiver) longs:1 b:2 c:3 d:4 e:5 f:6 g:7 h:8]",
+        "_untypedMixed": "[\(receiver) mixed:1 b:2 c:3 d:4 e:5 f:6 g:7 h:8]",
+        "_untypedPairs": "[\(receiver) pairs:1 b:2 c:3 d:4 e:5 f:6 g:? h:?]",
     ]
     for (name, send) in expected.sorted(by: { $0.key < $1.key }) {
         #expect(found[name] == send, "\(path) \(name): \(found[name] ?? "no send")")

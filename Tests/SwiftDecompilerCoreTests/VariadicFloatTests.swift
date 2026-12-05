@@ -18,7 +18,7 @@ import Foundation
         let expected = [
             #"[NSString stringWithFormat:@"%f", 1.5]"#,
             // n and o are vfMixed's parameters; -O2 keeps them from entry.
-            level == "O0" ? #"[NSString stringWithFormat:@"%ld %f %@ %g", ?, 2.25, ?, 0.1]"#
+            level == "O0" ? #"[NSString stringWithFormat:@"%ld %f %@ %g", arg0, 2.25, ?, 0.1]"#
                 : #"[NSString stringWithFormat:@"%ld %f %@ %g", arg0, 2.25, arg1, 0.1]"#,
             #"[NSString stringWithFormat:@"%f %f %f", 1e+300, 123456789.125, 1e-07]"#,
             // An infinity, a NaN and a subnormal keep their bits.

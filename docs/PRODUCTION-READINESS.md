@@ -61,6 +61,34 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-05: a bound objc_storeStrong writes its frame slot
+
+**FIXED** (this commit; sprint #124, and the nullary half of #120).
+Under ARC at -O0 every strong local is written by
+`objc_storeStrong(&local, value)`. The tracer took the call as opaque:
+the local's address escaped, the frame's facts were lost, and nothing
+read back from a strong local was known. `-[SISub initWithN:]` read
+`objc_storeStrong(local_18, [super init])`, `mem64[x9 + 0x8] = arg0`,
+`return ?`, and a C function's `[o take:3 and:4]` read
+`[? take:3 and:4]`. A call bound to the imported `objc_storeStrong`
+whose x0 is one exact frame address now stores its x1 at that word and
+keeps the address private. The release it ends with can run a `dealloc`,
+so a slot that an earlier escaped address reaches holds nothing
+afterwards. The word it releases counts as a read of a call's result
+when that is what the slot held, which lets the adoption proof through.
+Now `self = [super init]`, `self->_x = arg0`, `return self` for
+`initWithN:` at ARC -O0 and for `-[SDFactory initWithLimit:]`. A
+non-nullary super send at ARC -O0 (`initWithX:`, `initViaLocal:`) still
+declines, because its stack arguments are not proven; its result is
+bound and returned (`let r0 = [super initWithX:?] … return r0`). Blast
+radius against 47c7ce3b: 190 structured lines in 16 files, all ARC -O0
+Objective-C fixtures: receivers and arguments reloaded from strong
+locals are named (`[arg0 mix:5 with:9]`, `NSLog(@"%@", arg0)`,
+`[arg0 performSelector:arg1 withObject:arg2 afterDelay:?]`), and
+results stored to a strong local are returned. No toolchain line moved.
+Instructions -0.11%. Pins in six test files moved from `[? …]` to the
+proven receiver.
+
 ## 2026-12-05: a reload of the super result adopts it at MRC -O0
 
 **FIXED** (47c7ce3b; toward sprint #120). At -O0 without ARC the

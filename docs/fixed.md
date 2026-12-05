@@ -13,6 +13,7 @@ document, [ABI-SPRINTS.md](ABI-SPRINTS.md)'s status column and `git log`.
 
 | Date | Commit | Closes | Behaviour | Guarded by |
 |---|---|---|---|---|
+| 2026-12-05 | this commit | #124, #120 (nullary) | A bound `objc_storeStrong` at an exact frame slot stores its value there: ARC -O0 `self = [super init]` is adopted, and values reloaded from strong locals are named | `aBoundStrongStoreAdoptsOnlyProvenSuperResultIfPresent`, `aSameNamedUnboundStrongStoreIsOpaque`, `aStrongStoreKeepsItsValueOnlyInAnUnreachedSlot`, `onlyAReloadThatDeliveredTheResultIsReplacementEvidence` |
 | 2026-12-05 | `47c7ce3b` | super init 02 (toward #120) | MRC -O0 `self = [super init]` is adopted through a reload of the result from the self local | `aReloadOfTheSuperResultReplacesFormerSelfSlotIfPresent`, `onlyAReloadThatDeliveredTheResultIsReplacementEvidence` |
 | 2026-12-05 | `88dea7e9` | super init 01 (toward #120, #124) | A bound `objc_msgSendSuper2` borrows its `objc_super` header: -O0 locals above it survive the send | `aBoundSuperHeaderKeepsUnaliasedFrameFactsIfPresent`, `anUnboundSuperSpellingStillEscapesItsHeader`, `aBoundSuperHeaderDoesNotBorrowAnotherFrameArgument` |
 | 2026-12-05 | `697be608` | sprint #93, element names | A formal's register that is one tuple element is named: `arg0.pair.0`, `arg0.pair.a`, `arg0.nest.1.1` | `aTupleElementInItsOwnRegisterIsNamedIfPresent`, `aTupleElementIsNamedOnlyAtItsExactBytes` |

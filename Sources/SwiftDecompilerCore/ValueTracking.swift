@@ -1836,6 +1836,12 @@ public struct ValueTracer: Sendable {
                     if !reads.frame.isEmpty { result.objcFrameReadEffects[insn.address] = reads.frame }
                     result.objcFrameAddressMayHaveEscaped = result.objcFrameAddressMayHaveEscaped || reads.publishesFrame
                     result.objcCallMayReadIncomingStack = result.objcCallMayReadIncomingStack || reads.stack
+                    // The word a strong store releases, when it is a
+                    // call's result: the replacement, not the receiver.
+                    if let slot = Self.strongStoreSlot(facts.call(insn), in: registers),
+                       case .callResult = Self.stackValue(at: slot, bytes: 8, in: registers) {
+                        result.objcFrameLoadsOfCallResult.insert(insn.address)
+                    }
                 }
                 if insn.branchTarget == nil,
                    insn.controlFlow == .call || insn.controlFlow == .branch,
@@ -2508,6 +2514,10 @@ public struct ValueTracer: Sendable {
             let handledAsMemoryHelper = memory == nil && call.knownArityApplies && call.namedABIContract
                 && applyMemoryHelper(callee: call.callee, site: site, into: &registers)
             let borrowsSuperHeader = call.namedABIContract && call.callee == "objc_msgSendSuper2"
+            // `objc_storeStrong(id *location, id value)` (objc4 NSObject.mm)
+            // retains `value`, stores it at `*location` and releases the
+            // word it replaced. It keeps no copy of `location`.
+            let strongSlot = memory == nil ? Self.strongStoreSlot(call, in: beforeCall) : nil
             // A local whose address the call receives may be written by it: an
             // NSError out-parameter (`str xzr, [sp]; mov x3, sp; bl …error:`),
             // an `inout` struct, an x8 result buffer, a `mutating` self in x20.
@@ -2554,6 +2564,7 @@ public struct ValueTracer: Sendable {
                         // next call or store through a result forgot them:
                         // -O0's `self` local after `self = [super init]`.
                         if location == .x(0), borrowsSuperHeader, case .frame = value { continue }
+                        if location == .x(0), strongSlot != nil { continue }
                         Self.markEscape(value, into: &registers, keepingProjected: keepsProjectedInputs,
                                         keepingContextBorrowed: borrowsContextInputs)
                     }
@@ -2642,6 +2653,17 @@ public struct ValueTracer: Sendable {
                 if registers[Self.calleeContextEscapeKey] != nil, !boundsContextWrites {
                     registers[Self.calleeParentKey] = nil
                 }
+            }
+            if let strongSlot {
+                // The release of the old word runs after the store, and a
+                // `dealloc` it starts can write through any address that
+                // escaped earlier. A slot such an address reaches holds
+                // nothing provable afterwards.
+                let reachable = Self.escapedReach(registers, evidence: facts.frame.escapeEvidence)?
+                    .mayInvalidate(FrameMemoryExtent(start: strongSlot, bytes: 8)) ?? false
+                Self.clearStack(from: strongSlot, to: strongSlot + 8, in: &registers)
+                Self.storeStack(reachable ? .unknown : beforeCall[.x(1)] ?? .unknown, at: strongSlot, bytes: 8,
+                                outgoing: false, into: &registers)
             }
             // A register that held a field of self held its value before the
             // call, and the call may write the field: `let old = a; bumpA();
@@ -7192,6 +7214,16 @@ public struct ValueTracer: Sendable {
         return FrameMemoryEffect(.finite(lower: offset, upper: end), arithmetic: .checked)
     }
 
+    /// The frame word a bound `objc_storeStrong(id *location, id value)`
+    /// writes: its `location` is an exact address in this frame. Only the
+    /// imported runtime function has this contract; a function of the
+    /// image that shares the name is an ordinary call.
+    private static func strongStoreSlot(_ call: CallFacts, in registers: State) -> Int64? {
+        guard call.knownArityApplies, call.namedABIContract, call.callee == "objc_storeStrong",
+              case .frame(let slot)? = registers[.x(0)], slot <= Int64.max - 8 else { return nil }
+        return slot
+    }
+
     private func objcCallReadEffects(
         _ call: CallFacts, at address: UInt64, in registers: State
     ) -> (originalSelf: Bool, frame: FrameMemoryEffect, publishesFrame: Bool, stack: Bool) {
@@ -7224,6 +7256,7 @@ public struct ValueTracer: Sendable {
         }
         var originalSelf = false
         var publishesFrame = false
+        let strongSlot = Self.strongStoreSlot(call, in: registers)
         for (register, value) in registers.registerFacts.selected(passed) {
             guard let value else { continue }
             originalSelf = originalSelf || Self.referencesOriginalObjCSelf(value)
@@ -7233,6 +7266,11 @@ public struct ValueTracer: Sendable {
                 // Super2 consumes the header itself and sends the installed
                 // object receiver to the IMP. Other frame inputs can escape.
                 effect = effect.union(FrameMemoryEffect(.finite(lower: offset, upper: end), arithmetic: .checked))
+            } else if register == .x(0), let strongSlot {
+                // The helper reads the one word it replaces, to release
+                // it, and does not keep the address.
+                effect = effect.union(FrameMemoryEffect(.finite(lower: strongSlot, upper: strongSlot + 8),
+                                                        arithmetic: .checked))
             } else {
                 effect = wholeFrame
                 publishesFrame = true

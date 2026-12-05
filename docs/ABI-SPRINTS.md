@@ -210,11 +210,11 @@ moves up and the move is recorded here.
 | 117 | [L06-d](research/abi-sprints-2026-11-23/01-lowering-machine.md) | Decode one two-payload enum's proven common tag bits | completeness | M | open |
 | 118 | [G08-b](research/abi-sprints-2026-11-23/02-generics-closures.md) | Track metadata response state separately from its pointer | completeness | M | open |
 | 119 | [A07-d](research/abi-sprints-2026-11-23/03-async-errors.md) | Preserve async-let finish cancellation and destruction | completeness | M | open |
-| 120 | [F07-a](research/abi-sprints-2026-11-23/04-foreign-ownership.md) | Prove initializer adoption through a private O0 ARC local | completeness | M | in flight 2026-12-05, see [in_flight.md](in_flight.md) |
+| 120 | [F07-a](research/abi-sprints-2026-11-23/04-foreign-ownership.md) | Prove initializer adoption through a private O0 ARC local | completeness | M | partly fixed: MRC -O0 in `47c7ce3b`, ARC -O0 after a nullary super send in this commit; a non-nullary super send at ARC -O0 is open as super-init-arc-stack-arguments in [issues.md](issues.md) |
 | 121 | [L09-a](research/abi-sprints-2026-11-23/01-lowering-machine.md) | Place one Swift SIMD2<Float> without scalarizing it | completeness | M | open |
 | 122 | [G03-a](research/abi-sprints-2026-11-23/02-generics-closures.md) | Name a generic witness slot without a method-name descriptor | completeness | S | open |
 | 123 | [A07-e](research/abi-sprints-2026-11-23/03-async-errors.md) | Recover immediate continuation completion | completeness | M | open |
-| 124 | [F07-b](research/abi-sprints-2026-11-23/04-foreign-ownership.md) | Prove adoption through an exact objc_storeStrong helper | completeness | M | in flight 2026-12-05, see [in_flight.md](in_flight.md) |
+| 124 | [F07-b](research/abi-sprints-2026-11-23/04-foreign-ownership.md) | Prove adoption through an exact objc_storeStrong helper | completeness | M | fixed in this commit, see [readiness](PRODUCTION-READINESS.md#2026-12-05-a-bound-objc_storestrong-writes-its-frame-slot) |
 | 125 | [L09-b](research/abi-sprints-2026-11-23/01-lowering-machine.md) | Keep SIMD3 padding outside source value lanes | completeness | M | open |
 | 126 | [G03-b](research/abi-sprints-2026-11-23/02-generics-closures.md) | Follow one inherited protocol witness-table path | completeness | M | open |
 | 127 | [A07-f](research/abi-sprints-2026-11-23/03-async-errors.md) | Join delayed continuation completion with the inline case | completeness | M | open |

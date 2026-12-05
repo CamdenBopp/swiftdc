@@ -11,14 +11,11 @@ Each entry says: the id and where it came from, when it started, what was
 reproduced and on which binary, the change so far and the files it
 touches, what has been verified, and what is left.
 
-## Sprints #120 and #124, F07-a and F07-b: super init adoption at -O0
+## Sprint #124 and #120 (nullary): a bound objc_storeStrong (super init 03)
 
-- Source: the sprint cards; the super-init agent's report; three patches from the Codex thread (`work/control-flow-lab/superinit/` in its worktree), based on d208fc00.
-- Started: 2026-12-05 on 2c51b820.
-- Reproduced: at -O0, ARC and MRC, `self = [super init]` is not adopted: `-[SISub initWithN:]` reads `[super init]`, a raw `mem64[x9 + 0x8] = x8` and `return ?` (new fixture objc_super_local.m). A decline, never a false `self =`.
-- Plan: three commits. 01, a bound `objc_msgSendSuper2` borrows its header and does not escape the frame. 02, a reload of the super result over the former self slot is replacement evidence (MRC -O0 adopts). 03, a bound `objc_storeStrong` at one exact frame slot stores its x1 there (ARC -O0 `initWithN:` adopts).
-- So far (uncommitted, 2026-12-05): all three stages applied and mutated by the integrator. 01 as delivered (3 mutants red). 02 changed: the reload evidence keeps no call site (a Set; the site comparison could not be killed because the exit and rebinding checks already name the send), the load is any `ldr|ldur` into one x register, with two fixture controls (`initAliased`, `initMaybe:`) and a synthetic test (4 mutants red). 03 adapted to the Set, with synthetic strong-store tests (7 mutants red). The three file sets are in `work/si/st1..st3`.
-- Left: `work/si/run.sh` runs the suite, a release build and the blast radius at each stage; then read the diffs, write the readiness entries, commit three times, gate.
+- Source: third patch from the Codex thread (`work/control-flow-lab/superinit/03.patch`), adapted. Stages 01 and 02 landed 2026-12-05 (fixed.md).
+- State 2026-12-05: applied in the tree with seven mutants seen red. Its first suite run failed 29 pins of `[? …]` receivers in six ARC -O0 test files; each new receiver was checked against its source and the pins moved. Release build and blast radius done (190 structured lines, 16 files, all read).
+- Left: the full suite with the moved pins, commit, gate.
 - Handed to Codex 2026-12-05: tuple-receiver-element (issues.md), delivery expected in its worktree under `work/control-flow-lab/tuple-receiver/`.
 
 ## s06-1: a consuming value self's fields across a call (Codex, compiler-arc-values)

@@ -15,37 +15,40 @@ import Testing
 func anUntypedSendPassingAFloatDeclinesItsArgumentsIfPresent(path: String) async throws {
     guard FileManager.default.fileExists(atPath: path) else { return }
     let functions = try await withStableDependencies { try await Disassembler().disassemble(path: path) }
+    // -O0 under ARC keeps `o` in a strong local, whose bound
+    // objc_storeStrong stores the first parameter there. At -O2 a body
+    // that never reads `o` before the send does not prove it.
+    let optimized = path.hasSuffix(".opt.dylib")
     var expected: [String: String] = [
-        "_putValue": "[? put:? at:?]",
-        "_putLoaded": "[? put:? at:?]",
+        "_putValue": optimized ? "[? put:? at:?]" : "[arg0 put:? at:?]",
+        "_putLoaded": "[arg0 put:? at:?]",
         // A call's double result in d0: an indirect call proves nothing.
-        "_putCall": "[? put:? at:?]",
+        "_putCall": "[arg0 put:? at:?]",
         // A callee whose body writes no v register leaves nothing there.
-        "_takeAfterIntCall": "[? take:3 and:4]",
-        "_takeInts": "[? take:3 and:4]",
+        "_takeAfterIntCall": "[arg0 take:3 and:4]",
+        "_takeInts": optimized ? "[? take:3 and:4]" : "[arg0 take:3 and:4]",
         // A double computed in a branch before the send's block is not
         // left for the send.
-        "_takeAfterBranch": "[? take:3 and:4]",
+        "_takeAfterBranch": "[arg0 take:3 and:4]",
         // `useDouble`'s body ends `fcvtzs d0, d0; str d0, [x8]`: it leaves
         // a value in d0, which a callee returning a double does the same
         // way, so the send after the call declines.
-        "_takeAfterCall": "[? take:? and:?]",
+        "_takeAfterCall": "[arg0 take:? and:?]",
         // A double copied through d0 just before the send is a temporary.
-        "_copyThenTake": "[? take:3 and:4]",
+        "_copyThenTake": "[arg0 take:3 and:4]",
         // The 128-bit zeroing of the enumeration state is no float.
-        "_countAll": "[? countByEnumeratingWithState:local_",
+        "_countAll": optimized ? "[? countByEnumeratingWithState:local_" : "[arg0 countByEnumeratingWithState:local_",
         // A Swift callee returns its struct in x0 and d0 at once, so a send
         // to its x0 result does not prove d0 holds nothing of it.
         "_putPairPart": "[? put:? at:?]",
     ]
     // A method's own double, in d0 from its entry at -O2 or reloaded there
     // at -O0, may be the send's; its long may not.
-    let optimized = path.hasSuffix(".opt.dylib")
-    expected["-[Relay relay:to:]"] = optimized ? "[arg1 put:? at:?]" : "[? put:? at:?]"
-    expected["-[Relay relayCount:to:]"] = optimized ? "[arg1 take:arg0 and:4]" : "[? take:? and:4]"
+    expected["-[Relay relay:to:]"] = "[arg1 put:? at:?]"
+    expected["-[Relay relayCount:to:]"] = "[arg1 take:arg0 and:4]"
     // The call to `useDouble` since the entry clobbered the double, and
     // leaves d0 written, so the send declines as `takeAfterCall`'s does.
-    expected["-[Relay relayAfterCall:to:]"] = optimized ? "[arg1 take:? and:?]" : "[? take:? and:?]"
+    expected["-[Relay relayAfterCall:to:]"] = "[arg1 take:? and:?]"
     // -O0 reloads the double parameter into d0; -O2 passes it untouched.
     // A C function has no signature to say how many floats it was passed,
     // so v0-v7 untouched from its entry may hold one, and `putPassed` sets
@@ -53,16 +56,7 @@ func anUntypedSendPassingAFloatDeclinesItsArgumentsIfPresent(path: String) async
     // declines. It read `put:7 at:?` at -O2. `takeInts` sets up both of its
     // registers, so a float in d0 would make one of those writes dead, and
     // it keeps `take:3 and:4`.
-    expected["_putPassed"] = "[? put:? at:?]"
-    // At -O2 the C functions keep `o` from their entry, and a signatureless
-    // body that reads it proves it is their first parameter.
-    if optimized {
-        expected["_putLoaded"] = "[arg0 put:? at:?]"
-        for name in ["_takeAfterBranch", "_copyThenTake"] { expected[name] = "[arg0 take:3 and:4]" }
-        expected["_takeAfterCall"] = "[arg0 take:? and:?]"
-        expected["_putCall"] = "[arg0 put:? at:?]"
-        expected["_takeAfterIntCall"] = "[arg0 take:3 and:4]"
-    }
+    expected["_putPassed"] = optimized ? "[? put:? at:?]" : "[arg0 put:? at:?]"
     for (name, send) in expected.sorted(by: { $0.key < $1.key }) {
         guard let function = functions.first(where: { $0.displayName == name }) else {
             Issue.record("no \(name) in \(path)")

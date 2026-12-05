@@ -55,6 +55,29 @@ func aReloadOfTheSuperResultReplacesFormerSelfSlotIfPresent(image: String) async
     }
 }
 
+@Test(arguments: ["libObjCSuperLocal.ARC.O0.dylib", "libObjCSuperLocal.ARC.O1.dylib",
+                  "libObjCSuperLocal.ARC.Os.dylib"])
+func aBoundStrongStoreAdoptsOnlyProvenSuperResultIfPresent(image: String) async throws {
+    guard let bodies = try await superLocalBodies(image) else { return }
+    for body in try #require(bodies["-[SISub initWithN:]"]) {
+        #expect(body.contains("self = [super init]"), "\(image):\n\(body)")
+        #expect(body.contains("self->_x = arg0"), "\(image):\n\(body)")
+        #expect(body.contains("return self"), "\(image):\n\(body)")
+    }
+    for selector in ["initOverwritten:", "initReplacedByCall", "initEscaping:", "initKeeping:"] {
+        for body in try #require(bodies["-[SISub \(selector)]"]) {
+            #expect(!body.contains("self = [super"), "false adoption in \(image) \(selector):\n\(body)")
+        }
+    }
+    if image.contains(".O0.") {
+        for selector in ["initWithX:", "initViaLocal:"] {
+            for body in try #require(bodies["-[SISub \(selector)]"]) {
+                #expect(!body.contains("self = [super"), "unproven stack argument in \(image) \(selector):\n\(body)")
+            }
+        }
+    }
+}
+
 @Test func anUnboundSuperSpellingStillEscapesItsHeader() throws {
     // x2 is saved directly above a frame objc_super header. An opaque
     // same-name call may retain the header address and later write x2's slot.
@@ -131,9 +154,20 @@ func aReloadOfTheSuperResultReplacesFormerSelfSlotIfPresent(image: String) async
         // ldr x8,[sp,#24]: the other spill still holds the receiver.
         ("a reload of the other spill", [(11, 0xf9400fe8)], false),
     ]
+    // The same body with a bound objc_storeStrong(&slot, result) before
+    // the reload: the word it releases is the result when the result was
+    // stored there first, and the receiver when it was not.
+    let strongWords: [UInt32] = Array(words[0 ..< 10]) + [
+        0xf9000be0, 0xaa0003e1, 0x910043e0, 0x94000040,  // str x0,[sp,#16]; mov x1,x0; add x0,sp,#16; bl
+        0xf9400be0, 0x910083ff, 0xd65f03c0,              // ldr x0,[sp,#16]; add sp; ret
+    ]
+    let strongCases: [(label: String, changes: [(Int, UInt32)], adoption: Bool)] = [
+        ("a strong store over the result", [], true),
+        ("a strong store that releases the receiver", [(10, 0xd503201f)], false),
+    ]
     let engine = try #require(CapstoneEngine())
-    for control in cases {
-        var body = words
+    for (control, source) in cases.map({ ($0, words) }) + strongCases.map({ ($0, strongWords) }) {
+        var body = source
         for (index, word) in control.changes { body[index] = word }
         let bytes = body.flatMap { word in (0..<4).map { UInt8(truncatingIfNeeded: word >> ($0 * 8)) } }
         let decoded = engine.disassemble(Data(bytes), address: 0x1000)
@@ -141,10 +175,12 @@ func aReloadOfTheSuperResultReplacesFormerSelfSlotIfPresent(image: String) async
         let call: UInt64 = 0x1000 + 9 * 4
         let instructions = decoded.map { item in
             var facts = Instruction.Facts()
-            facts.namedABIContract = item.address == call
+            let strong = item.controlFlow == .call && item.address != call
+            facts.namedABIContract = item.address == call || strong
             return Instruction(address: item.address, text: item.text, controlFlow: item.controlFlow,
                 branchTarget: item.branchTarget, detail: item.detail,
-                callee: .kept(item.address == call ? "objc_msgSendSuper2" : nil), facts: facts)
+                callee: .kept(item.address == call ? "objc_msgSendSuper2" : strong ? "objc_storeStrong" : nil),
+                facts: facts)
         }
         let function = DisassembledFunction(symbol: "-[Probe init]", demangledName: nil, startAddress: 0x1000,
             instructions: instructions, source: .symbol)
@@ -158,5 +194,58 @@ func aReloadOfTheSuperResultReplacesFormerSelfSlotIfPresent(image: String) async
         #expect(trace.callSites[call]?.isObjCSuperInitCandidate == true, Comment(rawValue: control.label))
         #expect(Disassembler.forwardsObjCSuperResultAsSelf(at: call, in: function, cfg: cfg, analysis: trace)
             == control.adoption, Comment(rawValue: control.label))
+    }
+}
+
+@Test func aSameNamedUnboundStrongStoreIsOpaque() throws {
+    // An in-image call with the runtime helper's spelling has no imported
+    // ABI contract. It may retain x0's frame address and rewrite the slot.
+    let words: [UInt32] = [
+        0xd100c3ff, 0xf9000be2, 0x910043e0, 0xaa1f03e1,
+        0x94000000, 0xf9400be0, 0x9100c3ff, 0xd65f03c0,
+    ]
+    let data = Data(words.flatMap { word in (0..<4).map { UInt8(truncatingIfNeeded: word >> ($0 * 8)) } })
+    let engine = try #require(CapstoneEngine())
+    let decoded = engine.disassemble(data, address: 0x1000)
+    try #require(decoded.count == words.count)
+    let instructions = decoded.map { item in
+        Instruction(address: item.address, text: item.text, controlFlow: item.controlFlow,
+                    branchTarget: item.branchTarget, detail: item.detail,
+                    callee: .kept(item.address == 0x1010 ? "objc_storeStrong" : nil))
+    }
+    let function = DisassembledFunction(symbol: "-[Probe initWithValue:]", demangledName: nil,
+                                       startAddress: 0x1000, instructions: instructions, source: .symbol)
+    let trace = ValueTracer().analyze(function, entry: .objectiveCInitializer(argumentCount: 1))
+    #expect(trace.exitValues[0x101c] != .immediate(0), "unbound same-name call may rewrite its slot")
+}
+
+/// A bound strong store writes its value at the slot, unless an address
+/// that escaped earlier reaches the slot: the release it ends with can run
+/// a `dealloc` that writes through that address.
+@Test func aStrongStoreKeepsItsValueOnlyInAnUnreachedSlot() throws {
+    // sub sp; add x0,sp,#16; bl opaque; add x0,sp,#16; mov x1,xzr;
+    // bl objc_storeStrong; ldr x0,[sp,#16]; add sp; ret
+    let words: [UInt32] = [
+        0xd100c3ff, 0x910043e0, 0x94000040, 0x910043e0, 0xaa1f03e1,
+        0x94000040, 0xf9400be0, 0x9100c3ff, 0xd65f03c0,
+    ]
+    let engine = try #require(CapstoneEngine())
+    for escaped in [true, false] {
+        var body = words
+        if !escaped { body[2] = 0xd503201f }
+        let data = Data(body.flatMap { word in (0..<4).map { UInt8(truncatingIfNeeded: word >> ($0 * 8)) } })
+        let decoded = engine.disassemble(data, address: 0x1000)
+        try #require(decoded.count == body.count)
+        let instructions = decoded.map { item in
+            var facts = Instruction.Facts()
+            facts.namedABIContract = item.address == 0x1014
+            return Instruction(address: item.address, text: item.text, controlFlow: item.controlFlow,
+                               branchTarget: item.branchTarget, detail: item.detail,
+                               callee: .kept(item.address == 0x1014 ? "objc_storeStrong" : nil), facts: facts)
+        }
+        let function = DisassembledFunction(symbol: "-[Probe initWithValue:]", demangledName: nil,
+                                           startAddress: 0x1000, instructions: instructions, source: .symbol)
+        let trace = ValueTracer().analyze(function, entry: .objectiveCInitializer(argumentCount: 1))
+        #expect((trace.exitValues[0x1020] == .immediate(0)) == !escaped, "escaped: \(escaped)")
     }
 }

@@ -30,7 +30,8 @@ private func sends(in path: String) async throws -> [String: String] {
 @Test(arguments: ["Fixtures/Sample/libObjCUntypedStruct.dylib", "Fixtures/Sample/libObjCUntypedStruct.opt.dylib"])
 func untypedSendOfAStructTakingSelectorDeclinesItsArgumentsIfPresent(path: String) async throws {
     guard FileManager.default.fileExists(atPath: path) else { return }
-    let receiver = path.hasSuffix(".opt.dylib") ? "arg0" : "?"
+    // -O0 under ARC reloads the receiver from a strong local.
+    let receiver = "arg0"
     let found = try await sends(in: path)
     let expected: [String: String] = [
         "-[SDUntypedStructChild sendSpanTo:]": "[\(receiver) span:? count:?]",
