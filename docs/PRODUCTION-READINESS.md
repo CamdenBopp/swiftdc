@@ -63,7 +63,7 @@ results do not replace previously recorded release performance measurements.
 
 ## 2026-12-05: "no suspension point" is printed only on proof
 
-**FIXED** (this commit; OSIZEASYNC, the soundness half). An async
+**FIXED** (3ad66554; OSIZEASYNC, the soundness half). An async
 function whose resume chain was not recovered printed `// async
 function: no suspension point` above a body that awaits. All eight
 entries of libTypedAwaitEdge.Osize.dylib did (the suspension is in an
