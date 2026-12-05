@@ -63,7 +63,7 @@ results do not replace previously recorded release performance measurements.
 
 ## 2026-12-04: an await issued from its own resume funclet is an await
 
-**FIXED** (this commit; sweep item s03-2). `while i < n { s &+= await
+**FIXED** (bb53f307; sweep item s03-2). `while i < n { s &+= await
 g(i); i &+= 1 }` at -O rotates the loop: the entry awaits for the first
 lap, and every later lap's await is issued by the resume funclet, which
 stores its own start as the callee context's resume pointer (`adrp x8;
