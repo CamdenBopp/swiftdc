@@ -61,9 +61,27 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-05: a jump table is not a loop test
+
+**FIXED** (this commit). A loop whose header ends in an indirect jump
+with two distinct targets became `do { … } while (br x16)`: the case
+selection was gone and the branch text stood as a Boolean
+(`jumpTableHeaderIsNotABooleanLoopTest`).
+
+Loop rotation accepted any header with two successors. It now requires
+`DisassembledFunction.isTwoWayTest`, a real conditional branch. A table
+with two targets stays a switch.
+
+Blast radius against the stage before (`Tools/blast-radius.sh --real
+--perf`): no line changes in any fixture or toolchain dylib, in any
+view.
+
+Verified: `jumpTableHeaderIsNotABooleanLoopTest`, seen red with the
+guard removed. Suite: 2,763 tests.
+
 ## 2026-12-05: a loop label is defined once at the depth fallback
 
-**FIXED** (this commit). A nested loop reached at the recursion depth
+**FIXED** (43305f94). A nested loop reached at the recursion depth
 limit defined its label twice (`loc_120:` in
 `depthFallbackKeepsLoopLabelsUnique`, at `maxDepth` 1), so a `goto
 loc_120` had two targets.

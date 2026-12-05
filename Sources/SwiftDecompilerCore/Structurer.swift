@@ -468,6 +468,9 @@ struct ControlFlowStructure {
     /// mid-body exit, a `do/while` (exit at the back-edge), etc.
     private func whileCondition(header: Int, info: LoopInfo) -> (text: String, bodyStart: Int, exit: Int, consumed: Set<UInt64>)? {
         let block = blocks[header]
+        // Two distinct switch targets still require selecting a case, not
+        // testing the indirect branch's assembly text as a Boolean.
+        guard DisassembledFunction.isTwoWayTest(block) else { return nil }
         let succs = block.successors.compactMap { index(of: $0) }
         guard succs.count == 2 else { return nil }
         // Rotation lifts the header test into the `while`, which presumes a single

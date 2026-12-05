@@ -247,3 +247,9 @@ private func smallControlFlowPreservesExecutionTrace(_ graph: FlowCase) throws {
     try smallControlFlowPreservesExecutionTrace(.init(
         name: "nested-loop-at-depth-boundary", edges: [[1, 3], [0], [3, 2], [2], []], depth: 1))
 }
+
+
+@Test private func jumpTableHeaderIsNotABooleanLoopTest() throws {
+    try smallControlFlowPreservesExecutionTrace(.init(
+        name: "self-looping-jump-table", edges: [[0, 1, 1], []], switches: [0]))
+}
