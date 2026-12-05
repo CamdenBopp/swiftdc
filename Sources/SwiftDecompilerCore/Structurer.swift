@@ -315,6 +315,15 @@ struct ControlFlowStructure {
         }
         var loops: [Int: LoopInfo] = [:]
         for (header, body) in bodies {
+            // A DFS back-edge is not necessarily a natural loop: an
+            // irreducible cycle can enter below its proposed header. If the
+            // predecessor walk reaches the function entry without crossing
+            // that header, the header does not dominate its latch. Folding
+            // it can put the caller's join inside the loop body, so reaching
+            // that join repeats the header instead of running the join.
+            // Keep explicit edges for this cycle; an enclosing natural loop
+            // may still fold independently.
+            guard header == 0 || !body.contains(0) else { continue }
             var exits = Set<Int>()
             for n in body {
                 for s in forward[n] where !body.contains(s) && !isSinkTail(s) { exits.insert(s) }

@@ -14,8 +14,13 @@ import Testing
     }
     let text = try #require(functions.first { $0.displayName.contains("SideEntry.rsum") }).renderStructured()
     #expect(!text.contains("var i") && !text.contains("i -= 1") && !text.contains("(i >"), Comment(rawValue: text))
-    // The jump into the middle is still shown.
-    #expect(text.contains("goto loc_") && text.contains("while (true) {"), Comment(rawValue: text))
+    // The jump into the middle is still shown. A side-entry cycle can stay
+    // as explicit edges: forcing a while wrapper can change which path runs.
+    // ControlFlowTraceTests checks those paths independently of their spelling.
+    #expect(text.contains("goto loc_"), Comment(rawValue: text))
+    let gotos = Set(text.matches(of: /goto (loc_[0-9a-f]+)/).map { String($0.1) })
+    let labels = Set(text.matches(of: /(?m)^\s*(loc_[0-9a-f]+):/).map { String($0.1) })
+    #expect(gotos.isSubset(of: labels), Comment(rawValue: text))
 }
 
 /// Blocks 1 (the header), 2 and 3 form the loop; 3 branches back to 1.

@@ -61,6 +61,39 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-05: a side-entry cycle is not folded into a loop
+
+**FIXED** (this commit). A cycle entered below its proposed header was
+folded into a natural loop. In the reduced graph
+(`sideEntryCycleDoesNotInventLoop`) the fold put the join both paths
+share inside the loop body, so the render repeated `visit_1` forever
+where the graph visits 0, 1, 2, 3 and returns.
+
+`ControlFlowStructure` took every DFS back edge as a natural loop. The
+reverse predecessor walk from the latch then reaches the function entry
+without crossing the header, which means the header does not dominate
+its latch. A loop whose body holds block 0 and whose header is not block
+0 is now skipped, and its cycle keeps its labels and gotos. An enclosing
+natural loop still folds.
+
+Blast radius against b53d65a4 (`Tools/blast-radius.sh --real --perf`):
+38,632 lines in the structured view of 11 files, none in the other
+views. 36,712 are in the four Go fixtures (about 245 cycles; Go is not a
+target). In Swift: `SideEntry.rsum` in libSideEntry.opt (36 lines, both
+`while (true)` become `loc_3a0:  // loop header` with `goto loc_3a0  //
+loop`), and five functions in libSwiftCompilerPluginMessageHandling,
+libSwiftIfConfig and libSwiftParserDiagnostics with their stripped twins
+(10 loops). In every changed file the statements other than control
+syntax are the same multiset before and after, every goto has its label,
+and no label is defined twice. Instructions -0.06% in total.
+
+Verified: `sideEntryCycleDoesNotInventLoop`, seen red with the guard
+removed (the render visited block 1 forty times and never returned).
+`SideEntryLoopTests` now checks that every goto in `rsum` has a label
+instead of requiring `while (true)`. The interpreter that judges these
+graphs is checked against hand-written output first
+(`controlFlowTraceOracleChecksItsOwnTransfers`). Suite: 2,761 tests.
+
 ## 2026-12-05: sprint F05-c, a two-long struct passed to a typed send is its two members
 
 **FIXED** (b53d65a4; sprint #92, and the `passOn:` part of sprint
