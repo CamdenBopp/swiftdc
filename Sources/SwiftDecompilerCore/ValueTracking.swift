@@ -2489,6 +2489,7 @@ public struct ValueTracer: Sendable {
             }
             let handledAsMemoryHelper = memory == nil && call.knownArityApplies && call.namedABIContract
                 && applyMemoryHelper(callee: call.callee, site: site, into: &registers)
+            let borrowsSuperHeader = call.namedABIContract && call.callee == "objc_msgSendSuper2"
             // A local whose address the call receives may be written by it: an
             // NSError out-parameter (`str xzr, [sp]; mov x3, sp; bl …error:`),
             // an `inout` struct, an x8 result buffer, a `mutating` self in x20.
@@ -2524,6 +2525,17 @@ public struct ValueTracer: Sendable {
                         // result buffer forwarded to its producer. Other
                         // argument/context aliases can escape independently.
                         if location == .x(8), Self.isResultPointer(value) { continue }
+                        // The bound Super2 entry loads the receiver and the
+                        // class from the `objc_super` header and replaces
+                        // x0 with that receiver before it reaches any IMP
+                        // (the host arm64e `_objc_msgSendSuper2` starts with
+                        // `ldp x0, x17, [x0]`). It keeps no copy of the
+                        // header's address and writes nothing through it,
+                        // so the address is borrowed for the call. Escaped,
+                        // it reached every local above the header, and the
+                        // next call or store through a result forgot them:
+                        // -O0's `self` local after `self = [super init]`.
+                        if location == .x(0), borrowsSuperHeader, case .frame = value { continue }
                         Self.markEscape(value, into: &registers, keepingProjected: keepsProjectedInputs,
                                         keepingContextBorrowed: borrowsContextInputs)
                     }

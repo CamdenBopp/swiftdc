@@ -318,7 +318,7 @@ func superMessagesOnlyAdoptAProvenReplacementReceiverIfPresent(path: String) asy
         ("opaque consumer of forgotten super header", true, (13, 0x94000040), true, false),
         ("known no-stack call", true, (13, 0x94000040), true, true),
         ("implicit retain of original x21", true, (13, 0x94000040), true, false),
-        ("unknown base can read escaped header", true, (13, 0xf9400128), true, false), // ldr x8,[x9]
+        ("unknown base cannot read an unescaped header", true, (13, 0xf9400128), true, true), // ldr x8,[x9]
         ("one branch publishes a frame address", true, nil, true, false),
         ("external store publishes a frame address", true, nil, true, false),
         ("swpal publishes a frame address", true, nil, true, false),

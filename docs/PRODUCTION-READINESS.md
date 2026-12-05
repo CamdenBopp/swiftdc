@@ -61,6 +61,27 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-05: a bound objc_msgSendSuper2 borrows its header
+
+**FIXED** (this commit; prerequisite of sprints #120 and #124). At -O0
+a super send passes the address of an `objc_super` header on the frame
+in x0. The tracer treated that as an escape of the frame, so the next
+call or store forgot every local above the header: `-[SISub
+initWithN:]` read `mem64[x9 + 0x8] = x8` and `return ?`, and
+`initDescribing` (which returns `self` untouched) read `return ?`
+(objc_super_local.m, ARC and MRC). The bound `objc_msgSendSuper2` loads
+the receiver and the class from the header and keeps no copy of its
+address, so its x0 is now borrowed for the call. Only the imported
+function has that contract and only its x0: an in-image function of the
+same name, and a frame address in any other argument, still escape.
+Now `mem64[x9 + 0x8] = arg0`, `return self` in `initDescribing`, and at
+MRC -O0 `let r0 = [super init] … return r0`. No `self = [super …]` is
+adopted by this change. Blast radius against 697be608: 94 structured
+lines in 4 files, all -O0 Objective-C fixtures, plus one listing line in
+libDestroyingDeinit (`objc_release args(r0)` for a result reloaded from
+its spill). Instructions +0.01%.
+`Tools/blast-radius.sh <697be608> <new> <out> --real --perf`.
+
 ## 2026-12-05: a tuple element in its own register is named
 
 **FIXED** (697be608; sprint #93, element names). After the placement

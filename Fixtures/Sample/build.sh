@@ -2044,3 +2044,9 @@ echo "==> a payload enum of one word is one integer register, and one with a tag
 for opt in Onone O; do
   $SWIFTC -parse-as-library -$opt -emit-library -module-name WordEnum wordenum.swift -o libWordEnum.$opt.dylib
 done
+
+echo "==> Objective-C super init adoption through ARC locals and strong stores (objc_super_local.m, -O0, -O1 and -Os, ARC and MRC)"
+for opt in O0 O1 Os; do
+  $CLANG -$opt -fobjc-arc -dynamiclib -undefined dynamic_lookup -framework Foundation objc_super_local.m -o libObjCSuperLocal.ARC.$opt.dylib
+  $CLANG -$opt -fno-objc-arc -dynamiclib -undefined dynamic_lookup -framework Foundation objc_super_local.m -o libObjCSuperLocal.MRC.$opt.dylib
+done
