@@ -1044,8 +1044,11 @@ struct AsyncFuncletIndex: Sendable {
         _ address: UInt64, declaredKinds: [UInt64: AsyncResumeKind],
         functionStarts: Set<UInt64>, hints: Bool, owner: UInt64
     ) -> Bool {
-        guard address != owner else { return false }
-        return hints ? declaredKinds[address] != nil : functionStarts.contains(address)
+        // A declared resume funclet can be its own continuation: a rotated
+        // loop awaits from the funclet the await resumes in. Without the
+        // hint sections a funclet's own start is any self-reference.
+        if hints { return declaredKinds[address] != nil }
+        return address != owner && functionStarts.contains(address)
     }
 
     static func isTaskSwitch(_ name: String?) -> Bool {

@@ -15,8 +15,8 @@ touches, what has been verified, and what is left.
 
 Seven read-only agents each reproduced one finding and proposed a diff in the session scratchpad (`agents/<name>/`, with `REPORT.md` or `INTEGRATOR-NOTES.md`). None of the diffs has been compiled. All seven reported on 2026-12-04; the integrator has checked only s03-2 so far. Each lands as its own item, built, tested and mutated by the integrator, in this order (soundness first):
 
-1. s03-2: an await issued from its own resume funclet prints as a plain call at -O. Checked by the integrator. No diff yet: `AsyncFuncletIndex.isResumeCandidate` rejects a self-resume.
-2. s16-1: an in-image variadic call printed complete (`vsum(3)`). Agent reproduced at -O0, -O2, -Os; diff adds a trailing `…` where the callee's incoming-stack address is taken.
+1. s03-2: landed 2026-12-04, see fixed.md.
+2. s16-1: an in-image variadic call printed complete (`vsum(3)`). Agent reproduced at -O0, -O2, -Os, and the integrator reproduced it on the 8d5e1d96 release binary (2026-12-04: `vsum(3)` at all three levels where the caller stores 10, 20, 30 at `[sp]`); diff adds a trailing `…` where the callee's incoming-stack address is taken.
 3. OSIZEASYNC: the false "no suspension point" header. Agent found it at -O too (a resume funclet shared by code folding), 78 fixture entries in all; diff prints "its suspension points were not recovered" unless the body is proven to leave only through ResumeParent. 44 -Onone leaves would lose a true header until a follow-up.
 4. s09-1: imported `String.hasPrefix` never labels its receiver. Diff prints a leading `self:`; four pinned tests change.
 5. s08-1 remainder: enum tags in stores (`self.dir = 2`) and in field and ordered compares. Three diffs, stores first.
@@ -24,6 +24,21 @@ Seven read-only agents each reproduced one finding and proposed a diff in the se
 7. Sprint #93, L04-b: a struct with a tuple field gets no layout. Two diffs: placement, then naming `arg0.pair.0`. Receivers excluded.
 
 Verdicts only (in issues.md): s12-2, s08-3, s07-2.
+
+### Dropped send, found by the sprint #245 agent (do before #245)
+
+A two-long message send followed by a selector-stub send is not printed at all. `- (long)dropThenOne:(long)x { [self pairFrom:x]; return [self oneFrom:x]; }` at -O1, -O2, -Os renders only `return [self oneFrom:arg0]`, though the body is `bl objc_msgSend$pairFrom:` then `b objc_msgSend$oneFrom:`. Reproduced by the integrator 2026-12-04 on the 8d5e1d96 release binary. Agent's account, not yet checked: the stale second member of the first send sits in the `_cmd` argument slot of the second, and the consumed-statement loop takes that as a use and marks the first send printed; likely since F08-a (cf313e7b). Proposed diff `agents/sprint245/fix-dropped-send.diff`, uncompiled. Omitted code, so it lands as its own commit ahead of #245.
+
+### Objective-C batch, dispatched 2026-12-04 at the owner's request
+
+Six more read-only agents, same rules, on the Objective-C backlog. All six reported on 2026-12-04; each has notes in `agents/<name>/INTEGRATOR-NOTES.md`, and none of their diffs is compiled or checked by the integrator. Sprint #245 lands first of these when it is verified.
+
+- Sprint #245, F08-e: a two-word message result forwarded or stored as one value (`forward:` in libObjCPairResult). REPORTED 2026-12-04: reproduced; diff `agents/sprint245/fix.diff` (uncompiled) returns the whole send (`return [self pairFrom:(arg0 + 6)]`) and stores it to a two-long ivar at -O1 and above; -O0 stores, stores through a pointer and local structs stay declined. Notes in `agents/sprint245/INTEGRATOR-NOTES.md`.
+- Sprints #120 and #124, F07-a and F07-b: `super init` adoption through an ARC local and through `objc_storeStrong`. REPORTED: a decline at -O0 only (ARC and non-ARC), never a false `self =`; -O1 and above adopt. Three diffs in `agents/super-init/`: a prerequisite the cards do not name (the `objc_super` header's address must not escape at a bound `objc_msgSendSuper2`, to be confirmed against objc4 first; wide at -O0), then #120 (narrow), then #124 (wide at ARC -O0). A non-nullary super send with `&self` spilled stays declined.
+- Sprints #183 and #186, F11-a and F11-b: global and stack blocks and their invoke targets.
+- Sprints #228 and #229, U02-a and U02-b: an ObjC completion block and its Swift continuation.
+- s17-5: ObjC constant literals printed as addresses (a lead, reproduction first).
+- s17-3: stored properties of a Swift subclass of NSObject not named (a lead, reproduction first).
 
 ## OSIZEASYNC: "no suspension point" claimed for an unrecovered chain
 

@@ -358,6 +358,11 @@ $CLANG -arch arm64 -dynamiclib vectorcalleepreservation.s -o libVectorPreservati
 echo "==> an awaited typed-throws callee (typedthrowsawait.swift, -O)"
 $SWIFTC -parse-as-library -O -emit-library -module-name TypedThrowsAwait typedthrowsawait.swift -o libTypedThrowsAwait.opt.dylib
 
+echo "==> an await whose continuation is the funclet that issues it: a rotated loop (awaitselfresume.swift, -Onone and -O)"
+for opt in Onone O; do
+  $SWIFTC -parse-as-library -$opt -emit-library -module-name AwaitSelfResume awaitselfresume.swift -o libAwaitSelfResume.$opt.dylib
+done
+
 echo "==> an awaited typed-throws callee with no hop after it: the resume opens on the x20 test (typedawaitedge.swift, -Onone, -O and -Osize)"
 for opt in Onone O Osize; do
   $SWIFTC -parse-as-library -$opt -emit-library -module-name TypedAwaitEdge typedawaitedge.swift -o libTypedAwaitEdge.$opt.dylib

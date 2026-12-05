@@ -61,6 +61,50 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-04: an await issued from its own resume funclet is an await
+
+**FIXED** (this commit; sweep item s03-2). `while i < n { s &+= await
+g(i); i &+= 1 }` at -O rotates the loop: the entry awaits for the first
+lap, and every later lap's await is issued by the resume funclet, which
+stores its own start as the callee context's resume pointer (`adrp x8;
+add x8, x8, #<own start>; stp x22, x8, [x0]`) and tail-branches to `g`.
+The funclet printed a bare `AwaitSelfResume.g(?)` followed by `// no
+fall-through`: a suspension read as a plain call (fixture
+awaitselfresume.swift, `sumLoop`, -O).
+
+`AsyncFuncletIndex.isResumeCandidate` refused any address equal to the
+funclet storing it, to keep a function that materialises its own start
+from reading as its own continuation. With the hint sections present
+that guard is not needed: the candidate must be a declared resume
+funclet, and a declared resume funclet can be its own continuation. The
+guard now applies only without hints, where a funclet's own start is
+any self-reference. The render:
+
+```
+(1) await resume partial function for AwaitSelfResume.sumLoop(Swift.Int) async -> Swift.Int {
+    // resume #1 of the async function @0x5ac: entered when one of several awaits returns
+    if (x20 != x24) {
+        await AwaitSelfResume.g(?)
+```
+
+Measured with `Tools/blast-radius.sh <8d5e1d96> <new> <out> --real
+--perf`: two files in each view (structured, pseudo and listing 8 lines
+each, JSON 15). One is the new fixture at -O. The other is
+async-isolation-Onone-nonsending-oracle, where resume #14 of
+`Oracle.main` (0x100002634) stores 0x100002634 at `[x22, #8]` and
+branches to `floatOnly`: its `AsyncIsolation.floatOnly(?)` is now
+`await AsyncIsolation.floatOnly(?)`, which the disassembly confirms. No
+swift-syntax dylib changed. Cost +0.02% instructions, -0.25% footprint.
+Mutations: 2 run, 2 killed (the self-resume rejected again; a bare
+self-reference admitted without hints). Enforcing suite: 2,745 tests.
+
+**OPEN.** The entry's await in `sumLoop` was `let awaited1 = await
+AwaitSelfResume.g(?)` and is now unnamed: two awaits resume into one
+funclet, and a result is named only when one does. The header says so
+("entered when one of several awaits returns"). Both awaits call the
+same function with the same result type, so a name could be proven;
+recorded in issues.md as await-shared-resume-name.
+
 ## 2026-12-04: a typed-throws await names its result on the return edge
 
 **FIXED** (8d5e1d96; sprint E09-a, queue row 91). An awaited callee
