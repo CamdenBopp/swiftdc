@@ -63,7 +63,7 @@ results do not replace previously recorded release performance measurements.
 
 ## 2026-12-05: sprint F05-c, a two-long struct passed to a typed send is its two members
 
-**FIXED** (this commit; sprint #92, and the `passOn:` part of sprint
+**FIXED** (b53d65a4; sprint #92, and the `passOn:` part of sprint
 F08-e's remainder). `[self take:(Pair){3, 4} tail:9]` is `mov w2, #3;
 mov w3, #4; mov w4, #9; b objc_msgSend$take:tail:`. It rendered `[self
 take:? tail:9]` at -O0, -O1 and -Os (fixture objcpairargument.m,
