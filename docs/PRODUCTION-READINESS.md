@@ -61,9 +61,48 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-04: a two-word message result stored through a pointer
+
+**FIXED** (this commit; remainder of sprint F08-e). `*out = [self
+pairFrom:x]` is `bl objc_msgSend$pairFrom:; stp x0, x1, [x19]` at -O1
+and -Os and `str q0, [x8]` at -O0. It rendered the bare send and then
+`mem64[arg1] = x0; mem64[arg1 + 0x8] = x1`, or `mem128[arg1] = q0` at
+-O0: raw registers, with nothing tying the store to the send (fixture
+objcpairforward.m, `keep:into:`).
+
+A result stored to a raw address is bound to a name only when its
+callee's Swift signature says which register holds it, which no
+Objective-C send has. `wholeTwoWordSendStored` recognises one store
+that writes both members of one send in order, as a pair of words or
+packed in one vector, and such a send is now bound too. The store
+prints once, 16 bytes at the first word's address:
+
+```
+let r0 = [self pairFrom:arg0]
+mem128[arg1] = r0                    // keep:into:
+mem128[arg2 + (arg1 << 4)] = r0      // out[i] = …
+mem128[arg1 + 0x10] = r0             // out[1] = …
+```
+
+The members crossed, one member changed and one member alone
+(`keepCrossed:into:`, `keepBumped:into:`, `keepTail:into:`) keep their
+raw stores.
+
+Measured with `Tools/blast-radius.sh <5ec81188> <new> <out> --real
+--perf`: three files, the fixture at -O0, -O1 and -Os, 36 lines in each
+of the structured, pseudo and listing views and 72 in JSON: those three
+methods at each level. No other fixture and no swift-syntax dylib
+changed. Cost +0.19% instructions (every function's raw stores are
+looked at once more), -0.36% footprint. Mutations: 9 run, 7 killed; the
+two survivors were guards the callers already apply (the store's kind
+and a `self` base) and were removed. Enforcing suite: 2,754 tests.
+
+**OPEN** (issues.md, pair-result-remainder): a local struct handed on by
+address, and a pair passed by value (sprint #92).
+
 ## 2026-12-04: a two-word message result stored into an ivar at -O0
 
-**FIXED** (this commit; remainder of sprint F08-e). `_kept = [self
+**FIXED** (5ec81188; remainder of sprint F08-e). `_kept = [self
 pairFrom:x]` at -O0 spills both members to adjacent slots and moves them
 as one vector: `str x0, [sp, #8]; str x1, [sp, #0x10]; ldur q0, [sp,
 #8]; str q0, [x8, #0x10]`. It rendered `self->_kept = …` where -O1 and

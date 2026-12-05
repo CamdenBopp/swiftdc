@@ -13,7 +13,8 @@ document, [ABI-SPRINTS.md](ABI-SPRINTS.md)'s status column and `git log`.
 
 | Date | Commit | Closes | Behaviour | Guarded by |
 |---|---|---|---|---|
-| 2026-12-04 | this commit | sprint #245 remainder | A two-long message result stored into an ivar at -O0, moved as one vector, names the send (`self->_kept = r0`) | ObjCPairForwardTests |
+| 2026-12-04 | this commit | sprint #245 remainder | A two-long message result stored through a pointer is one named store (`mem128[arg1] = r0`), not two raw register stores | ObjCPairForwardTests |
+| 2026-12-04 | 5ec81188 | sprint #245 remainder | A two-long message result stored into an ivar at -O0, moved as one vector, names the send (`self->_kept = r0`) | ObjCPairForwardTests |
 | 2026-12-04 | 459287d8 | sprint #245, F08-e | A method that hands on a two-long message result whole returns the send (`return [self pairFrom:(arg0 + 6)]`), and a paired store of it into a two-long ivar names it at -O1 and -Os. Left: stores through a pointer, -O0 stores, local structs | ObjCPairForwardTests |
 | 2026-12-04 | 22586876 | found by the sprint #245 agent | A two-word send followed by a selector-stub send is printed; it was dropped at -O1 and -Os (`dropThenOne:`) | ObjCPairForwardTests |
 | 2026-12-04 | 585e8219 | s16-1 | A call to an in-image C variadic ends in `…` instead of printing complete with its named arguments (`vsum(3)`). 105 outlined -Osize calls gain the `…` too. Left: naming the stacked values | VaStartCalleeTests |

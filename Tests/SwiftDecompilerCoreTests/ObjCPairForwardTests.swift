@@ -132,3 +132,32 @@ func aPartialOrUnprovenTwoWordResultIsNotTheWholeSendIfPresent(image: String) as
     #expect(ObjCArgumentABI.withoutMemberNames(#"@"NSString""#) == "@")
     #expect(ObjCArgumentABI.withoutMemberNames("{?=qq}") == "{?=qq}")
 }
+
+/// Both members stored together through a raw address are the send's
+/// whole result, 16 bytes at the first word: `stp x0, x1, [x19]` read
+/// `mem64[arg1] = x0; mem64[arg1 + 0x8] = x1`, and `str q0, [x8]` at
+/// -O0 read `mem128[arg1] = q0`, with the send a statement of its own.
+@Test(arguments: images)
+func aWholeTwoWordSendResultIsStoredThroughAPointerIfPresent(image: String) async throws {
+    guard let bodies = try await bodies(in: image) else { return }
+    for body in try #require(bodies["-[FWBox keep:into:]"]) {
+        #expect(body.contains("let r0 = [self pairFrom:arg0]") && body.contains("mem128[arg1] = r0"),
+                "\(image):\n\(body)")
+        #expect(count("pairFrom:", in: body) == 1 && !body.contains("mem64["), "\(image):\n\(body)")
+    }
+    // An element of an array of pairs: the address keeps its index.
+    for body in try #require(bodies["-[FWBox keep:at:into:]"]) {
+        #expect(body.contains("let r0 = [self pairFrom:arg0]"), "\(image):\n\(body)")
+        #expect(body.range(of: #"mem128\[\(?arg2 \+ \(arg1 << 4\)\)?\] = r0"#, options: .regularExpression) != nil,
+                "\(image):\n\(body)")
+    }
+    for body in try #require(bodies["-[FWBox keep:second:]"]) {
+        #expect(body.contains("mem128[arg1 + 0x10] = r0"), "\(image):\n\(body)")
+    }
+    // Crossed, one member changed, or one member alone: no whole result.
+    for name in ["keepCrossed:into:", "keepBumped:into:", "keepTail:into:"] {
+        for body in try #require(bodies["-[FWBox \(name)]"], "\(name)") {
+            #expect(!body.contains("= r0") && !body.contains("let r0"), "\(image) \(name):\n\(body)")
+        }
+    }
+}

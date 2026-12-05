@@ -13316,6 +13316,20 @@ public struct Disassembler: Sendable {
         /// two integer words. One member alone, the two crossed
         /// (`stp x1, x0`), a member changed on the way (`add x1, x1, #1`)
         /// or the members of two sends are no whole result.
+        /// The send whose whole result one store writes to a raw address:
+        /// both members as a pair of words (`stp x0, x1, [x19]`), or packed
+        /// in one vector register (`str q0, [x8]` at -O0). Its callers
+        /// see raw-address stores only: a store into `self` names its
+        /// field elsewhere.
+        func wholeTwoWordSendStored(by write: MemoryWrite) -> UInt64? {
+            let values = write.values.map(sanitizeValue)
+            if write.bytes == 8, values.count == 2 { return wholeTwoWordSend(values[0], values[1]) }
+            if write.bytes == 16, values.count == 1, case .aggregate(let lanes) = values[0], lanes.count == 2 {
+                return wholeTwoWordSend(lanes[0], lanes[1])
+            }
+            return nil
+        }
+
         func wholeTwoWordSend(_ low: AbstractValue, _ high: AbstractValue) -> UInt64? {
             guard case .unary(.resultField(ValueTracer.resultWordNames[0]), .callResult(let site)) = low,
                   high == .unary(.resultField(ValueTracer.resultWordNames[1]), .callResult(site))
@@ -17297,6 +17311,12 @@ public struct Disassembler: Sendable {
             case .notOneRegister, .unknown: return false
             }
         }
+        // A send whose two members are stored together through a raw
+        // address is named at that store as well: `stp x0, x1, [x19]`
+        // after `bl objc_msgSend$pairFrom:` is `mem128[arg1] = r0`.
+        for write in analysis.memoryWrites.values where write.kind == "address" {
+            if let site = wholeTwoWordSendStored(by: write) { storedCalls.insert(site) }
+        }
         reusedResultSites = Set(reusedCalls).subtracting(wordSites)
         for (index, site) in wordSites.union(reusedCalls).union(storedCalls).sorted().enumerated() {
             boundResultSites[site] = "r\(index)"
@@ -17517,6 +17537,14 @@ public struct Disassembler: Sendable {
             if let register = write.indexRegister {
                 let index = rendered(write.index, register: register)
                 base += write.indexShift == 0 ? " + \(index)" : " + (\(index) << \(write.indexShift))"
+            }
+            // Both members of one send are its whole result: 16 bytes at
+            // the first word's address, named once.
+            if let site = wholeTwoWordSendStored(by: write), let name = boundResultSites[site] {
+                let offset = write.displacement
+                let address = offset == 0 ? base
+                    : offset > 0 ? "\(base) + 0x\(String(offset, radix: 16))" : "\(base) - 0x\(String(-offset, radix: 16))"
+                return "mem128[\(address)] = \(name)"
             }
             return Self.joinedAssignments(zip(write.values, write.valueRegisters).enumerated().map { index, pair in
                 let (value, register) = pair
