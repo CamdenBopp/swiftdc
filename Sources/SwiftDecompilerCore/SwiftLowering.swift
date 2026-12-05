@@ -424,6 +424,74 @@ extension SwiftLowering {
     /// How far a field path is followed: a recursive layout ends here.
     static let maximumFieldPathDepth = 8
 
+    /// One scalar of a tuple: its bytes from the start of the tuple, its
+    /// bank, the names from the tuple down to it (a label, or a position)
+    /// and its printed type.
+    struct TupleLeaf: Equatable {
+        let offset: Int
+        let bytes: Int
+        let isFloat: Bool
+        let path: [String]
+        let type: String
+    }
+
+    /// A tuple's storage: its size (the end of its last element, with no
+    /// tail padding), its alignment and its scalars in order.
+    struct TupleStorage: Equatable {
+        let size: Int
+        let alignment: Int
+        let leaves: [TupleLeaf]
+    }
+
+    /// The scalars a tuple element may be: frozen standard-library types of
+    /// one fixed size, aligned to that size. Anything else (a String, an
+    /// Optional, a reference, a struct, a generic parameter, `()`) has a
+    /// size or an alignment this table does not state.
+    private static let tupleScalarStorage: [String: (bytes: Int, isFloat: Bool)] = [
+        "Swift.Int": (8, false), "Swift.UInt": (8, false), "Swift.Int64": (8, false), "Swift.UInt64": (8, false),
+        "Swift.Int32": (4, false), "Swift.UInt32": (4, false), "Swift.Int16": (2, false), "Swift.UInt16": (2, false),
+        "Swift.Int8": (1, false), "Swift.UInt8": (1, false), "Swift.Bool": (1, false),
+        "Swift.Double": (8, true), "Swift.Float": (4, true), "Swift.Float16": (2, true),
+    ]
+
+    /// How the tuple printed as `type` is stored: each element at the next
+    /// offset that is a multiple of its alignment, in order, a nested tuple
+    /// laid out the same way at its own alignment (docs/ABI/TypeLayout.rst,
+    /// "Fragile Struct and Tuple Layout"; GenTuple.cpp). `(Int8, Int64)` is
+    /// bytes 0 and 8 to 15, 16 in all; `((Int64, Int8), Int8)` is 0 to 7, 8
+    /// and 9: the outer Int8 follows the inner tuple's size, not its stride.
+    ///
+    /// Nil unless every element is a scalar of `tupleScalarStorage` or a
+    /// tuple of them: a label that does not parse leaves its text in the
+    /// type, which then names no scalar.
+    static func tupleStorage(of type: String, depth: Int = 0) -> TupleStorage? {
+        guard depth < maximumFieldPathDepth, let elements = Disassembler.tupleElements(ofParameter: type)
+        else { return nil }
+        var offset = 0
+        var alignment = 1
+        var leaves: [TupleLeaf] = []
+        for element in elements {
+            if let scalar = tupleScalarStorage[element.type] {
+                offset = (offset + scalar.bytes - 1) / scalar.bytes * scalar.bytes
+                leaves.append(TupleLeaf(offset: offset, bytes: scalar.bytes, isFloat: scalar.isFloat,
+                                        path: [element.label], type: element.type))
+                offset += scalar.bytes
+                alignment = max(alignment, scalar.bytes)
+            } else if let inner = tupleStorage(of: element.type, depth: depth + 1) {
+                offset = (offset + inner.alignment - 1) / inner.alignment * inner.alignment
+                leaves += inner.leaves.map {
+                    TupleLeaf(offset: offset + $0.offset, bytes: $0.bytes, isFloat: $0.isFloat,
+                              path: [element.label] + $0.path, type: $0.type)
+                }
+                offset += inner.size
+                alignment = max(alignment, inner.alignment)
+            } else {
+                return nil
+            }
+        }
+        return TupleStorage(size: offset, alignment: alignment, leaves: leaves)
+    }
+
     /// One scalar a struct lowers to, at its bytes `begin ..< end` from the
     /// start of the outermost value. An integer piece lies within one 8-byte
     /// chunk; padding is no piece.
@@ -471,6 +539,18 @@ extension SwiftLowering {
                     let tag = offset + payload.bytes
                     pieces.append(ScalarPiece(begin: offset, end: tag, isFloat: false))
                     pieces.append(ScalarPiece(begin: tag, end: tag + 1, isFloat: false))
+                } else if let tuple = tupleStorage(of: fieldType) {
+                    // A tuple field is stored as its elements, each at its
+                    // own offset from the field's (GenTuple.cpp, GenStruct.cpp):
+                    // `T { pair: (Int, Double) }` is an i64 and a double, as
+                    // `{ a: Int, b: Double }` is. The image's own layout of
+                    // the field must agree with the one derived from the
+                    // printed type, in size and in alignment.
+                    guard tuple.size == field.bytes, offset % tuple.alignment == 0 else { return false }
+                    for leaf in tuple.leaves {
+                        pieces.append(ScalarPiece(begin: offset + leaf.offset, end: offset + leaf.offset + leaf.bytes,
+                                                  isFloat: leaf.isFloat))
+                    }
                 } else if !collectScalars(of: fieldType, at: offset, fieldMaps: fieldMaps,
                                           enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex,
                                           depth: depth + 1, pieces: &pieces) {

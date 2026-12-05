@@ -1895,6 +1895,10 @@ $SWIFTC -O -parse-as-library -emit-library -module-name FrameSelf caller_frame_a
 $SWIFTC -Osize -parse-as-library -emit-library -module-name FrameSelf caller_frame_alias.swift "$CALLER_FRAME_ALIAS_TMP/entry.o" -o libCallerFrameAlias.size.dylib
 rm -rf "$CALLER_FRAME_ALIAS_TMP"
 
+echo "==> a tuple stored as one struct field, passed directly (tuplefield.swift, -Onone, -O and -Osize)"
+$SWIFTC -Onone -parse-as-library -emit-library -module-name TupleField tuplefield.swift -o libTupleField.Onone.dylib
+$SWIFTC -O -parse-as-library -emit-library -module-name TupleField tuplefield.swift -o libTupleField.O.dylib
+$SWIFTC -Osize -parse-as-library -emit-library -module-name TupleField tuplefield.swift -o libTupleField.Osize.dylib
 echo "==> an imported String method's receiver, after its formals (stringreceiverlabel.swift, -Onone, -O and -Osize)"
 $SWIFTC -Onone -parse-as-library -emit-library -module-name ReceiverLabel stringreceiverlabel.swift -o libStringReceiverLabel.Onone.dylib
 $SWIFTC -O -parse-as-library -emit-library -module-name ReceiverLabel stringreceiverlabel.swift -o libStringReceiverLabel.O.dylib

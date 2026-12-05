@@ -61,6 +61,29 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-05: a struct with a tuple field is placed in its registers
+
+**FIXED** (this commit; sprint #93, placement). A struct with a stored
+tuple field had no direct layout, so it and every formal after it were
+unseeded: `halves(_ h: H, _ k: Int)` returns `k &* 5` and read
+`return ?` at -Onone, -O and -Osize (tuplefield.swift).
+`SwiftLowering.collectScalars` had no tuple case and looked the tuple
+up as a struct. `SwiftLowering.tupleStorage` now derives a tuple's
+storage from its printed type: each element at the next multiple of its
+alignment, a nested tuple at its own alignment and counted by its size.
+Only the fourteen fixed-size standard-library scalars and tuples of
+them qualify, to depth 8. The field's bytes and offset in the image
+must agree with the derived size and alignment, or nothing is placed.
+`halves` now reads `return (5 * arg1)`, `packedNest`
+`return ((arg0.k + arg1) + 111)`, a caller `first(?, 9)` where it read
+`first(?, ?)`, and three -Onone getters of a scalar stored after a tuple
+read `return self.k`. A tuple's own elements are not named yet (`first`
+still returns `?`), and a tuple with an Optional, a reference, a String,
+a closure or a generic element stays unplaced. Blast radius against
+d6db18e3: 36 structured lines in 4 files, the new fixture and one getter
+in libStructFamily.Onone; no toolchain line moved. Instructions +0.03%.
+`Tools/blast-radius.sh <d6db18e3> <new> <out> --real --perf`.
+
 ## 2026-12-05: an imported String method labels its receiver
 
 **FIXED** (d6db18e3; s09-1). `"prefix-literal-long".hasPrefix(s)`
