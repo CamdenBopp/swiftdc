@@ -414,17 +414,29 @@ extension DisassembledFunction {
     }
 
     /// The first occurrence of `needle` outside any `()`/`[]`/`<>` nesting. The
-    /// `>` of an arrow is not a closing angle (see `splitTopLevelArguments`).
+    /// `>` of an arrow is not a closing angle (see `splitTopLevelArguments`),
+    /// and neither is an angle in an operator's name: the demangler prints
+    /// one straight after its qualifier's dot, up to the space before its
+    /// fixity (`Swift.Comparable.< infix(A, A) -> Swift.Bool`), where the
+    /// `<` opened a nesting that never closed and hid the arrow.
     static func topLevelRange(of needle: String, in text: String) -> Range<String.Index>? {
         var depth = 0
         var previous: Character = " "
+        var inOperatorName = false
         var index = text.startIndex
         while index < text.endIndex {
             let character = text[index]
             if depth == 0, text[index...].hasPrefix(needle) {
                 return index..<text.index(index, offsetBy: needle.count)
             }
-            if character == "(" || character == "[" || character == "<" {
+            if character == " " {
+                inOperatorName = false
+            } else if previous == ".", character == "<" || character == ">" {
+                inOperatorName = true
+            }
+            if inOperatorName {
+                // no nesting inside an operator's name
+            } else if character == "(" || character == "[" || character == "<" {
                 depth += 1
             } else if character == ">" && previous == "-" {
                 // an arrow inside a nested function type

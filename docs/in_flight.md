@@ -21,7 +21,15 @@ touches, what has been verified, and what is left.
 - Source: ABI-SPRINTS rows 228 and 229; Codex's three ordered patches in `/Users/camden/compiler-objc-async/work/objc-async/rebased`, based on 29020d2c. Taken up 2026-12-05 on eb6e9a29.
 - Reported by Codex: `awaitFetch` in `libObjCAsyncCompletion.O.dylib` reads `[? fetch:5 completion:?]`. 01 keeps the block's address across `str x8, [x3, #0x50]!` (a pre-indexed store through a copy of the async context); 02 names the completion block at the send; 03 marks the send an await when the block's captured continuation matches the terminal await.
 - 01 landed (see fixed.md): no render line changes; the block's address is known at the send.
-- Left: 02 (the completion block named at the send, sprint #228) and 03 (the send marked an await, sprint #229), each applied, read, mutated, suite, blast radius against the binary before it (`$S/async1/bin/new` for 02), commit, gate. 02's render step places the block by elimination when the argument pass has already turned it to `?`; read that part closely.
+- 02, checked 2026-12-05 on 7536b471 and handed back to Codex: its renders are right (four sends at -O and two at -Onone name their block in the right slot; `run:` and `scale:` stay `?`), but nine of sixteen mutations survive: four guards in `AsyncFuncletIndex` (only way here, own context, agreement across paths, one block per call) and five in the render step. The survivor list, the integrator's pin test and the table are in `work/si/async2-state/` (`HANDBACK.md`). Nothing of 02 is in the main tree.
+- Left: Codex's new 02 and 03 (expected in `compiler-objc-async/work/objc-async/v2/`), then the usual: mutate, suite, blast radius against `$S/async1/bin/new`, commit, gate. Not blocking other work.
+
+## s08-1 remainder, part a: an enum tag stored to an enum field
+
+- Source: issues.md s08-1; the enum agent's `fix-a.diff` (session scratchpad `agents/enum-s08/`). Taken up 2026-12-05 on 7536b471.
+- Reproduced by the integrator with the 7536b471 binary: `Ship.turnSouth()` reads `self.dir = 2` at three levels, where the source stores `.south` (tag 2, raw value 3).
+- Change so far (uncommitted, main tree): the diff applied in `Disassembler.swift` (a whole-field store to a field whose record names an indexed no-payload enum renders the case, or a select of cases); fixture `enumstore.swift` at three levels; `EnumStoreTests.swift`. Renders read against the source: `self.dir = EnumStore.Dir.south`, `self.level = EnumStore.Level.high`, `self.dir = (!arg0 ? EnumStore.Dir.west : EnumStore.Dir.east)`; `self.maybe = 2`, `self.maybe = 4`, `self.byte = 2` and `self.count = 2` keep their numbers.
+- Left: six mutations (`work/si/m-enum-a.json`), suite, blast radius against `$S/async1/bin/new`, docs, commit, gate. Not covered by this part: a store through a class argument (`arg0.dir = 2`), a global (`mem8[0x8238] = 2`), and the compares (fix-b1, fix-b2).
 
 ## Agent investigations, dispatched 2026-12-04
 

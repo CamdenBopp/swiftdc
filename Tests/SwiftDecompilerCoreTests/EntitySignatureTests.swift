@@ -428,3 +428,24 @@ struct EntitySignatureTests {
         }
     }
 }
+
+/// An operator's name is no nesting: `<`, `>`, `<=`, `>=` and `..<` after
+/// their qualifier's dot opened or closed an angle, which hid the arrow, and
+/// the function had no signature. A generic clause and a variadic parameter
+/// beside one still nest and close.
+@Test(arguments: [
+    ("static Swift.Comparable.< infix(A, A) -> Swift.Bool", "static Swift.Comparable.< infix(A, A)", "Swift.Bool"),
+    ("static Swift.Comparable.> infix(A, A) -> Swift.Bool", "static Swift.Comparable.> infix(A, A)", "Swift.Bool"),
+    ("static Swift.Comparable.<= infix(A, A) -> Swift.Bool", "static Swift.Comparable.<= infix(A, A)", "Swift.Bool"),
+    ("static Swift.Comparable.>= infix(A, A) -> Swift.Bool", "static Swift.Comparable.>= infix(A, A)", "Swift.Bool"),
+    ("static Swift.Comparable...< infix(A, A) -> Swift.Range<A>", "static Swift.Comparable...< infix(A, A)", "Swift.Range<A>"),
+    ("static M.Box.< infix<A>(M.Box<A>, M.Box<A>) -> Swift.Bool", "static M.Box.< infix<A>(M.Box<A>, M.Box<A>)", "Swift.Bool"),
+    ("static M.Box.< infix(M.Box, (Swift.Int) -> Swift.Int) -> Swift.Bool", "static M.Box.< infix(M.Box, (Swift.Int) -> Swift.Int)", "Swift.Bool"),
+    ("M.map(Swift.Array<(Swift.Int) -> Swift.Int>) -> Swift.Int", "M.map(Swift.Array<(Swift.Int) -> Swift.Int>)", "Swift.Int"),
+    ("M.sum(Swift.Int...) -> Swift.Array<Swift.Int>", "M.sum(Swift.Int...)", "Swift.Array<Swift.Int>"),
+])
+func anOperatorNamesAngleIsNoNesting(name: String, head: String, result: String) {
+    let text = DisassembledFunction.textSignature(name)
+    #expect(text?.head == head)
+    #expect(text?.result == result)
+}

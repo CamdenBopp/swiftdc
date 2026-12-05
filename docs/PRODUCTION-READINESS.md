@@ -61,6 +61,51 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-05: an operator's `<` or `>` is no angle bracket
+
+**FIXED** (this commit; found while adding a fixture with a `Comparable`
+enum, where the tree-and-text audit failed with `text-nil:function`).
+`topLevelRange(of:in:)` counts `<` and `>` as nesting, and the demangler
+prints an operator's name bare: in `static Swift.Comparable.< infix(A, A)
+-> Swift.Bool` the `<` opened a nesting that never closed, which hid the
+arrow, and in `.> infix` the `>` closed one that never opened. Every
+`<`, `>`, `<=`, `>=` and `..<` function had no signature, so a call to
+one printed its whole printed name as the callee with no arguments:
+`return (static (extension in Swift):Swift.Comparable.<= infix(A, A) ->
+Swift.Bool() & 1)` in `libEnumStore.Onone.dylib`.
+
+An angle straight after a qualifier's dot now starts an operator's name,
+which runs to the next space and nests nothing.
+
+Blast radius against 7536b471's binary, four views, five files
+(`libEnumStore` at three levels, `libSwiftIfConfig` and its stripped
+copy), 40 lines in the structured view:
+
+- A call to one of these operators prints its arguments: `Comparable.<=
+  infix(?, ?)`, and `VersionTuple.< infix(arg0, arg1)` where the result
+  type was part of the name.
+- A dispatch thunk reads `(self: 0x8110, ?, ?)` where it read `(self:
+  0x8110, local_29, local_2a, 0x8110)`. The two operands are generic and
+  passed by address; they decline as `Equatable.==`'s already do.
+- The three specializations for `EnumStore.Level` lose a true `return
+  ((arg1 & 255) >=ᵁ (arg0 & 255))` to `return ?`, and their tail call
+  reads `infix(…)`. With no signature the body was read by raw
+  register, which happened to be right; with `(A, A) -> Bool` the
+  operands are generic and nothing substitutes `Level` for `A`. Filed as
+  specialization-substitution in issues.md.
+- Four protocol witnesses read `return ?` where they read `// no
+  statement recovered from 5 instructions`.
+
+Cost: +0.42% instructions and +0.52% footprint in total over 4,656
+renders; whole-image libSwiftSyntax +1.3% instructions, within budget.
+More names now have a signature to analyse.
+
+Verified: `anOperatorNamesAngleIsNoNesting` (nine names) and
+`treeAndTextAuditIfPresent`. Four mutations killed: an opening angle
+after a dot nests, a closing angle after a dot closes, an operator's
+name never ends, any angle starts an operator's name. Suite 2,799
+passed.
+
 ## 2026-12-05: a block header's address survives its pre-indexed store
 
 **FIXED, no render change yet** (c9683b93; first of three toward
