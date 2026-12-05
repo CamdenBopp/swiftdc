@@ -13,7 +13,7 @@ document, [ABI-SPRINTS.md](ABI-SPRINTS.md)'s status column and `git log`.
 
 | Date | Commit | Closes | Behaviour | Guarded by |
 |---|---|---|---|---|
-| 2026-12-05 | this commit | s09-1 | An imported `String.hasPrefix` labels its receiver: `hasPrefix(self: "lit", ?)` | `anImportedStringReceiverIsLabelledIfPresent` |
+| 2026-12-05 | `d6db18e3` | s09-1 | An imported `String.hasPrefix` labels its receiver: `hasPrefix(self: "lit", ?)` | `anImportedStringReceiverIsLabelledIfPresent` |
 | 2026-12-05 | `3ad66554` | OSIZEASYNC (soundness half) | "no suspension point" prints only when every exit is proven to be the ResumeParent return; otherwise "suspension points, if any, were not recovered" | `AsyncSuspensionAbsenceTests` |
 | 2026-12-05 | `b84ab11d` | control-flow lab 06 | A rotated inner loop that ends at the outer exit leaves the outer loop | `rotatedInnerLoopLeavesEnclosingStop` in `ControlFlowTraceTests` |
 | 2026-12-05 | `00945ded` | control-flow lab 05 | Detached code stays out of a loop body | `unreachablePredecessorStaysOutsideRotatedLoop` in `ControlFlowTraceTests` |

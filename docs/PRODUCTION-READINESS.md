@@ -63,7 +63,7 @@ results do not replace previously recorded release performance measurements.
 
 ## 2026-12-05: an imported String method labels its receiver
 
-**FIXED** (this commit; s09-1). `"prefix-literal-long".hasPrefix(s)`
+**FIXED** (d6db18e3; s09-1). `"prefix-literal-long".hasPrefix(s)`
 read `Swift.String.hasPrefix(?, "prefix-literal-long")` and
 `s.hasPrefix("pre")` read `hasPrefix("pre", ?)` at -Onone, -O and -Osize
 (stringreceiverlabel.swift): the receiver was listed after the formal
