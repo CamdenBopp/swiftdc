@@ -241,3 +241,9 @@ private func smallControlFlowPreservesExecutionTrace(_ graph: FlowCase) throws {
     try smallControlFlowPreservesExecutionTrace(.init(
         name: "side-entry-shared-latch", edges: [[1, 2], [1, 2], [3, 1], []]))
 }
+
+
+@Test private func depthFallbackKeepsLoopLabelsUnique() throws {
+    try smallControlFlowPreservesExecutionTrace(.init(
+        name: "nested-loop-at-depth-boundary", edges: [[1, 3], [0], [3, 2], [2], []], depth: 1))
+}

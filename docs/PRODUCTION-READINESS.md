@@ -61,9 +61,28 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-05: a loop label is defined once at the depth fallback
+
+**FIXED** (this commit). A nested loop reached at the recursion depth
+limit defined its label twice (`loc_120:` in
+`depthFallbackKeepsLoopLabelsUnique`, at `maxDepth` 1), so a `goto
+loc_120` had two targets.
+
+A loop that is not rotated is emitted by a recursive call on its own
+header. At the depth limit that call defers the header without visiting
+it, and the drain then defines the label again. The wrapper is now made
+only below the limit; at the limit the block keeps its explicit edges.
+
+Blast radius against the stage before (`Tools/blast-radius.sh --real
+--perf`): no line changes in any fixture or toolchain dylib, in any
+view. No fixture reaches the depth limit with a nested loop.
+
+Verified: `depthFallbackKeepsLoopLabelsUnique`, seen red with `depth <
+maxDepth` removed. Suite: 2,762 tests.
+
 ## 2026-12-05: a side-entry cycle is not folded into a loop
 
-**FIXED** (this commit). A cycle entered below its proposed header was
+**FIXED** (a8ddcf48). A cycle entered below its proposed header was
 folded into a natural loop. In the reduced graph
 (`sideEntryCycleDoesNotInventLoop`) the fold put the join both paths
 share inside the loop body, so the render repeated `visit_1` forever

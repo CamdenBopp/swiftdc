@@ -13,7 +13,8 @@ document, [ABI-SPRINTS.md](ABI-SPRINTS.md)'s status column and `git log`.
 
 | Date | Commit | Closes | Behaviour | Guarded by |
 |---|---|---|---|---|
-| 2026-12-05 | this commit | control-flow lab 01 | A side-entry cycle is not folded into a loop | `sideEntryCycleDoesNotInventLoop` in `ControlFlowTraceTests` |
+| 2026-12-05 | this commit | control-flow lab 02 | A loop label is defined once at the depth fallback | `depthFallbackKeepsLoopLabelsUnique` in `ControlFlowTraceTests` |
+| 2026-12-05 | `a8ddcf48` | control-flow lab 01 | A side-entry cycle is not folded into a loop | `sideEntryCycleDoesNotInventLoop` in `ControlFlowTraceTests` |
 | 2026-12-05 | `b53d65a4` | sprint #92 (F05-c) | A struct of two longs passed by value to a typed send prints its two members: `[self take:(3, 4) tail:9]` | `ObjCPairArgumentTests` |
 | 2026-12-04 | 5e31d9ba | sprint #245 remainder | A two-long message result stored through a pointer is one named store (`mem128[arg1] = r0`), not two raw register stores | ObjCPairForwardTests |
 | 2026-12-04 | 5ec81188 | sprint #245 remainder | A two-long message result stored into an ivar at -O0, moved as one vector, names the send (`self->_kept = r0`) | ObjCPairForwardTests |

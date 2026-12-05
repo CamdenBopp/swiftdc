@@ -559,7 +559,11 @@ struct ControlFlowStructure {
             // Enter a foldable loop. A header that is purely a single loop-exit
             // test rotates into `while (cond) { … }`; anything else stays
             // `while (true) { … }` with the test inside.
-            if let info = loops[current], loop?.header != current {
+            // A nonrotated wrapper recursively emits this same header. At
+            // the depth boundary that call would defer it without visiting
+            // it, then the drain would define the wrapper's label again.
+            // Emit the block's explicit edges instead at that boundary.
+            if let info = loops[current], loop?.header != current, depth < maxDepth {
                 if gotoTargets.contains(current) { lines.append("\(pad)loc_\(hex(blocks[current].startAddress)):") }
                 for declaration in Self.bakedLoopInitialization(blocks[current].instructions.last) {
                     lines.append("\(pad)\(declaration)")
