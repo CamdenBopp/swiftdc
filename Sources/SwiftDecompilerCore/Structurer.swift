@@ -301,7 +301,10 @@ struct ControlFlowStructure {
             var work: [Int] = []
             if u != h { body.insert(u); work.append(u) }
             while let n = work.popLast() {
-                for p in fullPredecessors[n] where !body.contains(p) { body.insert(p); work.append(p) }
+                // A predecessor the entry DFS never reaches is detached code,
+                // not part of this reachable loop. Pulling it into a rotated
+                // body can execute it after the body's continue is removed.
+                for p in fullPredecessors[n] where color[p] != 0 && !body.contains(p) { body.insert(p); work.append(p) }
             }
             bodies[h, default: [h]].formUnion(body)
         }

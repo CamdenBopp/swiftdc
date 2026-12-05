@@ -61,9 +61,35 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-05: detached code stays out of a loop body
+
+**FIXED** (this commit). A block the entry never reaches, which branches
+into a loop, was pulled into that loop's body. After rotation removed
+the body's `continue` the block ran on every iteration
+(`unreachablePredecessorStaysOutsideRotatedLoop`: block 3 inside `while
+(c0)`).
+
+The reverse predecessor walk that builds a loop body followed every
+predecessor. It now follows only blocks the entry DFS coloured. Detached
+code is still emitted, after the function's reachable body.
+
+Blast radius against stage 04: 3,474 lines in the structured view of 9
+files, none in the other views. In Swift: one closure specialization in
+libSwiftIfConfig and three generic specializations in
+libSwiftParserDiagnostics, with their stripped twins. Each has an
+unresolved indirect branch, and the blocks only that branch reaches now
+print after the body with labels and gotos where they were nested in a
+reachable loop. Also `_main` in emu-oracle and three runtime functions
+in each Go fixture. The same three checks hold as for the side-entry
+change: same statements, every goto labelled, no duplicate label.
+Instructions +0.05% in total.
+
+Verified: `unreachablePredecessorStaysOutsideRotatedLoop`, seen red with
+`color[p] != 0` removed. Suite: 2,766 tests.
+
 ## 2026-12-05: a switch arm that leaves its loop says so
 
-**FIXED** (this commit). A switch arm whose target is the merge block
+**FIXED** (2622f89c). A switch arm whose target is the merge block
 printed nothing, and the switch's own `break` followed. When that merge
 is outside the enclosing loop the render stayed in the loop and repeated
 it (`switchMergeStillLeavesItsLoop`).

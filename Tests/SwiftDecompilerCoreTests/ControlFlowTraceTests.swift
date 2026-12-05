@@ -292,3 +292,10 @@ private func tinyGeneratedControlFlowPreservesExecutionTrace(_ graph: FlowCase) 
     try smallControlFlowPreservesExecutionTrace(.init(
         name: "switch-merge-is-loop-exit", edges: [[3, 3, 1, 0], [0, 2], [5], [3, 0, 5, 3, 5], [5], []], switches: [0, 3]))
 }
+
+
+@Test private func unreachablePredecessorStaysOutsideRotatedLoop() throws {
+    try smallControlFlowPreservesExecutionTrace(.init(
+        name: "dead-predecessor-of-rotated-loop", edges: [[2, 1], [5, 1], [2, 4], [3, 2], [0], []],
+        silent: [0, 4]))
+}
