@@ -17433,6 +17433,15 @@ public struct Disassembler: Sendable {
             $0.controlFlow == .branch || $0.controlFlow == .conditionalBranch
         }
         var escapedLocalPairStores: [UInt64: (site: UInt64, name: String)] = [:]
+        /// Whether the first call after the instruction at `index` takes
+        /// the address of frame slot `slot`, with no memory write before it.
+        func nextCallTakes(_ slot: Int64, after index: Int) -> Bool {
+            for next in function.instructions.dropFirst(index + 1) {
+                if analysis.memoryWrites[next.address] != nil { return false }
+                if next.controlFlow == .call { return argumentsByAddress[next.address]?.contains(.frame(slot)) == true }
+            }
+            return false
+        }
         for (storeAddress, write) in analysis.memoryWrites where write.kind == "frame" {
             guard straightLineLocalPair,
                   case .frame(let base) = write.base,
@@ -17440,16 +17449,30 @@ public struct Disassembler: Sendable {
                   let storeIndex = instructionIndexByAddress[storeAddress]
             else { continue }
             let (slot, overflow) = base.addingReportingOverflow(write.displacement)
-            guard !overflow else { continue }
-            for next in function.instructions.dropFirst(storeIndex + 1) {
-                if analysis.memoryWrites[next.address] != nil { break }
-                guard next.controlFlow == .call else { continue }
-                if argumentsByAddress[next.address]?.contains(.frame(slot)) == true {
-                    escapedLocalPairStores[storeAddress] = (site, renderValue(.frame(slot), depth: 0))
-                    storedCalls.insert(site)
-                }
-                break
-            }
+            guard !overflow, nextCallTakes(slot, after: storeIndex) else { continue }
+            escapedLocalPairStores[storeAddress] = (site, renderValue(.frame(slot), depth: 0))
+            storedCalls.insert(site)
+        }
+        // At -O0 the pair is two `str`, one after the other: `str x0, [sp,
+        // #8]; str x8, [sp, #0x10]`. The first member at a slot and the
+        // second at the word after it are the same local, and the
+        // assignment is printed at the second store. Members at two slots
+        // that are not neighbours fill no one local.
+        for (highAddress, highWrite) in analysis.memoryWrites where highWrite.kind == "frame" {
+            guard straightLineLocalPair, highWrite.values.count == 1,
+                  case .frame(let highBase) = highWrite.base,
+                  let highIndex = instructionIndexByAddress[highAddress], highIndex > 0,
+                  let lowWrite = analysis.memoryWrites[function.instructions[highIndex - 1].address],
+                  lowWrite.values.count == 1,
+                  case .frame(let lowBase) = lowWrite.base,
+                  let site = wholeTwoWordSend(sanitizeValue(lowWrite.values[0]), sanitizeValue(highWrite.values[0]))
+            else { continue }
+            let (lowSlot, lowOverflow) = lowBase.addingReportingOverflow(lowWrite.displacement)
+            let (highSlot, highOverflow) = highBase.addingReportingOverflow(highWrite.displacement)
+            guard !lowOverflow, !highOverflow, highSlot == lowSlot &+ 8,
+                  nextCallTakes(lowSlot, after: highIndex) else { continue }
+            escapedLocalPairStores[highAddress] = (site, renderValue(.frame(lowSlot), depth: 0))
+            storedCalls.insert(site)
         }
         reusedResultSites = Set(reusedCalls).subtracting(wordSites)
         for (index, site) in wordSites.union(reusedCalls).union(storedCalls).sorted().enumerated() {

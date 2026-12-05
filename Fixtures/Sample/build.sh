@@ -2065,3 +2065,6 @@ $CLANG -Os -fobjc-arc -dynamiclib -undefined dynamic_lookup -framework Foundatio
 # The same symbol name from a library that is not CoreFoundation.
 $CLANG -Os -dynamiclib objcliteralboolean_fake.c -install_name @rpath/libObjCLiteralFake.dylib -o libObjCLiteralFake.dylib
 $CLANG -Os -fobjc-arc -dynamiclib -undefined dynamic_lookup objcliteralboolean_other.m libObjCLiteralFake.dylib -o libObjCLiteralBooleanOther.Os.dylib
+
+echo "==> a pair result's members stored one word apart: hand-edited assembly (objcpairgap.s)"
+$CLANG -dynamiclib -undefined dynamic_lookup -framework Foundation objcpairgap.s -o libObjCPairGap.dylib

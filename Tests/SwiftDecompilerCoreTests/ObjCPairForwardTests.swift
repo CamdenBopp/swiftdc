@@ -202,3 +202,39 @@ func aWholeTwoWordSendResultIsStoredThroughAPointerIfPresent(image: String) asyn
         }
     }
 }
+
+/// At -O0 the pair is two `str`, one after the other (`str x0, [sp, #8];
+/// str x8, [sp, #0x10]`): the same local, printed once at the second
+/// store. The -O1 controls hold here too.
+@Test func aPairStoredAsTwoWordsIntoAnEscapedLocalIsShownIfPresent() async throws {
+    guard let bodies = try await bodies(in: "libObjCPairForward.O0.dylib") else { return }
+    for body in try #require(bodies["-[FWBox localSend:]"]) {
+        #expect(body.contains("let r0 = [self pairFrom:arg0]"), Comment(rawValue: body))
+        #expect(count("let local_38 = r0", in: body) == 1 && body.contains("[self take:local_38]"), Comment(rawValue: body))
+        #expect(count("pairFrom:", in: body) == 1, Comment(rawValue: body))
+    }
+    for name in ["localCrossed:", "localBumped:", "localStoreBetween:", "localLater:", "localOther:", "localBranch:flag:"] {
+        for body in try #require(bodies["-[FWBox \(name)]"], "\(name)") {
+            #expect(body.contains("[self pairFrom:arg0]") && !body.contains("let local_"), "\(name):\n\(body)")
+        }
+    }
+}
+
+/// objcpairgap.s, hand-edited assembly. `gapped:` stores the first member
+/// at [sp, #0x10] and the second at [sp, #0x20], so the 16 bytes `take:`
+/// receives are not the whole result. `narrow:` stores both members as
+/// 32-bit words. Neither assigns the result to a local.
+@Test func membersStoredApartOrNarrowedFillNoLocalIfPresent() async throws {
+    let path = "Fixtures/Sample/libObjCPairGap.dylib"
+    guard FileManager.default.fileExists(atPath: path) else { return }
+    let functions = try await withStableDependencies {
+        try await Disassembler(preset: .default).disassemble(path: path, functionFilter: "GPBox")
+    }
+    for (name, local) in [("gapped:", "local_50"), ("narrow:", "local_38")] {
+        let function = try #require(functions.first { $0.displayName == "-[GPBox \(name)]" }, "\(name)")
+        for body in [function.renderStructured(), function.renderPseudo()] {
+            #expect(body.contains("[self pairFrom:arg0]") && body.contains("[self take:\(local)]"), "\(name):\n\(body)")
+            #expect(!body.contains("let local_"), "\(name):\n\(body)")
+        }
+    }
+}

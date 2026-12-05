@@ -61,6 +61,42 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-05: the same local at -O0, stored as two words
+
+**FIXED in part** (this commit; issues.md `escaped-local-store`, toward
+sprint #245; after Codex's 02.patch).
+At -O0 the pair is two stores, one after the other: `bl
+objc_msgSend$pairFrom:; mov x8, x1; add x2, sp, #8; str x0, [sp, #8];
+str x8, [sp, #0x10]; bl objc_msgSend$take:`. The rule of the entry
+below saw one `stp` only, and `-[FWBox localSend:]` in
+`libObjCPairForward.O0.dylib` still read the two sends unjoined.
+
+A send's first member stored at a slot and its second stored by the
+next instruction at the word after it are one local, printed at the
+second store: `let r0 = [self pairFrom:arg0]`, `let local_38 = r0`.
+The same limits apply (no branch in the body, no write before the very
+next call, which takes the slot's address), through one shared scan.
+
+The delivery could not kill its adjacent-slot guard, because no
+compiler stores the members apart. `objcpairgap.s` is hand-edited
+assembly for that: `gapped:` puts the second member one word further
+on, and `narrow:` stores both members as 32-bit words. Neither prints a
+local. Two width checks and a store-kind check were removed: the
+narrow control passes without them, since the tracer already tells a
+narrowed member from a whole one.
+
+Blast radius against b15624f2's binary, four views: 1 file, 3
+structured lines, all in `localSend:` at -O0. The new assembly fixture
+renders the same with both binaries. No swift-syntax line moved. Cost:
++0.01% instructions over 4,628 renders.
+
+Verified: `aPairStoredAsTwoWordsIntoAnEscapedLocalIsShownIfPresent` and
+`membersStoredApartOrNarrowedFillNoLocalIfPresent`. Seven mutations
+killed: the rule omitted, members one word apart accepted, the consumer
+check skipped, branches allowed, two stores that are no whole result
+accepted, the high slot taken as the local, a write before the call
+ignored. Suite 2,795 passed.
+
 ## 2026-12-05: a pair result stored to a local the next call takes
 
 **FIXED in part** (b15624f2; issues.md `escaped-local-store`, toward
