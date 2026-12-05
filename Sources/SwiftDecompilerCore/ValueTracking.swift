@@ -8624,6 +8624,13 @@ public struct ValueTracer: Sendable {
         case .local(let id)? where id >= Self.registerPlaceholderBase && delta != Int64.min:
             registers[Location(base)] = expression(
                 delta < 0 ? .subtract : .add, .local(id), .immediate(UInt64(delta.magnitude)))
+        // A pre-indexed block-header store advances a copy of the current
+        // async context in an outgoing argument register. Carry that address
+        // to the Objective-C send. Callee-saved registers such as x20 can
+        // hold an indirect result buffer across an unrelated call; publishing
+        // their context alias would discard the ResumeParent return fact.
+        case .asyncContext? where delta > 0 && base.kind == .gpr && (0...7).contains(base.number):
+            registers[Location(base)] = expression(.add, .asyncContext, .immediate(UInt64(delta)))
         default: registers[Location(base)] = .unknown
         }
     }

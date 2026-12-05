@@ -61,6 +61,35 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-05: a block header's address survives its pre-indexed store
+
+**FIXED, no render change yet** (this commit; first of three toward
+sprints #228 and #229, delivered by Codex).
+An await of an imported Objective-C async method builds its completion
+block in the async frame. At -O the header store is pre-indexed through
+a copy of the context: `mov x3, x22; str x8, [x3, #0x50]!`, and x3 is
+then the block passed to `objc_msgSend$fetch:completion:`. The tracer
+forgot a register after such a store, so the block's address was
+unknown at the send (`awaitFetch` in `libObjCAsyncCompletion.O.dylib`,
+`[? fetch:5 completion:?]`).
+
+A pre-indexed store through a register that holds the async context now
+leaves it holding the context plus the step, when the step is positive
+and the register is one of x0 to x7. The limit is deliberate: the same
+rule on x20 made `AwaitResults.stringResult` (`str x8, [x20, #0x10]!`,
+an indirect result buffer) lose its `return ?` to an unresolved
+indirect jump, and that control is pinned.
+
+Blast radius against 932ec681's binary, four views: no line changed in
+any fixture or swift-syntax image. The fact is not rendered until the
+next change reads it. Cost: -0.03% instructions over 4,644 renders.
+
+Verified: `preindexedBlockHeaderKeepsExactAsyncContextOffset`,
+`preindexedResultBufferKeepsAsyncReturnIfPresent` and
+`aPreindexedStoreBelowTheContextNamesNoAddress`. Four mutations killed:
+the address forgotten, the register limit dropped, a negative step
+accepted, the offset wrong. Suite 2,798 passed.
+
 ## 2026-12-05: the same local at -O0, stored as two words
 
 **FIXED in part** (932ec681; issues.md `escaped-local-store`, toward

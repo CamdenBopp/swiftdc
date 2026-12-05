@@ -16,6 +16,13 @@ touches, what has been verified, and what is left.
 - Finished Codex deliveries the integrator has not looked at yet: `compiler-objc-async` (`work/objc-async/rebased`), `compiler-objc-behavior`. `compiler-objc-blocks` is still being worked on.
 - 2026-12-05: tuple-receiver-element (issues.md), delivery expected in its worktree under `work/control-flow-lab/tuple-receiver/`.
 
+## Sprints #228 and #229: an ObjC completion block and its continuation (Codex, compiler-objc-async)
+
+- Source: ABI-SPRINTS rows 228 and 229; Codex's three ordered patches in `/Users/camden/compiler-objc-async/work/objc-async/rebased`, based on 29020d2c. Taken up 2026-12-05 on eb6e9a29.
+- Reported by Codex: `awaitFetch` in `libObjCAsyncCompletion.O.dylib` reads `[? fetch:5 completion:?]`. 01 keeps the block's address across `str x8, [x3, #0x50]!` (a pre-indexed store through a copy of the async context); 02 names the completion block at the send; 03 marks the send an await when the block's captured continuation matches the terminal await.
+- 01 landed (see fixed.md): no render line changes; the block's address is known at the send.
+- Left: 02 (the completion block named at the send, sprint #228) and 03 (the send marked an await, sprint #229), each applied, read, mutated, suite, blast radius against the binary before it (`$S/async1/bin/new` for 02), commit, gate. 02's render step places the block by elimination when the argument pass has already turned it to `?`; read that part closely.
+
 ## Agent investigations, dispatched 2026-12-04
 
 Seven read-only agents each reproduced one finding and proposed a diff in the session scratchpad (`agents/<name>/`, with `REPORT.md` or `INTEGRATOR-NOTES.md`). None of the diffs has been compiled. All seven reported on 2026-12-04; the integrator has checked only s03-2 so far. Each lands as its own item, built, tested and mutated by the integrator, in this order (soundness first):

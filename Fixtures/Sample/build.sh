@@ -2068,3 +2068,11 @@ $CLANG -Os -fobjc-arc -dynamiclib -undefined dynamic_lookup objcliteralboolean_o
 
 echo "==> a pair result's members stored one word apart: hand-edited assembly (objcpairgap.s)"
 $CLANG -dynamiclib -undefined dynamic_lookup -framework Foundation objcpairgap.s -o libObjCPairGap.dylib
+
+echo "==> imported Objective-C async completion block and continuation (objcasynccompletion.swift, -Onone/-O/-Osize)"
+$CLANG -c -fobjc-arc -O1 objcasynccompletion.m -o objcasynccompletion.o
+for opt in Onone O Osize; do
+  $SWIFTC -parse-as-library -$opt -emit-library -module-name ObjCAsyncCompletion \
+      -import-objc-header objcasynccompletion.h objcasynccompletion.swift objcasynccompletion.o \
+      -o libObjCAsyncCompletion.$opt.dylib
+done
