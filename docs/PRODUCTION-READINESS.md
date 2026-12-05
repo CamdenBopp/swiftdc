@@ -61,9 +61,28 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-05: a rotated inner loop that ends at the outer exit leaves the outer loop
+
+**FIXED** (this commit). An inner `while` whose false path is the
+enclosing loop's exit fell off the end of the outer body, which repeats
+the outer loop where the graph leaves it
+(`rotatedInnerLoopLeavesEnclosingStop`).
+
+After a rotated `while`, the walk resumes at the loop's exit without
+going through `edge()` or the exit check at the top of the walk. When
+that exit is the enclosing loop's stop, the walk now emits the loop exit
+statement.
+
+Blast radius against the stage before (`Tools/blast-radius.sh --real
+--perf`): no line changes in any fixture or toolchain dylib, in any
+view.
+
+Verified: `rotatedInnerLoopLeavesEnclosingStop`, seen red with the hunk
+removed. Suite: 2,767 tests.
+
 ## 2026-12-05: detached code stays out of a loop body
 
-**FIXED** (this commit). A block the entry never reaches, which branches
+**FIXED** (00945ded). A block the entry never reaches, which branches
 into a loop, was pulled into that loop's body. After rotation removed
 the body's `continue` the block ran on every iteration
 (`unreachablePredecessorStaysOutsideRotatedLoop`: block 3 inside `while

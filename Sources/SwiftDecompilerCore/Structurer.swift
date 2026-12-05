@@ -610,6 +610,13 @@ struct ControlFlowStructure {
                     lines += drainBodyInsideLoop(info: info, context: context, stop: stop, indent: indent, visited: &visited, gotoTargets: &gotoTargets, depth: depth)
                     lines.append("\(pad)}")
                     current = rotated.exit   // resume at the loop's exit successor
+                    // A rotated while's false path reaches this stop without
+                    // edge() or the top-of-walk exit check. It must still leave
+                    // the enclosing loop rather than run its next iteration.
+                    if current == stop, let loop, loop.exitNode == stop {
+                        lines.append(loopExitStatement(to: stop, loop: loop, pad: pad, gotoTargets: &gotoTargets))
+                        break
+                    }
                 } else {
                     lines.append("\(pad)while (true) {")
                     lines += emit(from: current, until: stop, indent: indent + 1, visited: &visited, gotoTargets: &gotoTargets, loop: context, depth: depth + 1)

@@ -299,3 +299,10 @@ private func tinyGeneratedControlFlowPreservesExecutionTrace(_ graph: FlowCase) 
         name: "dead-predecessor-of-rotated-loop", edges: [[2, 1], [5, 1], [2, 4], [3, 2], [0], []],
         silent: [0, 4]))
 }
+
+
+@Test private func rotatedInnerLoopLeavesEnclosingStop() throws {
+    try smallControlFlowPreservesExecutionTrace(.init(
+        name: "rotated-inner-loop-exits-parent", edges: [[4, 4, 0, 1, 0], [0, 2], [4, 3], [1, 1, 3, 2, 4], [5], []],
+        switches: [0, 3], silent: [2]))
+}
