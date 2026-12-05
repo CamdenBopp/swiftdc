@@ -13,7 +13,7 @@ document, [ABI-SPRINTS.md](ABI-SPRINTS.md)'s status column and `git log`.
 
 | Date | Commit | Closes | Behaviour | Guarded by |
 |---|---|---|---|---|
-| 2026-12-05 | this commit | operator-name-angle (found in passing) | A function named `<`, `>`, `<=`, `>=` or `..<` has a signature again: its angle is no nesting, so a call to it prints arguments instead of its printed type | `anOperatorNamesAngleIsNoNesting`, `treeAndTextAuditIfPresent` |
+| 2026-12-05 | `55394b88` | operator-name-angle (found in passing) | A function named `<`, `>`, `<=`, `>=` or `..<` has a signature again: its angle is no nesting, so a call to it prints arguments instead of its printed type | `anOperatorNamesAngleIsNoNesting`, `treeAndTextAuditIfPresent` |
 | 2026-12-05 | `c9683b93` | toward #228, #229 (1 of 3) | A pre-indexed store through a copy of the async context in x0 to x7 keeps the advanced address, so a completion block built in the frame is known at its send. No render changes yet | `preindexedBlockHeaderKeepsExactAsyncContextOffset`, `preindexedResultBufferKeepsAsyncReturnIfPresent`, `aPreindexedStoreBelowTheContextNamesNoAddress` |
 | 2026-12-05 | `932ec681` | escaped-local-store (part, -O0), toward #245 | The same pair local at -O0, where the result is two `str` in a row: `let local_38 = r0` | `aPairStoredAsTwoWordsIntoAnEscapedLocalIsShownIfPresent`, `membersStoredApartOrNarrowedFillNoLocalIfPresent` |
 | 2026-12-05 | `b15624f2` | escaped-local-store (part), toward #245 | A send's whole two-word result stored by one `stp` to a local the next call takes by address is printed: `let local_30 = r0`. -O0, one-word and computed values stay open | `aWholePairSendStoredIntoAnEscapedLocalIsShownIfPresent` |

@@ -63,7 +63,7 @@ results do not replace previously recorded release performance measurements.
 
 ## 2026-12-05: an operator's `<` or `>` is no angle bracket
 
-**FIXED** (this commit; found while adding a fixture with a `Comparable`
+**FIXED** (55394b88; found while adding a fixture with a `Comparable`
 enum, where the tree-and-text audit failed with `text-nil:function`).
 `topLevelRange(of:in:)` counts `<` and `>` as nesting, and the demangler
 prints an operator's name bare: in `static Swift.Comparable.< infix(A, A)
