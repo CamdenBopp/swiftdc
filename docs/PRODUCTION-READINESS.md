@@ -61,9 +61,29 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-05: a switch arm that leaves its loop says so
+
+**FIXED** (this commit). A switch arm whose target is the merge block
+printed nothing, and the switch's own `break` followed. When that merge
+is outside the enclosing loop the render stayed in the loop and repeated
+it (`switchMergeStillLeavesItsLoop`).
+
+An arm equal to the merge was dropped before `edge()` saw it. Every arm
+now goes through `edge()`, which spells a transfer out of the enclosing
+loop; an ordinary merge arm still comes back empty. The patch also adds
+a deterministic corpus of 512 generated graphs, each rendered and
+compared with its CFG by the interpreter.
+
+Blast radius against the stage before (`Tools/blast-radius.sh --real
+--perf`): no line changes in any fixture or toolchain dylib, in any
+view.
+
+Verified: `switchMergeStillLeavesItsLoop`, seen red with the arm dropped
+again. Suite: 2,765 tests.
+
 ## 2026-12-05: a jump table is not a loop test
 
-**FIXED** (this commit). A loop whose header ends in an indirect jump
+**FIXED** (5ec12143). A loop whose header ends in an indirect jump
 with two distinct targets became `do { … } while (br x16)`: the case
 selection was gone and the branch text stood as a Boolean
 (`jumpTableHeaderIsNotABooleanLoopTest`).

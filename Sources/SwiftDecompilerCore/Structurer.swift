@@ -689,9 +689,10 @@ struct ControlFlowStructure {
                 for target in order {
                     guard let arm = index(of: target), let caseLabels = labels[target] else { continue }
                     lines.append("\(pad)case \(caseLabels.map(String.init).joined(separator: ", ")):")
-                    let body = arm == merge
-                        ? []
-                        : edge(from: current, to: arm, until: merge, indent: indent + 1, visited: &visited, gotoTargets: &gotoTargets, loop: caseLoop, depth: depth + 1)
+                    // A join edge can also leave the enclosing loop. Let
+                    // edge spell that transfer before dropping an ordinary
+                    // empty arm; a bare break here exits only the switch.
+                    let body = edge(from: current, to: arm, until: merge, indent: indent + 1, visited: &visited, gotoTargets: &gotoTargets, loop: caseLoop, depth: depth + 1)
                     lines += body.isEmpty ? ["\(pad)    break"] : body
                 }
                 lines.append("\(pad)}")

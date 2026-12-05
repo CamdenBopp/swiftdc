@@ -253,3 +253,42 @@ private func smallControlFlowPreservesExecutionTrace(_ graph: FlowCase) throws {
     try smallControlFlowPreservesExecutionTrace(.init(
         name: "self-looping-jump-table", edges: [[0, 1, 1], []], switches: [0]))
 }
+
+/// A deterministic tiny corpus also covers cycles that do not fit named
+/// examples. No fixture availability or host binary is needed for these cases.
+private let generatedFlowCases: [FlowCase] = {
+    var state: UInt64 = 0x434647
+    func next(_ bound: Int) -> Int {
+        state = state &* 6364136223846793005 &+ 1442695040888963407
+        return Int((state >> 32) % UInt64(bound))
+    }
+    return (0..<512).map { index in
+        let size = 4 + index % 5
+        var switches = Set<Int>()
+        var edges: [[Int]] = (0..<size).map { node in
+            let first = next(size + 1)
+            if index % 8 == 0 && node % 3 == 0 {
+                switches.insert(node)
+                return [first] + (0..<(2 + next(3))).map { _ in next(size + 1) }
+            }
+            if next(4) == 0 { return [first] }
+            var second = next(size + 1)
+            if second == first { second = (second + 1) % (size + 1) }
+            return [first, second]
+        }
+        edges.append([])
+        return FlowCase(name: "expanded-\(index)", edges: edges, switches: switches,
+                        depth: index % 7 == 0 ? 1 : ControlFlowStructure.defaultMaxDepth)
+    }
+}()
+
+@Test(.serialized, arguments: generatedFlowCases)
+private func tinyGeneratedControlFlowPreservesExecutionTrace(_ graph: FlowCase) throws {
+    try smallControlFlowPreservesExecutionTrace(graph)
+}
+
+
+@Test private func switchMergeStillLeavesItsLoop() throws {
+    try smallControlFlowPreservesExecutionTrace(.init(
+        name: "switch-merge-is-loop-exit", edges: [[3, 3, 1, 0], [0, 2], [5], [3, 0, 5, 3, 5], [5], []], switches: [0, 3]))
+}

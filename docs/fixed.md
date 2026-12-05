@@ -13,7 +13,8 @@ document, [ABI-SPRINTS.md](ABI-SPRINTS.md)'s status column and `git log`.
 
 | Date | Commit | Closes | Behaviour | Guarded by |
 |---|---|---|---|---|
-| 2026-12-05 | this commit | control-flow lab 03 | A jump table is not a loop test | `jumpTableHeaderIsNotABooleanLoopTest` in `ControlFlowTraceTests` |
+| 2026-12-05 | this commit | control-flow lab 04 | A switch arm that leaves its loop says so | `switchMergeStillLeavesItsLoop` in `ControlFlowTraceTests` |
+| 2026-12-05 | `5ec12143` | control-flow lab 03 | A jump table is not a loop test | `jumpTableHeaderIsNotABooleanLoopTest` in `ControlFlowTraceTests` |
 | 2026-12-05 | `43305f94` | control-flow lab 02 | A loop label is defined once at the depth fallback | `depthFallbackKeepsLoopLabelsUnique` in `ControlFlowTraceTests` |
 | 2026-12-05 | `a8ddcf48` | control-flow lab 01 | A side-entry cycle is not folded into a loop | `sideEntryCycleDoesNotInventLoop` in `ControlFlowTraceTests` |
 | 2026-12-05 | `b53d65a4` | sprint #92 (F05-c) | A struct of two longs passed by value to a typed send prints its two members: `[self take:(3, 4) tail:9]` | `ObjCPairArgumentTests` |
