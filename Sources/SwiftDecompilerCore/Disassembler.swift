@@ -7673,8 +7673,15 @@ public struct Disassembler: Sendable {
                     return true
                 }
                 guard let read = analysis.objcFrameReadEffects[instruction.address] else { return false }
-                return analysis.objcOriginalSelfMayBeAnywhereInFrame
-                    || originalFrame.contains(where: read.mayInvalidate)
+                if analysis.objcOriginalSelfMayBeAnywhereInFrame { return true }
+                // The slot once held the receiver, but this load delivered
+                // a call's result: that result was stored over it on every
+                // path here (-O0 keeps `self` in one local). Such a load
+                // reads no old receiver byte, whichever call it was; whether
+                // this send's result is what is returned and rebound is
+                // checked below.
+                if analysis.objcFrameLoadsOfCallResult.contains(instruction.address) { return false }
+                return originalFrame.contains(where: read.mayInvalidate)
             }) else { return false }
             sawRebinding = sawRebinding || (start..<block.range.upperBound).contains {
                 analysis.objcSelfRebindings[instructions[$0].address] == site

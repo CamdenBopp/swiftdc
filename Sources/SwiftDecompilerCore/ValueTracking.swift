@@ -613,6 +613,11 @@ public struct FunctionAnalysis: Sendable {
     var objcOriginalSelfFrame = [FrameMemoryExtent]()
     var objcOriginalSelfMayBeAnywhereInFrame = false
     var objcFrameReadEffects: [UInt64: FrameMemoryEffect] = [:]
+    /// The whole-word loads of one frame slot that delivered a call's
+    /// result: every store reaching the slot wrote that result, and nothing
+    /// that could rewrite the slot ran in between. Which call is not kept:
+    /// the reader asks only whether the load could have read the receiver.
+    var objcFrameLoadsOfCallResult: Set<UInt64> = []
     var objcFrameAddressMayHaveEscaped = false
     var objcPrivateFrameAddressSpilled = false
     var objcCallMayReadIncomingStack = false
@@ -1815,6 +1820,16 @@ public struct ValueTracer: Sendable {
                    let read = objcFrameReadEffect(detail, in: registers) {
                     result.objcFrameReadEffects[insn.address] = read
                 }
+                // `ldr|ldur xN, […]`: one word into one general register,
+                // the only register the load writes. What it delivered is
+                // read after the transfer, as `overwrittenSelf` is. The
+                // reader asks about loads from the frame only.
+                let wordLoad: Location? = if captureObjCSelf, let detail = insn.detail,
+                   detail.id == AARCH64_INS_LDR || detail.id == AARCH64_INS_LDUR,
+                   let destination = detail.operands.first?.operand.register, destination.widthBits == 64,
+                   case .x = Location(destination) {
+                    Location(destination)
+                } else { nil }
                 if captureObjCSelf, insn.controlFlow == .call {
                     let reads = objcCallReadEffects(facts.call(insn), at: insn.address, in: registers)
                     if reads.originalSelf { result.objcSelfReads.insert(insn.address) }
@@ -1948,6 +1963,9 @@ public struct ValueTracer: Sendable {
                 if namesLoopExitRegisters { Self.dropStaleLoopExitRegisters(&registers) }
                 if let overwrittenSelf, case .callResult(let site)? = registers[overwrittenSelf] {
                     result.objcSelfRebindings[insn.address] = site
+                }
+                if let wordLoad, case .callResult? = registers[wordLoad] {
+                    result.objcFrameLoadsOfCallResult.insert(insn.address)
                 }
                 if let before, let writes { Self.checkWritesModelled(insn, before: before, written: writes.keys) }
             }

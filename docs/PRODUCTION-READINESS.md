@@ -61,9 +61,30 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-05: a reload of the super result adopts it at MRC -O0
+
+**FIXED** (this commit; toward sprint #120). At -O0 without ARC the
+result of `[super init]` is stored over the frame's `self` local and
+read back for the nil test, the ivar store and the return. The adoption
+proof rejected any read of a slot that once held the receiver, so
+`-[SISub initWithN:]` read `let r0 = [super init]`,
+`mem64[x9 + 0x8] = arg0`, `return r0` (objc_super_local.m, after
+88dea7e9). The tracer now records each `ldr` or `ldur` into one x register
+that delivered a call's result, and the proof accepts such a load from
+the former self slot: it read no receiver byte. Which call it was is
+not kept, because the proof already requires this send's result at the
+return and at each rebinding. Now `self = [super init]`,
+`self->_x = arg0`, `return self` for `initWithX:`, `initWithN:`,
+`initWithObj:` and `initViaLocal:` at MRC -O0. Eleven controls do not
+adopt, among them a slot rewritten by another call's result
+(`initAliased`) and a slot that still holds the receiver on one path
+(`initMaybe:`). ARC -O0 is unchanged. Blast radius against 88dea7e9: 24
+structured lines in libObjCSuperLocal.MRC.O0, nothing else.
+Instructions +0.13%.
+
 ## 2026-12-05: a bound objc_msgSendSuper2 borrows its header
 
-**FIXED** (this commit; prerequisite of sprints #120 and #124). At -O0
+**FIXED** (88dea7e9; prerequisite of sprints #120 and #124). At -O0
 a super send passes the address of an `objc_super` header on the frame
 in x0. The tracer treated that as an escape of the frame, so the next
 call or store forgot every local above the header: `-[SISub

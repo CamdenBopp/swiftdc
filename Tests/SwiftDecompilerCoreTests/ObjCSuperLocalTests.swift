@@ -21,7 +21,7 @@ private func superLocalBodies(_ image: String) async throws -> [String: [String]
 @Test(arguments: superLocalImages)
 func aBoundSuperHeaderKeepsUnaliasedFrameFactsIfPresent(image: String) async throws {
     guard let bodies = try await superLocalBodies(image) else { return }
-    let controls = ["initDescribing", "initReturningOther:", "initDelegating", "initOverwritten:",
+    let controls = ["initDescribing", "initReturningOther:", "initDelegating", "initOverwritten:", "initReplacedByCall",
                     "initEscaping:", "initKeeping:", "initAliased", "initMaybe:"]
     for selector in controls {
         for body in try #require(bodies["-[SISub \(selector)]"]) {
@@ -35,6 +35,23 @@ func aBoundSuperHeaderKeepsUnaliasedFrameFactsIfPresent(image: String) async thr
         for body in try #require(bodies["-[SISub initWithN:]"]) {
             #expect(body.contains("= arg0"), "header address erased the scalar argument in \(image):\n\(body)")
         }
+    }
+}
+
+@Test(arguments: ["libObjCSuperLocal.MRC.O0.dylib", "libObjCSuperLocal.MRC.O1.dylib",
+                  "libObjCSuperLocal.MRC.Os.dylib"])
+func aReloadOfTheSuperResultReplacesFormerSelfSlotIfPresent(image: String) async throws {
+    guard let bodies = try await superLocalBodies(image) else { return }
+    for selector in ["initWithX:", "initWithN:", "initViaLocal:"] {
+        for body in try #require(bodies["-[SISub \(selector)]"]) {
+            #expect(body.contains("self = [super init"), "\(image) \(selector):\n\(body)")
+            #expect(body.contains("self->_x = arg0"), "\(image) \(selector):\n\(body)")
+            #expect(body.contains("return self"), "\(image) \(selector):\n\(body)")
+        }
+    }
+    for body in try #require(bodies["-[SISub initWithObj:]"]) {
+        #expect(body.contains("self = [super init]"), "\(image):\n\(body)")
+        #expect(body.contains("return self"), "\(image):\n\(body)")
     }
 }
 
@@ -91,4 +108,55 @@ func aBoundSuperHeaderKeepsUnaliasedFrameFactsIfPresent(image: String) async thr
                                        startAddress: 0x1000, instructions: instructions, source: .symbol)
     let trace = ValueTracer().analyze(function, entry: .objectiveCInitializer(argumentCount: 1))
     #expect(trace.exitValues[0x1020] != .argument(0), "x2's independent frame address can escape")
+}
+
+/// The reload on its own, as -O0 lowers `self = [super init]; return self`:
+/// the receiver is spilled at sp+16 and sp+24, the result is stored over
+/// sp+16 and reloaded. Only a single-register load that delivered the
+/// result is evidence.
+@Test func onlyAReloadThatDeliveredTheResultIsReplacementEvidence() throws {
+    let words: [UInt32] = [
+        0xd10083ff, 0xf9000be0, 0xf9000fe0,              // sub sp; str x0,[sp,#16]; str x0,[sp,#24]
+        0xf0000008, 0xf9403108, 0xa90023e0,              // ldr class at 0x4060; stp x0,x8,[sp]
+        0xf0000028, 0xf940a501, 0x910003e0,              // ldr selector at 0x8148; mov x0,sp
+        0x94000040, 0xf9000be0, 0xd503201f,              // bl; str x0,[sp,#16]; nop
+        0xf9400be0, 0x910083ff, 0xd65f03c0,              // ldr x0,[sp,#16]; add sp; ret
+    ]
+    let cases: [(label: String, changes: [(Int, UInt32)], adoption: Bool)] = [
+        ("complete", [], true),
+        // ldp x8,x9,[sp,#16]: x8 is the result and x9 the kept receiver.
+        ("a pair load reads the kept receiver too", [(11, 0xa94127e8)], false),
+        // ldr x8,[sp,#16] before the result is stored there.
+        ("a reload before the store", [(10, 0xf9400be8), (11, 0xf9000be0)], false),
+        // ldr x8,[sp,#24]: the other spill still holds the receiver.
+        ("a reload of the other spill", [(11, 0xf9400fe8)], false),
+    ]
+    let engine = try #require(CapstoneEngine())
+    for control in cases {
+        var body = words
+        for (index, word) in control.changes { body[index] = word }
+        let bytes = body.flatMap { word in (0..<4).map { UInt8(truncatingIfNeeded: word >> ($0 * 8)) } }
+        let decoded = engine.disassemble(Data(bytes), address: 0x1000)
+        try #require(decoded.count == body.count)
+        let call: UInt64 = 0x1000 + 9 * 4
+        let instructions = decoded.map { item in
+            var facts = Instruction.Facts()
+            facts.namedABIContract = item.address == call
+            return Instruction(address: item.address, text: item.text, controlFlow: item.controlFlow,
+                branchTarget: item.branchTarget, detail: item.detail,
+                callee: .kept(item.address == call ? "objc_msgSendSuper2" : nil), facts: facts)
+        }
+        let function = DisassembledFunction(symbol: "-[Probe init]", demangledName: nil, startAddress: 0x1000,
+            instructions: instructions, source: .symbol)
+        var tracer = ValueTracer()
+        tracer.objcInitializerSelectors = [0x8148: "init"]
+        tracer.provesObjCSuperInitializer = { selector, searchClass in
+            selector == 0x8148 && searchClass == .loaded(0x4060)
+        }
+        let cfg = FunctionCFG(function)
+        let trace = tracer.analyze(function, entry: .objectiveCInitializer(argumentCount: 0), cfg: cfg)
+        #expect(trace.callSites[call]?.isObjCSuperInitCandidate == true, Comment(rawValue: control.label))
+        #expect(Disassembler.forwardsObjCSuperResultAsSelf(at: call, in: function, cfg: cfg, analysis: trace)
+            == control.adoption, Comment(rawValue: control.label))
+    }
 }
