@@ -63,7 +63,7 @@ results do not replace previously recorded release performance measurements.
 
 ## 2026-12-05: a boxed BOOL argument reads @YES or @NO
 
-**FIXED** (this commit; part of sweep item s17-5, delivered by Codex).
+**FIXED** (014cf0c0; part of sweep item s17-5, delivered by Codex).
 `@YES` and `@NO` are the CoreFoundation objects `__kCFBooleanTrue` and
 `__kCFBooleanFalse`, loaded from a GOT slot. `flPassYes` in
 `libObjCLiteralBoolean.Os.dylib` read `[? take:__kCFBooleanTrue]`.
