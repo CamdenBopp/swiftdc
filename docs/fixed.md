@@ -13,6 +13,7 @@ document, [ABI-SPRINTS.md](ABI-SPRINTS.md)'s status column and `git log`.
 
 | Date | Commit | Closes | Behaviour | Guarded by |
 |---|---|---|---|---|
+| 2026-12-04 | this commit | sprint #245, F08-e | A method that hands on a two-long message result whole returns the send (`return [self pairFrom:(arg0 + 6)]`), and a paired store of it into a two-long ivar names it at -O1 and -Os. Left: stores through a pointer, -O0 stores, local structs | ObjCPairForwardTests |
 | 2026-12-04 | 22586876 | found by the sprint #245 agent | A two-word send followed by a selector-stub send is printed; it was dropped at -O1 and -Os (`dropThenOne:`) | ObjCPairForwardTests |
 | 2026-12-04 | 585e8219 | s16-1 | A call to an in-image C variadic ends in `…` instead of printing complete with its named arguments (`vsum(3)`). 105 outlined -Osize calls gain the `…` too. Left: naming the stacked values | VaStartCalleeTests |
 | 2026-12-04 | bb53f307 | s03-2 | An await issued from its own resume funclet (a rotated loop at -O) prints `await`, not a plain call. Left: the entry's await loses its `awaited1` name when two awaits share the funclet | AwaitSelfResumeTests |

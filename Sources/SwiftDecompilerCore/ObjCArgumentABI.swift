@@ -204,6 +204,18 @@ enum ObjCArgumentABI {
         return shape.members.count == 2 && shape.members.allSatisfy { $0 == "q" || $0 == "Q" }
     }
 
+    /// A struct encoding without its quoted member names: an ivar's
+    /// `{?="a"q"b"q}` is `{?=qq}`, the form a method's result has. An
+    /// object member's class name goes too (`@"NSString"` is `@`).
+    static func withoutMemberNames(_ type: String) -> String {
+        var result = ""
+        var quoted = false
+        for character in type {
+            if character == "\"" { quoted.toggle() } else if !quoted { result.append(character) }
+        }
+        return result
+    }
+
     /// Whether a result type is a struct whose members are exactly two
     /// doubles (`{Point=dd}`), a homogeneous aggregate AAPCS64 returns
     /// with its first member in d0 and its second in d1.

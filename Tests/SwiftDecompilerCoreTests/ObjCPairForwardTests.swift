@@ -52,3 +52,78 @@ func aSendPassedAsAnArgumentStaysNestedIfPresent(image: String) async throws {
         #expect(count("oneFrom:", in: body) == 2, "\(image):\n\(body)")
     }
 }
+
+/// Sprint F08-e. A method that returns two longs and hands a send's
+/// whole result on returns that send: both members, in order, of one
+/// send proven to return two integer words. It read the bare send and
+/// `return ?` at -O0 and no return at all at -O1 and -Os.
+@Test(arguments: images)
+func aWholeTwoWordSendResultIsReturnedIfPresent(image: String) async throws {
+    guard let bodies = try await bodies(in: image) else { return }
+    let expected = [
+        "-[FWBox forward:]": ["return [self pairFrom:(arg0 + 6)]"],
+        "-[FWBox forwardPeer:]": ["return [self->_peer pairFrom:arg0]"],
+        // A call sits between the send and the return.
+        "-[FWBox forwardAfter:]": ["let r0 = [self pairFrom:arg0]", "fwConsume(", "return r0"],
+    ]
+    for (name, lines) in expected {
+        for body in try #require(bodies[name], "\(name)") {
+            for line in lines { #expect(count(line, in: body) == 1, "\(image) \(name):\n\(body)") }
+            #expect(count("pairFrom:", in: body) == 1, "\(image) \(name):\n\(body)")
+            #expect(!body.contains("return ?"), "\(image) \(name):\n\(body)")
+        }
+    }
+}
+
+/// Stored whole into an ivar of two longs: `stp x0, x1, [x19, #off]` at
+/// -O1 and -Os. -O0 goes through a vector register and stays `…`.
+@Test(arguments: ["libObjCPairForward.O1.dylib", "libObjCPairForward.Os.dylib"])
+func aWholeTwoWordSendResultIsStoredIfPresent(image: String) async throws {
+    guard let bodies = try await bodies(in: image) else { return }
+    for body in try #require(bodies["-[FWBox keep:]"]) {
+        #expect(body.contains("let r0 = [self pairFrom:arg0]") && body.contains("self->_kept = r0"),
+                "\(image):\n\(body)")
+    }
+}
+
+/// What is not one send's whole result in order names no send as the
+/// value: a member changed, the members crossed, one member twice, the
+/// members of two sends, a send of two doubles called as two longs, a
+/// field that is not two longs, and a send whose result shape is not
+/// proven.
+@Test(arguments: images)
+func aPartialOrUnprovenTwoWordResultIsNotTheWholeSendIfPresent(image: String) async throws {
+    guard let bodies = try await bodies(in: image) else { return }
+    for name in ["bumped:", "crossed:", "doubledSecond:", "doubledFirst:", "mixed:", "miscast:",
+                 "forwardPoint:", "forwardTriple:", "forwardAny:at:", "forwardSplit:"] {
+        for body in try #require(bodies["-[FWBox \(name)]"], "\(name)") {
+            #expect(!body.contains("return [") && !body.contains("return r0"), "\(image) \(name):\n\(body)")
+        }
+    }
+    for body in try #require(bodies["-[FWSub forwardInherited:]"]) {
+        #expect(!body.contains("return ["), "\(image):\n\(body)")
+    }
+    for (name, store) in [("keepCrossed:", "self->_kept = …"), ("keepTagged:", "self->_tagged = …"),
+                          ("keepPointBits:", "self->_kept = …")] {
+        for body in try #require(bodies["-[FWBox \(name)]"], "\(name)") {
+            #expect(body.contains(store), "\(image) \(name):\n\(body)")
+        }
+    }
+    // One member is still that member.
+    for body in try #require(bodies["-[FWBox tailFirst:]"]) {
+        #expect(body.contains("return [self pairFrom:(arg0 + 2)].x0"), "\(image):\n\(body)")
+    }
+    for body in try #require(bodies["-[FWBox keepTail:]"]) {
+        #expect(body.contains("self->_tail = [self pairFrom:arg0].x1"), "\(image):\n\(body)")
+    }
+    for body in try #require(bodies["-[FWBox forwardOne:]"]) {
+        #expect(body.contains("return [self oneFrom:(arg0 + 6)]"), "\(image):\n\(body)")
+    }
+}
+
+@Test func aStructEncodingLosesItsMemberNames() {
+    #expect(ObjCArgumentABI.withoutMemberNames(#"{?="a"q"b"q}"#) == "{?=qq}")
+    #expect(ObjCArgumentABI.withoutMemberNames(#"{FWTagged="n"q"p"^v}"#) == "{FWTagged=q^v}")
+    #expect(ObjCArgumentABI.withoutMemberNames(#"@"NSString""#) == "@")
+    #expect(ObjCArgumentABI.withoutMemberNames("{?=qq}") == "{?=qq}")
+}

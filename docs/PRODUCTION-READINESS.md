@@ -61,6 +61,60 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-04: sprint F08-e, a two-word message result handed on whole
+
+**FIXED** (this commit; sprint F08-e, queue row 245). `- (FWPair)forward:(long)x
+{ return [self pairFrom:x + 6]; }` hands both words of the send's result
+straight on: at -O0 `bl objc_msgSend$pairFrom:` then x0 and x1 through a
+slot to `ret`, at -O1 and -Os `add x2, x2, #6; b objc_msgSend$pairFrom:`.
+It rendered the bare send and `return ?` at -O0 and no return at all at
+-O1 and -Os (fixtures objcpairforward.m and objcpairresult.m). A store
+of the pair, `stp x0, x1, [x19, #0x10]`, rendered `self->_kept = …`.
+
+F08-a already gives the tracer each member (`.resultField` of the send's
+`.callResult`). `wholeTwoWordSend` recognises the first member beside the
+second, in that order, of one send. Three readers use it: a `ret` of a
+method whose own result is two longs returns the send
+(`twoWordSendReturn`, which also counts the use and marks the send
+printed); a tail send from such a method to a send proven to return two
+integer words is `return <send>`; and a paired store of both members
+into an ivar whose encoding is two longs is `path = <send>`
+(`ObjCArgumentABI.withoutMemberNames` strips the ivar's quoted member
+names first). The render:
+
+```
+return [self pairFrom:(arg0 + 6)]            // forward:, every level
+return [self->_peer pairFrom:arg0]           // forwardPeer:
+let r0 = [self pairFrom:arg0] … return r0    // forwardAfter:
+let r0 = [self pairFrom:arg0]                // keep:, -O1 and -Os
+self->_kept = r0
+```
+
+A member changed, the members crossed, one member twice, the members of
+two sends, a two-double send, a three-word send, an `id` or inherited
+receiver, two implementations that disagree and a field that is not two
+longs all stay declined.
+
+Measured with `Tools/blast-radius.sh <22586876> <new> <out> --real
+--perf`: five files (structured and pseudo 45 lines, listing 42, JSON
+87): the new fixture at three levels (`forward:`, `forwardPeer:`,
+`forwardAfter:`, `keep:`, `keepTwice:`, `keepAndReturn:`) and
+libObjCPairResult at -O0 and -O1 (`forward:`). No other fixture and no
+swift-syntax dylib changed. Cost +0.03% instructions, +0.33% footprint.
+Mutations: 14 written, 12 killed. The two survivors were checks no
+input reached (that the site is a two-word site, which the member
+values already imply, and an exclusion of two-double sends in the
+shared helper, whose members never arrive in x0 and x1) and were
+removed; the tail-send arm keeps its own two checks, both killed.
+Enforcing suite: 2,753 tests.
+
+**OPEN** (issues.md, pair-result-remainder). A pair stored through a
+pointer (`*out = [self pairFrom:x]` prints `mem64[arg1] = x0;
+mem64[arg1 + 0x8] = x1`), a store at -O0 (through q0, `= …`), a local
+struct handed on by address, and a pair passed by value (sprint #92).
+The members' declared names and an inherited or `id` receiver are
+unread, as in F08-a.
+
 ## 2026-12-04: a send before a selector-stub send is printed
 
 **FIXED** (22586876; found by the sprint #245 agent). `- (long)dropThenOne:(long)x

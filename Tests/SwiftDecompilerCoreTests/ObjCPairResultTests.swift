@@ -51,8 +51,9 @@ func aMessageResultOfAnotherShapeOrReceiverIsNotNamedIfPresent(image: String) as
         ("-[PRBox halvesHigh:]", "[self halvesFrom:arg0]"), ("-[PRBox nestedSecond:]", "[self nestedFrom:arg0]"),
         ("-[PRBox taggedCount:]", "[self taggedFrom:arg0]"),
         ("-[PRSub inheritedSecond:]", "[self pairFrom:arg0]"),
-        // The whole pair handed on is neither member.
-        ("-[PRBox forward:]", "[self pairFrom:(arg0 + 6)]"),
+        // The whole pair handed on is neither member: it is the send
+        // (sprint F08-e, ObjCPairForwardTests).
+        ("-[PRBox forward:]", "return [self pairFrom:(arg0 + 6)]"),
     ]
     for (name, send) in controls {
         for body in try #require(bodies[name], "\(name)") {

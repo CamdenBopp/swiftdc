@@ -69,6 +69,9 @@ __attribute__((noinline)) long fwTwo(long a, long b) { return a * 7 + b; }
 // Controls: none may print the whole send as the value.
 // The same 16 bytes into a field that is not two longs.
 - (void)keepTagged:(long)x { FWPair p = [self pairFrom:x]; __builtin_memcpy(&_tagged, &p, 16); }
+// Two doubles copied bit for bit into the two-long field: d0 and d1, no
+// pair of integer words. TRUE: the bits of pointFrom(x).
+- (void)keepPointBits:(long)x { FWPoint p = [self pointFrom:x]; __builtin_memcpy(&_kept, &p, 16); }
 // A pair send whose result is dropped, then a long send. TRUE: both sends run.
 - (long)dropThenOne:(long)x { [self pairFrom:x]; return [self oneFrom:x]; }
 // A send's result as the second argument of a C call, and as the

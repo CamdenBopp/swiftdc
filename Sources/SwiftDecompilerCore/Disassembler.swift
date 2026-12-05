@@ -13311,6 +13311,18 @@ public struct Disassembler: Sendable {
             return site
         }
 
+        /// The send whose whole result two words are: its first member
+        /// beside its second, in that order, of one send proven to return
+        /// two integer words. One member alone, the two crossed
+        /// (`stp x1, x0`), a member changed on the way (`add x1, x1, #1`)
+        /// or the members of two sends are no whole result.
+        func wholeTwoWordSend(_ low: AbstractValue, _ high: AbstractValue) -> UInt64? {
+            guard case .unary(.resultField(ValueTracer.resultWordNames[0]), .callResult(let site)) = low,
+                  high == .unary(.resultField(ValueTracer.resultWordNames[1]), .callResult(site))
+            else { return nil }
+            return site
+        }
+
         func selfStringField(_ low: AbstractValue, _ high: AbstractValue) -> String? {
             guard case .selfFieldValue(let offset) = low, high == .selfFieldValue(offset: offset + 8),
                   case .success(.whole(let name, let type))? = fieldMap?.lookup(offset: offset, bytes: 16),
@@ -15641,6 +15653,14 @@ public struct Disassembler: Sendable {
                        let source = ownFieldRange(first, bytes: access.bytes) {
                         return "\(path) = \(source)"
                     }
+                    // Both members of one send, in order, into a field of
+                    // two longs: `stp x0, x1, [x19, #0x10]` after
+                    // `bl objc_msgSend$pairFrom:` is `self->_kept = [self
+                    // pairFrom:arg0]`.
+                    if words.count == 2, let site = wholeTwoWordSend(words[0], words[1]),
+                       ObjCArgumentABI.isTwoIntegerWords(ObjCArgumentABI.withoutMemberNames(type)) {
+                        return "\(path) = \(renderValue(.callResult(site), depth: 0))"
+                    }
                     return "\(path) = …"
                 default:
                     break
@@ -15727,6 +15747,22 @@ public struct Disassembler: Sendable {
                   case .success(.whole(let name, _))? = fieldMap?.lookup(offset: offset, bytes: 16)
             else { return nil }
             return fieldPath(name)
+        }
+
+        /// The send a method that returns two longs hands on whole at this
+        /// `ret`: x0 and x1 there are that send's first and second member.
+        /// `bl objc_msgSend$pairFrom:; ret` in `forward:` is `return [self
+        /// pairFrom:(arg0 + 6)]`, where it read the bare send and
+        /// `return ?`.
+        func twoWordSendReturn(at insn: Instruction) -> UInt64? {
+            guard insn.controlFlow == .return,
+                  let encoding = function.objcMethod?.typeEncoding,
+                  let type = ObjCArgumentABI.returnType(encoding: encoding),
+                  ObjCArgumentABI.isTwoIntegerWords(type),
+                  let low = analysis.exitValues[insn.address].map(sanitizeValue),
+                  let high = analysis.exitYieldValues[insn.address].map(sanitizeValue)
+            else { return nil }
+            return wholeTwoWordSend(low, high)
         }
 
         /// A paired store that is no tuple of whole fields, as a tuple of what
@@ -17139,6 +17175,8 @@ public struct Disassembler: Sendable {
         if function.objcMethod.map({ !$0.returnsVoid }) == true {
             for insn in function.instructions {
                 objcReturnValue(at: insn).map { countDirectUses($0, at: insn.address) }
+                // A whole two-word result returned is one use of its send.
+                twoWordSendReturn(at: insn).map { countDirectUses(.callResult($0), at: insn.address) }
             }
         } else if function.objcMethod == nil, returnsDirectly,
                   let register = functionReturnRegister {
@@ -17317,6 +17355,9 @@ public struct Disassembler: Sendable {
             // is one of them or nothing, never the method's result.
             if let value = objcReturnValue(at: insn) {
                 collectCallResults(in: value, into: &consumedCallResults)
+            } else if let site = twoWordSendReturn(at: insn) {
+                // The `return` spells the send, so it is no statement too.
+                consumedCallResults.insert(site)
             } else if function.objcMethod == nil, isReturn(insn),
                       normalReturnIsProven(at: insn.address),
                       !throwExits.contains(insn.address), returnsDirectly,
@@ -17627,6 +17668,17 @@ public struct Disassembler: Sendable {
             }
             if isObjCNonVoid, insn.controlFlow == .return, let field = twoWordFieldReturn(at: insn.address) {
                 noteExit(.normal(field))
+            } else if isObjCNonVoid, let site = twoWordSendReturn(at: insn) {
+                noteExit(.normal(renderReturnValue(.callResult(site), before: insn.address)))
+            } else if isObjCNonVoid, insn.controlFlow == .branch, let callee,
+                      objcReturnType.map(ObjCArgumentABI.isTwoIntegerWords) == true,
+                      twoWordObjCResultSites.contains(insn.address), !twoDoubleObjCResultSites.contains(insn.address),
+                      let values = argumentsByAddress[insn.address] {
+                // A tail send from a method that returns two longs itself
+                // leaves both members where the send put them: `add x2, x2,
+                // #6; b objc_msgSend$pairFrom:` is `return [self
+                // pairFrom:(arg0 + 6)]`, and printed the send with no return.
+                noteExit(.normal(callExpression(callee: callee, values: values, site: insn.address)))
             } else if isObjCNonVoid, insn.controlFlow == .return, let exit = objcReturnValue(at: insn) {
                 // A float constant is its value, not its bit pattern.
                 if objcReturnsOneFloat {
