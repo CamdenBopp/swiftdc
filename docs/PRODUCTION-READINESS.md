@@ -61,6 +61,55 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-04: a call to an in-image C variadic ends in `…`
+
+**FIXED** (this commit; sweep item s16-1). On Apple arm64 every variadic
+argument goes on the stack. `vsum(3, 10, 20, 30)` stores 10, 20 and 30
+at `[sp]`, `[sp, #8]` and `[sp, #16]` and passes 3 in w0, and it printed
+`vsum(3)` at -O0, -O2 and -Os: a complete call missing three arguments
+(fixture vastartcallee.c). `logv("x=%d y=%ld\n", a, b)` and `vfirst(1,
+42)` printed complete at -O0, and `vdsum(2, 1.5, 2.5)` and
+`vsent(9, 4, 5, 0)` at every level.
+
+A signatureless callee's call ends in `…` when its body reads the
+incoming stack (`CalleeRegisterFacts.readsIncomingStack`), which means a
+direct load at or above the entry sp. `va_start` loads nothing there: it
+makes the address (`add x8, sp, #0x10; str x8, [sp, #8]` in a 16-byte
+frame) and every read goes through the saved pointer. The summary
+already records such an address as `frameReachPoints`, which the tracer
+uses to mark the caller's slot escaped. `mayTakeStackArguments` is the
+direct load or any such point, and the body-reads layout in
+`enrichCallArguments` now asks it. The render is `vsum(3, …)`: how many
+words the body takes through the address is not proven, so none is
+named.
+
+Measured with `Tools/blast-radius.sh <bb53f307> <new> <out> --real
+--perf`: 37 files in each view (structured and pseudo 286 lines, listing
+368, JSON 1,149). Every changed statement gains a trailing `…` and
+nothing else. Three files are the new fixture. 105 of the 143 changed
+statements are calls to `OUTLINED_FUNCTION_n` in -Osize images: an
+outlined fragment runs on its caller's sp, so `add x1, sp, #0x8` in it
+is the address of a slot in the caller's frame, and
+`OUTLINED_FUNCTION_0(arg0)` did take more than x0 (checked in
+libNarrowIntegerReturnPaths.Paths.Osize: the fragment passes `sp + 8`,
+the caller's access buffer, to `swift_beginAccess`). The rest are
+hand-written fixture callees that address their caller's frame by
+design (`system_error_return_gp_alias_leaf`,
+`negative_plan_caller_frame_address`, `entry_pointer_copy_body`,
+`smudge_fragment`) and eight Go runtime calls. Two pinned tests in
+NarrowIntegerReturnTests held `OUTLINED_FUNCTION_0(arg0)` and now hold
+`OUTLINED_FUNCTION_0(arg0, …)`. No swift-syntax dylib changed. Cost
+-0.02% instructions, +0.60% footprint. Mutations: 5 run, 4 killed. The
+survivor was a second reader, at a call site the tracer recorded
+nothing for, that no input reached; it was removed. Enforcing suite:
+2,747 tests.
+
+**OPEN.** The stacked values are not named (`vsum(3, 10, 20, 30)`): the
+site holds them, but a `va_arg` loop does not prove how many the callee
+consumes. A body whose frame scan gives up still renders its calls
+complete. `_vsum`'s own body renders an empty loop and a bare `return`
+(issues.md, va-arg-body).
+
 ## 2026-12-04: an await issued from its own resume funclet is an await
 
 **FIXED** (bb53f307; sweep item s03-2). `while i < n { s &+= await

@@ -1158,6 +1158,11 @@ $CLANG -O1 -dynamiclib -undefined dynamic_lookup stackargs.c -o libStackArgs.dyl
 $CLANG -O0 -dynamiclib -undefined dynamic_lookup stackargs.c -o libStackArgs.O0.dylib
 $CLANG -Oz -dynamiclib -undefined dynamic_lookup stackargs.c -o libStackArgs.Oz.dylib
 
+echo "==> an in-image C variadic: va_start makes the address of the incoming stack and loads nothing from it (vastartcallee.c, -O0, -O2 and -Os)"
+$CLANG -O0 -dynamiclib -undefined dynamic_lookup vastartcallee.c -o libVaStartCallee.O0.dylib
+$CLANG -O2 -dynamiclib -undefined dynamic_lookup vastartcallee.c -o libVaStartCallee.O2.dylib
+$CLANG -Os -dynamiclib -undefined dynamic_lookup vastartcallee.c -o libVaStartCallee.Os.dylib
+
 echo "==> SDK calls from their declarations: open, fcntl, ioctl, closedir, sysctl (variadic_calls.c, -O1)"
 $CLANG -O1 -dynamiclib variadic_calls.c -o libVariadicCalls.dylib
 

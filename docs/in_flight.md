@@ -16,7 +16,7 @@ touches, what has been verified, and what is left.
 Seven read-only agents each reproduced one finding and proposed a diff in the session scratchpad (`agents/<name>/`, with `REPORT.md` or `INTEGRATOR-NOTES.md`). None of the diffs has been compiled. All seven reported on 2026-12-04; the integrator has checked only s03-2 so far. Each lands as its own item, built, tested and mutated by the integrator, in this order (soundness first):
 
 1. s03-2: landed 2026-12-04, see fixed.md.
-2. s16-1: an in-image variadic call printed complete (`vsum(3)`). Agent reproduced at -O0, -O2, -Os, and the integrator reproduced it on the 8d5e1d96 release binary (2026-12-04: `vsum(3)` at all three levels where the caller stores 10, 20, 30 at `[sp]`); diff adds a trailing `…` where the callee's incoming-stack address is taken.
+2. s16-1: landed 2026-12-04, see fixed.md.
 3. OSIZEASYNC: the false "no suspension point" header. Agent found it at -O too (a resume funclet shared by code folding), 78 fixture entries in all; diff prints "its suspension points were not recovered" unless the body is proven to leave only through ResumeParent. 44 -Onone leaves would lose a true header until a follow-up.
 4. s09-1: imported `String.hasPrefix` never labels its receiver. Diff prints a leading `self:`; four pinned tests change.
 5. s08-1 remainder: enum tags in stores (`self.dir = 2`) and in field and ordered compares. Three diffs, stores first.

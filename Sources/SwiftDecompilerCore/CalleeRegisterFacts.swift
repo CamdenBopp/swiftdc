@@ -41,6 +41,14 @@ struct CalleeRegisterFacts: Sendable {
     /// `CalleeRegisterSummary.readsIncomingStack`: its call passes stack
     /// arguments beyond its registers.
     let readsIncomingStack: Bool
+    /// The call may pass stack arguments its registers do not show: the body
+    /// loads one (`readsIncomingStack`), or it makes an address at or above
+    /// its entry sp (`frameReachPoints`), which is the caller's outgoing
+    /// area. `va_start` does only the second: `add x8, sp, #0x10; str x8,
+    /// [sp, #8]` in a 16-byte frame, then every read goes through the saved
+    /// pointer, and `vsum(3, 10, 20, 30)` read `vsum(3)`. How many words the
+    /// body takes through the address is not proven, so the tail is unknown.
+    var mayTakeStackArguments: Bool { readsIncomingStack || !frameReachPoints.isEmpty }
     /// Closed opaque-transfer extent; it supplies no concrete arity.
     let hasOpaqueInputTransfer: Bool
     /// `CalleeRegisterSummary.mayReadRegisters`.

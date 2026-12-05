@@ -14313,10 +14313,12 @@ public struct Disassembler: Sendable {
                 argumentsByAddress[address] = bounded
                 // A body that loads from the caller's outgoing area takes
                 // stack arguments too: `c9(?)` claimed one argument where
-                // the call also passes 100 at [sp]. Their count is not
+                // the call also passes 100 at [sp]. So does a body that only
+                // makes an address there (`va_start`): `vsum(3)` for
+                // `vsum(3, 10, 20, 30)`. Their count is not
                 // proven, so the list ends in `…`. Possible GP inputs past
                 // the proved prefix have the same unresolved source arity.
-                if summary.readsIncomingStack || unprovenIntegerTail || unprovenFloatingTail {
+                if summary.mayTakeStackArguments || unprovenIntegerTail || unprovenFloatingTail {
                     unprovenVariadicSites.insert(address)
                 }
                 strategy = "body-reads"

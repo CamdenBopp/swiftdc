@@ -175,7 +175,7 @@ private func narrowIntegerReturnStages(_ path: String, prefix: String) async thr
 
 private let narrowOutlinedReturnDecline = """
 NarrowIntegerReturnPaths.NarrowBox.storeNarrow(Swift.Int64) -> Swift.Int8 {
-    OUTLINED_FUNCTION_0(arg0)
+    OUTLINED_FUNCTION_0(arg0, …)
     self.wide = …
     return ?
 }
