@@ -63,7 +63,7 @@ results do not replace previously recorded release performance measurements.
 
 ## 2026-12-04: a two-word message result stored through a pointer
 
-**FIXED** (this commit; remainder of sprint F08-e). `*out = [self
+**FIXED** (5e31d9ba; remainder of sprint F08-e). `*out = [self
 pairFrom:x]` is `bl objc_msgSend$pairFrom:; stp x0, x1, [x19]` at -O1
 and -Os and `str q0, [x8]` at -O0. It rendered the bare send and then
 `mem64[arg1] = x0; mem64[arg1 + 0x8] = x1`, or `mem128[arg1] = q0` at
