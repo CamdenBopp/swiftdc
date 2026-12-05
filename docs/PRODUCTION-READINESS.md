@@ -63,7 +63,7 @@ results do not replace previously recorded release performance measurements.
 
 ## 2026-12-05: a by-value self's entry fields survive a call
 
-**FIXED** (this commit; sweep item s06-1, delivered by Codex).
+**FIXED** (bdbebf51; sweep item s06-1, delivered by Codex).
 A call forgot every register that held a field of `self`, because the
 call may write the field and the name `self.a` would then mean the new
 value. For a `self` passed by value in registers the word is still the
