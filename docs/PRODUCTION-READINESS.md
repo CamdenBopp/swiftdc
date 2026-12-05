@@ -63,7 +63,7 @@ results do not replace previously recorded release performance measurements.
 
 ## 2026-12-04: sprint F08-e, a two-word message result handed on whole
 
-**FIXED** (this commit; sprint F08-e, queue row 245). `- (FWPair)forward:(long)x
+**FIXED** (459287d8; sprint F08-e, queue row 245). `- (FWPair)forward:(long)x
 { return [self pairFrom:x + 6]; }` hands both words of the send's result
 straight on: at -O0 `bl objc_msgSend$pairFrom:` then x0 and x1 through a
 slot to `ret`, at -O1 and -Os `add x2, x2, #6; b objc_msgSend$pairFrom:`.
