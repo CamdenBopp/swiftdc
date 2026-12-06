@@ -2102,3 +2102,8 @@ echo "==> super2 floating result with a known superclass declaration (objc_super
 for opt in O0 O2 Os; do
   $CLANG -fobjc-arc -$opt -dynamiclib -framework Foundation objc_super_scale.m -o libObjCSuperScale.$opt.dylib
 done
+
+echo "==> an awaited typed-throws callee whose error goes through a buffer: five words, and the four-word and Double controls (indirecttypedawait.swift, -Onone, -O and -Osize)"
+for opt in Onone O Osize; do
+  $SWIFTC -parse-as-library -$opt -emit-library -module-name IndirectTypedAwait indirecttypedawait.swift -o libIndirectTypedAwait.$opt.dylib
+done

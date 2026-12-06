@@ -44,3 +44,10 @@ Six more read-only agents, same rules, on the Objective-C backlog. All six repor
 - s17-5: ObjC constant literals printed as addresses (a lead, reproduction first).
 - s17-3: stored properties of a Swift subclass of NSObject not named (a lead, reproduction first).
 
+## Sprints #94, #95 and #96: reproduction agents, dispatched 2026-12-05
+
+- Source: ABI-SPRINTS rows 94 (C07-c, retained self after a method becomes thin), 95 (E09-b, an indirect typed error through await) and 96 (O05-a, destination storage through a proved copy witness).
+- Three read-only agents, one per card, against a release build of cbeca137. Each checks first whether the card still reproduces at -Onone, -O and -Osize, then reports a mechanism and an uncompiled diff.
+- #95: part 1 of 3 landed 2026-12-05, see fixed.md. Left, not started: the error's fields on the thrown edge (seed them from the buffer's context slot), then the by-address success result (with #87). The agent's designs are in the session scratchpad under `agents/sprint95/REPORT.md`.
+- #94, reported by its agent, not yet checked by the integrator: reproduces at -O only, `return ?` in an `Owned To Guaranteed` clone whose self is in the register after the formals. Uncompiled diff in the session scratchpad under `agents/sprint94/`.
+- #96, reported by its agent, not yet checked by the integrator: reproduces at -Onone only, `return ?` after `initializeWithCopy value witness for A(&result, arg0)`. Uncompiled diff under `agents/sprint96/`.

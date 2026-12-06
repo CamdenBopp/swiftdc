@@ -3038,7 +3038,8 @@ public struct Disassembler: Sendable {
                 seeded["x20"] = .awaitError(info.ordinal)
             }
             // A typed-throwing callee resumes here on both outcomes, with
-            // its result or its error in x0 and the flag in x20. The
+            // its result in x0 where it returned (its error, or nothing,
+            // where it threw) and the flag in x20. The
             // result is seeded only where the funclet tests that flag
             // before anything else: the tracer drops it on the thrown
             // edge (`ValueTracer.awaitOutcomeBranch`).
@@ -3149,14 +3150,21 @@ public struct Disassembler: Sendable {
     }
 
     /// The callee an await-return funclet continues, where its signature
-    /// throws a typed error and both outcomes arrive in x0: a result of
-    /// one integer register, and an error that lowers to one integer
-    /// register too (`combineResultAndTypedErrorType` gives them the same
-    /// one). A float on either side, a wider error and an indirect one
-    /// change which register holds what, and are declined. Only a struct
-    /// this image lays out has such a lowering, so an untyped throw (no
-    /// thrown type, or `any Error`) and an executor hop (no such callee)
-    /// are never taken.
+    /// throws a typed error and its result is x0 where it returned: a
+    /// result of one integer register, and an error that is either
+    ///
+    /// - one integer register too (`combineResultAndTypedErrorType` gives
+    ///   them the same one, so x0 is the error's word where it threw), or
+    /// - more registers than a direct result may take
+    ///   (`typedErrorDirectRegisterLimit`): it goes through a buffer the
+    ///   caller passed, the continuation's parameters are the result's
+    ///   own (`expandAsyncReturnType`), and x0 is undefined where the
+    ///   callee threw.
+    ///
+    /// A float result, and an error of two to four registers or one float
+    /// register, are declined. Only a struct this image lays out has such
+    /// a lowering, so an untyped throw (no thrown type, or `any Error`)
+    /// and an executor hop (no such callee) are never taken.
     static func awaitedTypedThrowingCallee(
         into resume: UInt64, index: AsyncFuncletIndex, fieldMaps: [String: FieldMap],
         enumCaseIndex: EnumCaseIndex, classTypeIndex: ClassTypeIndex
@@ -3167,10 +3175,17 @@ public struct Disassembler: Sendable {
               swiftReturnRegister(forDemangledName: callee) == .integer,
               let registers = SwiftLowering.directValueRegisters(
                   of: thrown, fieldMaps: fieldMaps, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex),
-              registers.count == 1, registers[0].isFloat == false
+              (registers.count == 1 && registers[0].isFloat == false)
+                  || registers.count > typedErrorDirectRegisterLimit
         else { return nil }
         return callee
     }
+
+    /// The most registers a typed error may take and still share the
+    /// result's: past it the error is returned through a buffer
+    /// (clang `SwiftABIInfo::shouldReturnTypedErrorIndirectly`, which
+    /// asks `occupiesMoreThan(components, 4)`).
+    static let typedErrorDirectRegisterLimit = 4
 
     /// What to say at each suspension instruction of `function`: an executor
     /// hop, or an awaited call with the name its result gets (empty when the

@@ -61,6 +61,37 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-05: an awaited Int beside a buffered typed error is named
+
+**FIXED in part** (this commit; sprint #95, E09-b, first of three
+behaviours; reproduced and proposed by a read-only agent, built and
+verified by the integrator). `useLarge` in `libIndirectTypedAwait`
+awaits `largeAsync(_:) async throws(LargeError) -> Int`, whose five-word
+error goes through a buffer. The resume read `if (x20 == 0) {
+onValue(?) }` and the await bound nothing, at -Onone and -O, because
+`awaitedTypedThrowingCallee` admitted only an error of one integer
+register. An error of more than four registers
+(`typedErrorDirectRegisterLimit`, clang's
+`shouldReturnTypedErrorIndirectly`) shares no register with the result:
+x0 is the result where the callee returned and nothing where it threw.
+It now reads `let awaited1 = await largeAsync(?)`, `if (error == nil) {
+onValue(awaited1) }`, and `onError(?)` on the thrown edge.
+
+Still declined: the error's fields on the thrown edge (`onError(?)`),
+a by-address success result (`useBig`, `useTag`; sprint #87), and all
+of it at -Osize, where the suspension is outlined.
+
+Blast radius against cbeca137's binary: only the new fixture at -Onone
+and -O, 14 lines in `--structured`, 10 in `--pseudo`, 14 in the
+listing, 26 in JSON. Cost +0.03% instructions.
+
+Verified:
+`anIndirectTypedErrorAwaitNamesItsResultOnTheReturnEdgeOnlyIfPresent`,
+`anAwaitWhoseResultIsNotX0AloneBindsNoNameIfPresent` (a four-word
+error, a Double result, two indirect results). Five mutations killed:
+the limit met counting as passed, a limit of five, a limit of one, no
+indirect error, any result register. Suite 2,823 passed.
+
 ## 2026-12-05: a helper that calls NSLog takes only what it reads
 
 **FIXED** for NSLog (cbeca137; issues.md c-callee-unproven-tail,

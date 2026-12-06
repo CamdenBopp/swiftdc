@@ -373,9 +373,10 @@ public indirect enum AbstractValue: Equatable, Sendable {
     /// error back in x20.
     case awaitError(Int)
     /// x20 at the entry of the await-return funclet numbered `ordinal`,
-    /// where the awaited callee's signature throws a typed error that is
-    /// direct: a flag, nonzero where the callee threw. On that path x0 is
-    /// the error's payload and not the result (`AbstractValue.awaitResult`).
+    /// where the awaited callee's signature throws a typed error: a flag,
+    /// nonzero where the callee threw. On that path x0 is the error's
+    /// payload, or undefined where the error went through a buffer, and
+    /// never the result (`AbstractValue.awaitResult`).
     case awaitThrew(Int)
 }
 
