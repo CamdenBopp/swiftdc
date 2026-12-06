@@ -61,6 +61,39 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-06: a branch into a coroutine's resume half is not a call of its ramp
+
+**FIXED** (this commit; found by the sprint #110 agent beside its card,
+reproduced on a fixture of my own). A symbol's `with unmangled suffix
+".resume.0"` names the resume half of a `modify` or `read` coroutine, a
+different function from the ramp. `strippedCallee` kept the suffix only
+in its accessor branch, after the cut at the signature's arrow. A
+property of function type has an arrow of its own (`f.modify :
+@convention(c) (Swift.Int32) -> Swift.Int32 with unmangled suffix
+".resume.0"`), and so does a subscript, so the cut took the suffix with
+it. In `libResumeName.opt.dylib`, `Second.g.modify`'s resume half is `b
+<First.f.modify's resume half>`, which ends an access, and it read
+`ResumeName.First.f.modify(…)`: a call of the ramp, which begins one.
+
+The suffix now comes off before any cut and goes back on after, for
+every name; the accessor-only copy of the rule is gone. The branch reads
+`ResumeName.First.f.modify with unmangled suffix ".resume.0"(…)`.
+
+Blast radius against a84d463b: 10 structured lines in 2 files. Besides
+the new fixture, `libSwiftIfConfig.dylib` had four calls that read
+`generic specialization <…> of Swift.Slice.subscript.read(…)` and are
+branches to the symbol's `.resume.0` or merged `.resume.0Tm` half: the
+same wrong callee, now spelled with its suffix. The plain listing does
+not move (it never shortened the name). Instructions +0.17% in total.
+
+Verified: `aCalleeKeepsItsUnmangledSuffix` and
+`aBranchIntoAResumeHalfIsNotACallOfTheRampIfPresent`
+(`ResumeNameTests.swift`), with the older pin in
+`anAccessorCallNamesItsPropertyNotItsTypeIfPresent`; `Tools/mutate.py`
+killed a name whose suffix is not split off and one whose suffix is not
+put back. Suite: 2,864 tests.
+
+
 ## 2026-12-06: a thunk two functions share is a way into a resume funclet
 
 **FIXED** (a84d463b; a hole in acab77e6, found by the sprint #111

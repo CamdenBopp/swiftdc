@@ -787,6 +787,14 @@ public extension DisassembledFunction {
     /// signature so the recovered `(args)` reads cleanly:
     /// `String.append(_:)` → `String.append`, `Tree.sum()` → `Tree.sum`.
     static func strippedCallee(_ name: String) -> String {
+        // A suffix names a different function: the `.resume.0` half of a
+        // `modify` coroutine is not its ramp. It ends the name, so it comes
+        // off before any cut and goes back on after: a property of function
+        // type (`f.modify : (Int) -> Int with unmangled suffix ".resume.0"`)
+        // lost it at its own arrow, and the branch read as a call of `f.modify`.
+        if let suffix = name.range(of: #" with unmangled suffix "[^"]*"$"#, options: .regularExpression) {
+            return strippedCallee(String(name[..<suffix.lowerBound])) + name[suffix]
+        }
         // A closure-propagated clause can leave an unclosed `[`, hiding
         // the signature's arrow. Strip the suffix and preserve its clauses.
         let core = Disassembler.withoutSpecializationClauses(name)
@@ -808,10 +816,7 @@ public extension DisassembledFunction {
         if !s.contains(" in conformance "), let colon = topLevelRange(of: " : ", in: s),
            let keyword = s[..<colon.lowerBound].split(separator: ".").last,
            accessorKeywords.contains(String(keyword)) {
-            // Keep a suffix that names a different function: the `.resume.0`
-            // half of a `modify` coroutine is not its ramp.
-            let suffix = s[colon.upperBound...].range(of: " with unmangled suffix ").map { String(s[$0.lowerBound...]) } ?? ""
-            s = String(s[..<colon.lowerBound]) + suffix
+            s = String(s[..<colon.lowerBound])
         }
         // Effect specifiers follow the parameter list (`f(Swift.Int) async
         // throws`); they are not part of the callee's name, and left in place

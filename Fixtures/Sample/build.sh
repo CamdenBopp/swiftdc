@@ -2156,6 +2156,9 @@ $SWIFTC -parse-as-library -O -emit-library -module-name SharedResume sharedresum
 echo "==> three async functions with one last resume funclet, two of them reaching it through one thunk of two symbols (sharedresumethree.swift, -O)"
 $SWIFTC -parse-as-library -O -emit-library -module-name SharedResumeThree sharedresumethree.swift -o libSharedResumeThree.opt.dylib
 
+echo "==> two modify accessors of function-typed properties whose resume halves are one body (resumename.swift, -O)"
+$SWIFTC -parse-as-library -O -emit-library -module-name ResumeName resumename.swift -o libResumeName.opt.dylib
+
 echo "==> a @convention(c) function pointer formal ahead of other formals, called and passed on (cfunctionpointer.swift, -Onone, -O and -Osize)"
 $SWIFTC -parse-as-library -Onone -emit-library -module-name CFunctionPointer cfunctionpointer.swift -o libCFunctionPointer.Onone.dylib
 $SWIFTC -parse-as-library -O -emit-library -module-name CFunctionPointer cfunctionpointer.swift -o libCFunctionPointer.O.dylib

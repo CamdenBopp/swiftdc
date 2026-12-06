@@ -130,14 +130,6 @@ Ranked order from the triage, for the items still listed: s19-1, TASKPRIO, s15-2
   2026-12-06, eb8ed955): `divAB` at -O reads `if (x8 == 0)` while the
   next line names the same value `awaited2`. Completeness. Status:
   open.
-- **resume-funclet-branch-named-as-ramp** (sprint #110 agent,
-  2026-12-06, eb8ed955; reproduced by the agent at -O and -Osize, not
-  yet by me). SOUNDNESS: a `modify` accessor's resume funclet that
-  branches into another accessor's resume funclet (`b <Table.f.modify
-  .resume.0>`, whose body is `b swift_endAccess`) renders the call as
-  the other accessor's ramp, `blk.Table.f.modify(…)`, in `--structured`
-  and `--pseudo`; the plain listing keeps the `.resume.0` suffix. In
-  `agents/sprint110/repro.swift`. Status: open, next soundness item.
 - **metadata-accessor-bare-address** (sprint #110 agent, 2026-12-06,
   eb8ed955): a class metadata accessor (`adrp/add x0; bl objc_opt_self;
   mov x1, #0; ret`) renders the bare statement `0x81c0` with no
