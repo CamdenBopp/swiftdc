@@ -63,7 +63,7 @@ results do not replace previously recorded release performance measurements.
 
 ## 2026-12-06: a float's extension member takes its formals only
 
-**FIXED** (this commit; `float-receiver-stale-argument`, found while
+**FIXED** (f776a721; `float-receiver-stale-argument`, found while
 building sprint #98 part 2). A member an extension adds to `Double`,
 `Float` or `Float16` takes `self` in a v register after its float
 formals, and nothing of it in a general register. The layout for an
