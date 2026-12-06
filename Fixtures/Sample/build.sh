@@ -2149,3 +2149,6 @@ echo "==> a C function returning a struct of two longs, its first member used al
 xcrun clang -arch arm64 -O0 -dynamiclib cpairresult.c -o libCPairResult.O0.dylib
 xcrun clang -arch arm64 -O1 -dynamiclib cpairresult.c -o libCPairResult.O1.dylib
 xcrun clang -arch arm64 -Os -dynamiclib cpairresult.c -o libCPairResult.Os.dylib
+
+echo "==> two async functions whose last resume funclet is one body, the second reaching it through a thunk (sharedresume.swift, -O)"
+$SWIFTC -parse-as-library -O -emit-library -module-name SharedResume sharedresume.swift -o libSharedResume.opt.dylib

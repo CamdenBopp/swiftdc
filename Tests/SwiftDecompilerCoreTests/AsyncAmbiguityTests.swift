@@ -182,3 +182,32 @@ private func asyncBody(at start: UInt64, resume: UInt64, stored: Bool = true, ca
     #expect(undeclared.chain == [0x1000, 0x3000])
     #expect(!undeclared.chainIsWhole)
 }
+
+/// A funclet is branched into when another funclet's branch lands on its
+/// start: `b 0x3000` as the whole of another function's resume funclet.
+/// Its own loop back to its first instruction is no second way in.
+@Test func onlyAnotherFuncletsBranchIsAWayIntoAResumeFunclet() throws {
+    func branch(at address: UInt64, to target: UInt64) throws -> [Instruction] {
+        let word = 0x14000000 | (UInt32(truncatingIfNeeded: (target &- address) >> 2) & 0x3ffffff)
+        let bytes = (0..<4).map { UInt8(truncatingIfNeeded: word >> ($0 * 8)) }
+        let decoded = try #require(CapstoneEngine()).disassemble(Data(bytes), address: address)
+        return decoded.map { Instruction(address: $0.address, text: $0.text, controlFlow: $0.controlFlow,
+                                         branchTarget: $0.branchTarget, detail: $0.detail) }
+    }
+    let first = try asyncBody(at: 0x1000, resume: 0x3000, callee: 0x5000)
+    let second = try asyncBody(at: 0x2000, resume: 0x4000, callee: 0x5000)
+    let loop = try branch(at: 0x3000, to: 0x3000)
+    let thunk = try branch(at: 0x4000, to: 0x3000)
+    func index(_ bodies: [UInt64: [Instruction]]) -> AsyncFuncletIndex {
+        AsyncFuncletIndex.build(
+            hints: .init(entries: [0x1000, 0x2000], awaitReturns: [0x3000, 0x4000]),
+            functionStarts: [0x1000, 0x2000, 0x3000, 0x4000], instructions: { bodies[$0] ?? [] },
+            nameOf: { _ in "m.f() async -> Swift.Int" })
+    }
+    let alone = index([0x1000: first, 0x2000: second, 0x3000: loop])
+    #expect(alone.funclets[0x3000]?.parent == 0x1000)
+    #expect(!alone.branchedInto.contains(0x3000))
+    let shared = index([0x1000: first, 0x2000: second, 0x3000: loop, 0x4000: thunk])
+    #expect(shared.funclets[0x4000]?.parent == 0x2000)
+    #expect(shared.branchedInto.contains(0x3000))
+}

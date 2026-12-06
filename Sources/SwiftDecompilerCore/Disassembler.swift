@@ -3037,6 +3037,11 @@ public struct Disassembler: Sendable {
             return .asyncFunclet(base: nil, seededRegisters: ["x22": .asyncContext])
         case .awaitReturn:
             var seeded: [String: AbstractValue] = ["x22": .asyncCalleeContext]
+            // Branched into as well, its registers are that funclet's
+            // await's too: no one await's result.
+            if index.branchedInto.contains(function.startAddress) {
+                return .asyncFunclet(base: nil, seededRegisters: seeded)
+            }
             if let register = awaitedResultRegister(into: function.startAddress, index: index) {
                 let result = AbstractValue.awaitResult(info.ordinal)
                 if register == "v0", let callee = index.suspension(into: function.startAddress)?.1.calleeName,
@@ -3468,9 +3473,18 @@ public struct Disassembler: Sendable {
             let carryAdmitted = unprovedTransfer == nil && escapedFrom != Int.min
             var siteFacts = carryAdmitted ? entryTransferFacts : [:]
             var seeds: [UInt64: [Int: AbstractValue]] = [:]
+            // A funclet another funclet branches into runs after that
+            // one's awaits too, and maybe in another chain's context:
+            // nothing this chain proved holds there, nor in the funclets
+            // after it.
+            // `tailOfSecond`'s last funclet is `b <tailOfFirst's>`, whose
+            // `awaited2` named `early()` where the slot held `late()`.
+            let foreign = Self.funcletsReachedFromElsewhere(
+                chain: chain, branchedInto: index.branchedInto, predecessor: { index.funclets[$0]?.predecessor })
             for address in chain where address != entry {
-                var carried = proven
-                if let predecessor = index.funclets[address]?.predecessor {
+                let entered = index.branchedInto.contains(address)
+                var carried = foreign.contains(address) ? [:] : proven
+                if !entered, let predecessor = index.funclets[address]?.predecessor {
                     let sites = (index.transfers[predecessor] ?? []).filter { $0.resume == address }.map(\.site)
                     if let first = sites.first, let facts = siteFacts[first] {
                         for (slot, value) in facts.sorted(by: { $0.key < $1.key })
@@ -3514,6 +3528,21 @@ public struct Disassembler: Sendable {
             result[scoped.resume] = Self.mergeAsyncScalarSlots(prior, with: words)
         }
         return result
+    }
+
+    /// The funclets of a chain that run after a funclet something else
+    /// branches into, that funclet included: each one branched into, and
+    /// every funclet whose predecessor is one of these. The chain is in
+    /// discovery order, a predecessor before its successors.
+    static func funcletsReachedFromElsewhere(
+        chain: [UInt64], branchedInto: Set<UInt64>, predecessor: (UInt64) -> UInt64?
+    ) -> Set<UInt64> {
+        var reached = Set<UInt64>()
+        for address in chain.dropFirst()
+        where branchedInto.contains(address) || predecessor(address).map(reached.contains) == true {
+            reached.insert(address)
+        }
+        return reached
     }
 
     /// Whether an awaited async function cannot reach its caller's context:

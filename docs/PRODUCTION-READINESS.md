@@ -61,6 +61,36 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-06: a resume funclet another function branches into names no await
+
+**FIXED** (this commit; found by the sprint #107 agent beside its card,
+reproduced on a fixture of my own). Two async functions that end in the
+same code keep one last resume funclet at -O, and the other function's
+is a thunk: in `libSharedResume.opt.dylib`, `tailOfSecond`'s last
+funclet is `b <tailOfFirst's last funclet>`. The kept funclet read
+`return ((awaited3 + 0x1388) + awaited2)`, with `awaited2` bound to
+`early()` in `tailOfFirst`. Entered from `tailOfSecond`, that slot holds
+`late()`'s result and x0 is another await's, and `tailOfSecond` never
+calls `early()`.
+
+`asyncChainSlots` seeded each funclet from its own chain's transfers,
+and the entry convention seeded x0 from its own chain's await, without
+asking whether anything else branches there.
+`AsyncFuncletIndex.branchedInto` now holds every funclet another
+funclet's branch lands on. Such a funclet, and the funclets after it
+(`funcletsReachedFromElsewhere`), take no slot seeds from the chain, and
+its entry seeds no awaited register. The shared funclet reads `return
+?`; `tailAlone`, whose last funclet nothing else reaches, keeps `return
+((awaited2 + 0x1b58) + awaited1)`.
+
+Blast radius (`Tools/blast-radius.sh --real --perf`, 1,208 inputs): the
+new fixture's one line. No other fixture and no toolchain dylib has a
+funclet thunk. Cost: instructions +0.03% in total, footprint +0.33%.
+
+Left: the shared funclet's header still says it is entered when its own
+chain's await returns, and names no second way in
+(`shared-resume-funclet-header` in issues.md).
+
 ## 2026-12-06: a C callee whose callers read x1 is not its first register
 
 **FIXED** (faff4969; card L10-c, found by the sprint #105 agent,

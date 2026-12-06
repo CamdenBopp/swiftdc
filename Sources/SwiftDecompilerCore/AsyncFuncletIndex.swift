@@ -193,6 +193,13 @@ struct AsyncFuncletIndex: Sendable {
     private(set) var transfers: [UInt64: [TransferEdge]] = [:]
     /// Declared resume funclets no predecessor was found for, sorted.
     private(set) var orphans: [UInt64] = []
+    /// Funclets another funclet branches straight into. Two functions that
+    /// end in the same code keep one last funclet, and the other's is a
+    /// thunk (`b <the kept funclet>`): the kept one runs in either
+    /// function's context, after either function's awaits. An entry is
+    /// here too when it is tail-called, which changes nothing: it takes
+    /// no state from a chain.
+    private(set) var branchedInto: Set<UInt64> = []
     /// Call instruction address → the completion-handler block it passes.
     private(set) var completionSends: [UInt64: CompletionSend] = [:]
     /// Entries whose only reachable exits return through their own header.
@@ -1369,6 +1376,12 @@ struct AsyncFuncletIndex: Sendable {
                 parent: nil, ordinal: 0, kind: declaredKinds[orphan], predecessor: nil,
                 sharedBy: (owners[orphan]?.count ?? 0) > 1 ? owners[orphan, default: []].sorted() : []
             )
+        }
+        for funclet in index.chains.values.joined() {
+            for insn in instructions(funclet) where insn.controlFlow == .branch || insn.controlFlow == .conditionalBranch {
+                guard let target = insn.branchTarget, target != funclet, index.funclets[target] != nil else { continue }
+                index.branchedInto.insert(target)
+            }
         }
         return index
     }
