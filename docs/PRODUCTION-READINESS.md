@@ -63,7 +63,7 @@ results do not replace previously recorded release performance measurements.
 
 ## 2026-12-05: an imported-async send names its completion block
 
-**FIXED** (this commit; sprint #228, U02-a, delivered by Codex as its
+**FIXED** (21f3d7ee; sprint #228, U02-a, delivered by Codex as its
 async 02 and verified by the integrator on dev). An `await` of an
 Objective-C completion-handler method is a send whose last argument is
 a block the compiler builds in the async context, and the argument
