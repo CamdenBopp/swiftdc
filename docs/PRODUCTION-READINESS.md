@@ -63,7 +63,7 @@ results do not replace previously recorded release performance measurements.
 
 ## 2026-12-06: a generic struct of several fields is not its first register
 
-**FIXED** (this commit; found by the sprint #105 agent beside its card,
+**FIXED** (6210a574; found by the sprint #105 agent beside its card,
 reproduced, reduced and fixed by the integrator). A specialization that
 returns a generic struct of two fields hands back one field in each of
 x0 and x1. `firstOfGenericPair` in `libGenericTwoField.O.dylib`

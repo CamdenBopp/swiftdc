@@ -11,6 +11,45 @@ Each entry says: the id and where it came from, when it started, what was
 reproduced and on which binary, the change so far and the files it
 touches, what has been verified, and what is left.
 
+## Sprints #103, #104 and #105: reproduction agents, dispatched 2026-12-06
+
+- #105 (L07-b), reported 2026-12-06 on 5596eddc: the card's soundness
+  question NOT REPRODUCED, its completeness gap REPRODUCED. Across 83
+  Swift functions and 3 C callers at -Onone, -O and -Osize the second
+  word of a two-word result is never a stale value, an argument or the
+  first word, and no render pairs words of two calls. Every projection
+  of a two-word struct or tuple result reads `?` (`useIPairSecond`:
+  `return ?` for `makeIPair(n).b + m`). Proposed `fix.diff`
+  (uncompiled): a non-generic struct of this image with two 8-byte
+  integer fields gives x0 and x1 the `.resultField` form the ObjC
+  two-word path uses, then tuples, `{UInt64, Double}`, `Int?`, x2 and x3
+  as later behaviours. In `agents/sprint105/`. Its side findings are in
+  issues.md; one of them, the generic struct of two fields, is fixed
+  (fixed.md). Not started by the
+  integrator.
+- #104 (O05-c), reported 2026-12-06 on 51bfce40: PARTLY. Soundness NOT
+  REPRODUCED: no old value renders after `assignWithCopy` in 15 compiled
+  functions at three levels and 14 hand-assembled bodies; a control
+  build without the assign proves the tracer knew each old value. The
+  one decline is a hand-assembled `initializeWithCopy(&result, x)` then
+  `assignWithCopy(&result, y)`, which swiftc did not emit (-Onone
+  assigns into a local, -O and -Osize split the assign into `destroy`
+  and `initializeWithCopy`). `fix.diff` (uncompiled) models it; the
+  agent recommends landing only the old-value pins. In
+  `agents/sprint104/`. Not started by the integrator: no compiled
+  function gains a render.
+- #103 (A07-b), reported 2026-12-06 on 5596eddc: REPRODUCED as a decline
+  at all three levels, no wrong render. `useAsyncLet` in
+  `libAwaitResults.{opt,onone}.dylib` prints `sink(?)` in resume #3
+  where the truth is `ldr x8, [x22, #0x2b8]; add x0, x8, #7`.
+  `asyncChainSlots` declines the chain at three gates (the unbounded
+  write at the begin call, each `add xN, x22, #K` as an escape, the get
+  and finish as unproved transfers), and the read is after an executor
+  hop, so a seed at the get's resume alone changes nothing. `fix.diff`
+  (372 lines, uncompiled) covers -O, one binding, a one-word integer:
+  the seed, then the carry over the hop. In `agents/sprint103/`. Not
+  started by the integrator: same family as #87 and #99.
+
 ## Sprints #100, #101 and #102: reproduction agents, dispatched 2026-12-06
 
 - #102 (C05-a), reported 2026-12-06 on 2d8786d2: PARTLY, missing renders

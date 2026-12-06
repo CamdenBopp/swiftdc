@@ -193,9 +193,9 @@ moves up and the move is recorded here.
 | 100 | [O05-b](research/abi-sprints-2026-11-23/04-foreign-ownership.md) | Expire source storage after a proved take | completeness | M | reproduced 2026-12-06 as a decline at -Onone only, no wrong render; not started, see [in_flight](in_flight.md) |
 | 101 | [L05-b](research/abi-sprints-2026-11-23/01-lowering-machine.md) | Place one ordinary indirect output beside a direct result | completeness | M | entry half landed earlier (d98fd71c, 1f6e08cb); the call half is sprint #247, handed to Codex 2026-12-06, see [in_flight](in_flight.md) |
 | 102 | [C05-a](research/abi-sprints-2026-11-23/02-generics-closures.md) | Prove both boundaries of one synchronous reabstraction thunk | completeness | M | reproduced 2026-12-06 at -Onone only, no wrong render; first behaviour handed to Codex, see [in_flight](in_flight.md) |
-| 103 | [A07-b](research/abi-sprints-2026-11-23/03-async-errors.md) | Read an async-let get result | completeness | M | open |
-| 104 | [O05-c](research/abi-sprints-2026-11-23/04-foreign-ownership.md) | Replace live destination state through assign-with-copy | completeness | M | open |
-| 105 | [L07-b](research/abi-sprints-2026-11-23/01-lowering-machine.md) | Keep two direct result projections tied to one call | completeness | M | open |
+| 103 | [A07-b](research/abi-sprints-2026-11-23/03-async-errors.md) | Read an async-let get result | completeness | M | checked 2026-12-06: a decline at all three levels, no wrong render; the fix is the #87 and #99 family (in_flight.md) |
+| 104 | [O05-c](research/abi-sprints-2026-11-23/04-foreign-ownership.md) | Replace live destination state through assign-with-copy | completeness | M | checked 2026-12-06: no old value renders; no compiled function gains from the model (in_flight.md) |
+| 105 | [L07-b](research/abi-sprints-2026-11-23/01-lowering-machine.md) | Keep two direct result projections tied to one call | completeness | M | checked 2026-12-06: no wrong second word; projections read `?` (in_flight.md) |
 | 106 | [C04-a](research/abi-sprints-2026-11-23/02-generics-closures.md) | Recover one C function-pointer formal without a context word | completeness | M | open |
 | 107 | [A04-a](research/abi-sprints-2026-11-23/03-async-errors.md) | Preserve one owner slot across an exact ordinary awaited body | completeness | M | open |
 | 108 | [O05-d](research/abi-sprints-2026-11-23/04-foreign-ownership.md) | Expire storage and aliases after destroy | completeness | M | open |
