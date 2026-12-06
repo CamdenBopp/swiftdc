@@ -63,7 +63,7 @@ results do not replace previously recorded release performance measurements.
 
 ## 2026-12-06: a generic result filled by its own copy witness is returned
 
-**FIXED** (this commit; sprint #96, O05-a; reproduced and proposed by a
+**FIXED** (993413a8; sprint #96, O05-a; reproduced and proposed by a
 read-only agent, built and verified by the integrator). At -Onone a
 function that returns a bare generic parameter fills its result buffer
 with one `initializeWithCopy` through that parameter's witness table,
