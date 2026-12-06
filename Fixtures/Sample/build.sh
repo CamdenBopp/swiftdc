@@ -2117,3 +2117,8 @@ $CLANG -arch arm64 -dynamiclib copyresult_other.s -o libCopyResultOther.dylib
 
 echo "==> two closures that differ in a Double and an Int constant: the merged body's appended float and word (mergedfloatconst.swift, -O)"
 $SWIFTC -parse-as-library -O -emit-library -module-name MergedFloatConst mergedfloatconst.swift -o libMergedFloatConst.opt.dylib
+
+echo "==> members an extension adds to Double, Float and Float16, called with a stale later register (floatself.swift, -Onone, -O and -Osize)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name FloatSelf floatself.swift -o libFloatSelf.Onone.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name FloatSelf floatself.swift -o libFloatSelf.O.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name FloatSelf floatself.swift -o libFloatSelf.Osize.dylib

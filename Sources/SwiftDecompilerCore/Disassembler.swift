@@ -9512,6 +9512,13 @@ public struct Disassembler: Sendable {
         SwiftLowering.fixedWidthIntegers.contains(receiver) ? 1 : nil
     }
 
+    /// Whether the `self` of a value type another module extends is one
+    /// floating-point register's, so no general register holds any of it:
+    /// a frozen standard float.
+    static func extensionReceiverIsOneFloat(_ receiver: String) -> Bool {
+        ["Swift.Double", "Swift.Float", "Swift.Float16"].contains(receiver)
+    }
+
     /// Whether a callee reached with `self` in x20 takes, in the registers
     /// from x0, its printed formals and then only hidden generic words: a
     /// member an extension adds, or a protocol witness thunk. Not a
@@ -14781,6 +14788,40 @@ public struct Disassembler: Sendable {
                     return floating < site.floatArguments.count ? sanitizeValue(site.floatArguments[floating]) : .unknown
                 }
                 strategy = "extension-formals"
+                continue
+            }
+            // A float's member an extension adds takes `self` in a v
+            // register after its float formals, and nothing of it in a
+            // general one: its integer formals are the registers from x0
+            // and its float formals the ones from d0. `(extension in
+            // M):Swift.Double.scaled(Swift.Int) -> Swift.Int` called by
+            // `mov x0, x1; b` read `scaled(arg2, arg2)`, the formal and its
+            // source still in x1, and `mixed(Swift.Double, Swift.Int)` read
+            // `mixed(arg3, arg3)`. A mutating member takes the address of
+            // `self` in x20 and is laid out above.
+            if let callee = calleeByAddress[address],
+               callee.hasPrefix("(extension in "), let close = callee.range(of: "):"),
+               let signature = DisassembledFunction.splitSignature(callee),
+               let range = DisassembledFunction.outermostArgumentListRange(of: signature.head),
+               case let member = signature.head[close.upperBound..<range.lowerBound].dropLast(),
+               let dot = member.lastIndex(of: "."),
+               Self.extensionReceiverIsOneFloat(String(member[..<dot])),
+               case let parameters = DisassembledFunction.splitTopLevelArguments(signature.head[range])
+                   .filter({ !$0.trimmingCharacters(in: .whitespaces).isEmpty }),
+               case let classes = parameters.map({
+                   Self.scalarParameterClass($0, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex)
+               }),
+               classes.allSatisfy({ $0 == .integer || $0 == .floating }) {
+                var general = 0, floating = 0
+                argumentsByAddress[address] = classes.map { kind in
+                    if kind == .integer {
+                        defer { general += 1 }
+                        return general < values.count ? sanitizeValue(values[general]) : .unknown
+                    }
+                    defer { floating += 1 }
+                    return floating < site.floatArguments.count ? sanitizeValue(site.floatArguments[floating]) : .unknown
+                }
+                strategy = "extension-float-receiver"
                 continue
             }
             // A value type's member an extension adds, with no `self` in

@@ -61,6 +61,38 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-06: a float's extension member takes its formals only
+
+**FIXED** (this commit; `float-receiver-stale-argument`, found while
+building sprint #98 part 2). A member an extension adds to `Double`,
+`Float` or `Float16` takes `self` in a v register after its float
+formals, and nothing of it in a general register. The layout for an
+extension's member knew only a one-word integer receiver, so the call
+fell to the positional layout and showed whatever later register still
+held a value. In `libFloatSelf` at -Onone, -O and -Osize, `x.scaled(k)`
+made by `mov x0, x1; b` read `Swift.Double.scaled(arg2, arg2)`,
+`x.mixed(y, k)` read `mixed(arg3, arg3)` and `x.pair(k, n)` read
+`pair(arg2, arg1, arg3)`.
+
+The `extension-float-receiver` layout takes each formal from its own
+bank in order: `scaled(arg2)`, `mixed(arg1, arg3)`, `pair(arg2, arg1)`.
+It needs every formal to be a one-register scalar; `tagged(Swift.String,
+Swift.Int)` is left as found. A mutating member takes the address of
+`self` in x20 and was already laid out (`bump(self: local_28, arg2)`).
+
+Blast radius against ec3b9b09's binary: the six lines in each of the
+three `libFloatSelf` images, and in a not yet tracked reduction of a
+merged specialization seven `Double.scaled()` that now read
+`scaled(?)`, the formal those calls pass. No toolchain dylib changed.
+Cost -0.04% instructions.
+
+Verified: `aFloatsExtensionMemberTakesItsFormalsOnlyIfPresent` at three
+levels, `onlyAStandardFloatReceiverIsOneFloatRegister`. Eight mutations
+killed: any receiver (by the Int and two-word receiver tests), each of
+the three float names removed, any formal class, the general bank not
+advanced, a float formal read from the general bank, the branch off.
+Suite 2,833 passed.
+
 ## 2026-12-06: a merged body's appended word beside a float formal
 
 **FIXED in part** (ec3b9b09; sprint #98, C07-d, first of two
