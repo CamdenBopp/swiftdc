@@ -63,7 +63,7 @@ results do not replace previously recorded release performance measurements.
 
 ## 2026-12-06: a copied block's invoke names the block
 
-**FIXED, the invoke half of sprint #110 / C04-b** (this commit;
+**FIXED, the invoke half of sprint #110 / C04-b** (cbc01b83;
 reproduced by the sprint agent and on fixtures of my own). Calling a
 block loads the word at +0x10 of the block (`Block_layout.invoke`) and
 calls it with the block itself in x0, ahead of the source arguments. In
