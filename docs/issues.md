@@ -171,7 +171,12 @@ was reproduced.
   2026-12-06, on 2d8786d2; not reproduced by the integrator): in its
   -Onone reduction a `closure #1` is seeded `x0=arg0` where x0 holds an
   address. Repro in `agents/sprint102/` in the session scratchpad.
-  Status: open, unverified.
+  Checked by the integrator 2026-12-06 on 51bfce40: the seed is there,
+  and no wrong value is shown. The closure of `use({ $0 &* k }, x)`
+  (`ldr x8, [x0]; mul x8, x1, x8; str x8, [x9]`) renders
+  `mem64[&result] = x8` and `return ?`: a raw register, not a named
+  argument. Status: open as a decline; the seed is unproven but nothing
+  renders from it here.
 - `specialized-clone-omits-propagated-function` (same source and date;
   not reproduced by the integrator): the header comment of a -O clone
   with a closure-propagated function value omits that argument. Status:
