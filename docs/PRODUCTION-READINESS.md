@@ -63,7 +63,7 @@ results do not replace previously recorded release performance measurements.
 
 ## 2026-12-06: a by-value self's Double and Bool fields keep their entry values
 
-**FIXED** (this commit; delivered by Codex as
+**FIXED** (ad4765b2; delivered by Codex as
 `arc-snapshot-other-fields` 01, integrated unchanged; follows bdbebf51).
 A consuming method of a noncopyable struct computes from a field and
 returns across the call its deinit makes. `entrySnapshotBindings` kept an
