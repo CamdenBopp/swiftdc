@@ -7755,6 +7755,13 @@ public struct Disassembler: Sendable {
         return match
     }
 
+    static func superclassForObjCSuperHeader(
+        searchClass: AbstractValue, searchSlots: Set<UInt64>, superclass: String
+    ) -> String? {
+        guard case .loaded(let slot) = searchClass, searchSlots.contains(slot) else { return nil }
+        return superclass
+    }
+
     /// The conventional family ignores leading underscores and uses an ASCII
     /// word boundary. A declaration may override this classification.
     private static func isObjCInitFamily(_ selector: String) -> Bool {
@@ -12138,6 +12145,17 @@ public struct Disassembler: Sendable {
             return Self.reachesClassDeinit(callee: callee, importedSymbol: imported, classTypeIndex: classTypeIndex)
                 ? insn.address : nil
         })
+        if let method = function.objcMethod,
+           let objcIndex,
+           let ownerAddress = Self.uniqueObjCClassObject(named: method.className,
+                                                         in: objcIndex.classObjectNames),
+           let superclass = objcIndex.superclasses[method.className] {
+            let searchSlots = resolver.objCSuperReferenceSlots(to: ownerAddress)
+            tracer.provenObjCSuperReceiverClass = { searchClass in
+                Self.superclassForObjCSuperHeader(
+                    searchClass: searchClass, searchSlots: searchSlots, superclass: superclass)
+            }
+        }
         tracer.callResultBank = { callee in
             Self.callResultBank(of: callee, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex, fieldMaps: typeFieldMaps, cache: callResultBanks)
         }
@@ -13321,6 +13339,11 @@ public struct Disassembler: Sendable {
                    objcIndex.selectorReturnsOneFloat(selector, className: method.className,
                                                     isClassMethod: method.isClassMethod) == true,
                    !objcIndex.selectorHasAggregateDeclaration(selector) {
+                    continue
+                }
+                if let superclass = site.objcSuperReceiverClass,
+                   objcIndex.selectorReturnsOneFloat(selector, className: superclass,
+                                                    isClassMethod: false) == true {
                     continue
                 }
                 nonScalarObjCResultSites.insert(address)

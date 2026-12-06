@@ -502,6 +502,9 @@ public struct CallSite: Equatable, Sendable {
     /// A provider-bound super send from an initializer, with a resolved
     /// init-family selector and the current receiver in the objc_super pair.
     var isObjCSuperInitCandidate = false
+    /// The immediate superclass named by a bound Super2 send's proven
+    /// objc_super header. Nil if the header or its class reference is unknown.
+    var objcSuperReceiverClass: String?
     var savesOriginalObjCSelf = false
     /// The caller also uses the result as its replacement receiver.
     var adoptsObjCSuperResult = false
@@ -880,6 +883,23 @@ public struct ValueTracer: Sendable {
     static let resultWordNames = ["x0", "x1"]
     /// Checks the selector and search-class provenance of an objc_super pair.
     var provesObjCSuperInitializer: (@Sendable (_ selectorSlot: UInt64, _ searchClass: AbstractValue) -> Bool)?
+    var provenObjCSuperReceiverClass: (@Sendable (_ searchClass: AbstractValue) -> String?)?
+
+    static func objcSuperHeaderOffset(
+        bound: Bool, callee: String?, address: AbstractValue
+    ) -> Int64? {
+        guard bound, callee == "objc_msgSendSuper2",
+              case .frame(let offset) = address, offset <= Int64.max - 8 else { return nil }
+        return offset
+    }
+
+    static func objcSuperHeaderClass(
+        receiver: AbstractValue, searchClass: AbstractValue,
+        resolve: (AbstractValue) -> String?
+    ) -> String? {
+        guard receiver == .selfPointer else { return nil }
+        return resolve(searchClass)
+    }
     var objcInitializerSelectors: [UInt64: String] = [:]
     var objcProvenNullaryStubSites: Set<UInt64> = []
     var objcSuperResultAdoptions: Set<UInt64> = []
@@ -2420,6 +2440,14 @@ public struct ValueTracer: Sendable {
             let call = facts.call(insn)
             var site = Self.snapshot(registers, saveSlots: facts.frame.saveSlots)
             if let source = call.retainedRegister { site.retainedValue = registers[.x(source)] ?? .unknown }
+            if let offset = Self.objcSuperHeaderOffset(
+                bound: call.namedABIContract, callee: call.callee,
+                address: registers[.x(0)] ?? .unknown) {
+                site.objcSuperReceiverClass = Self.objcSuperHeaderClass(
+                    receiver: Self.stackValue(at: offset, bytes: 8, in: registers),
+                    searchClass: Self.stackValue(at: offset + 8, bytes: 8, in: registers),
+                    resolve: { provenObjCSuperReceiverClass?($0) })
+            }
             if initializerEntry, call.namedABIContract,
                call.callee == "objc_msgSendSuper2",
                case .loaded(let slot)? = registers[.x(1)],

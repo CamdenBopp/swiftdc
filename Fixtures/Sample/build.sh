@@ -2097,3 +2097,8 @@ for opt in O0 O1 O2 Os; do
 done
 $CLANG -arch arm64 -O1 -dynamiclib objcglobalblocks_fakeruntime.c -o libObjCGlobalBlocksFakeRuntime.dylib -install_name @rpath/libObjCGlobalBlocksFakeRuntime.dylib
 $CLANG -arch arm64 -O1 -dynamiclib objcglobalblocks_other.c -L. -lObjCGlobalBlocksFakeRuntime -o libObjCGlobalBlocksOther.dylib
+
+echo "==> super2 floating result with a known superclass declaration (objc_super_scale.m, -O0/-O2/-Os)"
+for opt in O0 O2 Os; do
+  $CLANG -fobjc-arc -$opt -dynamiclib -framework Foundation objc_super_scale.m -o libObjCSuperScale.$opt.dylib
+done

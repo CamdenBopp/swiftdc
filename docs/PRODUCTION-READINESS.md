@@ -61,6 +61,38 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-05: a float result of a proven super send is kept
+
+**FIXED** (this commit; issues.md s17-4, delivered by Codex and verified
+by the integrator on dev). `-[CSScaleChild fromSuper]` in
+`libObjCSuperScale` returns `[super scale] + 1.0`, and printed the send
+as a bare statement with `return (? + 1.0)` at -O0, -O2 and -Os. The
+selector-wide SDK table says some `scale` returns a float aggregate, so
+the result was withheld; a self send had an escape for a class that
+declares one float, a super send had none. It now reads `return ([super
+scale] + 1.0)`.
+
+The escape needs the superclass proven at the call: a bound
+`objc_msgSendSuper2` whose x0 is a frame header, the header's first
+word `self`, its second loaded from the `__objc_superrefs` slot of this
+method's one class object, and every indexed `scale` of that immediate
+superclass returning one float. An unindexed superclass, another class
+or an aggregate-returning superclass keeps the decline.
+
+Blast radius against 00f09eaf's binary: only the three new
+`libObjCSuperScale` images, nine lines in `--structured` and `--pseudo`,
+six in the listing, 15 in JSON. Cost +0.14% instructions.
+
+Verified: `aProvenSuperScalarResultSurvivesSDKSelectorVetoIfPresent`,
+`superScalarProofRequiresBoundHeaderAndExactClassSlot`,
+`anAggregateOrUnindexedSuperclassDoesNotNameAWholeScalarIfPresent`;
+the native -O2 build prints 5.5. Codex's 15 mutations were run again
+here and all killed: an unbound or wrong messenger, a header off the
+frame, another receiver, an unproven or raw superref slot, a duplicate
+class object, each header word forgotten, an unproven or aggregate
+superclass, the escape itself, a class method looked up. Suite 2,818
+passed.
+
 ## 2026-12-05: an imported-async send reads as an await
 
 **FIXED** (00f09eaf; sprint #229, U02-b, delivered by Codex as its
