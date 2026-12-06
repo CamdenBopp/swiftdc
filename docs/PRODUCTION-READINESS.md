@@ -63,7 +63,7 @@ results do not replace previously recorded release performance measurements.
 
 ## 2026-12-05: an imported-async send reads as an await
 
-**FIXED** (this commit; sprint #229, U02-b, delivered by Codex as its
+**FIXED** (00f09eaf; sprint #229, U02-b, delivered by Codex as its
 async 03 and verified by the integrator on dev). The send that starts
 an `await` of an Objective-C completion-handler method printed as an
 ordinary statement: `[? fetch:5 completion:block(…)]` in `awaitFetch`,

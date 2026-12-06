@@ -324,7 +324,7 @@ target and ranked last.
 | 226 | [U01-c](research/abi-sprints-2026-11-23/04-foreign-ownership.md) | Preserve async replacement descriptor association | completeness | M | open |
 | 227 | [U01-d](research/abi-sprints-2026-11-23/04-foreign-ownership.md) | Preserve coroutine replacement's distinct descriptor category | completeness | M | open |
 | 228 | [U02-a](research/abi-sprints-2026-11-23/04-foreign-ownership.md) | Identify the declaration's completion-block slot | completeness | S | fixed in `21f3d7ee`: see [readiness](PRODUCTION-READINESS.md#2026-12-05-an-imported-async-send-names-its-completion-block) |
-| 229 | [U02-b](research/abi-sprints-2026-11-23/04-foreign-ownership.md) | Associate a successful completion invocation with its Swift continuation | completeness | M | fixed in this commit at -O: see [readiness](PRODUCTION-READINESS.md#2026-12-05-an-imported-async-send-reads-as-an-await) |
+| 229 | [U02-b](research/abi-sprints-2026-11-23/04-foreign-ownership.md) | Associate a successful completion invocation with its Swift continuation | completeness | M | fixed in `00f09eaf` at -O: see [readiness](PRODUCTION-READINESS.md#2026-12-05-an-imported-async-send-reads-as-an-await) |
 | 230 | [U02-c](research/abi-sprints-2026-11-23/04-foreign-ownership.md) | Choose foreign-async failure from the declared sentinel polarity | completeness | M | open |
 | 231 | [U02-d](research/abi-sprints-2026-11-23/04-foreign-ownership.md) | Preserve exported async-to-completion direction and optional handler | completeness | M | open |
 | 232 | [F13-a](research/abi-sprints-2026-11-23/04-foreign-ownership.md) | Represent a C++ member receiver separately from Swift Self | completeness | M | open |
