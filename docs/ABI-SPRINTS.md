@@ -190,9 +190,9 @@ moves up and the move is recorded here.
 | 97 | [L05-a](research/abi-sprints-2026-11-23/01-lowering-machine.md) | Admit a frozen cross-module value only with boundary evidence | completeness | M | in flight 2026-12-05, see [in_flight](in_flight.md) |
 | 98 | [C07-d](research/abi-sprints-2026-11-23/02-generics-closures.md) | Recover a merged specialization's body-proven appended operand | completeness | M | fixed in `ec3b9b09` (the word beside a float formal) and `9ac22ee2` (the merged specialization's entry): see [readiness](PRODUCTION-READINESS.md#2026-12-06-a-merged-generic-specialization-is-seeded-from-its-first-original) |
 | 99 | [A07-a](research/abi-sprints-2026-11-23/03-async-errors.md) | Read a successful Task.value result buffer | completeness | M | in flight 2026-12-05, see [in_flight](in_flight.md) |
-| 100 | [O05-b](research/abi-sprints-2026-11-23/04-foreign-ownership.md) | Expire source storage after a proved take | completeness | M | open |
-| 101 | [L05-b](research/abi-sprints-2026-11-23/01-lowering-machine.md) | Place one ordinary indirect output beside a direct result | completeness | M | open |
-| 102 | [C05-a](research/abi-sprints-2026-11-23/02-generics-closures.md) | Prove both boundaries of one synchronous reabstraction thunk | completeness | M | open |
+| 100 | [O05-b](research/abi-sprints-2026-11-23/04-foreign-ownership.md) | Expire source storage after a proved take | completeness | M | reproduced 2026-12-06 as a decline at -Onone only, no wrong render; not started, see [in_flight](in_flight.md) |
+| 101 | [L05-b](research/abi-sprints-2026-11-23/01-lowering-machine.md) | Place one ordinary indirect output beside a direct result | completeness | M | entry half landed earlier (d98fd71c, 1f6e08cb); the call half is sprint #247, handed to Codex 2026-12-06, see [in_flight](in_flight.md) |
+| 102 | [C05-a](research/abi-sprints-2026-11-23/02-generics-closures.md) | Prove both boundaries of one synchronous reabstraction thunk | completeness | M | reproduced 2026-12-06 at -Onone only, no wrong render; first behaviour handed to Codex, see [in_flight](in_flight.md) |
 | 103 | [A07-b](research/abi-sprints-2026-11-23/03-async-errors.md) | Read an async-let get result | completeness | M | open |
 | 104 | [O05-c](research/abi-sprints-2026-11-23/04-foreign-ownership.md) | Replace live destination state through assign-with-copy | completeness | M | open |
 | 105 | [L07-b](research/abi-sprints-2026-11-23/01-lowering-machine.md) | Keep two direct result projections tied to one call | completeness | M | open |
