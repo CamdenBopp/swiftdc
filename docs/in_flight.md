@@ -13,18 +13,8 @@ touches, what has been verified, and what is left.
 
 ## Sprints #109, #110 and #111: reproduction agents, dispatched 2026-12-06
 
-- #109 (L06-b), reported 2026-12-06 on eb8ed955: no wrong render at
-  -Onone, -O or -Osize; the gap REPRODUCED. `Float16?` is one general
-  register (half in bits 0-15, tag in 16-23, never h0), and
-  `optionalScalarPayload(ofParameterType:)` omits `Swift.Float16`, so
-  the formal has no footprint: `callNilH16` reads `takeH16(?, ?)` where
-  the `Float?` twin reads `takeF32(nil, 11)`, and `beforeH16` seeds
-  nothing where `beforeF32` reads `sink(arg2, arg1)`. Proposed,
-  uncompiled: add `"Swift.Float16"` to the two-byte case (`fix.diff`).
-  It also moves a struct field (`SwiftLowering` struct pieces), which
-  needs its own test or its own commit. Not started. In
-  `agents/sprint109/`.
-
+- #109 (L06-b): LANDED 2026-12-06 (see fixed.md). The agent's material
+  is in `agents/sprint109/`.
 - #110 (C04-b), reported 2026-12-06 on eb8ed955: no wrong render in the
   card's shape at three levels; the gap REPRODUCED. A copied block's
   invoke (`bl _Block_copy; ldr x8, [x0, #0x10]; blr x8`) reads

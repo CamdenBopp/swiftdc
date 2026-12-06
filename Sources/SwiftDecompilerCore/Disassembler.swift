@@ -10300,8 +10300,10 @@ public struct Disassembler: Sendable {
     /// a tag byte that is 1 for nil, in integer registers. An eight-byte
     /// payload takes two, the payload in the first (a Double's bits too, not
     /// a d register) and the tag in the second; a narrower one packs both into
-    /// one, the tag just above the payload (`Int32?`: bits 32-39). Nil for
-    /// any other type.
+    /// one, the tag just above the payload (`Int32?`: bits 32-39). A Float16
+    /// payload is integer data here as a Float's is: `Float16?` is one i32,
+    /// the half's bits in 0-15 and the tag in 16-23, never h0. Nil for any
+    /// other type.
     static func optionalScalarPayload(ofParameterType type: String) -> (type: String, bytes: Int)? {
         let wrapped: String
         if type.hasPrefix("Swift.Optional<"), type.hasSuffix(">") {
@@ -10316,7 +10318,7 @@ public struct Disassembler: Sendable {
              "CoreGraphics.CGFloat":
             return (wrapped, 8)
         case "Swift.Int32", "Swift.UInt32", "Swift.Float": return (wrapped, 4)
-        case "Swift.Int16", "Swift.UInt16": return (wrapped, 2)
+        case "Swift.Int16", "Swift.UInt16", "Swift.Float16": return (wrapped, 2)
         case "Swift.Int8", "Swift.UInt8": return (wrapped, 1)
         default: return nil
         }

@@ -61,6 +61,39 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-06: `Float16?` is one integer register
+
+**FIXED, sprint #109 / L06-b** (this commit; reproduced by the sprint
+agent and on a fixture of my own). `Float16?` travels in one general
+register, the half's bits in 0-15 and the tag in 16-23, never in h0.
+`optionalScalarPayload(ofParameterType:)` listed the other fixed-width
+payloads and not Float16, so the formal had no footprint and it and
+everything after it were declined. In `libOptionalFloat16.O.dylib`,
+`callNil` read `takeH(?, ?)` over `mov w0, #0x10000; mov w1, #11`, and
+`beforeH(h, a, b)` read `ofSink(?, ?)`.
+
+Float16 is now a two-byte payload beside Int16 and UInt16. Renders at -O
+and -Osize: `takeH(nil, 11)`, `takeH(1.5, 22)`, `takeH(-2.0, 33)`,
+`takeH(Float16(bitPattern: 0x7e00), 44)` for a NaN, `twoH(nil, 1.5,
+55)`. At all three levels: `beforeH` reads `ofSink(arg2, arg1)`,
+`passOnH` reads `takeH(?, (arg1 + 100))` (the tag is not known there),
+`mixedH` reads `ofSink(arg2, ?)` behind a naked Float16 in h0, and a
+struct of a `Float16?` and an Int is placed (`ofSink(arg0.k, arg1)`,
+`return self.k`). At -Onone the constant payloads stay `?` (`takeH(?,
+11)`): payload and tag are stored apart. A `Float16??` is not claimed.
+
+Blast radius against 3dc2b79b: 60 structured lines, all in the three new
+fixture files. Instructions unchanged in total.
+
+Verified: `OptionalFloat16Tests.swift` (five tests); `Tools/mutate.py`
+killed Float16 left out of the table, a four-byte payload (which reads
+nil's 0x10000 as a value) and an eight-byte one (two registers). Suite:
+2,869 tests.
+
+Left, in issues.md: an Optional scalar result still reads `return ?`
+(`optional-scalar-result-declined`).
+
+
 ## 2026-12-06: a C function pointer's register is the parameter
 
 **FIXED, part 2 of sprint #106 / C04-a** (3dc2b79b). Part 1 gave a

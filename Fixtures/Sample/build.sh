@@ -2159,6 +2159,11 @@ $SWIFTC -parse-as-library -O -emit-library -module-name SharedResumeThree shared
 echo "==> two modify accessors of function-typed properties whose resume halves are one body (resumename.swift, -O)"
 $SWIFTC -parse-as-library -O -emit-library -module-name ResumeName resumename.swift -o libResumeName.opt.dylib
 
+echo "==> Float16? formals: one general register each, called with constants and passed on (optionalfloat16.swift, -Onone, -O and -Osize)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name OptionalFloat16 optionalfloat16.swift -o libOptionalFloat16.Onone.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name OptionalFloat16 optionalfloat16.swift -o libOptionalFloat16.O.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name OptionalFloat16 optionalfloat16.swift -o libOptionalFloat16.Osize.dylib
+
 echo "==> a @convention(c) function pointer formal ahead of other formals, called and passed on (cfunctionpointer.swift, -Onone, -O and -Osize)"
 $SWIFTC -parse-as-library -Onone -emit-library -module-name CFunctionPointer cfunctionpointer.swift -o libCFunctionPointer.Onone.dylib
 $SWIFTC -parse-as-library -O -emit-library -module-name CFunctionPointer cfunctionpointer.swift -o libCFunctionPointer.O.dylib
