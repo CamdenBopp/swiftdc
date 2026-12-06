@@ -63,7 +63,7 @@ results do not replace previously recorded release performance measurements.
 
 ## 2026-12-06: a C function pointer's register is the parameter
 
-**FIXED, part 2 of sprint #106 / C04-a** (this commit). Part 1 gave a
+**FIXED, part 2 of sprint #106 / C04-a** (3dc2b79b). Part 1 gave a
 `@convention(c)` formal its one register but did not seed it, so the
 pointer handed on read `?`: `passOnC(f, x, sentinel)` in
 `libCFunctionPointer.*` read `applyC(?, …)` where the code leaves x0
