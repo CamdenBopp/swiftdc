@@ -63,7 +63,7 @@ results do not replace previously recorded release performance measurements.
 
 ## 2026-12-06: a resume funclet another function branches into names no await
 
-**FIXED** (this commit; found by the sprint #107 agent beside its card,
+**FIXED** (acab77e6; found by the sprint #107 agent beside its card,
 reproduced on a fixture of my own). Two async functions that end in the
 same code keep one last resume funclet at -O, and the other function's
 is a thunk: in `libSharedResume.opt.dylib`, `tailOfSecond`'s last

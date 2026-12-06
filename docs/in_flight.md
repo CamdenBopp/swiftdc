@@ -34,8 +34,8 @@ touches, what has been verified, and what is left.
   reads memory is two funclets, and `isLeafAsyncCallee` takes one, so
   `keepAcrossReadTwo` reads `return ?`. `fix.diff` (79 lines,
   uncompiled) admits an entry hop plus one leaf continuation. In
-  `agents/sprint107/`. Not started: its side finding
-  `shared-resume-funclet-slots` (issues.md, soundness) goes first.
+  `agents/sprint107/`. Not started. Its side finding, the shared
+  resume funclet, is fixed (fixed.md).
 - #108 (O05-d), reported 2026-12-06 on 48b85cbb: PARTLY. No value read
   after its destroy renders as live in 23 compiled functions at three
   levels or in 28 hand-assembled bodies, each with a no-destroy control.
