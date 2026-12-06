@@ -63,7 +63,7 @@ results do not replace previously recorded release performance measurements.
 
 ## 2026-12-06: the formals after a C function pointer are placed
 
-**FIXED, part 1 of sprint #106 / C04-a** (this commit; reproduced by the
+**FIXED, part 1 of sprint #106 / C04-a** (a0166f38; reproduced by the
 sprint agent and on a fixture of my own). A `@convention(c)` function
 pointer is one pointer in one integer register with no context word, and
 `integerRegisterFootprint(ofParameterType:)` gave it no footprint, so it
