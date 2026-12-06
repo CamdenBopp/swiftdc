@@ -10520,7 +10520,8 @@ public struct Disassembler: Sendable {
         func knownType(_ atom: AbstractValue) -> ValueType? {
             switch atom {
             case .argument(let index): return arguments[index]
-            case .callResult, .awaitResult, .selfFieldValue, .argumentField: return atomType(atom)
+            case .callResult, .awaitResult, .selfFieldValue, .entrySelfFieldValue, .argumentField:
+                return atomType(atom)
             default: return nil
             }
         }
@@ -10553,7 +10554,7 @@ public struct Disassembler: Sendable {
             }
             switch value {
             case .immediate: return true
-            case .argument, .callResult, .awaitResult, .selfFieldValue, .argumentField:
+            case .argument, .callResult, .awaitResult, .selfFieldValue, .entrySelfFieldValue, .argumentField:
                 guard let type = knownType(value), type.category == .integer,
                       let width = type.width else { return false }
                 return width >= needed
@@ -16325,6 +16326,9 @@ public struct Disassembler: Sendable {
         } ?? false
 
         func integerScalarAtomType(_ value: AbstractValue) -> ValueType? {
+            if case .entrySelfFieldValue(let offset) = value {
+                return integerScalarAtomType(.selfFieldValue(offset: offset))
+            }
             if case .awaitResult(let ordinal) = value {
                 guard let info = function.asyncFunclet, let parent = info.parent else { return nil }
                 let resumes = info.chain.filter { address in

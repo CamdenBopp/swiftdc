@@ -18,3 +18,11 @@ public struct SnapshotBool: ~Copyable {
     deinit { snapshotOtherObserve(stamp) }
     public consuming func read() -> Bool { flag }
 }
+
+public struct SnapshotNarrow: ~Copyable {
+    public var part: Int32
+    public var stamp: Int
+    public init(_ part: Int32, _ stamp: Int) { self.part = part; self.stamp = stamp }
+    deinit { snapshotOtherObserve(stamp) }
+    public consuming func add(_ bias: Int32) -> Int32 { part &+ bias }
+}

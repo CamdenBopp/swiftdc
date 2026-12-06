@@ -61,6 +61,30 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-06: a by-value self's Int32 entry field is returned narrow
+
+**FIXED** (this commit; delivered by Codex as
+`arc-snapshot-other-fields` 02, integrated unchanged; depends on
+ad4765b2). `SnapshotNarrow.add(_:)` (`part &+ bias`, both Int32)
+returns across its deinit's call. The tracer proved the expression over
+the entry snapshot, and the narrow return check declined it: it knew
+`.selfFieldValue` as a typed atom and not `.entrySelfFieldValue`.
+`integerScalarValue` now takes the atom's type and known low bits for
+an entry snapshot, through the whole-field type proof of the field it
+snapshots. In `libARCSnapshotOther` at -Onone, -O and -Osize `return ?`
+reads `let entry_self_0 = self.part` then `return ((((entry_self_0 &
+0xffffffff) + (arg0 & 0xffffffff)) << 32) >>ˢ 32)`: the 32-bit sum,
+sign-extended, as `add w0, w19, w20` computes.
+
+Blast radius against ad4765b2's binary: one `return ?` becomes two
+lines in each of the three images, per text view. No other image
+changed. Cost -0.01% instructions.
+
+Verified: `otherScalarValueSelfFieldsKeepTheirEntryValuesIfPresent` at
+three levels. Codex's three mutations rerun on dev, all killed: the
+entry snapshot's atom type, its low-bit proof and its field-type lookup
+each removed. Suite 2,838 passed.
+
 ## 2026-12-06: a by-value self's Double and Bool fields keep their entry values
 
 **FIXED** (ad4765b2; delivered by Codex as

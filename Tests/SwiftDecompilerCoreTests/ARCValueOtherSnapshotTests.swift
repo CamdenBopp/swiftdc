@@ -21,6 +21,7 @@ func otherScalarValueSelfFieldsKeepTheirEntryValuesIfPresent(path: String) async
     for (symbol, binding) in [
         ("SnapshotDouble.adjusted", "let entry_self_8 = self.rate"),
         ("SnapshotBool.read", "let entry_self_0 = self.flag"),
+        ("SnapshotNarrow.add", "let entry_self_0 = self.part"),
     ] {
         let body = try #require(bodies.first { $0.key.contains(symbol) }?.value)
         for render in body {
@@ -44,6 +45,10 @@ func otherScalarValueSelfFieldsKeepTheirEntryValuesIfPresent(path: String) async
     let one = MethodEntryConvention.swiftValueInstance(seededRegisters: ["x0": first])
     #expect(Disassembler.entrySnapshotBindings(entry: one, fieldMap: mixed).map(\.offset) == [0])
 
+    var narrow = FieldMap(typeName: "M.Narrow", instanceSize: 16,
+                          fields: [(0, 4, "part", "s5Int32V"), (8, 8, "stamp", "Si")])
+    narrow.isStruct = true
+    #expect(Disassembler.entrySnapshotBindings(entry: both, fieldMap: narrow).map(\.offset) == [0, 8])
     var packed = FieldMap(typeName: "M.Packed", instanceSize: 2,
                           fields: [(0, 1, "a", "Sb"), (1, 1, "b", "Sb")])
     packed.isStruct = true
