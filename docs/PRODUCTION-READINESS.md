@@ -61,6 +61,43 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-06: a merged body's appended word beside a float formal
+
+**FIXED in part** (this commit; sprint #98, C07-d, first of two
+behaviours; reproduced and proposed by a read-only agent, built and
+verified by the integrator). Function merging appends its new
+parameters after every original one, each with the type of the constant
+it replaces, so an appended word is the next general register after the
+general formals whatever v registers the formals took. `merged closure
+#1 (Swift.Double, Swift.Int) -> Swift.Int` in `libMergedClosure.opt` and
+`.size` reads its constant in x1, and rendered `blend(arg0, ?)` because
+`mergedInputEntry` placed an appended word only after all-general
+formals. It now reads `blend(arg0, arg2)`.
+
+An appended float constant lands in the next v register, and then the
+order between it and an appended word is not in the registers. So
+beside a float formal the body must be unable to read any v register
+past its formals' (`mayReadFloatArguments`, closed over calls, 0xff for
+an unknown target). `libMergedFloatConst.opt`, whose closures differ in
+a Double and an Int constant, keeps `mixf(arg0, ?, arg1)` and
+`blend(arg0, ?)`.
+
+Blast radius against 993413a8's binary: the one line in each of
+`libMergedClosure.opt` and `.size`, in every view (four lines per text
+view, 12 JSON). Cost +0.01% instructions.
+
+Open, the second behaviour: a merged generic specialization
+(`merged generic specialization <Swift.Double> of scaleA`) gets no
+entry seeds at all, so its calls lose their arguments.
+
+Verified: `aMergedClosuresInputIsPlacedOnlyAfterGeneralFormalsIfPresent`,
+`aMergedEntryAppendsOnlyBodyProvenWords` (ten new cases),
+`anAppendedFloatConstantLeavesTheAppendedWordUnnamedIfPresent`. Nine
+mutations killed: the float mask ignored, the call site passing no
+mask, the mask shifted one short, the word numbered by its register,
+proven counted against the formal count, a gap in either bank, a formal
+short, any formal indices. Suite 2,831 passed.
+
 ## 2026-12-06: a generic result filled by its own copy witness is returned
 
 **FIXED** (993413a8; sprint #96, O05-a; reproduced and proposed by a

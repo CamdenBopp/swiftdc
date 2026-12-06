@@ -39,9 +39,9 @@ private func merged(_ signature: String, in functions: [DisassembledFunction]) t
     #expect(body(thunk) == "merged closure #1 (arg0, arg1, 2002)")
 }
 
-/// With no formals the constant is the only input; with a float formal the
-/// constant's place among the general registers is not the formal count, so
-/// it stays unknown and the formals keep their own names.
+/// With no formals the constant is the only input. A float formal takes no
+/// general register, so beside `(Double, Int)` the constant is x1 and the
+/// third input.
 @Test(arguments: optimized)
 func aMergedClosuresInputIsPlacedOnlyAfterGeneralFormalsIfPresent(image: String) async throws {
     guard let functions = try await functions(in: image) else { return }
@@ -50,7 +50,7 @@ func aMergedClosuresInputIsPlacedOnlyAfterGeneralFormalsIfPresent(image: String)
         return (MergedClosure.mix(arg0, 4) + r0)
         """)
     #expect(try merged("(Swift.Double, Swift.Int)", in: functions) == """
-        let r0 = MergedClosure.blend(arg0, ?)
+        let r0 = MergedClosure.blend(arg0, arg2)
         let r1 = MergedClosure.blend(arg0, arg1)
         return ((r1 + r0) + MergedClosure.mix(arg1, 5))
         """)
@@ -94,8 +94,27 @@ func aMergedClosuresInputIsPlacedOnlyAfterGeneralFormalsIfPresent(image: String)
     // A formal that is not placed, or not in a general register.
     let partial = MethodEntryConvention.swiftFunction(scalarArguments: ["x0": 0])
     #expect(entry(partial) == partial)
+    // A float formal: the word follows the general formals, but only where
+    // the body can read no v register past the formals' own.
     let mixed = MethodEntryConvention.swiftFunction(scalarArguments: ["v0": 0, "x0": 1])
+    func float(_ ordinary: MethodEntryConvention, proven: Int, mask: UInt8) -> MethodEntryConvention? {
+        Disassembler.mergedInputEntry(ordinary, name: "merged closure #1 (Swift.Double, Swift.Int) -> Swift.Int in M.f()",
+                                      formals: 2, provenArgumentCount: proven, mayReadFloatArguments: mask)
+    }
+    #expect(float(mixed, proven: 2, mask: 0b1) == .swiftFunction(scalarArguments: ["v0": 0, "x0": 1, "x1": 2]))
+    #expect(float(mixed, proven: 3, mask: 0) == .swiftFunction(scalarArguments: ["v0": 0, "x0": 1, "x1": 2, "x2": 3]))
+    #expect(float(mixed, proven: 2, mask: 0b11) == mixed)
+    #expect(float(mixed, proven: 1, mask: 0b1) == mixed)
     #expect(entry(mixed) == mixed)
+    // A bank not filled in order, a formal placed twice, an index that is no formal's.
+    let gapFloat = MethodEntryConvention.swiftFunction(scalarArguments: ["v1": 0, "x0": 1])
+    #expect(float(gapFloat, proven: 2, mask: 0) == gapFloat)
+    let gapGeneral = MethodEntryConvention.swiftFunction(scalarArguments: ["x1": 0, "v0": 1])
+    #expect(float(gapGeneral, proven: 3, mask: 0b1) == gapGeneral)
+    let twice = MethodEntryConvention.swiftFunction(scalarArguments: ["x0": 0, "x1": 1, "x2": 1])
+    #expect(entry(twice, proven: 4) == twice)
+    let stray = MethodEntryConvention.swiftFunction(scalarArguments: ["x0": 0, "x1": 5])
+    #expect(entry(stray, proven: 3) == stray)
     // Metadata, witness tables, existential tables, struct fields.
     for other in [
         MethodEntryConvention.swiftFunction(scalarArguments: ["x0": 0, "x1": 1], genericMetadata: ["x2": "T"]),
@@ -123,4 +142,19 @@ func aMergedClosuresInputIsPlacedOnlyAfterGeneralFormalsIfPresent(image: String)
     #expect(Disassembler.isPartialApplyForwarderName("merged partial apply forwarder for closure #1 () -> () in M.f()"))
     #expect(!Disassembler.isPartialApplyForwarderName("merged closure #1 () -> () in M.f()"))
     #expect(!Disassembler.isPartialApplyForwarderName("closure #1 () -> () in M.partial apply forwarder for ()"))
+}
+
+/// mergedfloatconst.swift at -O: the two closures differ in a Double and
+/// an Int constant, so the merged body takes d1 and x1 after its formals
+/// and nothing says which was appended first. Both stay unknown.
+@Test func anAppendedFloatConstantLeavesTheAppendedWordUnnamedIfPresent() async throws {
+    let path = "Fixtures/Sample/libMergedFloatConst.opt.dylib"
+    guard FileManager.default.fileExists(atPath: path) else { return }
+    let functions = try await withStableDependencies { try await Disassembler().disassemble(path: path) }
+    let body = try #require(functions.first {
+        $0.displayName.hasPrefix("merged closure #1 (Swift.Double, Swift.Int)")
+    }).renderStructured()
+    #expect(body.contains("MergedFloatConst.mixf(arg0, ?, arg1)"), Comment(rawValue: body))
+    #expect(body.contains("MergedFloatConst.blend(arg0, ?)"), Comment(rawValue: body))
+    #expect(!body.contains("arg2"), Comment(rawValue: body))
 }

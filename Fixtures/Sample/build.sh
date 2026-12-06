@@ -2114,3 +2114,6 @@ $SWIFTC -O -emit-library -module-name ThinSelf thinself.swift -o libThinSelf.O.d
 echo "==> a generic result filled by one initializeWithCopy through T's own witness table, and a Box<T> control (copyresult.swift, -Onone)"
 $SWIFTC -parse-as-library -Onone -emit-library -module-name CopyResult copyresult.swift -o libCopyResult.Onone.dylib
 $CLANG -arch arm64 -dynamiclib copyresult_other.s -o libCopyResultOther.dylib
+
+echo "==> two closures that differ in a Double and an Int constant: the merged body's appended float and word (mergedfloatconst.swift, -O)"
+$SWIFTC -parse-as-library -O -emit-library -module-name MergedFloatConst mergedfloatconst.swift -o libMergedFloatConst.opt.dylib

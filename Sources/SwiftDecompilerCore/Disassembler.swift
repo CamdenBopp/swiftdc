@@ -2572,6 +2572,7 @@ public struct Disassembler: Sendable {
         let mergedEntry = Self.mergedInputEntry(
             thinSelf?.entry ?? ordinaryEntry, name: function.analysisName ?? "", formals: Self.formalCount(of: function),
             provenArgumentCount: context.registerSummaries[function.startAddress]?.provenArgumentCount ?? 0,
+            mayReadFloatArguments: context.registerSummaries[function.startAddress]?.mayReadFloatArguments ?? 0xff,
             isAsync: isAsyncBody)
         let closureEntry = Self.closureContextEntry(
             mergedEntry, isForwarder: Self.isPartialApplyForwarder(function),
@@ -11720,27 +11721,48 @@ public struct Disassembler: Sendable {
     /// The appended words are named by position, after the formals, as the
     /// thunks' calls pass them. Only where the count is the body's own
     /// proof (the registers it reads before writing) and every formal is
-    /// one general register in order, so the next register is the first
-    /// appended word: with a float, a struct or a generic formal the order
-    /// of the appended words among the banks is not known here. Never an
-    /// async function or funclet: x0 of a resume funclet is the awaited
-    /// result, not an input.
+    /// one register, each bank filled in order, so the next general
+    /// register is the first appended word: the pass adds its parameters
+    /// after every original one (`mergeWithParams`,
+    /// swift/lib/LLVMPasses/LLVMMergeFunctions.cpp), and a float formal
+    /// takes a v register and no x register. `merged closure #1
+    /// (Swift.Double, Swift.Int) -> Swift.Int` reads its constant in x1,
+    /// and rendered `blend(arg0, ?)`.
+    ///
+    /// An appended constant can be a float too, in the next v register,
+    /// and the registers do not say whether it was added before or after
+    /// an appended word. So beside a float formal the body may read no v
+    /// register past its formals' (`mayReadFloatArguments`, the reads it
+    /// cannot rule out, not only the ones it proves). A struct or a
+    /// generic formal still declines. Never an async function or funclet:
+    /// x0 of a resume funclet is the awaited result, not an input.
     static func mergedInputEntry(
-        _ ordinary: MethodEntryConvention?, name: String, formals: Int?, provenArgumentCount: Int, isAsync: Bool = false
+        _ ordinary: MethodEntryConvention?, name: String, formals: Int?, provenArgumentCount: Int,
+        mayReadFloatArguments: UInt8 = 0xff, isAsync: Bool = false
     ) -> MethodEntryConvention? {
         guard name.hasPrefix("merged "), !isAsync, let formals,
-              provenArgumentCount > formals, provenArgumentCount <= generalArgumentRegisterCount
+              provenArgumentCount <= generalArgumentRegisterCount
         else { return ordinary }
-        let positional = Dictionary(uniqueKeysWithValues: (0 ..< formals).map { ("x\($0)", $0) })
+        var seeded: [String: Int] = [:]
         switch ordinary {
         case nil where formals == 0: break
         case .swiftFunction(let scalars, let metadata, let tables, let existentials, let fields)?
-            where scalars == positional && metadata.isEmpty && tables.isEmpty && existentials.isEmpty && fields.isEmpty:
-            break
+            where metadata.isEmpty && tables.isEmpty && existentials.isEmpty && fields.isEmpty:
+            seeded = scalars
         default: return ordinary
         }
-        return .swiftFunction(scalarArguments: Dictionary(uniqueKeysWithValues:
-            (0 ..< provenArgumentCount).map { ("x\($0)", $0) }))
+        let general = seeded.keys.filter { $0.hasPrefix("x") }.count
+        let floating = seeded.count - general
+        guard seeded.count == formals, Set(seeded.values) == Set(0 ..< formals),
+              (0 ..< general).allSatisfy({ seeded["x\($0)"] != nil }),
+              (0 ..< floating).allSatisfy({ seeded["v\($0)"] != nil }),
+              provenArgumentCount > general,
+              floating == 0 || mayReadFloatArguments >> floating == 0
+        else { return ordinary }
+        for (offset, register) in (general ..< provenArgumentCount).enumerated() {
+            seeded["x\(register)"] = formals + offset
+        }
+        return .swiftFunction(scalarArguments: seeded)
     }
 
     /// x0 to x7.
