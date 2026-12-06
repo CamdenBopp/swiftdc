@@ -63,7 +63,7 @@ results do not replace previously recorded release performance measurements.
 
 ## 2026-12-06: a branch into a coroutine's resume half is not a call of its ramp
 
-**FIXED** (this commit; found by the sprint #110 agent beside its card,
+**FIXED** (d31bce9a; found by the sprint #110 agent beside its card,
 reproduced on a fixture of my own). A symbol's `with unmangled suffix
 ".resume.0"` names the resume half of a `modify` or `read` coroutine, a
 different function from the ramp. `strippedCallee` kept the suffix only
