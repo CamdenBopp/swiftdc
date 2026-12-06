@@ -233,7 +233,8 @@ public extension DisassembledFunction {
         if hideRuntime, isRuntimeNoise(insn) || isGenericPlumbingCallee(insn) { return nil }
         let arguments = hideRuntime ? strippingGenericPlumbing(rawArguments) : rawArguments
         if let send = MessageSend(callee: callee, arguments: arguments, takesCommand: !insn.isDirectObjCMethod) {
-            return send.rendered
+            // The send of an imported-async await (`completionSends`).
+            return insn.awaitBinding == nil ? send.rendered : "await \(send.rendered)"
         }
         if let idiom = objcRuntimeIdiom(callee: callee, arguments: arguments) { return idiom }
         // A Swift method's receiver arrives in x20, not x0, so show it as an

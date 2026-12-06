@@ -500,6 +500,28 @@ struct AsyncFuncletIndex: Sendable {
         name == "swift_continuation_await" || name == "_swift_continuation_await"
     }
 
+    /// An imported completion send is an await only when one proven
+    /// continuation init feeds the same context to a single send and the
+    /// path ends at the runtime's continuation await entry.
+    static func awaitedCompletionSite(
+        runtimeName: String?,
+        continuationInits: [UInt64: (context: ContextAddress, resume: UInt64)],
+        awaitedContext: ContextAddress?, sendCount: Int
+    ) -> UInt64? {
+        guard isContinuationAwait(runtimeName), continuationInits.count == 1,
+              let (site, proof) = continuationInits.first,
+              awaitedContext == proof.context, sendCount == 1 else { return nil }
+        return site
+    }
+
+    static func completionResume(
+        capturedInit: UInt64?, awaitedSite: UInt64?,
+        continuationInits: [UInt64: (context: ContextAddress, resume: UInt64)]
+    ) -> UInt64? {
+        guard let awaitedSite, capturedInit == awaitedSite else { return nil }
+        return continuationInits[awaitedSite]?.resume
+    }
+
     /// The demangled name of a `Tz` symbol. A name the compiler gives no
     /// other function, and the only evidence used: a stripped image has no
     /// such name and gets no record.
@@ -1125,16 +1147,13 @@ struct AsyncFuncletIndex: Sendable {
                 }
                 // One completion block per call, and an await only for the one
                 // message send between the path's one init and its await.
-                let awaited: UInt64? = {
-                    guard terminalProved, terminatorIsBranch, Self.isContinuationAwait(runtimeName),
-                          continuationInits.count == 1, let (site, proof) = continuationInits.first,
-                          contexts["x0"] == proof.context,
-                          sends.filter({ $0.isSend }).count == 1 else { return nil }
-                    return site
-                }()
+                let awaited = Self.awaitedCompletionSite(
+                    runtimeName: runtimeName, continuationInits: continuationInits,
+                    awaitedContext: contexts["x0"], sendCount: sends.filter({ $0.isSend }).count)
                 for send in sends where send.isSend {
-                    let resume = send.isSend && awaited != nil && send.capturedInit == awaited
-                        ? awaited.flatMap { continuationInits[$0]?.resume } : nil
+                    let resume = Self.completionResume(
+                        capturedInit: send.capturedInit, awaitedSite: awaited,
+                        continuationInits: continuationInits)
                     completionCandidates[send.site, default: []].append(CompletionSend(
                         site: send.site, register: send.register, blockOffset: send.block.offset,
                         thunk: send.thunk, resume: resume))

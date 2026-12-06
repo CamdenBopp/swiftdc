@@ -85,6 +85,57 @@ func importedCompletionBlockRoleIfPresent(level: String) async throws {
     }
 }
 
+@Test func aProvenCompletionSendIsAnAwaitIfPresent() async throws {
+    guard let views = try await completionFixture("O", filter: "await") else { return }
+    for view in views {
+        for selector in ["nameWithCompletionHandler:", "loadWithCompletionHandler:",
+                         "fetch:5 completion:", "earlyWithCompletionHandler:"] {
+            #expect(view.contains("await [? \(selector)"), "\(selector):\n\(view)")
+        }
+    }
+    for level in ["Onone", "Osize"] {
+        guard let declined = try await completionFixture(level, filter: "await") else { continue }
+        for view in declined {
+            #expect(!view.contains("await [? "), "unproven \(level) send:\n\(view)")
+        }
+    }
+    for function in ["ordinaryCallback", "storedHandler", "handBridge", "notABlock", "notABlockScalar"] {
+        guard let controls = try await completionFixture("O", filter: function) else { continue }
+        for view in controls {
+            #expect(!view.contains("await ["), "false await in \(function):\n\(view)")
+            #expect(!view.contains("block(invoke: @objc completion handler"),
+                    "false completion role in \(function):\n\(view)")
+        }
+    }
+}
+
+@Test func completionAwaitNeedsOneMatchingInitAndSend() {
+    let own = AsyncFuncletIndex.ContextAddress(identity: 0x1000, offset: 0)
+    let other = AsyncFuncletIndex.ContextAddress(identity: 0x2000, offset: 0)
+    let one: [UInt64: (context: AsyncFuncletIndex.ContextAddress, resume: UInt64)] =
+        [0x3000: (own, 0x4000)]
+    let two: [UInt64: (context: AsyncFuncletIndex.ContextAddress, resume: UInt64)] =
+        [0x3000: (own, 0x4000), 0x3004: (own, 0x4004)]
+    let site = AsyncFuncletIndex.awaitedCompletionSite
+    #expect(site("swift_continuation_await", one, own, 1) == 0x3000)
+    #expect(site("_swift_continuation_await", one, own, 1) == 0x3000)
+    #expect(site("objc_msgSend", one, own, 1) == nil)
+    #expect(site("swift_continuation_await", [:], own, 1) == nil)
+    #expect(site("swift_continuation_await", two, own, 1) == nil)
+    #expect(site("swift_continuation_await", one, other, 1) == nil)
+    #expect(site("swift_continuation_await", one, nil, 1) == nil)
+    #expect(site("swift_continuation_await", one, own, 0) == nil)
+    #expect(site("swift_continuation_await", one, own, 2) == nil)
+    #expect(AsyncFuncletIndex.completionResume(
+        capturedInit: 0x3000, awaitedSite: 0x3000, continuationInits: one) == 0x4000)
+    #expect(AsyncFuncletIndex.completionResume(
+        capturedInit: 0x3004, awaitedSite: 0x3000, continuationInits: one) == nil)
+    #expect(AsyncFuncletIndex.completionResume(
+        capturedInit: nil, awaitedSite: 0x3000, continuationInits: one) == nil)
+    #expect(AsyncFuncletIndex.completionResume(
+        capturedInit: 0x3000, awaitedSite: nil, continuationInits: one) == nil)
+}
+
 @Test func completionRoleRequiresABoundMessageSendIfPresent() async throws {
     let path = "Fixtures/Sample/libObjCAsyncCompletion.O.dylib"
     guard FileManager.default.fileExists(atPath: path) else { return }

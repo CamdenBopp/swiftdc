@@ -18195,6 +18195,13 @@ public struct Disassembler: Sendable {
                     facts.awaitBinding = binding ?? ""
                     sourceNotes.append("await=\(binding ?? "")")
                 }
+            } else if asyncIndex.completionSends[insn.address]?.resume != nil {
+                // The send of an await of a method imported as async: its
+                // completion block resumes the continuation the funclet's
+                // `swift_continuation_await` waits on. The result is read
+                // from the continuation's buffer, so it gets no name here.
+                facts.awaitBinding = ""
+                sourceNotes.append("await=")
             }
 
             // A `br` through a register that no jump table, tracer target or

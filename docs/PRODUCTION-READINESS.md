@@ -61,6 +61,38 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-05: an imported-async send reads as an await
+
+**FIXED** (this commit; sprint #229, U02-b, delivered by Codex as its
+async 03 and verified by the integrator on dev). The send that starts
+an `await` of an Objective-C completion-handler method printed as an
+ordinary statement: `[? fetch:5 completion:block(…)]` in `awaitFetch`,
+`libObjCAsyncCompletion.O.dylib`. It now reads `await [? fetch:5
+completion:block(…)]`.
+
+The send is an await only where the path proves all of it: the block's
+captured task comes from the one bound `swift_continuation_init` on the
+path, the send is the only one, and the path ends in a bound
+`swift_continuation_await` on that init's context. The result is read
+from the continuation's buffer, so the await binds no name. -Onone and
+-Osize sends and ordinary callbacks keep their plain statement.
+
+Blast radius against 21f3d7ee's binary: nine sends gain `await` in two
+-O images, 18 lines in each text view and 36 in JSON. Six are in
+`libObjCAsyncCompletion.O` (`awaitName`, `awaitLoad`, `awaitFetch`,
+`awaitEarly`, and `run:` and `scale:`, whose block argument is still
+`?`), three in `libAsyncLoopCount.O` (`oneFetch`, and both copies of the
+send in `loopFetch`). Each is an `await` in its source. The listing
+gains the `await=` note on the same nine calls. Cost -0.10%
+instructions.
+
+Verified: the twelve declarations of `ObjCAsyncCompletionTests.swift`,
+among them `aProvenCompletionSendIsAnAwaitIfPresent` and
+`completionAwaitNeedsOneMatchingInitAndSend` (a wrong runtime entry, no init or two, another context, no
+context, no send or two, a mismatched capture, no await site). Codex's
+15 mutations were run again here on dev and all were killed. Suite
+2,815 passed.
+
 ## 2026-12-05: an imported-async send names its completion block
 
 **FIXED** (21f3d7ee; sprint #228, U02-a, delivered by Codex as its

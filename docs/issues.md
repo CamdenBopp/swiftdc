@@ -123,6 +123,8 @@ Ranked order from the triage, for the items still listed: s19-1, TASKPRIO, s15-2
 
 ## Found in passing
 
+- **async-completion-osize-onone** (source: sprints #228 and #229, remainder; 2026-12-05 at this commit). The completion block of an imported-async send is named at -O (four sends in `libObjCAsyncCompletion.O.dylib`) and for two of them at -Onone, and never at -Osize; `run:completionHandler:` and `scale:completion:` keep `?` at every level. The `await` prefix is proven at -O only. Reproduced: `disasm Fixtures/Sample/libObjCAsyncCompletion.Osize.dylib --structured` prints `[? fetch:? completion:?]` with no `await`. Completeness, never a wrong render.
+
 - pair-binding-unused: `-[FWBox localStoreBetween:]` in `libObjCPairForward.O1.dylib` (`stp x0, x1, [sp]; str x19, [x20, #0x20]; mov x2, sp; bl objc_msgSend$take:`) prints `let r0 = [self pairFrom:arg0]` and never uses `r0`: the stale second member in the stub send's `_cmd` slot counts as a use. Not wrong, but the binding promises a use. Source: the escaped-local fold-in, 2026-12-05, seen with the 4ee87465 binary. The local rule also declines there because any write ends its scan; an ivar write cannot change the local, so that decline is conservative. [open, reproduced]
 
 - entry-snapshot-name: a by-value self's entry field prints as `entry_self_<offset>` (`let entry_self_8 = self.second`), where the field's own name would read better (`entry_second`). Source: the s06-1 fold-in, 2026-12-05. Evidence: `SnapshotLedger.total(_:)` in `libARCValueSelf.O.dylib`. Cosmetic; the value renderer has the offset and not the binding. [open, seen on the s06-1 commit]
