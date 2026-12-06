@@ -63,7 +63,7 @@ results do not replace previously recorded release performance measurements.
 
 ## 2026-12-06: a by-value self's Int32 entry field is returned narrow
 
-**FIXED** (this commit; delivered by Codex as
+**FIXED** (2376c61a; delivered by Codex as
 `arc-snapshot-other-fields` 02, integrated unchanged; depends on
 ad4765b2). `SnapshotNarrow.add(_:)` (`part &+ bias`, both Int32)
 returns across its deinit's call. The tracer proved the expression over
