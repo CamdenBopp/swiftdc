@@ -63,7 +63,7 @@ results do not replace previously recorded release performance measurements.
 
 ## 2026-12-06: a C callee whose callers read x1 is not its first register
 
-**FIXED** (this commit; card L10-c, found by the sprint #105 agent,
+**FIXED** (faff4969; card L10-c, found by the sprint #105 agent,
 reproduced on a fixture of my own). A C function returning a struct of
 two longs has no signature, and its x0 printed as its whole result:
 `_cpair_first` in `libCPairResult.O1.dylib` (`bl _cpair_make; add x0,

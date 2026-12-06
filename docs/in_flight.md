@@ -11,6 +11,43 @@ Each entry says: the id and where it came from, when it started, what was
 reproduced and on which binary, the change so far and the files it
 touches, what has been verified, and what is left.
 
+## Sprints #106, #107 and #108: reproduction agents, dispatched 2026-12-06
+
+- #106 (C04-a), reported 2026-12-06 on 48b85cbb: no wrong render; the
+  gap REPRODUCED at -Onone, -O and -Osize. A `@convention(c)` formal has
+  no footprint in `integerRegisterFootprint(ofParameterType:)`, so it
+  and every formal after it are declined: `applyC(f, x, sentinel)` seeds
+  nothing at its entry and a call to it reads `applyC(?, ?, ?)` with 5
+  and 99 in w1 and x2; `forwardC` in `libThickFunction*.dylib` reads
+  `applyC(arg0, ?, ?)`. Proposed, uncompiled: `fix.diff` (one integer
+  register for a type that starts `@convention(c) `), then
+  `fix-2-seed-pointer.diff` (the pointer's register is the parameter).
+  Two existing tests in `ThickFunctionArgumentTests.swift` pin today's
+  render and change with it. In `agents/sprint106/`. Next to build after
+  the item above.
+- #107 (A04-a), reported 2026-12-06 on 48b85cbb: PARTLY. The card's own
+  shape already renders at -O (`sink((awaited1 + awaited2))`; c7903f84
+  and 17214319, guarded by `AsyncLeafAwaitTests`), with no wrong value in
+  28 functions at three levels. -Onone declines at three gates and
+  -Osize does not recover the chain (the open OSIZEASYNC item). The -O
+  gap left: a callee that hops to the generic executor and then only
+  reads memory is two funclets, and `isLeafAsyncCallee` takes one, so
+  `keepAcrossReadTwo` reads `return ?`. `fix.diff` (79 lines,
+  uncompiled) admits an entry hop plus one leaf continuation. In
+  `agents/sprint107/`. Not started: its side finding
+  `shared-resume-funclet-slots` (issues.md, soundness) goes first.
+- #108 (O05-d), reported 2026-12-06 on 48b85cbb: PARTLY. No value read
+  after its destroy renders as live in 23 compiled functions at three
+  levels or in 28 hand-assembled bodies, each with a no-destroy control.
+  One alias is not followed, hand-assembled only: the x0 that
+  `initializeWithCopy` returns is its destination, and a destroy through
+  it leaves `return result` (`copy-returned-dest-alias` in issues.md;
+  `fix-alias.diff`, uncompiled). Completeness: `reinitBesideEarly<A>(A,
+  A) -> A` at -O and -Osize ends `return ?` for `return result`, behind
+  three poisons of which the destroy is the second; `fix.diff` (a
+  destroy model, uncompiled) recovers no compiled function alone and the
+  agent recommends holding it. In `agents/sprint108/`. Not started.
+
 ## Sprints #103, #104 and #105: reproduction agents, dispatched 2026-12-06
 
 - #105 (L07-b), reported 2026-12-06 on 5596eddc: the card's soundness
