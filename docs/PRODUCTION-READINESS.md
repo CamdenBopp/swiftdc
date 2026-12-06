@@ -63,7 +63,7 @@ results do not replace previously recorded release performance measurements.
 
 ## 2026-12-06: a thunk two functions share is a way into a resume funclet
 
-**FIXED** (this commit; a hole in acab77e6, found by the sprint #111
+**FIXED** (a84d463b; a hole in acab77e6, found by the sprint #111
 agent and reproduced on a fixture of my own). When three async functions
 end in the same code, swiftc -O keeps one last resume funclet and gives
 the other two one thunk: two symbols at one address, `b <the kept
