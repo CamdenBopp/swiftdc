@@ -63,7 +63,7 @@ results do not replace previously recorded release performance measurements.
 
 ## 2026-12-06: a @frozen struct of a library-evolution module is read directly
 
-**FIXED** (this commit; sprint #97, L05-a; reproduced and proposed by a
+**FIXED** (8bfe09ea; sprint #97, L05-a; reproduced and proposed by a
 read-only agent, built, bounded and verified by the integrator). In an
 image built with library evolution every exported struct was treated as
 possibly resilient, because no symbol marks `@frozen`. So

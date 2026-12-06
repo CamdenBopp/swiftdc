@@ -180,4 +180,4 @@ was reproduced.
 - `frozen-struct-direct-result` (found while landing sprint #97,
   2026-12-06): `makeFixed(Swift.Int) -> FrozenKit.Fixed` in
   `libFrozenKit.O` returns `n + 7` in x0 and reads `return ?`. A
-  decline. Status: open, reproduced on the sprint #97 commit.
+  decline. Status: open, reproduced on 8bfe09ea.
