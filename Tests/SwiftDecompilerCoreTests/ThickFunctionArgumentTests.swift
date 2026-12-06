@@ -45,12 +45,13 @@ func anEntryPlacesAParameterAfterAFunctionValueIfPresent(image: String) async th
 }
 
 /// The control: a `@convention(c)` function is one pointer, and is not
-/// given the two-word footprint. It stays unplaced, with what follows it.
+/// given the two-word footprint.
 @Test(arguments: images)
 func aCFunctionPointerIsNotAFunctionValueIfPresent(image: String) async throws {
     guard let views = try await views("forwardC", in: image) else { return }
-    // The pointer is one register, so the formal after it is placed.
-    for text in views { #expect(text.contains("ThickFunction.applyC(arg0, ?, arg2)"), Comment(rawValue: text)) }
+    // The pointer is one register and is the parameter, and the formal
+    // after it is placed: `applyC(a, f, b)`.
+    for text in views { #expect(text.contains("ThickFunction.applyC(arg0, arg1, arg2)"), Comment(rawValue: text)) }
 }
 
 @Test func onlyAThickFunctionValueHasTheTwoWordFootprint() {

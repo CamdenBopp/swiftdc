@@ -61,6 +61,37 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-06: a C function pointer's register is the parameter
+
+**FIXED, part 2 of sprint #106 / C04-a** (this commit). Part 1 gave a
+`@convention(c)` formal its one register but did not seed it, so the
+pointer handed on read `?`: `passOnC(f, x, sentinel)` in
+`libCFunctionPointer.*` read `applyC(?, …)` where the code leaves x0
+untouched. The entry now seeds that register as the parameter, as it
+does an `inout`'s address.
+
+Renders at -Onone, -O and -Osize: `passOnC` reads `applyC(arg0, ((((arg1
+& 0xffffffff) + 1) << 32) >>ˢ 32), (arg2 + 7))`, and `forwardC` in
+`libThickFunction.*` reads `applyC(arg0, arg1, arg2)`, the source's
+`applyC(a, f, b)`.
+
+Blast radius against d31bce9a: 24 structured lines in 9 fixture files,
+none in the swift-syntax dylibs. Besides those two: `libF4.O` and
+`libF4.Osize` `invokeC`'s tail call `br x3` (x3 a copy of x0) reads
+`indirect_jump(arg0)` for `indirect_jump(?)`; `libResumeName.opt`'s
+initializers read `self.f = arg0`, `First.init(f:)(self: self, arg0)`
+and `First.__allocating_init(f:)(arg0)` where they read `…` and `?`.
+Instructions +0.02% in total.
+
+Verified: `aCallPlacesTheArgumentsAfterACFunctionPointerIfPresent` and
+`aCFunctionPointerIsNotAFunctionValueIfPresent`, both red under
+`Tools/mutate.py` with the seed removed. Suite: 2,864 tests.
+
+Left from the card, in issues.md (`sprint-106-declines`): the call
+through the pointer is still `indirect_call(?, …)`, and a block or an
+Optional of a C pointer is not placed.
+
+
 ## 2026-12-06: a branch into a coroutine's resume half is not a call of its ramp
 
 **FIXED** (d31bce9a; found by the sprint #110 agent beside its card,

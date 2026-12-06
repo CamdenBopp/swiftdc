@@ -65,9 +65,8 @@ touches, what has been verified, and what is left.
   `fix-2-seed-pointer.diff` (the pointer's register is the parameter).
   Two existing tests in `ThickFunctionArgumentTests.swift` pin today's
   render and change with it. In `agents/sprint106/`. Part 1 (`fix.diff`) LANDED 2026-12-06 (see
-  fixed.md). IN FLIGHT: part 2 (`fix-2-seed-pointer.diff`, the
-  pointer's register is the parameter), as its own commit, after the
-  two soundness items found by the #110 and #111 agents.
+  fixed.md). Part 2 (`fix-2-seed-pointer.diff`) LANDED
+  2026-12-06 (see fixed.md). Nothing in flight.
 - #107 (A04-a), reported 2026-12-06 on 48b85cbb: PARTLY. The card's own
   shape already renders at -O (`sink((awaited1 + awaited2))`; c7903f84
   and 17214319, guarded by `AsyncLeafAwaitTests`), with no wrong value in

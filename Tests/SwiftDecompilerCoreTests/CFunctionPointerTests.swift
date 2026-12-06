@@ -30,12 +30,14 @@ func anEntryPlacesTheFormalsAfterACFunctionPointerIfPresent(path: String) async 
 
 /// A call to it places the arguments after the pointer: `applyC(f, x &+ 1,
 /// sentinel &+ 7)` and `applyC({ $0 &* 3 }, 5, 99)` read `applyC(?, ?, ?)`.
+/// The pointer's one register is the parameter itself, so the pointer
+/// handed on is `arg0`, where it read `?`.
 @Test(arguments: cFunctionPointerImages)
 func aCallPlacesTheArgumentsAfterACFunctionPointerIfPresent(path: String) async throws {
     guard let forwarded = try await views("passOnC", in: path),
           let owned = try await views("useOwnedC", in: path) else { return }
     for text in forwarded {
-        #expect(text.contains("CFunctionPointer.applyC(?, ((((arg1 & 0xffffffff) + 1) << 32) >>ˢ 32), (arg2 + 7))"),
+        #expect(text.contains("CFunctionPointer.applyC(arg0, ((((arg1 & 0xffffffff) + 1) << 32) >>ˢ 32), (arg2 + 7))"),
                 Comment(rawValue: text))
     }
     for text in owned { #expect(text.contains(", 5, 99)\n"), Comment(rawValue: text)) }

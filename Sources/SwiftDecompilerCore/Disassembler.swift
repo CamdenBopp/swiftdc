@@ -9482,7 +9482,11 @@ public struct Disassembler: Sendable {
                 // An `inout` parameter is its address, one register, as a
                 // call site lays it out: `mix(_ h: inout Hasher, …)` passes
                 // that `h` to `h.combine(v)` as `self` in x20.
-                if type.hasPrefix("inout ") { registers["x\(integerIndex)"] = index }
+                // A C function pointer is its one word, and that word is
+                // the parameter: `passOnC(f, x, s)` hands the same x0 on.
+                if type.hasPrefix("inout ") || SwiftLowering.isCFunctionPointer(type) {
+                    registers["x\(integerIndex)"] = index
+                }
                 integerIndex += words
             }
         }
