@@ -61,6 +61,38 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-06: a spilled callee context does not hide an await join
+
+**FIXED, sprint #111 / A04-b** (this commit; reproduced by the sprint
+agent and on a fixture of my own). At -O, a join of two awaits that
+keeps anything besides the first result across the first await
+(`diamondInt(c)` keeps c) has its first resume funclet spill the
+register it was entered with, the awaited callee's context, beside the
+result: `ldr x20, [x22]; stp x22, x0, [x20, #0x10]`.
+`AsyncContextEscapes.lowestOffset` read that store as the context
+pointer stored somewhere (`stored-context-pointer`), so the whole chain
+lost its slot seeds and both later resumes read `return ?`.
+
+`Disassembler.isCalleeContextSpill` proves the store is a spill: a
+context store, based on the own async context, not indexed, whose
+values include the callee context and are otherwise only values a slot
+may carry. Such stores join the header stores as exempt.
+
+Blast radius against 9ba98aab: 6 structured lines in 1 fixture file,
+the new one: `diamondInt`'s two resumes read `return ((awaited1 -
+awaited2) + 202)` and `((awaited1 - awaited3) + 202)`, `oneArmInt`'s
+`((awaited1 - awaited2) + 204)`, all true by the source and a native
+run. None in the swift-syntax dylibs. Instructions -0.04% in total.
+
+Not claimed: a Bool kept across the await (`strb`), whose resumes stay
+`?` (`await-join-kept-bool` in issues.md).
+
+Verified: `AwaitDiamondTests.swift` (two tests); `Tools/mutate.py`
+killed no exemption, any store kind, any base, an extended index, a
+register index, no callee context among the values, and any companion
+value. Suite: 2,878 tests.
+
+
 ## 2026-12-06: a copied block's invoke names the block
 
 **FIXED, the invoke half of sprint #110 / C04-b** (cbc01b83;

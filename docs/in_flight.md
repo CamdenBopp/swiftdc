@@ -11,6 +11,46 @@ Each entry says: the id and where it came from, when it started, what was
 reproduced and on which binary, the change so far and the files it
 touches, what has been verified, and what is left.
 
+## Sprints #112, #113 and #114: reproduction agents, dispatched 2026-12-06
+
+- #113 (L06-c), reported 2026-12-06 on 9ba98aab: no wrong render in the
+  card's shape at three levels; the gap REPRODUCED. A nine-byte
+  single-payload enum (`E { value(UInt64); absent }`, lowered `i64, i8`
+  like `Int?`) has no footprint: `EnumCaseIndex` proves only eight-byte
+  payload enums, so `cardE(?, ?)` hides 7 and 8 and `passOnE` loses
+  `arg1 + 100`. Where a footprint is known neither register is seeded,
+  so a tag test prints `(w1 & 0xff) != 1` for Optional and enum alike.
+  Proposed, uncompiled: `fix.diff` (92 lines: a `wordAndTagPayloadEnums`
+  set and a two-register footprint), with four later steps listed
+  (name a constant case, render the tag test, name the payload under
+  its case, the one-register shapes). Not started. In
+  `agents/sprint113/`.
+- #114 (G08-a), reported 2026-12-06 on 9ba98aab: PARTLY. Request values,
+  key order, witness tables and the four-key pointer are right in the
+  tracer at 45 forwarded call sites. Declined: every call of an
+  in-image generic accessor renders `args(…)` under `layout
+  body-reads(0)` (the accessor body is a thunk that reads no register),
+  and accessor bodies show `?` operands. One wrong render beside the
+  card is in issues.md (`generic-metatype-cast-loses-arguments`).
+  Proposed, uncompiled: `fix.diff` (the soundness item) then
+  `fix-2-card.diff` (descriptor key counts by accessor address, unsafe
+  without the first). Not started. In `agents/sprint114/` (REPORT.md).
+- #112 (O05-e), reported 2026-12-06 on 9ba98aab: PARTLY. No wrong
+  value, operand or order for an outlined copy at three levels (helper
+  sites against rendered statements: -Onone 27 and 27, -O 23 and 23,
+  -Osize 22 and 23, the extra one a fragment printed as its own
+  function). The gap REPRODUCED: every outlined `init`/`assign` `with
+  copy`/`with take` is still a bare call. The card's own fixture
+  (`put<T>`) uses value witnesses, never an outlined helper. Proposed,
+  uncompiled: `fix.diff` (150 lines), narrow on purpose: an assignment
+  only between a field of self and the result, both of the helper's own
+  type (`result = self.e`), because `&self.w` is also the address of
+  its first member (`First.C.firstE()`, Ctl `C.rebuilt()`), where a
+  naive `result = self.w` would be wrong. Argument pointers, frame
+  locals and merged helpers stay calls. Not started. In
+  `agents/sprint112/` (the report is the agent's hand-back; no
+  REPORT.md).
+
 ## Sprints #109, #110 and #111: reproduction agents, dispatched 2026-12-06
 
 - #109 (L06-b): LANDED 2026-12-06 (see fixed.md). The agent's material
@@ -39,8 +79,10 @@ touches, what has been verified, and what is left.
   `stored-context-pointer` and the whole chain loses its slot seeds.
   Proposed, uncompiled: `fix.diff` (exempt a store the tracer proves is
   the callee context into the own context). A Bool kept across the
-  await (`strb`) needs tracer work first: held. Not started. In
-  `agents/sprint111/`.
+  await (`strb`) needs tracer work first: held. In
+  `agents/sprint111/`. LANDED 2026-12-06 (see fixed.md); the Bool
+  kept across the await is in issues.md (`await-join-kept-bool`).
+  Nothing in flight.
 
 ## Sprints #106, #107 and #108: reproduction agents, dispatched 2026-12-06
 

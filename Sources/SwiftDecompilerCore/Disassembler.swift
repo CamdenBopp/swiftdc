@@ -3427,9 +3427,19 @@ public struct Disassembler: Sendable {
                     else { return nil }
                     return store
                 }) : []
+                // An await's resume funclet can spill the register it was
+                // entered with, the awaited callee's context, into its own
+                // context beside the result (`ldr x20, [x22]; stp x22, x0,
+                // [x20, #0x10]`). That is the child's context, which the
+                // entry already keeps in a slot of this one: it is no
+                // pointer to this context, and the slot it lands in is
+                // never proven, since the value is not portable.
+                let calleeContextSpills = Set(analysis.memoryWrites.compactMap { store, write in
+                    Self.isCalleeContextSpill(write, isPortable: isPortable) ? store : nil
+                })
                 if let offset = Probe.inFunction(funclet.startAddress, funclet.displayName, {
                     AsyncContextEscapes().lowestOffset(in: funclet, terminalBranches: terminalBranches, cfg: cfg,
-                                                       exemptStores: headerStores)
+                                                       exemptStores: headerStores.union(calleeContextSpills))
                 }) {
                     escapedFrom = min(escapedFrom ?? offset, offset)
                 }
@@ -3536,6 +3546,19 @@ public struct Disassembler: Sendable {
             result[scoped.resume] = Self.mergeAsyncScalarSlots(prior, with: words)
         }
         return result
+    }
+
+    /// Whether a store spills the awaited callee's context into this
+    /// function's own context: a fixed slot of the own context, and every
+    /// value stored either the callee's context or a value that means the
+    /// same in every funclet. A store through any other base, an indexed
+    /// one, one that stores this context itself beside it, and one that
+    /// stores no callee context are not that.
+    static func isCalleeContextSpill(_ write: MemoryWrite, isPortable: (AbstractValue) -> Bool) -> Bool {
+        write.kind == "context" && write.base == .asyncContext
+            && !write.indexed && write.indexRegister == nil
+            && write.values.contains(.asyncCalleeContext)
+            && write.values.allSatisfy { $0 == .asyncCalleeContext || isPortable($0) }
     }
 
     /// The funclets of a chain that run after a funclet something else

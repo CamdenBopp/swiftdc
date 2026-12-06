@@ -122,6 +122,66 @@ Ranked order from the triage, for the items still listed: s19-1, TASKPRIO, s15-2
 
 ## Found in passing
 
+- **await-join-kept-bool** (sprint #111 remainder, 2026-12-06, on
+  the #111 commit). A Bool kept across the first await of a join is
+  spilled with `strb` into the own context, which the tracer does not
+  seed as a slot, so `diamondBool`'s resumes in
+  `libAwaitDiamond.opt.dylib` stay `return ?`. A decline. Status: open.
+- **sprint-112-declines** (sprint #112 agent, 2026-12-06, 9ba98aab;
+  the first reproduced by the agent in render and lab, none by me):
+  an indirect formal is not seeded at entry (`Wrap<Int>` by value, a
+  setter's new value, `Box.init`'s `e`), so an outlined copy's source
+  reads `?`; -Osize `Box.init(e:fat:pay:)` ends in `sub_235c()`, an
+  epilogue fragment at an address two `OUTLINED_FUNCTION` symbols
+  share, with no `return self`; -Osize fragments that tail-call retain
+  or release print as statements; `Ctl.W2.e.getter`, a branch to a
+  folded address, renders `sub_d94(…)` with no return; lab lists
+  `x8=self[16]` among the inputs of `outlined destroy` where x8 is a
+  just-stored 7 (lab only). None proven wrong. In `agents/sprint112/`.
+  Status: open.
+- **optional-scalar-stale-payload** (sprint #113 agent, 2026-12-06,
+  9ba98aab; reproduced by the agent at -O and -Osize, not yet by me).
+  SOUNDNESS: a callee that never reads an Optional scalar's payload
+  (`tagOnly(_ o: Int?, _ k: Int)`) is called without the payload
+  register being written, and the render takes whatever x0 holds as
+  the payload under tag 0: `sink(1234, 5) &+ tagOnly(77, 22)` reads
+  `tagOnly(r0, 22)`, and `tagOnly(77, x)` reads `tagOnly(arg0, arg0)`.
+  `optionalScalarArgument` accepts any known payload under tag 0; the
+  metatype slot already declines the same case. The narrow payloads,
+  `Float16?` among them, share the code. In
+  `agents/sprint113/stale.swift`. Status: open, next soundness item.
+- **sprint-113-declines** (sprint #113 agent, 2026-12-06, 9ba98aab):
+  -Onone `callI32` prints `if (w8 == 0)` where w8 is the tag minus one
+  (more data for `onone-optional-test-same-register-name`); -Osize
+  `switchG`'s byte-offset jump table is an unresolved `indirect_jump(?)`;
+  enum results are `return ?` beside the Optional ones; `ifLetRef` is
+  `return ?` though its condition is `(arg0 == 0)`; `getEnumTag value
+  witness for R113.E` prints `if (w8 == 0) { return } else { return }`.
+  None proven wrong. Status: open.
+- **generic-metatype-cast-loses-arguments** (sprint #114 agent,
+  2026-12-06, 9ba98aab; reproduced by the agent at three levels, not yet
+  by me). SOUNDNESS: `t is Array<T>.Type` renders `(arg0 as?
+  Swift.Array.Type)` and `t as? Optional<T>.Type` renders `(arg0 as?
+  Swift.Optional.Type)`. The code calls the Array accessor with (0, T).
+  `renderValue` strips trailing generic plumbing from a nested call's
+  arguments, which for a metadata accessor are its key arguments, and
+  `swiftTypeName(fromMetadata:)` then reads `Array(0)` as a non-generic
+  type. In `agents/sprint114/cast3.swift`; proposed `fix.diff`.
+  Status: open, next soundness item.
+- **metatype-argument-dropped-from-call** (sprint #114 agent,
+  2026-12-06, 9ba98aab; reproduced by the agent): a call that passes an
+  in-image generic type's metadata to a one-formal function prints
+  `Repro.sink()`, and `sink(PlainS.self)` prints `sink(0x8780)` though
+  the address has the symbol `type metadata for Repro.PlainS`. An
+  argument shown as absent: check whether it should read `?`. Status:
+  open.
+- **sprint-114-declines** (sprint #114 agent, 2026-12-06, 9ba98aab):
+  a signatureless accessor's `return` depends on the `-f` filter
+  (`callerProvenResults`); `swift_dynamicCastClass(arg0)` loses its
+  class operand to the same trailing strip; -O `isArr` renders the
+  Array accessor's key `?` though x19 holds T across an outlined copy
+  that restores it; -Onone and -O disagree on the `SPQ` accessor body.
+  None wrong. Status: open.
 - **shared-thunk-await-unmarked** (sprint #111 agent, 2026-12-06,
   eb8ed955): an await whose resume is a shared thunk prints as a plain
   call with no `await` and no binding (`subAB` resume #1: `second()`).

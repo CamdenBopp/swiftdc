@@ -2176,6 +2176,9 @@ $CLANG -arch arm64 -Os -dynamiclib blockinvoke.c -o libBlockInvoke.Os.dylib
 $CLANG -arch arm64e -O1 -dynamiclib blockinvoke.c -o libBlockInvoke.arm64e.dylib
 $CLANG -arch arm64 -O1 -dynamiclib blockinvoke_own.c -o libBlockInvokeOwn.dylib
 
+echo "==> two await results joined with another value kept across the first await, so the child context is spilled (awaitdiamond.swift, -O)"
+$SWIFTC -parse-as-library -O -emit-library -module-name AwaitDiamond awaitdiamond.swift -o libAwaitDiamond.opt.dylib
+
 echo "==> a @convention(c) function pointer formal ahead of other formals, called and passed on (cfunctionpointer.swift, -Onone, -O and -Osize)"
 $SWIFTC -parse-as-library -Onone -emit-library -module-name CFunctionPointer cfunctionpointer.swift -o libCFunctionPointer.Onone.dylib
 $SWIFTC -parse-as-library -O -emit-library -module-name CFunctionPointer cfunctionpointer.swift -o libCFunctionPointer.O.dylib
