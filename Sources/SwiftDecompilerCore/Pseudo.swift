@@ -221,6 +221,12 @@ public extension DisassembledFunction {
             if let target = insn.functionValueTarget {
                 return "\(target)(recovered_args: [\(arguments.joined(separator: ", "))])"
             }
+            // A block's invoke: the block called is known and is x0, the
+            // object its invoke function takes first. It is the target, so
+            // it is not listed again; `callArguments` keeps it.
+            if let target = insn.blockInvokeTarget {
+                return "\(target)(recovered_args: [\(arguments.dropFirst().joined(separator: ", "))])"
+            }
             return "/* unresolved call @ 0x\(String(insn.address, radix: 16)) */ indirect_call(?, recovered_args: [\(arguments.joined(separator: ", "))])"
         }
         guard !insn.resultConsumed else { return nil }
@@ -258,6 +264,9 @@ public extension DisassembledFunction {
     /// The note on a `blr` through a function value a call returned,
     /// followed by that call (`Instruction.functionValueTarget`).
     static let functionValueNote = "through="
+    /// The note on a `blr` through the invoke word of a copied block,
+    /// followed by that block (`Instruction.blockInvokeTarget`).
+    static let blockInvokeNote = "invoke="
     /// `error-edge=0x…`: the successor a test reaches only by throwing.
     static let errorEdgeNote = "error-edge="
 
@@ -666,7 +675,7 @@ public extension DisassembledFunction {
         guard let annotation else { return nil }
         let base = stripNotes(annotation)
         if base.isEmpty || base.hasPrefix("args(") || base.hasPrefix("self=") || base.hasPrefix("→")
-            || base.hasPrefix("await=") || base.hasPrefix(indirectJumpNote) || base.hasPrefix(functionValueNote) || base.hasPrefix(errorEdgeNote) || base.hasPrefix("swift-exit=")
+            || base.hasPrefix("await=") || base.hasPrefix(indirectJumpNote) || base.hasPrefix(functionValueNote) || base.hasPrefix(blockInvokeNote) || base.hasPrefix(errorEdgeNote) || base.hasPrefix("swift-exit=")
             || base.hasPrefix(thenThrowPrefix) || base == directObjCMethodNote
             // A loop's counters declared on the `b` that enters it.
             || base.hasPrefix("loop-entry: ") {

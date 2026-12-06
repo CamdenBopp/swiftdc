@@ -118,6 +118,8 @@ public struct Instruction: Sendable {
     public var indirectJumpTarget: String? { factBox?.facts.indirectJumpTarget }
     /// `facts.functionValueTarget`.
     public var functionValueTarget: String? { factBox?.facts.functionValueTarget }
+    /// `facts.blockInvokeTarget`.
+    public var blockInvokeTarget: String? { factBox?.facts.blockInvokeTarget }
     /// `facts.condition`.
     public var condition: String? { factBox?.facts.condition }
     /// `facts.loopUpdates`.
@@ -170,6 +172,12 @@ public struct Instruction: Sendable {
         /// (`through=…`): that call, rendered. Set only when the register
         /// called is the call's code word and x20 its context word.
         public var functionValueTarget: String?
+        /// For a `blr` through the invoke word of a block `_Block_copy`
+        /// returned (`invoke=…`): that block, rendered. Set only when the
+        /// register called was loaded from the block's invoke field and
+        /// x0 at the call is the same block, its implicit first argument,
+        /// which stays first in `callArguments`.
+        public var blockInvokeTarget: String?
         /// For a conditional branch whose comparison the tracer rebuilt with
         /// real operands: that comparison, rendered (`cond: …`).
         public var condition: String?
@@ -16509,6 +16517,25 @@ public struct Disassembler: Sendable {
             return .aggregate([.callResult(producer), .callResultHigh(producer)])
         }
 
+        /// The block a `blr` invokes: the register called is the word at
+        /// +0x10 (`Block_layout.invoke`) of what a `_Block_copy` bound to
+        /// its library returned, and x0 at the call is that same result,
+        /// the object the invoke function takes ahead of the source
+        /// arguments. A class field at +0x10, another offset, a different
+        /// object in x0 and an authenticated `blraa` are no block invoke:
+        /// nothing is named.
+        func blockInvokeObject(at insn: Instruction) -> AbstractValue? {
+            guard insn.controlFlow == .call, insn.branchTarget == nil, calleeByAddress[insn.address] == nil,
+                  insn.detail?.id == AARCH64_INS_BLR,
+                  case .loadedFrom(let object, offset: let offset)? = analysis.indirectControlFlowTargets[insn.address],
+                  offset == AsyncFuncletIndex.blockInvokeOffset,
+                  case .callResult(let producer) = object,
+                  namedABISites.contains(producer), calleeByAddress[producer] == "_Block_copy",
+                  sites[insn.address]?.arguments.first == object
+            else { return nil }
+            return object
+        }
+
         func typedReturnValue(_ rawValue: AbstractValue) -> AbstractValue {
             let value = sanitizeValue(rawValue)
             guard let returnTypeName else { return value }
@@ -18550,6 +18577,14 @@ public struct Disassembler: Sendable {
                 let text = renderValue(target, depth: 0)
                 facts.functionValueTarget = text
                 sourceNotes.append(DisassembledFunction.functionValueNote + text)
+            }
+
+            // The block is x0 of this call already, so no further use is
+            // counted for it: the renderer prints it once, as the target.
+            if let block = blockInvokeObject(at: insn) {
+                let text = renderValue(block, depth: 0)
+                facts.blockInvokeTarget = text
+                sourceNotes.append(DisassembledFunction.blockInvokeNote + text)
             }
 
             // A `_modify` accessor's ramp yields `&self.field` (the mutable

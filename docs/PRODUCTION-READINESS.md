@@ -61,6 +61,46 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-06: a copied block's invoke names the block
+
+**FIXED, the invoke half of sprint #110 / C04-b** (this commit;
+reproduced by the sprint agent and on fixtures of my own). Calling a
+block loads the word at +0x10 of the block (`Block_layout.invoke`) and
+calls it with the block itself in x0, ahead of the source arguments. In
+`libBlockFormal.O.dylib`, `bl _Block_copy; ldr x8, [x0, #0x10]; mov x1,
+x20; blr x8` read `indirect_call(?, recovered_args: [r0, arg1, …])`,
+though the tracer held `x8 = [r0 + 16]` with x0 the same result.
+
+`blockInvokeObject` proves the shape: a plain `blr`, its target loaded
+from +0x10 of the result of a `_Block_copy` bound to its library, and x0
+at the call that same result. The call carries a typed fact,
+`Facts.blockInvokeTarget`, beside the note `invoke=…`, and renders as
+the block called with the values after it: `r0(recovered_args: [arg1,
+…])`. `callArguments` keeps the block first. The invoke function itself
+is not named, and its result stays unresolved.
+
+Not claimed, each with a fixture control in `blockinvoke.c` or
+`blockinvoke_own.c`: the word at +0x18, another object in x0, an object
+`malloc` returned, a `_Block_copy` the image defines, and an
+authenticated `blraaz` on arm64e.
+
+Blast radius against 9c820012: 18 structured lines in 9 fixture files,
+each an `indirect_call(?, recovered_args: [<block>, …])` that became
+`<block>(recovered_args: […])`: the new fixtures and `libF4.*`
+`invokeBlock`'s `f(x)`. None in the swift-syntax dylibs. Instructions
++0.13% in total.
+
+Verified: `BlockInvokeTests.swift` (three tests); `Tools/mutate.py`
+killed any offset, any x0, any producer, an unbound `_Block_copy`, any
+`blr` form, no fact, and the block listed twice. An eighth mutant showed
+a conditional in the renderer guarded nothing, and it was removed.
+Suite: 2,876 tests.
+
+Left from the card, in issues.md (`sprint-106-declines`): a stored
+block read from a field, a stack block (#186) and an Optional of a
+block.
+
+
 ## 2026-12-06: the formals after a block are placed
 
 **FIXED, the footprint half of sprint #110 / C04-b** (9c820012;

@@ -2169,6 +2169,13 @@ $SWIFTC -parse-as-library -Onone -emit-library -module-name BlockFormal blockfor
 $SWIFTC -parse-as-library -O -emit-library -module-name BlockFormal blockformal.swift -o libBlockFormal.O.dylib
 $SWIFTC -parse-as-library -Osize -emit-library -module-name BlockFormal blockformal.swift -o libBlockFormal.Osize.dylib
 
+echo "==> a copied block's invoke beside calls through the same load that are not one (blockinvoke.c, -O0, -O1 and -Os, and arm64e -O1; blockinvoke_own.c, -O1)"
+$CLANG -arch arm64 -O0 -dynamiclib blockinvoke.c -o libBlockInvoke.O0.dylib
+$CLANG -arch arm64 -O1 -dynamiclib blockinvoke.c -o libBlockInvoke.O1.dylib
+$CLANG -arch arm64 -Os -dynamiclib blockinvoke.c -o libBlockInvoke.Os.dylib
+$CLANG -arch arm64e -O1 -dynamiclib blockinvoke.c -o libBlockInvoke.arm64e.dylib
+$CLANG -arch arm64 -O1 -dynamiclib blockinvoke_own.c -o libBlockInvokeOwn.dylib
+
 echo "==> a @convention(c) function pointer formal ahead of other formals, called and passed on (cfunctionpointer.swift, -Onone, -O and -Osize)"
 $SWIFTC -parse-as-library -Onone -emit-library -module-name CFunctionPointer cfunctionpointer.swift -o libCFunctionPointer.Onone.dylib
 $SWIFTC -parse-as-library -O -emit-library -module-name CFunctionPointer cfunctionpointer.swift -o libCFunctionPointer.O.dylib
