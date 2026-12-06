@@ -63,7 +63,7 @@ results do not replace previously recorded release performance measurements.
 
 ## 2026-12-06: the formals after a block are placed
 
-**FIXED, the footprint half of sprint #110 / C04-b** (this commit;
+**FIXED, the footprint half of sprint #110 / C04-b** (9c820012;
 reproduced by the sprint agent and on a fixture of my own). A
 `@convention(block)` formal is one object pointer in one integer
 register with no context word, and it had no footprint, so it and every
