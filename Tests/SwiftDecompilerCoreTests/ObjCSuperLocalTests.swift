@@ -19,6 +19,53 @@ private func superLocalBodies(_ image: String) async throws -> [String: [String]
 }
 
 @Test(arguments: superLocalImages)
+func aFoundationNSLogCallDoesNotBorrowTheHelpersUnusedRegistersIfPresent(image: String) async throws {
+    guard let bodies = try await superLocalBodies(image) else { return }
+    for body in try #require(bodies["-[SISub initKeeping:]"]) {
+        #expect(body.contains("consume(self)"), "\(image):\n\(body)")
+        #expect(!body.contains("consume(self, …)"), "\(image):\n\(body)")
+    }
+}
+
+@Test func onlyTheFoundationNSLogImportHasOneSummaryRegisterInput() {
+    let target: UInt64 = 0x2000
+    let disassembler = Disassembler()
+    let foundation = "/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation"
+    for (symbol, library, expected) in [
+        ("_NSLog", foundation, Optional(1)),
+        ("_NSLog", "@rpath/libOther.dylib", nil),
+        ("_NotNSLog", foundation, nil),
+    ] {
+        let imported = Disassembler.ImportedFunctionReference(rawSymbol: symbol, libraryName: library)
+        #expect(disassembler.summaryRegisterArity(ofCallTarget: target, names: [target: "NSLog"],
+            cacheSymbols: nil, arcFunctions: [:], abiFunctions: [:], importedFunctions: [target: imported],
+            isFunction: { _ in false }) == expected)
+    }
+    #expect(disassembler.summaryRegisterArity(ofCallTarget: target, names: [target: "NSLog"],
+        cacheSymbols: nil, arcFunctions: [:], abiFunctions: [:], importedFunctions: [:],
+        isFunction: { _ in true }) == nil)
+    let anotherAddress = Disassembler.ImportedFunctionReference(rawSymbol: "_NSLog", libraryName: foundation)
+    #expect(disassembler.summaryRegisterArity(ofCallTarget: target, names: [target: "NSLog"],
+        cacheSymbols: nil, arcFunctions: [:], abiFunctions: [:], importedFunctions: [target + 4: anotherAddress],
+        isFunction: { _ in false }) == nil)
+}
+
+@Test func foundationNSLogSummaryAgreesAcrossWholeImageAndSelectedStreaming() async throws {
+    let path = "Fixtures/Sample/libObjCSuperLocal.MRC.O0.dylib"
+    guard FileManager.default.fileExists(atPath: path) else { return }
+    let machO = try BinaryLoader.load(path: path)
+    let disassembler = Disassembler(preset: .simplified)
+    let method = try #require(await disassembler.disassemble(path: path, functionFilter: "initKeeping:")
+        .first { $0.displayName == "-[SISub initKeeping:]" })
+    let streaming = await disassembler.disassembleStreamingRender(machO: machO, render: { $0.renderStructured() })
+    #expect(streaming.contains { $0.contains("-[SISub initKeeping:]") && $0.contains("consume(self)") })
+    let selected = await disassembler.analyzeEachFunction(at: [method.startAddress], in: machO) {
+        $0.renderStructured()
+    }
+    #expect(selected[method.startAddress]?.contains("consume(self)") == true)
+}
+
+@Test(arguments: superLocalImages)
 func aBoundSuperHeaderKeepsUnaliasedFrameFactsIfPresent(image: String) async throws {
     guard let bodies = try await superLocalBodies(image) else { return }
     let controls = ["initDescribing", "initReturningOther:", "initDelegating", "initOverwritten:", "initReplacedByCall",

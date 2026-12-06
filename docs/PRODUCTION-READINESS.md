@@ -61,6 +61,43 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-05: a helper that calls NSLog takes only what it reads
+
+**FIXED** for NSLog (this commit; issues.md c-callee-unproven-tail,
+delivered by Codex and verified by the integrator on dev). `consume(id)`
+in `objc_super_local.m` is `NSLog(@"%@", value)`, and every call to it
+printed `consume(?, …)`: the callee summary let the helper inherit each
+incoming register NSLog might read. On Darwin arm64 the variadic part of
+NSLog goes on the stack, so the import reads one register, its format.
+`summaryRegisterArity` gives the two-level Foundation import of `_NSLog`
+that one input; an in-image or other-library namesake gets nothing.
+
+Blast radius against 78f36bd8's binary: ten images, 154 lines in
+`--structured`, 150 in `--pseudo`, 174 in the listing, 531 in JSON
+(`libObjCSuperLocal` in five builds, `libObjCSuperInitializer` in two,
+`libObjCDirectEntry` at -O0 and -O1, `libLateIMP`). Every change is a
+helper call that gains its proven arguments, and with them the value it
+was passed. Read against the sources: `consume([super description])`,
+`consume(r0)` after `let r0 = passthrough(self)` in `initAliased` (the
+alias, with `return r1` for the super result), `consume(self)` in
+`initKeeping:` (the original receiver), `consume((arg0 ? r0 : self))` in
+`initMaybe:`, `touch(local_18)` for `touch(&self)`,
+`lateimp_record(arg0, arg1)`, `objcdirectentry_record(arg0)`. A super
+send whose result the helper takes becomes a binding or the argument
+itself, and later bindings renumber. Cost +0.01% instructions.
+
+Other variadic imports keep the unproven tail: the entry in issues.md
+stays open for them.
+
+Verified:
+`aFoundationNSLogCallDoesNotBorrowTheHelpersUnusedRegistersIfPresent`
+(six images), `onlyTheFoundationNSLogImportHasOneSummaryRegisterInput`,
+`foundationNSLogSummaryAgreesAcrossWholeImageAndSelectedStreaming`.
+Codex's eight mutations were run again here and all killed: the
+contract off, an import at another target, another symbol, another
+library, the fixed input erased, and the import map left out of each of
+the three summary paths. Suite 2,821 passed.
+
 ## 2026-12-05: a float result of a proven super send is kept
 
 **FIXED** (78f36bd8; issues.md s17-4, delivered by Codex and verified

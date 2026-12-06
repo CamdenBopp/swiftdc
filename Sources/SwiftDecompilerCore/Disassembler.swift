@@ -1085,14 +1085,17 @@ public struct Disassembler: Sendable {
         let isFunction = { (target: UInt64) in callableStarts.contains(target) }
         let arcReferences = arcFunctionReferences(in: machO)
         let namedABIReferences = nonThrowingABIFunctionReferences(in: machO)
+        let importedFunctions = importedStubFunctions(in: machO)
         // Names and function membership are fixed for this summary pass.
         // Remember unknown arities too; sharing an address across images
         // must never share this image-local result.
         var summaryArities: [UInt64: Int?] = [:]
         let arity = { [names] target in
             if let cached = summaryArities[target] { return cached }
-            let result = self.knownArity(ofCallTarget: target, names: names, cacheSymbols: cacheSymbols,
-                                         arcFunctions: arcReferences, abiFunctions: namedABIReferences, isFunction: isFunction)
+            let result = self.summaryRegisterArity(
+                ofCallTarget: target, names: names, cacheSymbols: cacheSymbols,
+                arcFunctions: arcReferences, abiFunctions: namedABIReferences,
+                importedFunctions: importedFunctions, isFunction: isFunction)
             summaryArities[target] = .some(result)
             return result
         }
@@ -1658,12 +1661,14 @@ public struct Disassembler: Sendable {
         let importStubs = CodeSection.importStubRanges(of: machO)
         let isImportStub = { (target: UInt64) in importStubs.contains { $0.contains(target) } }
         let isStackProbe = stackProbeRecognizer(in: machO, importStubs: importStubs)
+        let importedFunctions = resolver.importedStubFunctions
         var summaryArities: [UInt64: Int?] = [:]
         let arity = { target in
             if let cached = summaryArities[target] { return cached }
-            let result = self.knownArity(
+            let result = self.summaryRegisterArity(
                 ofCallTarget: target, names: resolver.names, cacheSymbols: cacheSymbols,
-                arcFunctions: resolver.arcFunctions, abiFunctions: resolver.nonThrowingABIFunctions, isFunction: isFunction)
+                arcFunctions: resolver.arcFunctions, abiFunctions: resolver.nonThrowingABIFunctions,
+                importedFunctions: importedFunctions, isFunction: isFunction)
             summaryArities[target] = .some(result)
             return result
         }
@@ -1992,9 +1997,10 @@ public struct Disassembler: Sendable {
                 var summaryArities: [UInt64: Int?] = [:]
                 let arity = { target in
                     if let cached = summaryArities[target] { return cached }
-                    let result = self.knownArity(
+                    let result = self.summaryRegisterArity(
                         ofCallTarget: target, names: resolver.names, cacheSymbols: cacheSymbols,
-                        arcFunctions: resolver.arcFunctions, abiFunctions: resolver.nonThrowingABIFunctions, isFunction: isFunction)
+                        arcFunctions: resolver.arcFunctions, abiFunctions: resolver.nonThrowingABIFunctions,
+                        importedFunctions: resolver.importedStubFunctions, isFunction: isFunction)
                     summaryArities[target] = .some(result)
                     return result
                 }
@@ -3784,7 +3790,23 @@ public struct Disassembler: Sendable {
         }
     }
 
-    /// Resolve accumulated cross-image call targets to names.
+    /// The register inputs of a summary call. Darwin arm64 passes the
+    /// variadic part of NSLog on the stack, so only its fixed format word
+    /// can read an incoming register. Require the two-level Foundation
+    /// import; an in-image or other-library namesake has no such contract.
+    func summaryRegisterArity(
+        ofCallTarget target: UInt64, names: [UInt64: String], cacheSymbols: CacheSymbolResolver?,
+        arcFunctions: [UInt64: RuntimeFunctionReference], abiFunctions: [UInt64: RuntimeFunctionReference],
+        importedFunctions: [UInt64: ImportedFunctionReference], isFunction: (UInt64) -> Bool
+    ) -> Int? {
+        if let imported = importedFunctions[target], imported.rawSymbol == "_NSLog",
+           imported.libraryName == "/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation" {
+            return 1
+        }
+        return knownArity(ofCallTarget: target, names: names, cacheSymbols: cacheSymbols,
+                          arcFunctions: arcFunctions, abiFunctions: abiFunctions, isFunction: isFunction)
+    }
+
     /// The known argument count of a call target, by the name a call to it
     /// renders: an in-image or stub name, else the dyld cache's, so the
     /// whole-image and streaming paths agree.
@@ -3814,6 +3836,7 @@ public struct Disassembler: Sendable {
         return DisassembledFunction.knownCArity(of: name, namedABIContract: namedABI)
     }
 
+    /// Resolve accumulated cross-image call targets to names.
     private func resolveCrossImageNames(
         _ targets: Set<UInt64>, into names: [UInt64: String], resolver: CacheSymbolResolver?
     ) -> [UInt64: String] {
