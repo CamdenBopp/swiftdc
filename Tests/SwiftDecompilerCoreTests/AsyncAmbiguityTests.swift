@@ -211,3 +211,25 @@ private func asyncBody(at start: UInt64, resume: UInt64, stored: Bool = true, ca
     #expect(shared.funclets[0x4000]?.parent == 0x2000)
     #expect(shared.branchedInto.contains(0x3000))
 }
+
+/// A thunk no chain owns still enters the funclet it branches to: 0x4000
+/// is a declared resume funclet nothing reaches, and its body is
+/// `b 0x3000`.
+@Test func anOrphanFuncletsBranchIsAWayIntoAResumeFunclet() throws {
+    let word = 0x14000000 | (UInt32(truncatingIfNeeded: (UInt64(0x3000) &- 0x4000) >> 2) & 0x3ffffff)
+    let bytes = (0..<4).map { UInt8(truncatingIfNeeded: word >> ($0 * 8)) }
+    let decoded = try #require(CapstoneEngine()).disassemble(Data(bytes), address: 0x4000)
+    let thunk = decoded.map { Instruction(address: $0.address, text: $0.text, controlFlow: $0.controlFlow,
+                                          branchTarget: $0.branchTarget, detail: $0.detail) }
+    let first = try asyncBody(at: 0x1000, resume: 0x3000, callee: 0x5000)
+    func index(_ bodies: [UInt64: [Instruction]]) -> AsyncFuncletIndex {
+        AsyncFuncletIndex.build(
+            hints: .init(entries: [0x1000], awaitReturns: [0x3000, 0x4000]),
+            functionStarts: [0x1000, 0x3000, 0x4000], instructions: { bodies[$0] ?? [] },
+            nameOf: { _ in "m.f() async -> Swift.Int" })
+    }
+    let withThunk = index([0x1000: first, 0x4000: thunk])
+    #expect(withThunk.orphans == [0x4000])
+    #expect(withThunk.branchedInto == [0x3000])
+    #expect(index([0x1000: first]).branchedInto.isEmpty)
+}

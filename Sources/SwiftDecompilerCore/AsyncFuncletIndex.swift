@@ -1377,7 +1377,10 @@ struct AsyncFuncletIndex: Sendable {
                 sharedBy: (owners[orphan]?.count ?? 0) > 1 ? owners[orphan, default: []].sorted() : []
             )
         }
-        for funclet in index.chains.values.joined() {
+        // An orphan branches too. When three functions end in the same
+        // code, two of them share one thunk: one address with two owners,
+        // in no chain, whose `b` enters the kept funclet all the same.
+        for funclet in Array(index.chains.values.joined()) + index.orphans {
             for insn in instructions(funclet) where insn.controlFlow == .branch || insn.controlFlow == .conditionalBranch {
                 guard let target = insn.branchTarget, target != funclet, index.funclets[target] != nil else { continue }
                 index.branchedInto.insert(target)

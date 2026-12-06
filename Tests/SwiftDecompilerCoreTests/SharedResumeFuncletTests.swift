@@ -77,3 +77,37 @@ import Testing
     // A tail-called entry takes nothing from a chain to begin with.
     #expect(reached([1]).isEmpty)
 }
+
+/// sharedresumethree.swift at -O. `ownTail` and `tailB` share one thunk
+/// (two symbols at one address) into `tailA`'s last funclet. The thunk has
+/// two owners and is in no chain, so its branch went unseen and the kept
+/// funclet read `return ((awaited1 - awaited3) + 0x1388)`: `awaited1` is
+/// `srtLate()`, and entered from `ownTail` the slot holds `srtEarly()`.
+@Test func aResumeFuncletASharedThunkBranchesIntoNamesNoAwaitIfPresent() async throws {
+    let path = "Fixtures/Sample/libSharedResumeThree.opt.dylib"
+    guard FileManager.default.fileExists(atPath: path) else { return }
+    let recorder = ProbeRecorder()
+    let functions = try await Probe.recording(recorder) {
+        try await withStableDependencies { try await Disassembler().disassemble(path: path) }
+    }
+    let kept = try #require(functions.first {
+        $0.displayName == "(3) await resume partial function for SharedResumeThree.tailA(Swift.Int) async -> Swift.Int"
+    })
+    // The premise: a one-branch body with two symbols, so no parent, lands here.
+    let thunks = functions.filter { $0.instructions.count == 1 && $0.instructions[0].branchTarget == kept.startAddress }
+    #expect(thunks.count == 1)
+    let thunk = try #require(thunks.first)
+    #expect(thunk.renderStructured().contains("shared by 2 async functions"), Comment(rawValue: thunk.renderStructured()))
+    for text in [kept.renderStructured(), kept.renderPseudo()] {
+        #expect(text.contains("return ?\n"), Comment(rawValue: text))
+        #expect(!text.contains("awaited"), Comment(rawValue: text))
+    }
+    // Each half: no slot seeded and no awaited register.
+    let entry = try #require(recorder.records.first {
+        $0.event.id == ProbeEvent.entryConvention.id && $0.function?.start == kept.startAddress
+    })
+    guard case .object(let registers)? = entry["seeds"] else { throw CancellationError() }
+    #expect(registers["x0"] == nil)
+    let slots = recorder.records.filter { $0.event == .slotProven && $0.function?.start == kept.startAddress }
+    #expect(slots.count == 0)
+}

@@ -61,6 +61,30 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-06: a thunk two functions share is a way into a resume funclet
+
+**FIXED** (this commit; a hole in acab77e6, found by the sprint #111
+agent and reproduced on a fixture of my own). When three async functions
+end in the same code, swiftc -O keeps one last resume funclet and gives
+the other two one thunk: two symbols at one address, `b <the kept
+funclet>`. That thunk has two owners, so it is an orphan in no chain, and
+`AsyncFuncletIndex.branchedInto` scanned only the chains. In
+`libSharedResumeThree.opt.dylib`, `tailA`'s last funclet read `return
+((awaited1 - awaited3) + 0x1388)`, with `awaited1` bound to `srtLate()`.
+Entered from `ownTail` the slot holds `srtEarly()`'s result: the function
+returns 5006 where the render gives 5016.
+
+The scan now covers the orphans too, and the kept funclet reads `return
+?`. Blast radius against a0166f38: that one line, in the new fixture
+only; instructions -0.03% in total.
+
+Verified: `aResumeFuncletASharedThunkBranchesIntoNamesNoAwaitIfPresent`
+(the render, the entry seeds and the slot probes) and
+`anOrphanFuncletsBranchIsAWayIntoAResumeFunclet`; `Tools/mutate.py`
+killed a scan of the chains only and a scan of the orphans only. Suite:
+2,862 tests.
+
+
 ## 2026-12-06: the formals after a C function pointer are placed
 
 **FIXED, part 1 of sprint #106 / C04-a** (a0166f38; reproduced by the

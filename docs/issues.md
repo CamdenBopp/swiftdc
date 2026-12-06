@@ -122,16 +122,6 @@ Ranked order from the triage, for the items still listed: s19-1, TASKPRIO, s15-2
 
 ## Found in passing
 
-- **shared-resume-orphan-thunk** (sprint #111 agent, 2026-12-06,
-  eb8ed955; reproduced by the agent with a native run, not yet by me).
-  SOUNDNESS, a hole in acab77e6: a thunk two functions share carries
-  two symbols, so it is an orphan, and `AsyncFuncletIndex.branchedInto`
-  scans only the chains. In `agents/sprint111/repro4.swift` at -O the
-  kept funclet still reads `return ((awaited1 - awaited3) + 0x1388)`;
-  entered from `keptTail` the slot holds another await's result
-  (native 5006, the binding gives 5016). Proposed:
-  `fix-1-orphan-thunk.diff` (scan the orphans too). Status: open, next
-  soundness item.
 - **shared-thunk-await-unmarked** (sprint #111 agent, 2026-12-06,
   eb8ed955): an await whose resume is a shared thunk prints as a plain
   call with no `await` and no binding (`subAB` resume #1: `second()`).
