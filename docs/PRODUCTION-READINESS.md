@@ -61,6 +61,35 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-06: a generic struct of several fields is not its first register
+
+**FIXED** (this commit; found by the sprint #105 agent beside its card,
+reproduced, reduced and fixed by the integrator). A specialization that
+returns a generic struct of two fields hands back one field in each of
+x0 and x1. `firstOfGenericPair` in `libGenericTwoField.O.dylib`
+(`bl makeGenericPair<Int>; add x0, x0, x19`) read `return (generic
+specialization <Swift.Int> of GenericTwoField.makeGenericPair<…>(arg0) +
+arg1)` for `makeGenericPair(n).a &+ m`: the first field as the whole
+call, at -O and -Osize.
+
+`callResultBank` answered `.unknown` for any result type that holds a
+generic parameter, since the printed `GenericPair<A, A>` has no layout,
+and the tracer takes x0 of an unknown bank for the whole result. It now
+answers `.notOneRegister` when the type is a generic struct of this
+image, named with its arguments, whose field records count more than one
+(`isGenericStructOfSeveralFields`). The word alone reads `?`: `return (?
++ arg1)`. A generic struct of one field keeps its register
+(`valueOfGenericOne` is unchanged).
+
+Blast radius (`Tools/blast-radius.sh --real --perf`, 1,203 inputs): the
+new fixture's two images only, `firstOfGenericPair` at -O and -Osize. No
+other fixture and no toolchain dylib has such a call. Cost: instructions
+-0.01% in total, footprint +0.38%.
+
+Left: a one-field generic struct whose argument is two words
+(`generic-one-field-wide-argument` in issues.md), and naming the fields
+from the specialization's substitutions.
+
 ## 2026-12-06: a @frozen struct of a library-evolution module is read directly
 
 **FIXED** (8bfe09ea; sprint #97, L05-a; reproduced and proposed by a

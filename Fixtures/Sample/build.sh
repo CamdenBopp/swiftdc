@@ -2139,3 +2139,8 @@ for level in Onone O Osize; do
     $SWIFTC -parse-as-library -$level -emit-library -module-name FrozenUse frozenuse.swift \
         -I . -L . -lFrozenKit.$level -Xlinker -rpath -Xlinker @loader_path -o libFrozenUse.$level.dylib
 done
+
+echo "==> a specialization returning a generic struct of two fields, its first word used alone (generictwofield.swift, -Onone, -O and -Osize)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name GenericTwoField generictwofield.swift -o libGenericTwoField.Onone.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name GenericTwoField generictwofield.swift -o libGenericTwoField.O.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name GenericTwoField generictwofield.swift -o libGenericTwoField.Osize.dylib

@@ -8355,8 +8355,12 @@ public struct Disassembler: Sendable {
         if twoWordStringTypes.contains(type) || type == "()" || type == "Swift.Never" { return .unknown }
         // A generic parameter's layout is its substitution's: a
         // specialization's printed `A1` may be a UInt in x0.
-        if containsGenericParameterToken(type),
-           !isNominalResult(type, of: callee) { return .unknown }
+        if containsGenericParameterToken(type), !isNominalResult(type, of: callee) {
+            // A generic struct of several fields has one in x0 only when
+            // the others are empty, which no name proves: `makeGenericPair
+            // <Int>(n).a + m` read `(makeGenericPair(arg0) + arg1)`.
+            return isGenericStructOfSeveralFields(type, fieldMaps: fieldMaps) ? .notOneRegister : .unknown
+        }
         switch swiftReturnRegister(forReturnType: type, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex) {
         case .integer?: return .integer
         case .floating?:
@@ -8365,6 +8369,22 @@ public struct Disassembler: Sendable {
             return oneFieldResultBank(type, fieldMaps: fieldMaps, enumCaseIndex: enumCaseIndex,
                                       classTypeIndex: classTypeIndex) ?? .notOneRegister
         }
+    }
+
+    /// Whether a type is a generic struct of this image, with its
+    /// arguments (`M.Pair<A, A>`), that declares more than one stored
+    /// field. Its layout waits on the arguments, so its fields are counted
+    /// from its field records, never from offsets.
+    static func isGenericStructOfSeveralFields(_ type: String, fieldMaps: [String: FieldMap]) -> Bool {
+        guard let open = type.firstIndex(of: "<"), let map = fieldMaps[String(type[..<open])] else { return false }
+        // The arguments run to the end: `M.T<A>.Inner` and
+        // `M.T<A>.Inner<B>` are types nested in `M.T`.
+        var depth = 0
+        for index in type[open...].indices {
+            if type[index] == "<" { depth += 1 } else if type[index] == ">" { depth -= 1 }
+            if depth == 0, type.index(after: index) != type.endIndex { return false }
+        }
+        return map.isStruct == true && map.isGeneric == true && map.fieldTypeNames.count > 1
     }
 
     /// Whether a result type that prints like a generic parameter only

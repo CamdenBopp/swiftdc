@@ -13,6 +13,7 @@ document, [ABI-SPRINTS.md](ABI-SPRINTS.md)'s status column and `git log`.
 
 | Date | Commit | Closes | Behaviour | Guarded by |
 |---|---|---|---|---|
+| 2026-12-06 | this commit | generic-pair-first-word (found by the sprint #105 agent) | A specialization's generic struct of several fields is not its first register: `makeGenericPair(n).a &+ m` read `(makeGenericPair(arg0) + arg1)` and reads `(? + arg1)` | `aGenericStructOfTwoFieldsIsNotItsFirstRegisterIfPresent`, `onlyAGenericStructOfSeveralFieldsIsCounted` |
 | 2026-12-06 | `8bfe09ea` | sprint #97 (L05-a) | A `@frozen` struct of a library-evolution image is read directly where its value witness table proves it and the image is stamped Swift 6.4: `takeFixed` reads `return (arg0.n - (3 * arg1))`; the resilient twin stays `?` | `aFrozenStructOfAResilientModuleIsReadDirectlyIfPresent`, `anImageOfAnUnmeasuredCompilerProvesNoFrozenStructIfPresent`, `aStructIsFrozenOnlyWhereItsModuleMarksResilientTables` |
 | 2026-12-06 | `2639b4be` | Codex `objc-literals/return-yes` 01 | An untyped C exit names the fixed object its register loads: `return // x0 = ?` reads `x0 = @YES`, and `x0 = _swiftEmptyArrayStorage` in toolchain dylibs | `aBoxedBooleanFixedLoadNamesTheUnknownCReturnRegisterIfPresent` |
 | 2026-12-06 | `2376c61a` | Codex `arc-snapshot-other-fields` 02 | A by-value self's Int32 entry field is returned at its width across the deinit call: `return ?` reads the 32-bit sum of `entry_self_0` and `arg0`, sign-extended | `otherScalarValueSelfFieldsKeepTheirEntryValuesIfPresent` |
