@@ -61,6 +61,43 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-05: an imported-async send names its completion block
+
+**FIXED** (this commit; sprint #228, U02-a, delivered by Codex as its
+async 02 and verified by the integrator on dev). An `await` of an
+Objective-C completion-handler method is a send whose last argument is
+a block the compiler builds in the async context, and the argument
+printed `?`: `[? fetch:5 completion:?]` in `awaitFetch`,
+`libObjCAsyncCompletion.O.dylib`. It now reads `[? fetch:5
+completion:block(invoke: @objc completion handler block implementation
+for … (@unowned Swift.Int) -> () with result type Swift.Int)]`.
+
+`AsyncFuncletIndex.completionSends` records a send only where a block in
+the funclet's own async context has a completion-handler thunk in its
+invoke word, the call is a bound `objc_msgSend` or selector stub, and
+one path carries the block's address to one register. The renderer
+places the block by matching that register's traced value, never by
+keyword or position alone: in the slot that holds the value, in the one
+unknown slot when the selector's arity matches the layout, or appended
+when the layout stopped one short of the selector and the register is
+the next one. Anything ambiguous stays `?`.
+
+Recovered: `awaitName`, `awaitLoad`, `awaitFetch` and `awaitEarly` at
+-O; `awaitName` and `awaitLoad` at -Onone. Nothing at -Osize, and
+`run:` and `scale:` stay `?`. No `await` is claimed here: that is
+sprint #229.
+
+Blast radius against 535b4c66's binary: six lines in each text view, in
+`libObjCAsyncCompletion` at -O and -Onone, each a `?` replaced by the
+block; 43 JSON lines in the same two images. Cost +0.59% instructions
+over 4,708 renders, about +1% on libSwiftSyntax, within budget.
+
+Verified: the ten declarations of `ObjCAsyncCompletionTests.swift`.
+Codex's 27 mutations were run again here on dev and all were killed
+(the thunk test, the bound-send test, the unique-path join, a foreign
+async context, conflicting block records, each placement rule and its
+arity and register guards). Suite 2,813 passed.
+
 ## 2026-12-05: a global block literal names its invoke function
 
 **FIXED** (535b4c66; sprint #183, F11-a. Codex delivered the first

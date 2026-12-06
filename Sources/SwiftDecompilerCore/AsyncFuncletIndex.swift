@@ -118,6 +118,31 @@ struct AsyncFuncletIndex: Sendable {
         let isExecutorHop: Bool
     }
 
+    /// A call that passes a block built in the funclet's own async context
+    /// whose invoke word is one of the compiler's `@objc completion handler
+    /// block implementation` thunks. The thunk is emitted only for an await
+    /// of a method or function imported as async, and only as the invoke of
+    /// the block passed in the declaration's completion parameter, so the
+    /// register that holds the block is that parameter. Nothing here comes
+    /// from the selector's spelling.
+    struct CompletionSend: Sendable, Equatable {
+        /// The call instruction.
+        let site: UInt64
+        /// The x register that holds the block's address at the call.
+        let register: Int
+        /// Byte offset of the block in the funclet's own async context.
+        let blockOffset: Int64
+        /// The block's invoke function.
+        let thunk: UInt64
+        /// The resume funclet of the await this send belongs to. Set only
+        /// when the block's one capture is the task that a
+        /// `swift_continuation_init` on the same path returned, the call is
+        /// a message send, and the path ends in the runtime's
+        /// `swift_continuation_await` on that init's context. Nil claims no
+        /// await.
+        let resume: UInt64?
+    }
+
     /// A recovered resume handoff. Several edges can leave through the same
     /// instruction, and a continuation init can establish ownership before
     /// the instruction that actually suspends. A handoff is control-flow
@@ -168,6 +193,8 @@ struct AsyncFuncletIndex: Sendable {
     private(set) var transfers: [UInt64: [TransferEdge]] = [:]
     /// Declared resume funclets no predecessor was found for, sorted.
     private(set) var orphans: [UInt64] = []
+    /// Call instruction address → the completion-handler block it passes.
+    private(set) var completionSends: [UInt64: CompletionSend] = [:]
     /// Entries whose only reachable exits return through their own header.
     private(set) var returnOnlyEntries: Set<UInt64> = []
     /// Whether the hint sections were present (the oracle), as opposed to the
@@ -469,6 +496,28 @@ struct AsyncFuncletIndex: Sendable {
         return runtimeWaitResumeRegister[name] == nil ? nil : name
     }
 
+    static func isContinuationAwait(_ name: String?) -> Bool {
+        name == "swift_continuation_await" || name == "_swift_continuation_await"
+    }
+
+    /// The demangled name of a `Tz` symbol. A name the compiler gives no
+    /// other function, and the only evidence used: a stripped image has no
+    /// such name and gets no record.
+    static func isCompletionHandlerThunk(_ name: String?) -> Bool {
+        name?.hasPrefix("@objc completion handler block implementation for ") == true
+    }
+
+    static func isMessageSend(_ name: String?) -> Bool {
+        guard var name else { return false }
+        if name.hasPrefix("_") { name.removeFirst() }
+        return name == "objc_msgSend" || name.hasPrefix("objc_msgSend$")
+    }
+
+    /// Offsets in a block literal (`Block_layout`): the invoke function and
+    /// the first captured variable.
+    static let blockInvokeOffset: Int64 = 0x10
+    static let blockFirstCaptureOffset: Int64 = 0x20
+
     static func isContinuationInit(_ name: String?) -> Bool {
         name == "swift_continuation_init" || name == "_swift_continuation_init"
     }
@@ -630,6 +679,7 @@ struct AsyncFuncletIndex: Sendable {
         instructions: (UInt64) -> [Instruction],
         nameOf: (UInt64) -> String?,
         isRuntimeEntry: (UInt64, String) -> Bool = { _, _ in true },
+        isBoundObjCMessageSend: (UInt64, String) -> Bool = { _, _ in false },
         handoffEvidence: AsyncDescriptorHandoff.Evidence? = nil
     ) -> AsyncFuncletIndex {
         var index = AsyncFuncletIndex(hintSectionsPresent: hints != nil)
@@ -679,6 +729,9 @@ struct AsyncFuncletIndex: Sendable {
             var resumesOwnContext: Bool { isExecutorHop || runtimeWait != nil }
         }
         var materialisations: [UInt64: [Materialisation]] = [:]
+        // Call site → each path's proved completion block. Conflicting
+        // records cannot establish one role at that site.
+        var completionCandidates: [UInt64: [CompletionSend]] = [:]
         var returnOnly: Set<UInt64> = []
         var allocatesContext: Set<UInt64> = []
         var checkedHeaderHelpers: Set<UInt64> = []
@@ -783,6 +836,18 @@ struct AsyncFuncletIndex: Sendable {
                 }
                 // The resume pointer each known context word holds.
                 var resumeFields: [ContextAddress: UInt64] = [:]
+                // The task a `swift_continuation_init` on this path returned,
+                // by the register that holds it and by the context word it
+                // was stored to. Keyed by the init's call address.
+                var tasks: [String: UInt64] = [:]
+                var taskFields: [ContextAddress: UInt64] = [:]
+                var continuationInits: [UInt64: (context: ContextAddress, resume: UInt64)] = [:]
+                var sends: [(site: UInt64, register: Int, block: ContextAddress, thunk: UInt64,
+                             capturedInit: UInt64?, isSend: Bool)] = []
+                // A fact of this walk holds at a site only while the walk is
+                // the one way there: from the funclet's entry, through runs
+                // with a single predecessor.
+                var onlyWayHere = path.first?.address == start && predecessors[start] == nil
                 var pending: [(register: String, address: UInt64, handedOver: Bool, continuationInit: Instruction?)] = []
                 // An internal `b` is not a suspension: it continues the path.
                 let terminator = path.last
@@ -809,8 +874,12 @@ struct AsyncFuncletIndex: Sendable {
                     let framePointerIsHardwareFrame = hardwareFrames.contains("x29")
                     AsyncHardwareFrames.advance(&hardwareFrames, by: insn,
                         allocatorPrefix: { allocatorHelper(at: $0)?.prefix }) { headerHelper(at: $0) != nil }
+                    if insn.address != path.first?.address, (predecessors[insn.address]?.count ?? 0) > 1 {
+                        onlyWayHere = false
+                    }
                     guard let detail = insn.detail else {
                         pages.removeAll(); held.removeAll(); contexts.removeAll(); resumeFields.removeAll()
+                        tasks.removeAll(); taskFields.removeAll(); onlyWayHere = false
                         continue
                     }
                     if insn.controlFlow == .call {
@@ -842,6 +911,8 @@ struct AsyncFuncletIndex: Sendable {
                             contexts["x22"] = context
                             held["x22"] = nil; pages["x22"] = nil
                             held["x30"] = nil; pages["x30"] = nil; contexts["x30"] = nil
+                            // The helper's body is not walked for these facts.
+                            tasks.removeAll(); taskFields.removeAll(); onlyWayHere = false
                             // The normal terminal check establishes handover.
                             // A later overwrite or call can still invalidate it.
                             continue
@@ -852,15 +923,40 @@ struct AsyncFuncletIndex: Sendable {
                         // `swift_continuation_init(context, flags)`: the resume
                         // pointer already in the context's ResumeParent is where
                         // the matching `swift_continuation_await` resumes.
-                        if Self.isContinuationInit(name), let context = contexts["x0"],
+                        var initialised = false
+                        if let name, Self.isContinuationInit(name),
+                           insn.branchTarget.map({ isRuntimeEntry($0, name) }) == true,
+                           let context = contexts["x0"],
                            let resume = resumeFields[context.advanced(by: 8)],
                            let slot = pending.firstIndex(where: { $0.address == resume }) {
                             pending[slot].handedOver = true
                             pending[slot].continuationInit = insn
+                            continuationInits[insn.address] = (context, resume)
+                            initialised = true
+                        }
+                        // A block in this funclet's own context whose invoke
+                        // word, stored since the last call, is a completion
+                        // handler thunk, passed in an argument register.
+                        if onlyWayHere {
+                            for n in 0...7 {
+                                guard let block = contexts["x\(n)"], block.identity == Self.ownContext,
+                                      let thunk = resumeFields[block.advanced(by: Self.blockInvokeOffset)],
+                                      Self.isCompletionHandlerThunk(nameOf(thunk)) else { continue }
+                                let importedSend = name.flatMap { sendName in
+                                    insn.branchTarget.map { isBoundObjCMessageSend($0, sendName) }
+                                } == true
+                                sends.append((insn.address, n, block, thunk,
+                                              taskFields[block.advanced(by: Self.blockFirstCaptureOffset)],
+                                              importedSend))
+                            }
                         }
                         for n in 0...17 {
                             pages["x\(n)"] = nil; held["x\(n)"] = nil; contexts["x\(n)"] = nil
+                            tasks["x\(n)"] = nil
                         }
+                        tasks["x30"] = nil
+                        taskFields.removeAll()
+                        if initialised { tasks["x0"] = insn.address }
                         if allocator != nil {
                             // The proved prefix replaces x29 with SP+16; it
                             // cannot retain an older context/address alias.
@@ -882,8 +978,9 @@ struct AsyncFuncletIndex: Sendable {
                     // Snapshot the sources before killing the destination.
                     let copiedContext = operands.last?.operand.register.flatMap { contexts[$0.key] }
                     let addendContext = operands.dropFirst().first?.operand.register.flatMap { contexts[$0.key] }
+                    let copiedTask = operands.last?.operand.register.flatMap { tasks[$0.key] }
                     if ![AARCH64_INS_STR, AARCH64_INS_STUR, AARCH64_INS_STP].contains(detail.id),
-                       let dst = operands.first?.operand.register { contexts[dst.key] = nil }
+                       let dst = operands.first?.operand.register { contexts[dst.key] = nil; tasks[dst.key] = nil }
                     switch detail.id {
                     case AARCH64_INS_ADRP:
                         if let reg = operands.first?.operand.register, reg.kind == .gpr, reg.widthBits == 64,
@@ -932,6 +1029,7 @@ struct AsyncFuncletIndex: Sendable {
                             held[dst.key] = held[src.key]
                             pages[dst.key] = nil
                             contexts[dst.key] = copiedContext
+                            tasks[dst.key] = copiedTask
                         } else if let dst = operands.first?.operand.register {
                             pages[dst.key] = nil; held[dst.key] = nil
                         }
@@ -955,18 +1053,31 @@ struct AsyncFuncletIndex: Sendable {
                                     known.identity != field.identity
                                         || known.offset + 8 <= field.offset || field.offset + width <= known.offset
                                 }
+                                taskFields = taskFields.filter { known, _ in
+                                    known.identity != field.identity
+                                        || known.offset + 8 <= field.offset || field.offset + width <= known.offset
+                                }
                                 if reg.kind == .gpr, reg.widthBits == 64, let resume = held[reg.key] {
                                     resumeFields[field] = resume
+                                }
+                                if reg.kind == .gpr, reg.widthBits == 64, let task = tasks[reg.key] {
+                                    taskFields[field] = task
                                 }
                             }
                         } else {
                             // Unknown aliases may overwrite a saved resume field.
                             resumeFields.removeAll()
+                            taskFields.removeAll()
                         }
                         if detail.writeback,
                            let mem = operands.first(where: { $0.operand.isMemory }),
-                           case .memory(let base?, _, _) = mem.operand {
-                            pages[base.key] = nil; held[base.key] = nil; contexts[base.key] = nil
+                           case .memory(let base?, _, let displacement) = mem.operand {
+                            pages[base.key] = nil; held[base.key] = nil; tasks[base.key] = nil
+                            // `str x8, [x3, #0x50]!` leaves x3 that far into
+                            // the context it addressed. Post-index carries
+                            // the step as a trailing immediate.
+                            let step = detail.postIndex ? operands.last?.operand.immediateValue : displacement
+                            contexts[base.key] = step.flatMap { contexts[base.key]?.advanced(by: $0) }
                         }
                     default:
                         // Any other memory write may overwrite a saved resume
@@ -975,6 +1086,7 @@ struct AsyncFuncletIndex: Sendable {
                            !Self.readsMemoryOnly.contains(detail.id),
                            !Self.addressesFrame(memory, framePointerIsHardwareFrame: framePointerIsHardwareFrame) {
                             resumeFields.removeAll()
+                            taskFields.removeAll()
                         }
                         if let dst = operands.first?.operand.register {
                             pages[dst.key] = nil; held[dst.key] = nil
@@ -983,11 +1095,13 @@ struct AsyncFuncletIndex: Sendable {
                         if [AARCH64_INS_LDP, AARCH64_INS_LDNP, AARCH64_INS_LDPSW].contains(detail.id),
                            operands.count > 1, let second = operands[1].operand.register {
                             pages[second.key] = nil; held[second.key] = nil; contexts[second.key] = nil
+                            tasks[second.key] = nil
                         }
                         // `ldr x9, [x8, #0x20]!` moves x8 off what it held.
                         if detail.writeback, let memory = operands.first(where: { $0.operand.isMemory }),
                            case .memory(let base?, _, _) = memory.operand {
                             pages[base.key] = nil; held[base.key] = nil; contexts[base.key] = nil
+                            tasks[base.key] = nil
                         }
                     }
                 }
@@ -1008,6 +1122,22 @@ struct AsyncFuncletIndex: Sendable {
                    let resume = resumeFields[context.advanced(by: 8)],
                    let slot = pending.firstIndex(where: { $0.address == resume }) {
                     pending[slot].handedOver = true
+                }
+                // One completion block per call, and an await only for the one
+                // message send between the path's one init and its await.
+                let awaited: UInt64? = {
+                    guard terminalProved, terminatorIsBranch, Self.isContinuationAwait(runtimeName),
+                          continuationInits.count == 1, let (site, proof) = continuationInits.first,
+                          contexts["x0"] == proof.context,
+                          sends.filter({ $0.isSend }).count == 1 else { return nil }
+                    return site
+                }()
+                for send in sends where send.isSend {
+                    let resume = send.isSend && awaited != nil && send.capturedInit == awaited
+                        ? awaited.flatMap { continuationInits[$0]?.resume } : nil
+                    completionCandidates[send.site, default: []].append(CompletionSend(
+                        site: send.site, register: send.register, blockOffset: send.block.offset,
+                        thunk: send.thunk, resume: resume))
                 }
                 for item in pending {
                     if let initCall = item.continuationInit {
@@ -1075,6 +1205,15 @@ struct AsyncFuncletIndex: Sendable {
                Self.leavesOnlyByReturning(body, calleeKeepsContext: { keepsContextAcrossCall($0) }) {
                 returnOnly.insert(start)
             }
+        }
+
+        for site in completionCandidates.keys.sorted() {
+            guard let records = completionCandidates[site], let first = records.first,
+                  records.allSatisfy({
+                      $0.register == first.register && $0.blockOffset == first.blockOffset
+                          && $0.thunk == first.thunk && $0.resume == first.resume
+                  }) else { continue }
+            index.completionSends[site] = first
         }
 
         // Fallback (no hint sections): a function is an async funclet only with

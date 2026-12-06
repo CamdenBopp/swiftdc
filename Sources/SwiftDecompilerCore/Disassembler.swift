@@ -2275,10 +2275,26 @@ public struct Disassembler: Sendable {
             }
             return runtimeStubs?[target]?.permitsConcurrencyIdentity(named: name) == true
         }
+        var boundObjCStubs: [UInt64: String]?
+        var boundMessengerStubs: [UInt64: RuntimeFunctionReference]?
+        let isBoundObjCMessageSend: (UInt64, String) -> Bool = { target, name in
+            guard AsyncFuncletIndex.isMessageSend(name) else { return false }
+            if name.hasPrefix("objc_msgSend$") {
+                if boundObjCStubs == nil { boundObjCStubs = self.objcStubNames(in: machO) }
+                return boundObjCStubs?[target] == name
+            }
+            if boundMessengerStubs == nil {
+                boundMessengerStubs = self.validatedFunctionReferences(in: machO) {
+                    $0.symbolName == "objc_msgSend"
+                        && ["/usr/lib/libobjc.A.dylib", "/usr/lib/libobjc.dylib"].contains($0.libraryName)
+                }
+            }
+            return boundMessengerStubs?[target]?.symbolName == "objc_msgSend"
+        }
         guard Probe.isActive else {
             return AsyncFuncletIndex.build(
                 hints: hints, functionStarts: boundaries, instructions: instructions, nameOf: nameOf,
-                isRuntimeEntry: isRuntimeEntry
+                isRuntimeEntry: isRuntimeEntry, isBoundObjCMessageSend: isBoundObjCMessageSend
             )
         }
         // Resolve the provider only for an otherwise eligible handoff. Names
@@ -2299,7 +2315,8 @@ public struct Disassembler: Sendable {
         })
         return AsyncFuncletIndex.build(
             hints: hints, functionStarts: boundaries, instructions: instructions, nameOf: nameOf,
-            isRuntimeEntry: isRuntimeEntry, handoffEvidence: evidence
+            isRuntimeEntry: isRuntimeEntry, isBoundObjCMessageSend: isBoundObjCMessageSend,
+            handoffEvidence: evidence
         )
     }
 
@@ -18448,13 +18465,32 @@ public struct Disassembler: Sendable {
             }
 
             let selfText = selfValueBySite[insn.address].map { renderSelf($0, at: insn.address, depth: 0) }
+            let oneBlockArguments = Self.completionBlockFallbackArguments(
+                existing: argumentsByAddress[insn.address],
+                completion: asyncIndex.completionSends[insn.address], raw: site.arguments,
+                selector: callee.flatMap { selectorName(callee: $0, arguments: site.arguments) })
 
-            let rendered: [String] = (argumentsByAddress[insn.address]).map { values in
+            let rendered: [String] = (argumentsByAddress[insn.address] ?? oneBlockArguments).map { values in
                 // Clamp a fixed-ABI callee's arguments to its real arity before
                 // rendering the top-level statement, so a stale live register does
                 // not surface as a fabricated trailing argument (`abort([? x])`).
                 let clamped = callee.map { normalizedArguments(callee: $0, values: values, at: insn.address) } ?? values
-                return renderArguments(clamped, depth: 0, site: insn.address)
+                var parts = renderArguments(clamped, depth: 0, site: insn.address)
+                // The completion block of an imported-async call, wherever
+                // the site's own layout put the register that holds it. The
+                // value is matched, never a position or a keyword.
+                if let completion = asyncIndex.completionSends[insn.address],
+                   let placement = Self.completionBlockPlacement(
+                       completion: completion, raw: site.arguments, clamped: clamped,
+                       renderedCount: parts.count,
+                       selector: callee.flatMap { selectorName(callee: $0, arguments: site.arguments) }) {
+                    let renderedBlock = "block(invoke: \(renderValue(.address(completion.thunk), depth: 1)))"
+                    switch placement {
+                    case .replace(let slot): parts[slot] = renderedBlock
+                    case .append: parts.append(renderedBlock)
+                    }
+                }
+                return parts
             } ?? []
             guard !rendered.isEmpty || selfText != nil || !sourceNotes.isEmpty
                     || consumedCallResults.contains(insn.address)
@@ -18612,6 +18648,50 @@ public struct Disassembler: Sendable {
         general: Int, floating: Int, mayReadFloating: UInt8, stack: Bool, opaqueTransfer: Bool
     ) -> Bool {
         general == 0 && floating == 0 && mayReadFloating == 0 && !stack && !opaqueTransfer
+    }
+
+    /// A one-parameter Objective-C send can have no ordinary argument layout
+    /// even while its x2 holds a proved completion block. The fallback is
+    /// limited to that exact register and selector arity.
+    static func completionBlockFallbackArguments(
+        existing: [AbstractValue]?, completion: AsyncFuncletIndex.CompletionSend?,
+        raw: [AbstractValue], selector: String?
+    ) -> [AbstractValue]? {
+        guard existing == nil, let completion, completion.register == 2,
+              let offset = UInt64(exactly: completion.blockOffset), raw.indices.contains(2),
+              raw[2] == .binary(.add, .asyncContext, .immediate(offset)),
+              selector?.filter({ $0 == ":" }).count == 1 else { return nil }
+        return [.unknown, .unknown, .unknown]
+    }
+
+    enum CompletionBlockPlacement: Equatable {
+        case replace(Int)
+        case append
+    }
+
+    /// Match the index's block-bearing register to the tracer's value at the
+    /// same call before assigning any source slot. A dropped final block has
+    /// one possible append position only when the selector and register agree.
+    static func completionBlockPlacement(
+        completion: AsyncFuncletIndex.CompletionSend, raw: [AbstractValue],
+        clamped: [AbstractValue], renderedCount: Int, selector: String?
+    ) -> CompletionBlockPlacement? {
+        guard let offset = UInt64(exactly: completion.blockOffset),
+              raw.indices.contains(completion.register), renderedCount == clamped.count else { return nil }
+        let block = AbstractValue.binary(.add, .asyncContext, .immediate(offset))
+        guard raw[completion.register] == block else { return nil }
+        let direct = clamped.indices.filter { clamped[$0] == block }
+        if direct.count == 1 { return .replace(direct[0]) }
+        let unknown = clamped.indices.filter { $0 >= 2 && clamped[$0] == .unknown }
+        let sourceCount = selector.map { 2 + $0.filter({ $0 == ":" }).count }
+        if direct.isEmpty, unknown.count == 1, sourceCount == clamped.count {
+            return .replace(unknown[0])
+        }
+        if direct.isEmpty, sourceCount == clamped.count + 1,
+           completion.register == clamped.count, completion.register >= 2 {
+            return .append
+        }
+        return nil
     }
 
     /// The statement one store makes of its targets and values. A pair
