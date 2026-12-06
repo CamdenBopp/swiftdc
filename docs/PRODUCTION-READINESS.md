@@ -63,7 +63,7 @@ results do not replace previously recorded release performance measurements.
 
 ## 2026-12-05: an awaited Int beside a buffered typed error is named
 
-**FIXED in part** (this commit; sprint #95, E09-b, first of three
+**FIXED in part** (6bd51a2f; sprint #95, E09-b, first of three
 behaviours; reproduced and proposed by a read-only agent, built and
 verified by the integrator). `useLarge` in `libIndirectTypedAwait`
 awaits `largeAsync(_:) async throws(LargeError) -> Int`, whose five-word
