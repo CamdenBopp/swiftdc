@@ -63,7 +63,7 @@ results do not replace previously recorded release performance measurements.
 
 ## 2026-12-05: a float result of a proven super send is kept
 
-**FIXED** (this commit; issues.md s17-4, delivered by Codex and verified
+**FIXED** (78f36bd8; issues.md s17-4, delivered by Codex and verified
 by the integrator on dev). `-[CSScaleChild fromSuper]` in
 `libObjCSuperScale` returns `[super scale] + 1.0`, and printed the send
 as a bare statement with `return (? + 1.0)` at -O0, -O2 and -Os. The
