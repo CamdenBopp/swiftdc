@@ -2144,3 +2144,8 @@ echo "==> a specialization returning a generic struct of two fields, its first w
 $SWIFTC -parse-as-library -Onone -emit-library -module-name GenericTwoField generictwofield.swift -o libGenericTwoField.Onone.dylib
 $SWIFTC -parse-as-library -O -emit-library -module-name GenericTwoField generictwofield.swift -o libGenericTwoField.O.dylib
 $SWIFTC -parse-as-library -Osize -emit-library -module-name GenericTwoField generictwofield.swift -o libGenericTwoField.Osize.dylib
+
+echo "==> a C function returning a struct of two longs, its first member used alone beside callers that read the second (cpairresult.c, -O0, -O1 and -Os)"
+xcrun clang -arch arm64 -O0 -dynamiclib cpairresult.c -o libCPairResult.O0.dylib
+xcrun clang -arch arm64 -O1 -dynamiclib cpairresult.c -o libCPairResult.O1.dylib
+xcrun clang -arch arm64 -Os -dynamiclib cpairresult.c -o libCPairResult.Os.dylib

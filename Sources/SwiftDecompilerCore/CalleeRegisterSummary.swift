@@ -1284,6 +1284,16 @@ struct CalleeRegisterSummary: Sendable, Equatable {
         }
     }
 
+    /// The functions some caller reads x1 after calling: each returns
+    /// something there, so its x0 is one part of its result.
+    static func secondWordResults(_ summaries: [UInt64: CalleeRegisterSummary]) -> Set<UInt64> {
+        var results = Set<UInt64>()
+        for summary in summaries.values {
+            for (callee, read) in summary.resultReads where read.contains(.x1) { results.insert(callee) }
+        }
+        return results
+    }
+
     /// The functions the image says anything about the result of: a caller
     /// reads a register after calling it, or the body leaves x21 changed.
     static func resultEvidence(_ summaries: [UInt64: CalleeRegisterSummary]) -> Set<UInt64> {

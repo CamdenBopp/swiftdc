@@ -61,6 +61,42 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-06: a C callee whose callers read x1 is not its first register
+
+**FIXED** (this commit; card L10-c, found by the sprint #105 agent,
+reproduced on a fixture of my own). A C function returning a struct of
+two longs has no signature, and its x0 printed as its whole result:
+`_cpair_first` in `libCPairResult.O1.dylib` (`bl _cpair_make; add x0,
+x0, x19`) read `let r0 = cpair_make(arg0)` and `x0 = (r0 + arg1)` for
+`cpair_make(n).a + m`, at -O0, -O1 and -Os.
+
+The image's callers already say which result registers they read after
+each call (`CalleeRegisterSummary.resultReads`). A callee some caller
+reads x1 after returns something there
+(`CalleeRegisterSummary.secondWordResults`, carried as
+`CalleeRegisterFacts.callersReadSecondWord`), and each call to it, when
+it is named by a plain C symbol, joins the multi-word result sites: x0
+alone reads `?`, and the call is a statement with no name bound to it.
+`_cpair_first` now reads `cpair_make(arg0)` and `x0 = (? + arg1)`.
+
+The rule first covered every callee with no signature. That changed 631
+structured lines in 37 inputs: an outlined fragment's x0, a runtime
+helper's result (`_swift_implicitisolationactor_to_executor_cast`), and
+a String getter whose two words then no longer paired
+(`Swift.String.count.getter(self.label, ?)` in `sample.debug` lost its
+receiver). Those have their own readings, so the rule is held to
+`isUndeclaredCSymbol`, and `sample.debug` is pinned.
+
+Blast radius (`Tools/blast-radius.sh --real --perf`, 1,207 inputs): the
+new fixture's three images only. Cost: instructions -0.00% in total,
+footprint -0.81%.
+
+Left: a caller that hands x1 straight to its next call (`sink2(p.a,
+p.b)`) is no explicit read, so an image whose only callers do that
+still prints the first member as the call; a stripped callee (`sub_…`)
+and a Swift callee with no signature are not covered
+(`two-word-result-other-callees` in issues.md).
+
 ## 2026-12-06: a generic struct of several fields is not its first register
 
 **FIXED** (6210a574; found by the sprint #105 agent beside its card,

@@ -61,6 +61,11 @@ struct CalleeRegisterFacts: Sendable {
     /// return is not offered as a possible result either.
     var resultEvidence = false
 
+    /// Whether some caller in the image reads x1 after calling this
+    /// function (`CalleeRegisterSummary.secondWordResults`): its result
+    /// has a second word, and x0 alone is no whole result.
+    var callersReadSecondWord = false
+
     var argumentCount: Int { (argumentReads.max() ?? -1) + 1 }
     var provenArgumentCount: Int { (provenArgumentReads.max() ?? -1) + 1 }
     var provenFloatArgumentCount: Int { (provenFloatArgumentReads.max() ?? -1) + 1 }
@@ -105,9 +110,10 @@ struct CalleeRegisterFacts: Sendable {
           callerProvenResults: [UInt64: Disassembler.SwiftReturnRegister]) {
         // Bodies decoded only to qualify Swift's error register do not
         // introduce argument/result contracts at an indirect call boundary.
-        let (callerProven, evidence) = {
+        let (callerProven, evidence, secondWords) = {
             let inputs = registerSummaryStarts.map { starts in summaries.filter { starts.contains($0.key) } } ?? summaries
-            return (CalleeRegisterSummary.callerProvenResults(inputs), CalleeRegisterSummary.resultEvidence(inputs))
+            return (CalleeRegisterSummary.callerProvenResults(inputs), CalleeRegisterSummary.resultEvidence(inputs),
+                    CalleeRegisterSummary.secondWordResults(inputs))
         }()
         // A closed cycle with no error-register write preserves x21 on any
         // path that returns. Remove every candidate that reaches an unproved
@@ -240,6 +246,7 @@ struct CalleeRegisterFacts: Sendable {
         var facts = summaries.mapValues(Self.init)
         for start in preserving { facts[start]?.bodyPreservesSwiftError = true }
         for start in evidence { facts[start]?.resultEvidence = true }
+        for start in secondWords { facts[start]?.callersReadSecondWord = true }
         summaries.removeAll()
         let registerFacts = registerSummaryStarts.map { starts in facts.filter { starts.contains($0.key) } } ?? facts
         return (facts, registerFacts, callerProven)

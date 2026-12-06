@@ -12797,9 +12797,16 @@ public struct Disassembler: Sendable {
             site.adoptsObjCSuperResult ? address : nil
         })
         for insn in function.instructions where insn.controlFlow == .call || insn.controlFlow == .branch {
-            guard let callee = DisassembledFunction.calleeName(of: insn),
-                  Self.callResultBank(of: callee, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex, fieldMaps: typeFieldMaps, cache: callResultBanks) == .notOneRegister
-            else { continue }
+            guard let callee = DisassembledFunction.calleeName(of: insn) else { continue }
+            let bank = Self.callResultBank(of: callee, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex, fieldMaps: typeFieldMaps, cache: callResultBanks)
+            // A C function whose callers read x1 after it returns two
+            // words: `bl _cpair_make; add x0, x0, x19` read
+            // `(cpair_make(arg0) + arg1)` for `cpair_make(n).a + m`. A
+            // Swift getter of a String, an outlined fragment and a runtime
+            // helper leave x1 too, and each has its own reading.
+            let callersReadSecondWord = Self.isUndeclaredCSymbol(callee)
+                && insn.branchTarget.flatMap { registerSummaries[$0] }?.callersReadSecondWord == true
+            guard bank == .notOneRegister || callersReadSecondWord else { continue }
             switch sites[insn.address]?.indirectResult {
             case .frame?, .indirectResultField?: continue
             default: multiWordResultSites.insert(insn.address)
@@ -17629,7 +17636,8 @@ public struct Disassembler: Sendable {
                 if Self.isLeftoverResult(exit) { continue }
                 var calls = Set<UInt64>()
                 guard Self.isCallFreeValue(exit, callSites: &calls) else { continue }
-                unprovenResults[insn.address] = (exit, calls)
+                // A call whose word prints `?` is no name to bind.
+                unprovenResults[insn.address] = (exit, calls.subtracting(multiWordResultSites))
                 countDirectUses(exit, at: insn.address)
             }
         }
