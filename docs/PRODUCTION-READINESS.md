@@ -63,7 +63,7 @@ results do not replace previously recorded release performance measurements.
 
 ## 2026-12-06: `Float16?` is one integer register
 
-**FIXED, sprint #109 / L06-b** (this commit; reproduced by the sprint
+**FIXED, sprint #109 / L06-b** (8de15f07; reproduced by the sprint
 agent and on a fixture of my own). `Float16?` travels in one general
 register, the half's bits in 0-15 and the tag in 16-23, never in h0.
 `optionalScalarPayload(ofParameterType:)` listed the other fixed-width
