@@ -63,7 +63,7 @@ results do not replace previously recorded release performance measurements.
 
 ## 2026-12-05: a helper that calls NSLog takes only what it reads
 
-**FIXED** for NSLog (this commit; issues.md c-callee-unproven-tail,
+**FIXED** for NSLog (cbeca137; issues.md c-callee-unproven-tail,
 delivered by Codex and verified by the integrator on dev). `consume(id)`
 in `objc_super_local.m` is `NSLog(@"%@", value)`, and every call to it
 printed `consume(?, …)`: the callee summary let the helper inherit each
