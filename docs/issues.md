@@ -123,7 +123,7 @@ Ranked order from the triage, for the items still listed: s19-1, TASKPRIO, s15-2
 ## Found in passing
 
 - **await-join-kept-bool** (sprint #111 remainder, 2026-12-06, on
-  the #111 commit). A Bool kept across the first await of a join is
+  de35facb). A Bool kept across the first await of a join is
   spilled with `strb` into the own context, which the tracer does not
   seed as a slot, so `diamondBool`'s resumes in
   `libAwaitDiamond.opt.dylib` stay `return ?`. A decline. Status: open.

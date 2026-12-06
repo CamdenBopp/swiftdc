@@ -63,7 +63,7 @@ results do not replace previously recorded release performance measurements.
 
 ## 2026-12-06: a spilled callee context does not hide an await join
 
-**FIXED, sprint #111 / A04-b** (this commit; reproduced by the sprint
+**FIXED, sprint #111 / A04-b** (de35facb; reproduced by the sprint
 agent and on a fixture of my own). At -O, a join of two awaits that
 keeps anything besides the first result across the first await
 (`diamondInt(c)` keeps c) has its first resume funclet spill the
