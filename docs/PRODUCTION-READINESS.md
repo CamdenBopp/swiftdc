@@ -63,7 +63,7 @@ results do not replace previously recorded release performance measurements.
 
 ## 2026-12-06: a merged body's appended word beside a float formal
 
-**FIXED in part** (this commit; sprint #98, C07-d, first of two
+**FIXED in part** (ec3b9b09; sprint #98, C07-d, first of two
 behaviours; reproduced and proposed by a read-only agent, built and
 verified by the integrator). Function merging appends its new
 parameters after every original one, each with the type of the constant
