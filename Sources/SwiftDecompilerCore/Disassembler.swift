@@ -10291,6 +10291,10 @@ public struct Disassembler: Sendable {
         // seeded nothing at its entry and a call to it read
         // `applyC(?, ?, ?)` with 5 and 99 in w1 and x2.
         if SwiftLowering.isCFunctionPointer(type) { return 1 }
+        // A block is its one object pointer. Unplaced, `callBlock(b, x,
+        // s)` seeded nothing at its entry and a call to it read
+        // `callBlock(?, ?, ?)` with 5 and 99 in w1 and x2.
+        if SwiftLowering.isBlockObject(type) { return 1 }
         if let payload = optionalScalarPayload(ofParameterType: type) { return payload.bytes == 8 ? 2 : 1 }
         return nil
     }

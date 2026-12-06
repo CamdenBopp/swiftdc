@@ -200,7 +200,7 @@ moves up and the move is recorded here.
 | 107 | [A04-a](research/abi-sprints-2026-11-23/03-async-errors.md) | Preserve one owner slot across an exact ordinary awaited body | completeness | M | fixed at -O for a one-funclet callee (c7903f84, 17214319); checked 2026-12-06: a callee that hops then reads is left, -Onone and -Osize declined (in_flight.md) |
 | 108 | [O05-d](research/abi-sprints-2026-11-23/04-foreign-ownership.md) | Expire storage and aliases after destroy | completeness | M | checked 2026-12-06: no stale value after a destroy in compiled code; one hand-assembled alias and a held model (in_flight.md) |
 | 109 | [L06-b](research/abi-sprints-2026-11-23/01-lowering-machine.md) | Place Optional<Float16> payload and tag | completeness | S/M | landed 2026-12-06 (fixed.md) |
-| 110 | [C04-b](research/abi-sprints-2026-11-23/02-generics-closures.md) | Recover a block invoke's implicit object argument | completeness | M | open |
+| 110 | [C04-b](research/abi-sprints-2026-11-23/02-generics-closures.md) | Recover a block invoke's implicit object argument | completeness | M | footprint half landed 2026-12-06 (fixed.md); the invoke name is left (in_flight.md) |
 | 111 | [A04-b](research/abi-sprints-2026-11-23/03-async-errors.md) | Join two ordinary-await results in order | completeness | M | open |
 | 112 | [O05-e](research/abi-sprints-2026-11-23/04-foreign-ownership.md) | Render a proved outlined copy as destination assignment | completeness | S | open |
 | 113 | [L06-c](research/abi-sprints-2026-11-23/01-lowering-machine.md) | Decode one fixed single-payload enum's register tag | completeness | M | open |

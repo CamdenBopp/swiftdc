@@ -223,6 +223,15 @@ enum SwiftLowering: Equatable, Sendable {
         return type.hasPrefix("@convention(c) ") && isFunctionType(type)
     }
 
+    /// Whether `type` is a block as a whole: `@convention(block) (…) ->
+    /// …`, one object pointer in one integer register, with no context
+    /// word. An Optional of one does not start with the attribute and is
+    /// not claimed. This is the formal's footprint only: calling a block
+    /// passes the block itself in x0 ahead of the source arguments.
+    static func isBlockObject(_ type: String) -> Bool {
+        type.hasPrefix("@convention(block) ") && isFunctionType(type)
+    }
+
     /// Whether `type` is a function type as a whole, `(…) -> …` with
     /// attributes, not a tuple or generic that contains one: `((Int) -> Int,
     /// (Int) -> Int, (Int) -> Int)` is six words.

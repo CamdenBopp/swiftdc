@@ -2164,6 +2164,11 @@ $SWIFTC -parse-as-library -Onone -emit-library -module-name OptionalFloat16 opti
 $SWIFTC -parse-as-library -O -emit-library -module-name OptionalFloat16 optionalfloat16.swift -o libOptionalFloat16.O.dylib
 $SWIFTC -parse-as-library -Osize -emit-library -module-name OptionalFloat16 optionalfloat16.swift -o libOptionalFloat16.Osize.dylib
 
+echo "==> a @convention(block) formal ahead of other formals, called and passed on (blockformal.swift, -Onone, -O and -Osize)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name BlockFormal blockformal.swift -o libBlockFormal.Onone.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name BlockFormal blockformal.swift -o libBlockFormal.O.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name BlockFormal blockformal.swift -o libBlockFormal.Osize.dylib
+
 echo "==> a @convention(c) function pointer formal ahead of other formals, called and passed on (cfunctionpointer.swift, -Onone, -O and -Osize)"
 $SWIFTC -parse-as-library -Onone -emit-library -module-name CFunctionPointer cfunctionpointer.swift -o libCFunctionPointer.Onone.dylib
 $SWIFTC -parse-as-library -O -emit-library -module-name CFunctionPointer cfunctionpointer.swift -o libCFunctionPointer.O.dylib

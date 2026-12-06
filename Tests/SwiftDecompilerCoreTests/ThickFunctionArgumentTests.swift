@@ -61,8 +61,8 @@ func aCFunctionPointerIsNotAFunctionValueIfPresent(image: String) async throws {
         #expect(Disassembler.integerRegisterFootprint(ofParameterType: type) == 2, "\(type)")
     }
     #expect(!SwiftLowering.isThickFunctionValue("@convention(c) (Swift.Int) -> Swift.Int"))
-    for type in ["@convention(block) (Swift.Int) -> Swift.Int",
-                 "@convention(thin) (Swift.Int) -> Swift.Int",
+    #expect(!SwiftLowering.isThickFunctionValue("@convention(block) (Swift.Int) -> Swift.Int"))
+    for type in ["@convention(thin) (Swift.Int) -> Swift.Int",
                  "@differentiable(reverse) (Swift.Float) -> Swift.Float",
                  "(Swift.Int, Swift.Int)", "((Swift.Int) -> Swift.Int, Swift.Int)", "Swift.Int"] {
         #expect(!SwiftLowering.isThickFunctionValue(type), "\(type)")

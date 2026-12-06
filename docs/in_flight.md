@@ -25,9 +25,9 @@ touches, what has been verified, and what is left.
   `invoke=` note for a plain `blr` through +0x10 of a bound
   `_Block_copy` result that is also x0) and `fix-2-footprint.diff` (a
   block formal is one integer register; at -Osize the outlined
-  `mov x20, x1; b _Block_copy` must be pinned). Not started. In
-  `agents/sprint110/`.
-
+  `mov x20, x1; b _Block_copy` must be pinned). In `agents/sprint110/`.
+  The footprint half LANDED 2026-12-06 (see fixed.md). Left: the
+  invoke name (`fix.diff`), as its own commit; not started.
 - #111 (A04-b), reported 2026-12-06 on eb8ed955: PARTLY. No swapped,
   misnumbered or doubled await result in 43 functions (three levels,
   checked against the disassembly and native runs); plain two-await

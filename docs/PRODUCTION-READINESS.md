@@ -61,6 +61,44 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-06: the formals after a block are placed
+
+**FIXED, the footprint half of sprint #110 / C04-b** (this commit;
+reproduced by the sprint agent and on a fixture of my own). A
+`@convention(block)` formal is one object pointer in one integer
+register with no context word, and it had no footprint, so it and every
+formal after it were declined at the entry and at each call. In
+`libBlockFormal.O.dylib`, `callBlock(b, x, sentinel)` read `bfSink(…,
+?)`, and `useOwnedBlock` read `callBlock(?, ?, ?)` over `mov w1, #5; mov
+w2, #0x63`.
+
+`SwiftLowering.isBlockObject` claims a whole function type that starts
+`@convention(block) `, and its footprint is 1. An Optional of a block, a
+thin function and a tuple holding a block are not claimed. The block's
+own register is not seeded as the parameter, so `_Block_copy(?)` keeps
+its `?`.
+
+Renders at -Onone, -O and -Osize: `callBlock` reads `bfSink(…, arg2)`
+and its invoke `recovered_args: [r0, arg1, …]`; `passOnBlock` reads
+`callBlock(r0, …(arg1 + 1)…, (arg2 + 7))` (at -Osize, where the copy is
+outlined, `callBlock(_Block_copy(?), …)` with the same two values);
+`useOwnedBlock` reads `callBlock(r0, 5, 99)` and `useCapturingBlock`
+`callBlock(r1, 6, 98)`.
+
+Blast radius against 8de15f07: 49 structured lines in 6 fixture files,
+none in the swift-syntax dylibs. Besides the new fixture, `libF4.*`
+`invokeBlock(?, ?)` became `invokeBlock(r0, arg2)` and `invokeBlock(r0,
+arg0)`, the source's `invokeBlock(blk, c)` and `invokeBlock({…}, a)`,
+and its invoke's `recovered_args: [r0, …]` became `[r0, arg1, …]`.
+Instructions +0.01% in total.
+
+Verified: `BlockFormalTests.swift` (four tests) and
+`onlyAThickFunctionValueHasTheTwoWordFootprint`; `Tools/mutate.py`
+killed a two-word footprint, no footprint, a type that only mentions
+`@convention(block)`, any convention, and a non-function after the
+attribute. Suite: 2,873 tests.
+
+
 ## 2026-12-06: `Float16?` is one integer register
 
 **FIXED, sprint #109 / L06-b** (8de15f07; reproduced by the sprint
