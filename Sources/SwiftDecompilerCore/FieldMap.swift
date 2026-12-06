@@ -97,8 +97,9 @@ public struct FieldMap: Sendable {
     /// its fields start at 0x10. Nil for a map built without a descriptor.
     public internal(set) var isStruct: Bool?
 
-    /// Whether the type may be resilient: an exported struct, or an enum
-    /// with case descriptors, of an image compiled with library evolution
+    /// Whether the type may be resilient: an exported struct its value
+    /// witness table does not prove `@frozen`, or an enum with case
+    /// descriptors, of an image compiled with library evolution
     /// (`LibraryEvolutionEvidence`). Such a type is passed and returned by
     /// address, so nothing lowers it to registers. Its field offsets are
     /// still exact: inside its own module the layout is fixed.
@@ -379,6 +380,8 @@ public enum FieldMapBuilder {
         let calculator = try StaticLayoutCalculator(machO: machO)
         let exportedTypes = LibraryEvolutionEvidence.exportedTypes(in: machO)
         let resilientEnums = exportedTypes.isEmpty ? [] : LibraryEvolutionEvidence.resilientEnums(in: machO)
+        let frozenStructs = exportedTypes.isEmpty
+            ? [] : LibraryEvolutionEvidence.frozenStructs(among: exportedTypes, in: machO)
 
         var built: [(name: String, qualified: String?, map: FieldMap)] = []
         for type in UnrecordedTypes.all(in: machO) {
@@ -402,8 +405,12 @@ public enum FieldMapBuilder {
             switch type {
             // A class is a reference whatever its module's resilience.
             case .class: break
-            // An exported struct may be resilient; nothing marks `@frozen`.
-            case .struct: map.mayBeResilient = qualified.map(exportedTypes.contains) ?? !exportedTypes.isEmpty
+            // An exported struct is resilient unless its value witness
+            // table proves it `@frozen`. Without a qualified name there is
+            // no table to ask.
+            case .struct:
+                map.mayBeResilient = qualified.map { exportedTypes.contains($0) && !frozenStructs.contains($0) }
+                    ?? !exportedTypes.isEmpty
             // An enum is resilient exactly when its cases have descriptors.
             case .enum: map.mayBeResilient = qualified.map(resilientEnums.contains) ?? !exportedTypes.isEmpty
             }

@@ -61,6 +61,62 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-06: a @frozen struct of a library-evolution module is read directly
+
+**FIXED** (this commit; sprint #97, L05-a; reproduced and proposed by a
+read-only agent, built, bounded and verified by the integrator). In an
+image built with library evolution every exported struct was treated as
+possibly resilient, because no symbol marks `@frozen`. So
+`takeFixed(FrozenKit.Fixed, Swift.Int)`, whose frozen argument arrives
+in x0, read `return ?` at -Onone, -O and -Osize, like its resilient twin
+`takeSame`, whose argument arrives by address.
+
+The value witness tables tell them apart. Swift 6.4 sets the
+addressable-for-dependencies flag (0x02000000) in the table of every
+resilient type, because it computes the flag at the minimal expansion,
+and never lends such a type a runtime table. An exported struct with a
+borrowed table (`_$sBi64_WV` for one Int), or a complete table of its
+own with the flag clear, is `@frozen` (`frozenStructs`,
+LibraryEvolutionEvidence.swift). Three bounds keep a resilient struct
+from being read as frozen:
+
+- the module must show the flag set in one of its own tables, so a
+  compiler that never sets it proves nothing;
+- an incomplete table, or two records of one name, proves nothing;
+- only an image whose `__objc_imageinfo` stamp is Swift 6.4 is asked
+  (`witnessFlagsAreMeasured`). The proof is how one compiler computes
+  one flag; a later one gets a version added only after it is measured.
+
+`takeFixed` now reads `return (arg0.n - (3 * arg1))` at -Onone and
+`return ((arg1 - (arg1 << 2)) + arg0.n)` at -O and -Osize, and the
+-Onone `Fixed.n.getter` `return self.n`. `takeSame` stays `return ?`.
+
+Blast radius against 2639b4be's binary: those four lines in the three
+`libFrozenKit` images, and `ReceiverKitResilient.FrozenOne.sum`, which
+reads `return (self.a + arg0)` (`a &+ k` in receiverkit.swift). No
+toolchain dylib changed. Cost -0.06% instructions. On four dyld cache
+images (Observation, Core, _RegexParser, SwiftUI) no record is read at
+all: their slots are not chained fixups.
+
+Open: `makeFixed(Swift.Int) -> FrozenKit.Fixed` still reads `return ?`
+at -O.
+
+Verified: `aFrozenStructOfAResilientModuleIsReadDirectlyIfPresent` and
+`theWitnessTablesTellAFrozenStructFromAResilientOneIfPresent` at three
+levels, `anImageOfAnUnmeasuredCompilerProvesNoFrozenStructIfPresent`
+(the fixture's stamp patched to 6.5),
+`aMetadataSymbolWithoutItsKindWordIsNoRecordIfPresent`,
+`aDyldCacheImageHasNoMetadataRecords`,
+`onlySwiftSixPointFourIsAMeasuredCompiler`,
+`aStructIsFrozenOnlyWhereItsModuleMarksResilientTables`. Fourteen
+mutations killed: the stamp unchecked, any Swift 6, any minor 4, every
+own table marking its module, the module not needing a mark, a borrowed
+table proving nothing, an incomplete and a marked table accepted, two
+records of one name accepted, enum and unexported records counted, the
+metadata kind unchecked, the flags read one word early, the field map
+ignoring the proof. Three guards no test could kill were removed.
+Suite 2,847 passed.
+
 ## 2026-12-06: an untyped C exit names the fixed object its register loads
 
 **FIXED** (2639b4be; delivered by Codex as `objc-literals/return-yes`

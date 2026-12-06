@@ -2131,3 +2131,11 @@ $SWIFTC -parse-as-library -Osize -emit-library -module-name FloatSelf floatself.
 echo "==> two generic wrappers that differ in a constant, specialized for Double and merged: the merged specialization's own entry (mergedspec.swift, -O and -Osize)"
 $SWIFTC -parse-as-library -O -emit-library -module-name MergedSpec mergedspec.swift -o libMergedSpec.opt.dylib
 $SWIFTC -parse-as-library -Osize -emit-library -module-name MergedSpec mergedspec.swift -o libMergedSpec.size.dylib
+
+echo "==> a @frozen struct beside a resilient one of the same storage, and their client (frozenkit.swift, frozenuse.swift, library evolution, -Onone, -O and -Osize)"
+for level in Onone O Osize; do
+    $SWIFTC -parse-as-library -$level -enable-library-evolution -emit-library -emit-module -module-name FrozenKit frozenkit.swift \
+        -Xlinker -install_name -Xlinker @rpath/libFrozenKit.$level.dylib -o libFrozenKit.$level.dylib
+    $SWIFTC -parse-as-library -$level -emit-library -module-name FrozenUse frozenuse.swift \
+        -I . -L . -lFrozenKit.$level -Xlinker -rpath -Xlinker @loader_path -o libFrozenUse.$level.dylib
+done

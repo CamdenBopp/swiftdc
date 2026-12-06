@@ -176,3 +176,8 @@ was reproduced.
   not reproduced by the integrator): the header comment of a -O clone
   with a closure-propagated function value omits that argument. Status:
   open, unverified.
+
+- `frozen-struct-direct-result` (found while landing sprint #97,
+  2026-12-06): `makeFixed(Swift.Int) -> FrozenKit.Fixed` in
+  `libFrozenKit.O` returns `n + 7` in x0 and reads `return ?`. A
+  decline. Status: open, reproduced on the sprint #97 commit.
