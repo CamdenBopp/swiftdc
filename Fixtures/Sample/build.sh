@@ -2057,6 +2057,11 @@ for opt in Onone O Osize; do
 done
 $CLANG -arch arm64 -O2 arc_value_self_oracle.c -o arc-value-self-oracle
 
+echo "==> other scalar value-self entry snapshots across deinit calls (arc_snapshot_other_fields.swift, -Onone/-O/-Osize)"
+for opt in Onone O Osize; do
+  $SWIFTC -parse-as-library -$opt -emit-library -module-name ARCSnapshotOther arc_snapshot_other_fields.swift -o libARCSnapshotOther.$opt.dylib
+done
+
 echo "==> boxed Objective-C BOOL literals through exact CoreFoundation GOT binds (objcliteralboolean.m, -O0 and -Os)"
 for opt in O0 Os; do
   $CLANG -$opt -fobjc-arc -dynamiclib -undefined dynamic_lookup -framework Foundation -mmacosx-version-min=14.0 objcliteralboolean.m -o libObjCLiteralBoolean.$opt.dylib

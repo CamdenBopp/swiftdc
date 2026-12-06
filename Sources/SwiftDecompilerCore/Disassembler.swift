@@ -11612,15 +11612,17 @@ public struct Disassembler: Sendable {
     }
 
     /// The fields of a by-value `self` that keep their entry value under a
-    /// name across a call: each whole-word integer field the entry seeded
-    /// in a register. A metatype or enum entry of the same convention
+    /// name across a call: each scalar field that the entry seeded in its
+    /// own register. A metatype or enum entry of the same convention
     /// seeds no field, so a class of `Int` fields binds nothing in its
     /// static methods.
     static func entrySnapshotBindings(
         entry: MethodEntryConvention?, fieldMap: FieldMap?
     ) -> [Instruction.EntrySnapshotBinding] {
         guard case .swiftValueInstance(let seeds)? = entry,
-              let fieldMap, let offsets = fieldMap.wordIntegerFieldOffsetsInRegisters
+              let fieldMap,
+              let offsets = fieldMap.wordIntegerFieldOffsetsInRegisters
+                  ?? fieldMap.mixedScalarFieldBanksInRegisters?.map(\.offset)
         else { return [] }
         return offsets.compactMap { offset in
             guard seeds.values.contains(.selfFieldValue(offset: offset)),

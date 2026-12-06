@@ -11,6 +11,13 @@ Each entry says: the id and where it came from, when it started, what was
 reproduced and on which binary, the change so far and the files it
 touches, what has been verified, and what is left.
 
+## Codex delivery: by-value self entry snapshots of other scalar fields, started 2026-12-06
+
+- Source: Codex, `compiler-objc-async/work/arc-snapshot-other-fields`
+  (01.patch then 02.patch, base 39541d32). Follows bdbebf51.
+- 01 landed 2026-12-06, see fixed.md.
+- 02.patch (an Int32 field's narrow return) is not applied yet.
+
 ## Handed to Codex
 
 - Finished Codex deliveries the integrator has not looked at yet: `compiler-objc-async` (`work/objc-async/rebased`), `compiler-objc-behavior`. `compiler-objc-blocks` is still being worked on.

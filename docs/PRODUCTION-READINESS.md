@@ -61,6 +61,32 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-06: a by-value self's Double and Bool fields keep their entry values
+
+**FIXED** (this commit; delivered by Codex as
+`arc-snapshot-other-fields` 01, integrated unchanged; follows bdbebf51).
+A consuming method of a noncopyable struct computes from a field and
+returns across the call its deinit makes. `entrySnapshotBindings` kept an
+entry value only for a struct whose fields are all word integers, so in
+`libARCSnapshotOther` at -Onone, -O and -Osize
+`SnapshotDouble.adjusted(_:)` (`rate + bias`) and `SnapshotBool.read()`
+(`flag`) rendered `return ?`. It now also takes the existing
+`mixedScalarFieldBanksInRegisters` proof (a nonresilient struct, one
+recognized scalar per register), and binds an offset only where the
+entry convention seeded that field. They read `let entry_self_8 =
+self.rate` then `return (arg0 + entry_self_8)`, and `let entry_self_0 =
+self.flag` then `return (entry_self_0 & 1)`.
+
+Blast radius against 9ac22ee2's binary: two `return ?` become four
+lines in each of the three images, per text view. No other image
+changed. Cost -0.01% instructions.
+
+Verified: `otherScalarValueSelfFieldsKeepTheirEntryValuesIfPresent` at
+three levels, `onlySeparatelySeededScalarStructFieldsGetEntryBindings`.
+Codex's five mutations rerun on dev, all killed: the mixed path
+dropped, an unseeded field bound, a class map, packed fields and a
+resilient map accepted. Suite 2,838 passed.
+
 ## 2026-12-06: a merged generic specialization is seeded from its first original
 
 **FIXED** (9ac22ee2; sprint #98, C07-d, second of two behaviours;
