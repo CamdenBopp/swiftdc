@@ -63,7 +63,7 @@ results do not replace previously recorded release performance measurements.
 
 ## 2026-12-05: a thin clone reads its self after the formals
 
-**FIXED** (this commit; sprint #94, C07-c; reproduced and proposed by a
+**FIXED** (ed3d3fbe; sprint #94, C07-c; reproduced and proposed by a
 read-only agent, built and verified by the integrator). Function
 signature optimization that re-owns a class method's `self` makes the
 clone thin: `self` is an ordinary argument after the formals and x20 is
