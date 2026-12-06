@@ -2152,3 +2152,8 @@ xcrun clang -arch arm64 -Os -dynamiclib cpairresult.c -o libCPairResult.Os.dylib
 
 echo "==> two async functions whose last resume funclet is one body, the second reaching it through a thunk (sharedresume.swift, -O)"
 $SWIFTC -parse-as-library -O -emit-library -module-name SharedResume sharedresume.swift -o libSharedResume.opt.dylib
+
+echo "==> a @convention(c) function pointer formal ahead of other formals, called and passed on (cfunctionpointer.swift, -Onone, -O and -Osize)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name CFunctionPointer cfunctionpointer.swift -o libCFunctionPointer.Onone.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name CFunctionPointer cfunctionpointer.swift -o libCFunctionPointer.O.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name CFunctionPointer cfunctionpointer.swift -o libCFunctionPointer.Osize.dylib

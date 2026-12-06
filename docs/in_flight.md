@@ -11,6 +11,47 @@ Each entry says: the id and where it came from, when it started, what was
 reproduced and on which binary, the change so far and the files it
 touches, what has been verified, and what is left.
 
+## Sprints #109, #110 and #111: reproduction agents, dispatched 2026-12-06
+
+- #109 (L06-b), reported 2026-12-06 on eb8ed955: no wrong render at
+  -Onone, -O or -Osize; the gap REPRODUCED. `Float16?` is one general
+  register (half in bits 0-15, tag in 16-23, never h0), and
+  `optionalScalarPayload(ofParameterType:)` omits `Swift.Float16`, so
+  the formal has no footprint: `callNilH16` reads `takeH16(?, ?)` where
+  the `Float?` twin reads `takeF32(nil, 11)`, and `beforeH16` seeds
+  nothing where `beforeF32` reads `sink(arg2, arg1)`. Proposed,
+  uncompiled: add `"Swift.Float16"` to the two-byte case (`fix.diff`).
+  It also moves a struct field (`SwiftLowering` struct pieces), which
+  needs its own test or its own commit. Not started. In
+  `agents/sprint109/`.
+
+- #110 (C04-b), reported 2026-12-06 on eb8ed955: no wrong render in the
+  card's shape at three levels; the gap REPRODUCED. A copied block's
+  invoke (`bl _Block_copy; ldr x8, [x0, #0x10]; blr x8`) reads
+  `indirect_call(?, recovered_args: [r0, …])` although the tracer holds
+  `x8=[r + 16]` with x0 the same result, and a `@convention(block)`
+  formal has no footprint, so `callBlock(?, ?, ?)` hides 5 and 99.
+  Proposed, uncompiled: `fix.diff` (a `blockInvokeTarget` fact and an
+  `invoke=` note for a plain `blr` through +0x10 of a bound
+  `_Block_copy` result that is also x0) and `fix-2-footprint.diff` (a
+  block formal is one integer register; at -Osize the outlined
+  `mov x20, x1; b _Block_copy` must be pinned). Not started. In
+  `agents/sprint110/`.
+
+- #111 (A04-b), reported 2026-12-06 on eb8ed955: PARTLY. No swapped,
+  misnumbered or doubled await result in 43 functions (three levels,
+  checked against the disassembly and native runs); plain two-await
+  joins already render at -O. Declined at -O: a diamond that keeps
+  anything besides the first result across the first await
+  (`diamondInt` resumes: `return ?`, true `((awaited1 - awaited2) +
+  202)`). `AsyncContextEscapes.lowestOffset` sees `stp x22, x0, [x20,
+  #0x10]` (the child context spilled into the own context) as
+  `stored-context-pointer` and the whole chain loses its slot seeds.
+  Proposed, uncompiled: `fix.diff` (exempt a store the tracer proves is
+  the callee context into the own context). A Bool kept across the
+  await (`strb`) needs tracer work first: held. Not started. In
+  `agents/sprint111/`.
+
 ## Sprints #106, #107 and #108: reproduction agents, dispatched 2026-12-06
 
 - #106 (C04-a), reported 2026-12-06 on 48b85cbb: no wrong render; the
@@ -23,8 +64,10 @@ touches, what has been verified, and what is left.
   register for a type that starts `@convention(c) `), then
   `fix-2-seed-pointer.diff` (the pointer's register is the parameter).
   Two existing tests in `ThickFunctionArgumentTests.swift` pin today's
-  render and change with it. In `agents/sprint106/`. Next to build after
-  the item above.
+  render and change with it. In `agents/sprint106/`. Part 1 (`fix.diff`) LANDED 2026-12-06 (see
+  fixed.md). IN FLIGHT: part 2 (`fix-2-seed-pointer.diff`, the
+  pointer's register is the parameter), as its own commit, after the
+  two soundness items found by the #110 and #111 agents.
 - #107 (A04-a), reported 2026-12-06 on 48b85cbb: PARTLY. The card's own
   shape already renders at -O (`sink((awaited1 + awaited2))`; c7903f84
   and 17214319, guarded by `AsyncLeafAwaitTests`), with no wrong value in

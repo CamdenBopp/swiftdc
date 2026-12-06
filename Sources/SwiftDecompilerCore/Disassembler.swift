@@ -10282,6 +10282,11 @@ public struct Disassembler: Sendable {
         if type == "Swift.StaticString" { return 3 }
         // A function value is its function and its context.
         if SwiftLowering.isThickFunctionValue(type) { return 2 }
+        // A C function pointer is its one pointer: the formal after it is
+        // in the next register, not two on. Unplaced, `applyC(f, x, s)`
+        // seeded nothing at its entry and a call to it read
+        // `applyC(?, ?, ?)` with 5 and 99 in w1 and x2.
+        if SwiftLowering.isCFunctionPointer(type) { return 1 }
         if let payload = optionalScalarPayload(ofParameterType: type) { return payload.bytes == 8 ? 2 : 1 }
         return nil
     }

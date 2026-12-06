@@ -61,6 +61,46 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-06: the formals after a C function pointer are placed
+
+**FIXED, part 1 of sprint #106 / C04-a** (this commit; reproduced by the
+sprint agent and on a fixture of my own). A `@convention(c)` function
+pointer is one pointer in one integer register with no context word, and
+`integerRegisterFootprint(ofParameterType:)` gave it no footprint, so it
+and every formal after it were declined at the entry and at each call. In
+`libCFunctionPointer.O.dylib`, `applyC(f, x, sentinel)` read
+`cfpSink(…, ?)` with sentinel in x2, and `useOwnedC` read `applyC(?, ?,
+?)` over `mov w1, #5; mov w2, #0x63`.
+
+`SwiftLowering.isCFunctionPointer` claims a whole function type that
+starts `@convention(c) `, and its footprint is 1. A block, a thin Swift
+function, an Optional of a C pointer and a tuple holding one are not
+claimed. The pointer's own register is not yet the parameter (part 2), so
+a pointer handed on still reads `?`.
+
+Renders, the same at -Onone, -O and -Osize: `applyC` reads `cfpSink(…,
+arg2)`; `passOnC` reads `applyC(?, ((((arg1 & 0xffffffff) + 1) << 32)
+>>ˢ 32), (arg2 + 7))`; `useOwnedC` reads `applyC(@objc closure #1 …, 5,
+99)`.
+
+Blast radius (`Tools/blast-radius.sh … --real --perf` against acab77e6):
+48 structured lines in 9 fixture files, none in the swift-syntax dylibs.
+Besides the new fixture: `libF4.*` `invokeC(?, ?, ?)` became
+`invokeC(@objc closure #1 …, arg0, arg1)` and `invokeC(@objc F4.twoArg,
+arg1, arg2)`, which is the source (`invokeC({…}, a, b)`, `invokeC(twoArg,
+b, c)`), and its body's `recovered_args: […]` became `[arg1, arg2, …]`;
+`libThickFunction.*` `applyC(arg0, ?, ?)` became `applyC(arg0, ?, arg2)`
+and `applyC`'s `return ?` became `return (/* unresolved call */ ? + (5 *
+arg2))`, the source's `f(a) &+ b &* 5`. Cost: instructions +0.03% in
+total.
+
+Verified: `CFunctionPointerTests.swift` (four tests) and
+`ThickFunctionArgumentTests.swift`; `Tools/mutate.py` killed a two-word
+footprint, no footprint, a type that only mentions `@convention(c)`, any
+convention, and a non-function after the attribute. A sixth mutant, a
+whitespace trim, survived and the trim was removed. Suite: 2,860 tests.
+
+
 ## 2026-12-06: a resume funclet another function branches into names no await
 
 **FIXED** (acab77e6; found by the sprint #107 agent beside its card,

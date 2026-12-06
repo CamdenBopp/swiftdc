@@ -49,7 +49,8 @@ func anEntryPlacesAParameterAfterAFunctionValueIfPresent(image: String) async th
 @Test(arguments: images)
 func aCFunctionPointerIsNotAFunctionValueIfPresent(image: String) async throws {
     guard let views = try await views("forwardC", in: image) else { return }
-    for text in views { #expect(text.contains("ThickFunction.applyC(arg0, ?, ?)"), Comment(rawValue: text)) }
+    // The pointer is one register, so the formal after it is placed.
+    for text in views { #expect(text.contains("ThickFunction.applyC(arg0, ?, arg2)"), Comment(rawValue: text)) }
 }
 
 @Test func onlyAThickFunctionValueHasTheTwoWordFootprint() {
@@ -58,7 +59,8 @@ func aCFunctionPointerIsNotAFunctionValueIfPresent(image: String) async throws {
         #expect(SwiftLowering.isThickFunctionValue(type), "\(type)")
         #expect(Disassembler.integerRegisterFootprint(ofParameterType: type) == 2, "\(type)")
     }
-    for type in ["@convention(c) (Swift.Int) -> Swift.Int", "@convention(block) (Swift.Int) -> Swift.Int",
+    #expect(!SwiftLowering.isThickFunctionValue("@convention(c) (Swift.Int) -> Swift.Int"))
+    for type in ["@convention(block) (Swift.Int) -> Swift.Int",
                  "@convention(thin) (Swift.Int) -> Swift.Int",
                  "@differentiable(reverse) (Swift.Float) -> Swift.Float",
                  "(Swift.Int, Swift.Int)", "((Swift.Int) -> Swift.Int, Swift.Int)", "Swift.Int"] {

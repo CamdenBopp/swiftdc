@@ -212,6 +212,17 @@ enum SwiftLowering: Equatable, Sendable {
         return !type.contains("@convention(") && isFunctionType(type)
     }
 
+    /// Whether `type` is a C function pointer as a whole: `@convention(c)
+    /// (…) -> …`, one pointer in one integer register with no context word
+    /// (the demangler prints the convention first: `@convention(c)
+    /// @Sendable (…) -> …`). A block is one word too, but its invoke takes
+    /// the block object first, and a thin Swift function is not a foreign
+    /// one: neither is claimed here. An Optional of one does not start with
+    /// the attribute and is not claimed either.
+    static func isCFunctionPointer(_ type: String) -> Bool {
+        return type.hasPrefix("@convention(c) ") && isFunctionType(type)
+    }
+
     /// Whether `type` is a function type as a whole, `(…) -> …` with
     /// attributes, not a tuple or generic that contains one: `((Int) -> Int,
     /// (Int) -> Int, (Int) -> Int)` is six words.

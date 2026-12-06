@@ -122,6 +122,53 @@ Ranked order from the triage, for the items still listed: s19-1, TASKPRIO, s15-2
 
 ## Found in passing
 
+- **shared-resume-orphan-thunk** (sprint #111 agent, 2026-12-06,
+  eb8ed955; reproduced by the agent with a native run, not yet by me).
+  SOUNDNESS, a hole in acab77e6: a thunk two functions share carries
+  two symbols, so it is an orphan, and `AsyncFuncletIndex.branchedInto`
+  scans only the chains. In `agents/sprint111/repro4.swift` at -O the
+  kept funclet still reads `return ((awaited1 - awaited3) + 0x1388)`;
+  entered from `keptTail` the slot holds another await's result
+  (native 5006, the binding gives 5016). Proposed:
+  `fix-1-orphan-thunk.diff` (scan the orphans too). Status: open, next
+  soundness item.
+- **shared-thunk-await-unmarked** (sprint #111 agent, 2026-12-06,
+  eb8ed955): an await whose resume is a shared thunk prints as a plain
+  call with no `await` and no binding (`subAB` resume #1: `second()`).
+  Completeness. Status: open.
+- **zero-check-register-beside-named-value** (sprint #111 agent,
+  2026-12-06, eb8ed955): `divAB` at -O reads `if (x8 == 0)` while the
+  next line names the same value `awaited2`. Completeness. Status:
+  open.
+- **resume-funclet-branch-named-as-ramp** (sprint #110 agent,
+  2026-12-06, eb8ed955; reproduced by the agent at -O and -Osize, not
+  yet by me). SOUNDNESS: a `modify` accessor's resume funclet that
+  branches into another accessor's resume funclet (`b <Table.f.modify
+  .resume.0>`, whose body is `b swift_endAccess`) renders the call as
+  the other accessor's ramp, `blk.Table.f.modify(…)`, in `--structured`
+  and `--pseudo`; the plain listing keeps the `.resume.0` suffix. In
+  `agents/sprint110/repro.swift`. Status: open, next soundness item.
+- **metadata-accessor-bare-address** (sprint #110 agent, 2026-12-06,
+  eb8ed955): a class metadata accessor (`adrp/add x0; bl objc_opt_self;
+  mov x1, #0; ret`) renders the bare statement `0x81c0` with no
+  `return`. Not wrong. Status: open.
+- **onone-optional-test-same-register-name** (sprint #109 agent,
+  2026-12-06, eb8ed955; reproduced by the agent, not by me): at -Onone a
+  function that tests an Optional scalar's tag twice (`takeF32`,
+  `takeF64`, `takeI64`, `takeH16` in `agents/sprint109/repro.swift`)
+  renders `if (w8 == 0) { if (w8 != 0) { … } }`. Each `w8` is a
+  different reloaded stack byte, so the nested conditions read as
+  contradictory. No arm was proven wrong. Status: open, soundness of
+  the reading to check.
+- **merged-specialization-leading-arguments-dropped** (sprint #109
+  agent, 2026-12-06, eb8ed955; reproduced by the agent): -O `callLate`
+  calls a merged signature specialization with x0=1, x1=7, w2=0x3e00,
+  x3=9 and renders `late(?, ?, 0x3e00, 9)`: the two known leading
+  values are declined and the last two kept. Not wrong. Status: open,
+  cause not looked at.
+- **optional-scalar-result-declined** (sprint #109 agent, 2026-12-06,
+  eb8ed955): no Optional scalar result renders (`constSomeF32`,
+  `makeF32`: `return ?`). Completeness. Status: open.
 - **shared-resume-funclet-header** (what the shared-resume-funclet-slots fix left; 2026-12-06, `libSharedResume.opt.dylib`). A resume funclet another function's thunk branches into still carries the header `entered when the await in 0x… returns` for its own chain alone, and its chain's last await still binds a name (`let awaited3 = await echo(?)`) nothing reads. Diagnostics: the header should name the other way in.
 - **two-word-result-other-callees** (what the signatureless-two-word-result fix left; 2026-12-06, measured on the release build before it was narrowed). A stripped callee (`sub_…`), a Swift callee with no signature and an outlined fragment whose callers read x1 still print x0 as the whole call: `swift_unexpectedError(r0, …)` with `r0 = sub_3844(…)` in `libF3Errors.Osize.dylib`, where the callee returns a box in x0 and a value pointer in x1. Covering them all changed 631 structured lines in 37 inputs, some for the worse (a String getter's two words stopped pairing). Also open: a caller that passes x1 straight to its next call is not counted as reading it.
 - **copy-returned-dest-alias** (soundness in hand-assembled bodies only; source: sprint #108 agent, reproduced by the agent, not by the integrator; 2026-12-06 on 48b85cbb). `initializeWithCopy` returns its destination, and the tracer holds that x0 as an opaque call result. A destroy handed it after a proved copy into the result leaves `return result` over a destroyed buffer (`copyRetAliasDestroy`, and through a helper or a saved register). swiftc passes the returned x0 on (`touched<A>` at -O) but no compiled function was found that destroys through it. Proposed `fix-alias.diff` in `agents/sprint108/`: x0 after a proved result copy is the result pointer.
