@@ -63,7 +63,7 @@ results do not replace previously recorded release performance measurements.
 
 ## 2026-12-06: a merged generic specialization is seeded from its first original
 
-**FIXED** (this commit; sprint #98, C07-d, second of two behaviours;
+**FIXED** (9ac22ee2; sprint #98, C07-d, second of two behaviours;
 reproduced and proposed by a read-only agent, built and verified by the
 integrator). Function merging keeps the first original's body under its
 symbol plus `Tm`, with that function's parameters and then one for each
