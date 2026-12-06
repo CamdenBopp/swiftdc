@@ -708,6 +708,13 @@ public struct DisassembledFunction: Sendable {
     /// and its printed list calls that a Double.
     var layoutName: String? {
         if case .proven(let layout) = specializationClause { return layout.signature }
+        // A merged specialization's body is its first original's, with
+        // that one's formals in their registers. Only the body reads
+        // this: a call to it passes more than the list.
+        if let analysisName,
+           let merged = Self.mergedSpecializationSignature(symbol: symbol, printedName: analysisName) {
+            return merged
+        }
         return analysisName
     }
     var analysisDisplayName: String { analysisName ?? symbol }

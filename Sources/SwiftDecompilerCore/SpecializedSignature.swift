@@ -114,6 +114,47 @@ extension DisassembledFunction {
 
     private static let parsedClauses = Mutex<[String: (printed: String, clause: SpecializationClause)]>([:])
 
+    /// The substituted signature of the specialization a `merged` body was
+    /// made from. Function merging keeps the first original's body under
+    /// its symbol plus `Tm`, with that function's parameters and then one
+    /// for each constant the originals differed in (`mergeWithParams`,
+    /// swift/lib/LLVMPasses/LLVMMergeFunctions.cpp). So `merged generic
+    /// specialization <Swift.Double> of M.scaleA<A where A: M.Scalable>(A,
+    /// Swift.Int) -> Swift.Int` takes a Double in d0 and an Int in x0, as
+    /// `M.scaleA(Swift.Double, Swift.Int) -> Swift.Int` says, and its
+    /// printed `(A, Swift.Int)` seeded nothing.
+    ///
+    /// For the body's own entry only. It is no `SpecializationClause`: a
+    /// call passes the appended words too, and is not laid out from this
+    /// list. Proven only for a merge over one specialization whose clause
+    /// drops and reorders nothing, of a function that captures nothing.
+    static func mergedSpecializationSignature(symbol: String, printedName: String) -> String? {
+        guard printedName.hasPrefix("merged ") else { return nil }
+        if let known = parsedMergedSignatures.withLock({ $0[symbol] }) {
+            return known.printed == printedName ? known.signature : nil
+        }
+        var mangled = Substring(symbol)
+        if mangled.hasPrefix("_$s") { mangled = mangled.dropFirst() }
+        guard mangled.hasPrefix("$s"), let global = try? demangleAsNode(String(mangled)), global.kind == .global
+        else { return nil }
+        let parts = Array(global.children)
+        var signature: String?
+        // The printed name's `merged ` is the first part. A clause that
+        // drops, reorders or adds a capture renumbers, and is declined.
+        // So is a local function: what it captured follows its formals,
+        // and its list does not have that.
+        if parts.count == 3,
+           let layout = layout(of: parts[2], under: [parts[1]]), layout.printedIndices.isEmpty,
+           !isLocalFunctionName(layout.signature) {
+            signature = layout.signature
+        }
+        let parsed = (printed: global.print(using: .default), signature: signature)
+        parsedMergedSignatures.withLock { $0[symbol] = parsed }
+        return parsed.printed == printedName ? signature : nil
+    }
+
+    private static let parsedMergedSignatures = Mutex<[String: (printed: String, signature: String?)]>([:])
+
     private static func parseClause(of global: Node) -> SpecializationClause {
         let parts = Array(global.children)
         guard parts.count >= 2, let entity = parts.last else { return .absent }

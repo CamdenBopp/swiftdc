@@ -2122,3 +2122,7 @@ echo "==> members an extension adds to Double, Float and Float16, called with a 
 $SWIFTC -parse-as-library -Onone -emit-library -module-name FloatSelf floatself.swift -o libFloatSelf.Onone.dylib
 $SWIFTC -parse-as-library -O -emit-library -module-name FloatSelf floatself.swift -o libFloatSelf.O.dylib
 $SWIFTC -parse-as-library -Osize -emit-library -module-name FloatSelf floatself.swift -o libFloatSelf.Osize.dylib
+
+echo "==> two generic wrappers that differ in a constant, specialized for Double and merged: the merged specialization's own entry (mergedspec.swift, -O and -Osize)"
+$SWIFTC -parse-as-library -O -emit-library -module-name MergedSpec mergedspec.swift -o libMergedSpec.opt.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name MergedSpec mergedspec.swift -o libMergedSpec.size.dylib

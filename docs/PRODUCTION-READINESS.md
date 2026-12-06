@@ -61,6 +61,44 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-06: a merged generic specialization is seeded from its first original
+
+**FIXED** (this commit; sprint #98, C07-d, second of two behaviours;
+reproduced and proposed by a read-only agent, built and verified by the
+integrator). Function merging keeps the first original's body under its
+symbol plus `Tm`, with that function's parameters and then one for each
+constant the originals differed in. `merged generic specialization
+<Swift.Double> of MergedSpec.scaleA<A where A: MergedSpec.Scalable>(A,
+Swift.Int) -> Swift.Int` prints the unspecialized list, which seeded
+nothing, so in `libMergedSpec.opt` its five calls read
+`Double.scaled(?)`. Its registers are those of `scaleA(Swift.Double,
+Swift.Int)`: the Double in d0, the Int in x0, and the appended constant
+in x1 (part 1). The body now reads
+`scaled((scaled(arg2) ^ arg1))`, `scaled((arg1 + (arg1 << 1)))`,
+`scaled((arg1 + 7))` and `scaled((arg1 - 11))`, as the source computes.
+At -Osize the first call reads `scaled(arg2)`; the rest go through an
+outlined fragment and are unchanged.
+
+`mergedSpecializationSignature` answers only for the body's own entry,
+only where the clause drops and reorders nothing, and not for a local
+function, whose captures follow its formals. The first version without
+that last condition changed a real function: in the toolchain's
+libSwiftIfConfig a merged specialization of the local `tryApply #1`
+lost its true `swift_getAtKeyPath(local_70, arg0)`. A call to a merged
+body is laid out as before.
+
+Blast radius against f776a721's binary: the body in `libMergedSpec.opt`
+(nine lines) and one line in `.size`, per text view. No toolchain dylib
+changed. Cost +0.11% instructions.
+
+Verified: `aMergedSpecializationReadsItsFirstOriginalsFormalsIfPresent`,
+`aMergedSpecializationReadsItsConstantAtOsizeIfPresent`,
+`onlyAMergeOverOneWholeGenericSpecializationHasASignature`. Six
+mutations killed: the `merged` prefix unchecked, a renumbering layout
+accepted, a local function accepted, the printed name unchecked on the
+first answer and from the memo, `layoutName` ignoring the list. Three
+guards no test could kill were removed. Suite 2,836 passed.
+
 ## 2026-12-06: a float's extension member takes its formals only
 
 **FIXED** (f776a721; `float-receiver-stale-argument`, found while
