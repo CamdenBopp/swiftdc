@@ -29,9 +29,10 @@ private func lastStatements(in image: String) async throws -> [String: String]? 
     // Only the bound parameter of the two.
     #expect(plain["firstOfTwo"] == "return arg0")
     // By address: an unconstrained parameter, and the unbound one of a
-    // clause that binds another.
-    #expect(plain["identityAny"] == "return ?")
-    #expect(plain["secondOfTwo"] == "return ?")
+    // clause that binds another. Never x0: the buffer its own copy
+    // witness filled (CopyResultTests).
+    #expect(plain["identityAny"] == "return result")
+    #expect(plain["secondOfTwo"] == "return result")
     // A superclass in the image binds its parameter too. A class-only
     // protocol is not read as a bound.
     #expect(plain["identityNode"] == "return arg0")

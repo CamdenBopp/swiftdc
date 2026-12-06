@@ -950,12 +950,12 @@ private let indirectFixture = "Fixtures/Sample/libIndirect.dylib"
     #expect(!onone.contains("return arg0"))
 }
 
-/// Negative: a result pointer that escapes into a call argument (a generic
-/// result written by the value witness) or a result with no stored-property
+/// A generic result written by its own copy witness is the buffer, never
+/// the argument in x0 (CopyResultTests). A result with no stored-property
 /// layout (an existential) explicitly declines its result.
 @Test func declinesEscapedOrUnlaidOutIndirectResultIfPresent() async throws {
     guard let generic = try await reconstructionPseudo("identity<", in: indirectFixture) else { return }
-    #expect(generic.contains("return ?"))
+    #expect(generic.contains("return result"))
     #expect(!generic.contains("return arg0"))
     for fixture in [indirectFixture, "Fixtures/Sample/libIndirect.opt.dylib"] {
         guard let existential = try await reconstructionPseudo("asAny", in: fixture) else { continue }

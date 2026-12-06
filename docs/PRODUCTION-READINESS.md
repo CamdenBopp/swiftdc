@@ -61,6 +61,58 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-06: a generic result filled by its own copy witness is returned
+
+**FIXED** (this commit; sprint #96, O05-a; reproduced and proposed by a
+read-only agent, built and verified by the integrator). At -Onone a
+function that returns a bare generic parameter fills its result buffer
+with one `initializeWithCopy` through that parameter's witness table,
+and the `ret` read `return ?`: the witness call took the result pointer
+and poisoned the buffer like any call. `duplicate<A>(A) -> A` in
+`libCopyResult.Onone.dylib`:
+
+    initializeWithCopy value witness for A(&result, arg0)
+    return ?
+
+now ends `return result`. The storage is named, not the source: the
+source can change after the copy.
+
+The tracer accepts the call only where the target is `[[M - 8] + 0x10]`
+of a generic parameter's metadata `M`, x2 is that same `M`, x0 is the
+whole incoming result pointer, no other argument is a result pointer,
+and the buffer holds nothing yet (`IndirectResultExit.copyInitialized`).
+A later store or call through the pointer poisons as before. The
+renderer prints the return only where the witness is the declared
+result type's own (`copyWitnessCoversResult`).
+
+Blast radius against ed3d3fbe's binary: 22 returns in ten images, each
+`return ?` to `return result` in every view (44 lines per text view, 88
+JSON). Every one is a function whose result type is the witness's type
+and whose witness destination is `&result`: `generic` in both
+`libX8EntryResults.Onone` builds, `Indirect.identity`, four `GenericSelf`
+methods, `GenericResult.copy`, `second` and `marked`, `GenExLib.gId`,
+`DroppedArgs.genericResult`, seven `ClassFulfill` functions, and
+`ClassArchetype.identityAny` and `secondOfTwo`. Three older tests pinned
+`return ?` for three of these and were updated. Cost -0.04%
+instructions.
+
+Open: a copy into a local buffer (`localRound`, `box`, `one`), the
+caller's read of the buffer (`callDuplicate`, O05-f), and
+`twice<A>(A) -> (A, A)`.
+
+Verified: `aResultFilledByItsOwnCopyWitnessIsReturnedIfPresent`,
+`aCopyWitnessFillsTheResultOnlyThroughItsOwnTypeIntoTheWholeEmptyBuffer`
+(seven hand-assembled variants),
+`onlyTheResultTypesOwnCopyWitnessCoversTheResult`,
+`aCopyWitnessForAnotherTypeLeavesTheReturnDeclinedIfPresent`
+(`copyresult_other.s`). 15 mutations killed: x0 escaping, the buffer not
+filled, any metadata operand, another witness slot, a buffer with
+contents, a field as destination, a result pointer as source, metadata
+of any kind, stack arguments escaping, the frame kept across the
+witness, the exit not recorded, any witness type, the type check
+skipped, the render off. Three guards no test could kill were removed
+as redundant. Suite 2,830 passed.
+
 ## 2026-12-05: a thin clone reads its self after the formals
 
 **FIXED** (ed3d3fbe; sprint #94, C07-c; reproduced and proposed by a

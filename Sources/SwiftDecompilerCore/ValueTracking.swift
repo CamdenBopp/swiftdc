@@ -403,6 +403,13 @@ public struct IndirectResultExit: Equatable, Sendable {
     /// Set when the whole buffer was filled by the call at this site (the caller
     /// forwarded its own x8 to a callee proven to write through it).
     public var whole: UInt64? = nil
+    /// Set when the whole buffer was initialized by the `initializeWithCopy`
+    /// value witness called at this site, with the incoming result pointer
+    /// as its destination and nothing known in the buffer before. It says
+    /// the storage is initialized, never what value it holds: the source
+    /// can change after the copy. The witness's type is the consumer's to
+    /// compare with the declared result.
+    public var copyInitialized: UInt64? = nil
     /// Byte offset → the store reaching the exit. Partial on purpose: a field
     /// stored on only one path is absent, and the consumer must decline.
     public var stores: [Int: Store] = [:]
@@ -1916,7 +1923,7 @@ public struct ValueTracer: Sendable {
                 }
                 if insn.controlFlow == .return {
                     let exit = Self.indirectResultExit(registers)
-                    if exit.poisoned || exit.whole != nil || !exit.stores.isEmpty {
+                    if exit.poisoned || exit.whole != nil || exit.copyInitialized != nil || !exit.stores.isEmpty {
                         result.exitIndirectResults[insn.address] = exit
                     }
                 }
@@ -2551,6 +2558,11 @@ public struct ValueTracer: Sendable {
             }
             let handledAsMemoryHelper = memory == nil && call.knownArityApplies && call.namedABIContract
                 && applyMemoryHelper(callee: call.callee, site: site, into: &registers)
+            // `initializeWithCopy(dest, src, T)` through T's own value
+            // witness table, with this function's result pointer as dest.
+            let initializesResultByCopy = memory == nil
+                && Self.copyWitnessInitializesResult(
+                    target: Self.indirectTarget(of: insn, in: beforeCall), site: site, in: beforeCall)
             let borrowsSuperHeader = call.namedABIContract && call.callee == "objc_msgSendSuper2"
             // `objc_storeStrong(id *location, id value)` (objc4 NSObject.mm)
             // retains `value`, stores it at `*location` and releases the
@@ -2591,6 +2603,10 @@ public struct ValueTracer: Sendable {
                         // result buffer forwarded to its producer. Other
                         // argument/context aliases can escape independently.
                         if location == .x(8), Self.isResultPointer(value) { continue }
+                        // The copy witness initializes its destination and
+                        // keeps no copy of the address: the buffer is filled
+                        // below (`applyCallToResultBuffers`), not poisoned.
+                        if location == .x(0), initializesResultByCopy { continue }
                         // The bound Super2 entry loads the receiver and the
                         // class from the `objc_super` header and replaces
                         // x0 with that receiver before it reaches any IMP
@@ -2652,7 +2668,8 @@ public struct ValueTracer: Sendable {
                 // reads them. A word nothing stored (the padding in front of
                 // a 16-byte-aligned argument, a store that is not modelled)
                 // does not end them, and neither does a count of words.
-                if !call.passesNoStackArguments, case .frame(let base)? = registers[.sp] {
+                // A witness takes its three operands in registers.
+                if !call.passesNoStackArguments, !initializesResultByCopy, case .frame(let base)? = registers[.sp] {
                     for value in Self.possibleStackArguments(from: base, in: registers, saveSlots: facts.frame.saveSlots) {
                         Self.markEscape(value, into: &registers, keepingProjected: keepsProjectedInputs,
                                         keepingContextBorrowed: borrowsContextInputs)
@@ -2718,7 +2735,10 @@ public struct ValueTracer: Sendable {
                 }
                 if !argumentObjectFields.isEmpty { invalidateArgumentFieldAliases(in: &registers) }
             }
-            if !handledAsMemoryHelper { applyCallToResultBuffers(insn, site: site, into: &registers) }
+            if !handledAsMemoryHelper {
+                applyCallToResultBuffers(insn, site: site, initializesResultByCopy: initializesResultByCopy,
+                                         into: &registers)
+            }
             // Snapshot after memory/field invalidation: an unchanged register
             // does not make a symbolic field alias current after a store.
             var unwrittenResults = insn.branchTarget.flatMap { calleeUnwrittenResults[$0] } ?? []
@@ -3325,6 +3345,7 @@ public struct ValueTracer: Sendable {
         var exit = IndirectResultExit()
         exit.poisoned = registers[resultPoisonKey] != nil
         if case .callResult(let site)? = registers[resultWholeKey] { exit.whole = site }
+        if case .loadedFrom(.callResult(let site), offset: 0)? = registers[resultWholeKey] { exit.copyInitialized = site }
         for (key, value) in registers {
             guard let location = resultOffset(from: key) else { continue }
             exit.stores[location.offset] = IndirectResultExit.Store(bytes: location.bytes, value: value)
@@ -3398,6 +3419,28 @@ public struct ValueTracer: Sendable {
         }
     }
 
+    /// Whether a call is `initializeWithCopy(dest, src, T)` loaded from the
+    /// value witness table of a generic parameter's metadata (`ldur x8, [T,
+    /// #-8]; ldr x8, [x8, #0x10]; blr x8`, ValueWitness.def), passed that
+    /// same metadata as T, with the function's whole incoming result pointer
+    /// as dest. The witness leaves dest initialized and src valid. Declined
+    /// when the buffer already has contents (a store, a fill, a poison: a
+    /// copy witness needs an uninitialized destination), when a field of the
+    /// result is the destination, and when any other argument register
+    /// holds a result pointer (an overlapping source, or a stale alias).
+    private static func copyWitnessInitializesResult(
+        target: AbstractValue?, site: CallSite, in registers: State
+    ) -> Bool {
+        guard case .loadedFrom(.loadedFrom(let metadata, offset: -8), offset: 0x10)? = target,
+              case .genericMetadata = metadata,
+              site.arguments.count >= 3, site.arguments[0] == .indirectResultPointer,
+              site.arguments[2] == metadata,
+              !site.arguments.dropFirst().contains(where: { isResultPointer($0) }),
+              !hasResultContents(registers)
+        else { return false }
+        return true
+    }
+
     /// What a call does to the result buffers in play:
     ///
     /// - The caller's OWN result pointer in an argument register escapes (the
@@ -3412,7 +3455,20 @@ public struct ValueTracer: Sendable {
     ///   writes its result there: those slots become words of the call's result
     ///   when the size is known. (The escaped-local invalidation in `transfer`
     ///   has already forgotten the slots any callee could have written.)
-    private func applyCallToResultBuffers(_ insn: Instruction, site: CallSite, into registers: inout State) {
+    private func applyCallToResultBuffers(
+        _ insn: Instruction, site: CallSite, initializesResultByCopy: Bool = false, into registers: inout State
+    ) {
+        // A proved copy witness wrote one whole value of its type at the
+        // result pointer and returned that pointer. The buffer is what the
+        // returned pointer addresses, which is no callee's x8 result
+        // (`.callResult` under this key). x8 is no input of a witness, so a
+        // result pointer left there is not forwarded. The buffer can lie in
+        // the caller's frame, as for any store through the pointer.
+        if initializesResultByCopy {
+            Self.forgetCallerOwnedFrame(into: &registers)
+            registers[Self.resultWholeKey] = .loadedFrom(.callResult(insn.address), offset: 0)
+            return
+        }
         // Only the argument registers can hand the pointer to a callee: Swift
         // never passes an indirect-result address on the stack, so a spill of
         // it at `[sp]` (which the snapshot speculatively lists as a possible

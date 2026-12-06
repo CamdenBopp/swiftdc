@@ -11637,6 +11637,16 @@ public struct Disassembler: Sendable {
         return (.swiftValueInstance(seededRegisters: seeds), true)
     }
 
+    /// Whether a copy witness that filled the whole result buffer is the
+    /// declared result type's own: `initializeWithCopy value witness for
+    /// A` in a function returning `A`. A witness for another type (the
+    /// one field of a `One<A>`) covers an extent nothing here proves, and
+    /// a call this stage gave no name proves none.
+    static func copyWitnessCoversResult(callee: String?, resultType: String?) -> Bool {
+        guard let callee, let resultType else { return false }
+        return callee == "initializeWithCopy value witness for \(resultType)"
+    }
+
     /// The entry convention of a function signature specialization that
     /// changed the ownership of a class method's `self` and kept it.
     /// FunctionSignatureOpts gives a clone whose `self` it modified the
@@ -16671,6 +16681,18 @@ public struct Disassembler: Sendable {
         /// when nothing about the buffer is provable there.
         func indirectReturn(at address: UInt64) -> (rendered: String, consumedValues: [AbstractValue])? {
             guard let exit = analysis.exitIndirectResults[address], !exit.poisoned else { return nil }
+            // The whole buffer was initialized by a copy witness for the
+            // declared result type itself: the storage is named, as
+            // `&result` names it at the witness call, which stays a
+            // statement. A witness for another type covers some other
+            // extent, and one this stage did not name proves none.
+            if let site = exit.copyInitialized {
+                // A store through the pointer after the copy poisons the
+                // buffer, so the copy is all there is.
+                guard Self.copyWitnessCoversResult(callee: calleeByAddress[site], resultType: returnTypeName)
+                else { return nil }
+                return ("result", [])
+            }
             // The whole buffer is one callee's result: `return callee(args)`.
             let wholeSite: UInt64? = exit.whole != nil && exit.stores.isEmpty
                 ? exit.whole : wholeCallResult(from: exit.stores)

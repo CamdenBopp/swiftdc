@@ -2110,3 +2110,7 @@ done
 
 echo "==> a signature-optimized method whose re-owned self is an ordinary argument after the formals, with Dead, Exploded, struct and throwing controls (thinself.swift, -O)"
 $SWIFTC -O -emit-library -module-name ThinSelf thinself.swift -o libThinSelf.O.dylib
+
+echo "==> a generic result filled by one initializeWithCopy through T's own witness table, and a Box<T> control (copyresult.swift, -Onone)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name CopyResult copyresult.swift -o libCopyResult.Onone.dylib
+$CLANG -arch arm64 -dynamiclib copyresult_other.s -o libCopyResultOther.dylib
