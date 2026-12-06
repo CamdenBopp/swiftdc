@@ -63,7 +63,7 @@ results do not replace previously recorded release performance measurements.
 
 ## 2026-12-06: an untyped C exit names the fixed object its register loads
 
-**FIXED** (this commit; delivered by Codex as `objc-literals/return-yes`
+**FIXED** (2639b4be; delivered by Codex as `objc-literals/return-yes`
 01, integrated unchanged; the repository blast radius is the
 integrator's). A C function with no signature ends `return // x0 = …`,
 what the register holds at `ret`. `isCallFreeValue` refused a `.loaded`
