@@ -2107,3 +2107,6 @@ echo "==> an awaited typed-throws callee whose error goes through a buffer: five
 for opt in Onone O Osize; do
   $SWIFTC -parse-as-library -$opt -emit-library -module-name IndirectTypedAwait indirecttypedawait.swift -o libIndirectTypedAwait.$opt.dylib
 done
+
+echo "==> a signature-optimized method whose re-owned self is an ordinary argument after the formals, with Dead, Exploded, struct and throwing controls (thinself.swift, -O)"
+$SWIFTC -O -emit-library -module-name ThinSelf thinself.swift -o libThinSelf.O.dylib

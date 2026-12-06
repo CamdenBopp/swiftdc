@@ -2544,6 +2544,14 @@ public struct Disassembler: Sendable {
         } else {
             nil
         }
+        // A clone that re-owned a class method's `self` is thin: `self`
+        // follows the formals in the general registers and x20 is the
+        // caller's own (`thinRetainedSelfEntry`).
+        let thinSelf = objcMethod == nil && symbolEntry == nil && !isResumeFunclet && instanceSelfTypeName == nil
+            ? Self.thinRetainedSelfEntry(
+                ordinaryEntry, of: function, classTypeIndex: context.classTypeIndex,
+                provenArgumentReads: context.registerSummaries[function.startAddress]?.provenArgumentReads ?? [])
+            : nil
         // Isolation is absent from the mangled signature. Even without
         // grouping (analyzeEach), x0 may be a formal or the leading actor.
         let hasAsyncEntryABI = !isResumeFunclet && (function.asyncFunclet?.isEntry == true
@@ -2562,7 +2570,7 @@ public struct Disassembler: Sendable {
         // A merged function takes its originals' formals and then one
         // word for each constant they differed in.
         let mergedEntry = Self.mergedInputEntry(
-            ordinaryEntry, name: function.analysisName ?? "", formals: Self.formalCount(of: function),
+            thinSelf?.entry ?? ordinaryEntry, name: function.analysisName ?? "", formals: Self.formalCount(of: function),
             provenArgumentCount: context.registerSummaries[function.startAddress]?.provenArgumentCount ?? 0,
             isAsync: isAsyncBody)
         let closureEntry = Self.closureContextEntry(
@@ -2590,7 +2598,7 @@ public struct Disassembler: Sendable {
             ? nonsendingEntry ?? (takesNoIsolationPrefix ? metatypeEntry.entry
                                   : Self.asyncEntryParameterConvention(metatypeEntry.entry))
             : metatypeEntry.entry
-        let selfTypeName = instanceSelfTypeName ?? (metatypeEntry.seeded ? metatypeSelf : nil)
+        let selfTypeName = instanceSelfTypeName ?? thinSelf?.typeName ?? (metatypeEntry.seeded ? metatypeSelf : nil)
         let fieldMap: FieldMap? = if let objcMethod, !objcMethod.isClassMethod {
             context.objcIndex.fieldMaps[objcMethod.className]
         } else if let className = objcMethod == nil ? Self.objcClassName(fromSymbol: function.symbol) : nil {
@@ -2599,6 +2607,10 @@ public struct Disassembler: Sendable {
             context.objcIndex.fieldMaps[className]
         } else if let valueSelf {
             valueSelf.fieldMap
+        } else if let thinSelf {
+            // The clone's own name is no instance member, so the map is
+            // looked up by the type its original names, qualified.
+            context.fieldMaps[thinSelf.qualifiedType]
         } else {
             classSelfTypeName.flatMap {
                 Self.selfFieldMap(of: function, simpleName: $0, fieldMaps: context.fieldMaps)
@@ -2614,6 +2626,9 @@ public struct Disassembler: Sendable {
             classTypeIndex: context.classTypeIndex)
         let chainSlots = context.asyncChainSlots[function.startAddress] ?? [:]
         let classArguments: [Int: (type: String, map: FieldMap)] = if case .swiftFunction(let scalarArguments, _, _, _, _)? = entry {
+            Self.classArguments(of: function, scalarArguments: scalarArguments, index: context.classParameterFields)
+        } else if thinSelf != nil, case .swiftFunction(let scalarArguments, _, _, _, _)? = ordinaryEntry {
+            // The formals of a thin clone are where they were.
             Self.classArguments(of: function, scalarArguments: scalarArguments, index: context.classParameterFields)
         } else {
             [:]
@@ -11622,6 +11637,70 @@ public struct Disassembler: Sendable {
         return (.swiftValueInstance(seededRegisters: seeds), true)
     }
 
+    /// The entry convention of a function signature specialization that
+    /// changed the ownership of a class method's `self` and kept it.
+    /// FunctionSignatureOpts gives a clone whose `self` it modified the
+    /// thin representation (`shouldModifySelfArgument`,
+    /// FunctionSignatureOpts.cpp), so the clone has no swiftself: `self`
+    /// is its last ordinary parameter, in the general register after the
+    /// formals', and x20 is whatever the caller left there. `<Arg[1] =
+    /// Owned To Guaranteed> of Node.scaled(Swift.Int) -> Swift.Int` takes
+    /// `n` in x0 and the object in x1 (`mov x19, x1; ldr x8, [x19, #0x10]`),
+    /// and with x1 unseeded its `weight &* 7 &+ n` read `return ?`.
+    ///
+    /// Nil unless every link holds:
+    ///
+    /// - the name is one such specialization of a method itself (the name
+    ///   of a clone of a clone, or of a merged body, has no self type and
+    ///   no formal count to read);
+    /// - its clause is ownership changes only (a `Dead` moves registers,
+    ///   an `Exploded` self is fields, not an object), one of them on the
+    ///   argument right after the formals, which is `self`, and none past
+    ///   it;
+    /// - the `Arg[n]` count the formals alone (`formalCountWhenArgumentsAreItsFormals`:
+    ///   synchronous, a direct result, no typed error, no tuple formal),
+    ///   and the method does not throw;
+    /// - the type is a class by metadata, so `self` is one reference (a
+    ///   one-word struct's thin `self` is its field's value, and an
+    ///   address-only one's an address);
+    /// - the ordinary convention placed every formal in one register, so
+    ///   the general registers the formals take are known;
+    /// - the body reads that next register before writing it.
+    static func thinRetainedSelfEntry(
+        _ ordinary: MethodEntryConvention?, of function: DisassembledFunction,
+        classTypeIndex: ClassTypeIndex, provenArgumentReads: RegisterSet
+    ) -> (entry: MethodEntryConvention, qualifiedType: String, typeName: String)? {
+        let prefix = "function signature specialization <"
+        guard isSwiftMangled(function.symbol), let name = function.analysisName, name.hasPrefix(prefix),
+              let end = name.range(of: "> of ")
+        else { return nil }
+        let clause = name[name.index(name.startIndex, offsetBy: prefix.count) ..< end.lowerBound]
+        let original = String(name[end.upperBound...])
+        guard movesOnlyDeadOrReownedArguments(clause), !clause.contains("Dead"),
+              let signature = DisassembledFunction.splitSignature(original), !signature.isThrowing,
+              let formals = formalCountWhenArgumentsAreItsFormals(original),
+              let qualified = qualifiedSelfTypeFromDemangledName(original), classTypeIndex.isClass(qualified),
+              let typeName = selfTypeFromDemangledName(original)
+        else { return nil }
+        let changed = clause.matches(of: /Arg\[(\d+)\]/).compactMap { Int($0.output.1) }
+        guard changed.contains(formals), changed.allSatisfy({ $0 <= formals }) else { return nil }
+        var seeds: [String: AbstractValue] = [:]
+        switch ordinary {
+        case nil where formals == 0: break
+        case .swiftFunction(let scalars, let metadata, let tables, let existentials, let fields)?
+            where metadata.isEmpty && tables.isEmpty && existentials.isEmpty && fields.isEmpty:
+            seeds = scalars.mapValues { .argument($0) }
+        default: return nil
+        }
+        let general = seeds.keys.filter { $0.hasPrefix("x") }.count
+        guard seeds.count == formals, general < generalArgumentRegisterCount,
+              (0 ..< general).allSatisfy({ seeds["x\($0)"] != nil }),
+              provenArgumentReads.contains(general)
+        else { return nil }
+        seeds["x\(general)"] = .selfPointer
+        return (.swiftValueInstance(seededRegisters: seeds), qualified, typeName)
+    }
+
     /// The entry convention of a `merged` function. LLVM's function merging
     /// keeps one body for functions that differ only in constants and
     /// appends a parameter for each difference, so the body has more inputs
@@ -12955,6 +13034,10 @@ public struct Disassembler: Sendable {
         // The register each seeded parameter arrived in.
         let entryArgumentRegisters: [String: Int] = switch entry {
         case .swiftFunction(let map, _, _, _, _)?, .swiftInstance(let map, _, _)?: map
+        // A thin clone's formals (`thinRetainedSelfEntry`), as they were
+        // under the function convention it had before `self` was placed.
+        case .swiftValueInstance(let seeds)? where seeds.values.contains(.selfPointer):
+            seeds.compactMapValues { if case .argument(let index) = $0 { index } else { nil } }
         default: [:]
         }
         /// `values`, the registers from x`first` on, without its trailing run

@@ -61,6 +61,48 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-05: a thin clone reads its self after the formals
+
+**FIXED** (this commit; sprint #94, C07-c; reproduced and proposed by a
+read-only agent, built and verified by the integrator). Function
+signature optimization that re-owns a class method's `self` makes the
+clone thin: `self` is an ordinary argument after the formals and x20 is
+the caller's. `function signature specialization <Arg[1] = Owned To
+Guaranteed> of ThinSelf.Node.scaled(Swift.Int) -> Swift.Int` in
+`libThinSelf.O.dylib` takes `n` in x0 and the object in x1 (`mov x19,
+x1; ldr x8, [x19, #0x10]`), and with x1 unseeded read `return ?`. It
+now reads `return ((arg0 - self.weight) + (self.weight << 3))`, which is
+`weight &* 7 &+ n`.
+
+`thinRetainedSelfEntry` seeds self only where the name proves it: one
+signature specialization whose clause is ownership changes alone, one of
+them on the argument right after the formals and none past it; a
+non-throwing method whose `Arg[n]` count its formals; a type that is a
+class by metadata; every formal placed in one register; and a body that
+reads the next general register. A `Dead` or `Exploded` argument, a
+struct's self and a throwing method keep the decline.
+
+Blast radius against 6bd51a2f's binary: only the new fixture, nine lines
+in `--structured` and `--pseudo`, 34 in the listing, 44 in JSON. Four
+clones gain their source bodies: `scaled`, `total` (`self.weight + 19`),
+`two` (`(arg0 - arg1) + self.weight`) and `Open.open` (`arg0 +
+(self.level * 13)`, where an unresolved indirect call was). No clone in
+the swift-syntax dylibs or any other fixture changes. Cost +0.13%
+instructions.
+
+Open: the Double-formal clone `mixed` gets its self in x0 and still ends
+`return ?`, a float conversion the tracer does not follow.
+
+Verified: `aThinCloneReadsItsSelfAfterTheFormalsIfPresent`,
+`aCloneWhoseSelfIsNotOneRetainedObjectNamesNoSelfIfPresent`,
+`aThinSelfNeedsEveryLinkOfItsProof` (ten cases of the proof on a
+hand-built function). 14 mutations killed: self in x20, self at the
+formal count, any type, a Dead allowed, any clause, self not re-owned,
+a change past self, a throwing method, an unread register, the
+no-formals arm, a formal short of the count, no field map, no self
+type, the entry never taken. Two guards no test could kill were
+removed as redundant. Suite 2,826 passed.
+
 ## 2026-12-05: an awaited Int beside a buffered typed error is named
 
 **FIXED in part** (6bd51a2f; sprint #95, E09-b, first of three
