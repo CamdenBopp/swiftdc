@@ -11,6 +11,41 @@ Each entry says: the id and where it came from, when it started, what was
 reproduced and on which binary, the change so far and the files it
 touches, what has been verified, and what is left.
 
+## Sprints #100, #101 and #102: reproduction agents, dispatched 2026-12-06
+
+- #102 (C05-a), reported 2026-12-06 on 2d8786d2: PARTLY, missing renders
+  only. A reabstraction thunk survives only at -Onone; at -O and -Osize
+  it is inlined into a specialization. At -Onone the thunk
+  `$sS2iIgyd_S2iIegnr_TR` has no entry convention and renders an
+  unresolved indirect call and `return ?`, and its forwarder's callee
+  name is cut inside the `from` type by `strippedCallee` (Pseudo.swift),
+  so every thunk reads `reabstraction thunk helper from
+  @callee_guaranteed (?, ?, ?)`. Proposed: the name cut (`fix.diff`,
+  uncompiled), then the forwarder's context and the thunk's entry
+  convention (no diff). Report and repro in `agents/sprint102/` in the
+  session scratchpad. Not started by the integrator.
+- #101 (L05-b), reported 2026-12-06 on 2d8786d2: PARTLY, no wrong render
+  at any level. The entry half already landed (d98fd71c, 1f6e08cb):
+  `split<T>(T, Int) -> (T, Int)` reads `return (result.0, (arg1 + 23))`
+  at -Onone, -O and -Osize. The call half is declined, `Prov.split<A>(?,
+  ?)` and `return ?`, by the `declared-count` layout, and is the same
+  work as sprint #247 (G02-f). Proposed `fix.diff` (uncompiled): lay the
+  formals out from x1 for a one-buffer callee; the return must stay `?`.
+  In `agents/sprint101/`. Not started by the integrator.
+- #100 (O05-b), reported 2026-12-06 on 2d8786d2: PARTLY. Soundness not
+  reproduced: no stale source value renders after a take at any level,
+  nor in hand-assembled bodies (a taken slot reloaded reads `return ?`).
+  The tracer has no take model; a take witness is an ordinary call whose
+  source escapes. Completeness reproduced at -Onone only:
+  `initializeWithTake value witness for A(&result, …)` ends `return ?`
+  where the copy form ends `return result`. `fix.diff` (uncompiled)
+  accepts slot 0x20 and the take's name, but real -Onone shapes stay
+  declined by three other things (two take sites meeting at a join, a
+  spilled result pointer lost under a dynamic allocation, no witness
+  call named for a `~Copyable` parameter), so it changes only a
+  hand-assembled body. In `agents/sprint100/`. Not started by the
+  integrator: low value before those three.
+
 ## Handed to Codex
 
 - Finished Codex deliveries the integrator has not looked at yet: `compiler-objc-async` (`work/objc-async/rebased`), `compiler-objc-behavior`. `compiler-objc-blocks` is still being worked on.

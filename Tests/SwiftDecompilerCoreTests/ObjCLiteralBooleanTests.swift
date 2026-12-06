@@ -46,3 +46,43 @@ func aBoxedBooleanArgumentUsesExactObjectBindIfPresent(image: String) async thro
         #expect(body.contains("take:__kCFBooleanTrue") && !body.contains("@YES"), Comment(rawValue: body))
     }
 }
+
+/// No C signature proves a source return, but a fixed GOT load still names
+/// what x0 holds at `ret`. The writable slot and similarly named objects do
+/// not become boxed booleans.
+@Test(arguments: ["libObjCLiteralBoolean.Os.dylib", "libObjCLiteralBooleanLegacy.Os.dylib"])
+func aBoxedBooleanFixedLoadNamesTheUnknownCReturnRegisterIfPresent(image: String) async throws {
+    let path = "Fixtures/Sample/\(image)"
+    guard FileManager.default.fileExists(atPath: path) else { return }
+    let functions = try await withStableDependencies {
+        try await Disassembler(preset: .default).disassemble(path: path, functionFilter: "flReturn")
+    }
+    let bodies = Dictionary(uniqueKeysWithValues: functions.map {
+        ($0.displayName, [$0.renderStructured(), $0.renderPseudo()])
+    })
+    for (name, literal) in [("_flReturnYes", "@YES"), ("_flReturnNo", "@NO")] {
+        for body in try #require(bodies[name]) {
+            #expect(body.contains("return // x0 = \(literal)"), "\(image) \(name):\n\(body)")
+        }
+    }
+    for name in ["_flReturnPointerVariable", "_flReturnOther", "_flReturnWritableSlot",
+                 "_flReturnPointerRaw", "_flReturnOtherRaw", "_flReturnWritableRaw"] {
+        for body in try #require(bodies[name]) {
+            #expect(!body.contains("@YES") && !body.contains("@NO"), "\(image) \(name):\n\(body)")
+        }
+    }
+}
+
+@Test func aSameNamedOtherLibraryReturnIsNoBoxedBooleanIfPresent() async throws {
+    let path = "Fixtures/Sample/libObjCLiteralBooleanOther.Os.dylib"
+    guard FileManager.default.fileExists(atPath: path) else { return }
+    let functions = try await withStableDependencies {
+        try await Disassembler(preset: .default).disassemble(path: path, functionFilter: "flReturnImpostor")
+    }
+    for name in ["_flReturnImpostor", "_flReturnImpostorRaw"] {
+        let function = try #require(functions.first { $0.displayName == name })
+        for body in [function.renderStructured(), function.renderPseudo()] {
+            #expect(!body.contains("@YES") && !body.contains("@NO"), Comment(rawValue: body))
+        }
+    }
+}

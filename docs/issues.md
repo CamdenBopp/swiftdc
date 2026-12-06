@@ -166,3 +166,13 @@ was reproduced.
 - onone-local-address-argument: at -Onone a call that takes the address of a local prints `(?)` where c7903f8 named the local: `Sequence.contains(local_39)` and `Collection.firstIndex(of:)(local_50)` in the collections corpus, `init(local_40)` in noncopyable `boxInt`, and the name, priority buffer, closure and context of four `Task.init` / `Task.detached` calls in actors (three of the four old lists were checked right against the disassembly by the scorer). No score moved. The commit that did it is not identified. Source: the Ghidra re-score of 2026-12-05 (`Tools/ghidra-compare/scores/2026-12-05`). [open, seen in the render diff 2026-12-05 between c7903f8 and efecd5db]
 - nsstring-init-return: `@nonobjc NSString.init(string:)` at strings s3 -Onone ends `return ?` where c7903f8 read `return r0`, true. Outside the scored rows. Source: the same re-score. [open, reported 2026-12-05, not checked by the integrator]
 - big3-stored-byte: `big3` at frames callers -O2 reads `mem8[local_11180 + x8] = ?` where c7903f8 read `= w1`, the argument untouched since entry (`strb w1, [x9, x8]`). Source: the same re-score. [open, reported 2026-12-05, not checked by the integrator]
+
+- `onone-closure-address-as-argument` (found by the sprint #102 agent,
+  2026-12-06, on 2d8786d2; not reproduced by the integrator): in its
+  -Onone reduction a `closure #1` is seeded `x0=arg0` where x0 holds an
+  address. Repro in `agents/sprint102/` in the session scratchpad.
+  Status: open, unverified.
+- `specialized-clone-omits-propagated-function` (same source and date;
+  not reproduced by the integrator): the header comment of a -O clone
+  with a closure-propagated function value omits that argument. Status:
+  open, unverified.

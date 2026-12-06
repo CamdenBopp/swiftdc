@@ -10966,7 +10966,11 @@ public struct Disassembler: Sendable {
         // A run-time sized stack buffer is a frame address like `.frame`:
         // before it had its own case it was frame arithmetic, and a
         // C return that leaves it in x0 read `x0 = (local_20 - …)`.
-        case .immediate, .address, .argument, .argumentField, .selfFieldValue, .frame, .local, .stackBuffer:
+        case .immediate, .address, .loaded, .argument, .argumentField, .selfFieldValue, .frame, .local, .stackBuffer:
+            // The only caller passes a sanitized exit: a surviving load has
+            // a resolver-approved name. Bound objects require an immutable
+            // loader-owned slot. This says what x0 holds, not that an untyped
+            // C function returns it.
             return true
         case .callResult(let site):
             guard let callSites else { return false }

@@ -13,6 +13,7 @@ document, [ABI-SPRINTS.md](ABI-SPRINTS.md)'s status column and `git log`.
 
 | Date | Commit | Closes | Behaviour | Guarded by |
 |---|---|---|---|---|
+| 2026-12-06 | this commit | Codex `objc-literals/return-yes` 01 | An untyped C exit names the fixed object its register loads: `return // x0 = ?` reads `x0 = @YES`, and `x0 = _swiftEmptyArrayStorage` in toolchain dylibs | `aBoxedBooleanFixedLoadNamesTheUnknownCReturnRegisterIfPresent` |
 | 2026-12-06 | `2376c61a` | Codex `arc-snapshot-other-fields` 02 | A by-value self's Int32 entry field is returned at its width across the deinit call: `return ?` reads the 32-bit sum of `entry_self_0` and `arg0`, sign-extended | `otherScalarValueSelfFieldsKeepTheirEntryValuesIfPresent` |
 | 2026-12-06 | `ad4765b2` | Codex `arc-snapshot-other-fields` 01 | A by-value self's Double or Bool field in its own register keeps its entry value across the deinit call: `return ?` reads `return (arg0 + entry_self_8)` | `otherScalarValueSelfFieldsKeepTheirEntryValuesIfPresent`, `onlySeparatelySeededScalarStructFieldsGetEntryBindings` |
 | 2026-12-06 | `9ac22ee2` | sprint #98 (C07-d), part 2 of 2 | A merged generic specialization's body is seeded from its first original's substituted signature: `Double.scaled(?)` reads `scaled((arg1 + 7))`. Not a local function, whose captures follow its formals | `aMergedSpecializationReadsItsFirstOriginalsFormalsIfPresent`, `aMergedSpecializationReadsItsConstantAtOsizeIfPresent`, `onlyAMergeOverOneWholeGenericSpecializationHasASignature` |

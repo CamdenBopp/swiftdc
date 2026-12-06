@@ -11,3 +11,11 @@ extern int __kCFBooleanTrue;
 __attribute__((noinline)) void flPassImpostor(FLOtherSink *sink) {
     [sink take:(__bridge id)(void *)&__kCFBooleanTrue];
 }
+
+__attribute__((noinline)) id flReturnImpostor(void) {
+    return (__bridge id)(void *)&__kCFBooleanTrue;
+}
+
+__attribute__((noinline)) void *flReturnImpostorRaw(void) {
+    return (void *)&__kCFBooleanTrue;
+}

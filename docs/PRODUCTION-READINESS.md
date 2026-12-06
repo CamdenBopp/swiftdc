@@ -61,6 +61,45 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-06: an untyped C exit names the fixed object its register loads
+
+**FIXED** (this commit; delivered by Codex as `objc-literals/return-yes`
+01, integrated unchanged; the repository blast radius is the
+integrator's). A C function with no signature ends `return // x0 = …`,
+what the register holds at `ret`. `isCallFreeValue` refused a `.loaded`
+there, so `_flReturnYes` in `libObjCLiteralBoolean.Os` and the legacy
+build, `adrp x0; ldr x0, [x0, #0x28]; ret` over the GOT slot bound to
+`___kCFBooleanTrue`, read `x0 = ?`. A sanitized exit keeps a load only
+where the resolver names it (an immutable loader-owned slot), and that
+load is now admitted: `x0 = @YES`, `x0 = @NO`. The comment says what x0
+holds, not what the function returns.
+
+Blast radius against 2376c61a's binary, 13 images, 23 exits in the
+structured view, each checked:
+
+- the four literal fixtures: `@YES`, `@NO`, `kCFTypeArrayCallBacks`,
+  and `__kCFBooleanTrue` for the same-named symbol of another library,
+  never `@YES`;
+- `libEmuImage` and `.opcodes`: `_emu_image_bound` reads `x0 = getpid`
+  and `_emu_image_two_imports` `x0 = (getpid ^ getuid)`, the bound
+  pointers the fixture returns;
+- `libAsyncWitness.stripped` and the toolchain's
+  CompilerPluginMessageHandling, IfConfig and ParserDiagnostics, plain
+  and stripped: `_swiftEmptyArrayStorage`, `_swiftEmptySetSingleton`
+  and two protocol witness tables;
+- one body changes shape: `sub_2364c` in the stripped
+  CompilerPluginMessageHandling had two `return // x0 = ?` and now has
+  one labelled `return // x0 = ((r0 == 0) ? _swiftEmptyArrayStorage :
+  r1)` reached by `goto`. The disassembly agrees: `cbz x0` loads the
+  empty storage into x20, the other arm keeps `sub_351ec`'s result
+  there, and both meet at `mov x0, x20`.
+
+Cost +0.04% instructions.
+
+Verified: `aBoxedBooleanFixedLoadNamesTheUnknownCReturnRegisterIfPresent`
+(both -Os images, both views). Codex's one mutation rerun on dev,
+killed: `.loaded` removed from the filter. Suite 2,840 passed.
+
 ## 2026-12-06: a by-value self's Int32 entry field is returned narrow
 
 **FIXED** (2376c61a; delivered by Codex as
