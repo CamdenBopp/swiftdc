@@ -63,7 +63,7 @@ results do not replace previously recorded release performance measurements.
 
 ## 2026-12-07: a static array of constant strings names its elements
 
-**FIXED, Codex `objc-literals/array-literals` 01** (this commit).
+**FIXED, Codex `objc-literals/array-literals` 01** (3493c303).
 Clang emits `@[@"a", @"b"]` as a 24-byte `__objc_arrayobj` record (a
 bind to CoreFoundation's `_OBJC_CLASS_$_NSConstantArray`, a count, a
 rebased pointer into `__objc_arraydata`) over a table of `__cfstring`
