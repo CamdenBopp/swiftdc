@@ -122,6 +122,15 @@ Ranked order from the triage, for the items still listed: s19-1, TASKPRIO, s15-2
 
 ## Found in passing
 
+- **merged-spec-keypath-lost** (Ghidra re-score 2026-12-07 at
+  f5d702d3; bisected with saved binaries to 9ac22ee2, "Seed a merged
+  generic specialization from its first original"). In the corpus's
+  wrappers obs_Osize.dylib, `merged generic specialization <Swift.Int,
+  ()> of obs.Model.withMutation<A, B>(keyPath:_:)` (0xcbc) passed the
+  key path as `ObservationRegistrar.withMutation(of:keyPath:_:)(local_48,
+  arg0, ?)`, true by the assembly (`mov x24, x0` … `mov x1, x24`), and
+  now passes `?`. A completeness regression, no wrong value. Status:
+  open, reproduced at f5d702d3.
 - **audit-invariants** (owner request 2026-12-07, idea from redec's
   `audit.rs`, github.com/Componentopierce/redec, MIT, x86 only). A
   whole-image self-check that counts violations of invariants true of

@@ -132,25 +132,25 @@ or ABI coverage score; the sections below retain the underlying records.
 disassembly. Interface is the parameters and result shown; body is the
 statements and values.
 
-| | swiftdc 3837ea3 | swiftdc 5f012f8 | swiftdc c2d82b6 | swiftdc c7903f8 | swiftdc efecd5db | Ghidra 12.2 |
-|---|---|---|---|---|---|---|
-| Body correct | 671 (26%) | 862 (33%) | 895 (34%) | 921 (35%) | 967 (37%) | 1,414 (54%) |
-| Body partial | 912 (35%) | 990 (38%) | 970 (37%) | 1,154 (44%) | 1,138 (44%) | 382 (15%) |
-| Body wrong | 594 (23%) | 466 (18%) | 448 (17%) | 245 (9%) | 232 (9%) | 769 (30%) |
-| Body declined | 424 (16%) | 283 (11%) | 288 (11%) | 281 (11%) | 264 (10%) | 36 (1%) |
-| Interface correct | 1,734 (67%) | 1,748 (67%) | 1,760 (68%) | 1,776 (68%) | 1,770 (68%) | 2,031 (78%) |
-| Interface wrong | 356 (14%) | 263 (10%) | 256 (10%) | 85 (3%) | 85 (3%) | 260 (10%) |
-| Interface declined | 511 (20%) | 590 (23%) | 585 (22%) | 740 (28%) | 746 (29%) | 309 (12%) |
+| | swiftdc 3837ea3 | swiftdc 5f012f8 | swiftdc c2d82b6 | swiftdc c7903f8 | swiftdc efecd5db | swiftdc f5d702d3 | Ghidra 12.2 |
+|---|---|---|---|---|---|---|---|
+| Body correct | 671 (26%) | 862 (33%) | 895 (34%) | 921 (35%) | 967 (37%) | 976 (38%) | 1,414 (54%) |
+| Body partial | 912 (35%) | 990 (38%) | 970 (37%) | 1,154 (44%) | 1,138 (44%) | 1,129 (43%) | 382 (15%) |
+| Body wrong | 594 (23%) | 466 (18%) | 448 (17%) | 245 (9%) | 232 (9%) | 232 (9%) | 769 (30%) |
+| Body declined | 424 (16%) | 283 (11%) | 288 (11%) | 281 (11%) | 264 (10%) | 264 (10%) | 36 (1%) |
+| Interface correct | 1,734 (67%) | 1,748 (67%) | 1,760 (68%) | 1,776 (68%) | 1,770 (68%) | 1,768 (68%) | 2,031 (78%) |
+| Interface wrong | 356 (14%) | 263 (10%) | 256 (10%) | 85 (3%) | 85 (3%) | 85 (3%) | 260 (10%) |
+| Interface declined | 511 (20%) | 590 (23%) | 585 (22%) | 740 (28%) | 746 (29%) | 748 (29%) | 309 (12%) |
 
-On the six Swift areas alone (1,077 builds) at efecd5db (2026-12-05):
+On the six Swift areas alone (1,077 builds) at f5d702d3 (2026-12-07):
 swiftdc's interface is wrong on 1% and its body on 9%; Ghidra's on 12%
 and 35%. Ghidra's body is correct on 40% there, swiftdc's on 31%. On
 plain C Ghidra is clearly better. The last re-score also found detail
-swiftdc had shown and no longer does (the address of a local as a call
-argument at -Onone); see the method document.
+swiftdc had shown and no longer does (a merged specialization's key-path
+argument, issues.md `merged-spec-keypath-lost`); see the method document.
 
 - Recompute: `Tools/ghidra-compare/tally.py
-  Tools/ghidra-compare/scores/2026-12-05` (and `…/2026-12-03`, `…/2026-11-30`,
+  Tools/ghidra-compare/scores/2026-12-07` (and `…/2026-12-05`, `…/2026-12-03`, `…/2026-11-30`,
   `…/2026-11-13b`, `…/2026-11-13`).
 - Rebuild the corpus and check it is the scored one:
   `Tools/ghidra-compare/corpus/build.sh <dir>` then `corpus/check.sh

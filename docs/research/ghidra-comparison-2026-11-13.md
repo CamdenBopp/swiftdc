@@ -4,8 +4,8 @@ How does swiftdc compare with Ghidra on Swift and Objective-C binaries? Both
 decompiled the same 173 fixture builds, and every user-written function was
 scored against ground truth: 2,601 function builds in twelve ABI areas.
 
-Re-scored twice since, most recently at c2d82b6 on 2026-11-30
-([below](#re-score-at-c2d82b6-2026-11-30)).
+Re-scored several times since, most recently at f5d702d3 on 2026-12-07
+([below](#re-score-at-f5d702d3-2026-12-07)).
 
 The short answer: **swiftdc says far less, and what it says is wrong far less
 often on Swift-specific code; Ghidra recovers far more, and is confidently
@@ -438,3 +438,21 @@ The five cases in [NationalSecurityAgency/ghidra#9741](https://github.com/Nation
 | `scaled()` | `scaled(Gauge param_1)` (body value right, from `in_d0`) | `return (self.scale * Double(self.level))` |
 | `raise(by:)` | a by-value `Gauge param_2` | `self.level = min(self.level + arg0, self.limit)` (as a select) |
 | `Gauge` | 16 bytes, `limit` missing | 20 bytes, `limit: Int32` at 0x10 |
+
+## Re-score at f5d702d3 (2026-12-07)
+
+swiftdc's columns were re-scored on the same pinned corpus at f5d702d3,
+52 commits after efecd5db, for the 22 scored rows whose render changed
+(24 of 5,991 rendered functions changed text). Ghidra's columns are
+copied. 11 rows changed score, 9 up and 2 down: body correct 967 to 976
+of 2,601, body partial 1,138 to 1,129; interface 1770 / 85 / 746 to
+1768 / 85 / 748. Up: `-[Kid scale]` in six objcrt builds reads
+`return ([super scale] * 3.0)`, `-[L addDbl:]` passes `@(3.5)`, and
+`ident` at packs g -Onone returns `result`. Down: `passAddr` and
+`passArrAddr` at globals cglob3 -O0, a true `return // x0 = extVal`
+comment on a void function, which the rubric reads as no result claim.
+A merged `withMutation` specialization outside the scored rows lost its
+true key-path argument at 9ac22ee2 (issues.md
+`merged-spec-keypath-lost`). Tables and counts:
+`Tools/ghidra-compare/scores/2026-12-07/`.
+
