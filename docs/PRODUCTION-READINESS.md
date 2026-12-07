@@ -64,7 +64,7 @@ results do not replace previously recorded release performance measurements.
 ## 2026-12-07: a call to a one-buffer generic tuple function places its formals
 
 **FIXED, Codex `objc-literals/sprint101` 01, sprints #101 L05-b (call
-half) and #247 G02-f** (this commit). A function like `split<T>(_ t: T,
+half) and #247 G02-f** (f2dcd39e). A function like `split<T>(_ t: T,
 _ k: Int) -> (T, Int)` returns its generic element through a buffer in
 x0 and its Int directly, so its formals start at x1 (GenCall.cpp,
 `expandIndirectResults`). The entry half landed earlier (d98fd71c,
