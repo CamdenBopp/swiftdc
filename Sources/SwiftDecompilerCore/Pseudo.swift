@@ -795,10 +795,26 @@ public extension DisassembledFunction {
         symbol.hasPrefix("_") ? String(symbol.dropFirst()) : symbol
     }
 
+    /// A reabstraction thunk's name, under any `merged ` and `partial apply
+    /// forwarder for ` prefixes.
+    static func isReabstractionThunkName(_ name: String) -> Bool {
+        var body = name[...]
+        while true {
+            if body.hasPrefix("merged ") { body = body.dropFirst("merged ".count) }
+            else if body.hasPrefix("partial apply forwarder for ") {
+                body = body.dropFirst("partial apply forwarder for ".count)
+            } else { break }
+        }
+        return body.hasPrefix("reabstraction thunk ")
+    }
+
     /// Drop a demangled name's trailing return clause and argument-label
     /// signature so the recovered `(args)` reads cleanly:
     /// `String.append(_:)` → `String.append`, `Tree.sum()` → `Tree.sum`.
     static func strippedCallee(_ name: String) -> String {
+        // A thunk's first arrow belongs to its source function type. Its
+        // entire demangled name identifies the conversion and its suffix.
+        if isReabstractionThunkName(name) { return name }
         // A suffix names a different function: the `.resume.0` half of a
         // `modify` coroutine is not its ramp. It ends the name, so it comes
         // off before any cut and goes back on after: a property of function

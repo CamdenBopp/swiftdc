@@ -220,7 +220,10 @@ touches, what has been verified, and what is left.
   @callee_guaranteed (?, ?, ?)`. Proposed: the name cut (`fix.diff`,
   uncompiled), then the forwarder's context and the thunk's entry
   convention (no diff). Report and repro in `agents/sprint102/` in the
-  session scratchpad. Not started by the integrator.
+  session scratchpad. The name cut landed 2026-12-07 from Codex's
+  `objc-literals/sprint102` delivery (see [fixed](fixed.md)); the
+  forwarder's context and the thunk's entry convention stay on the
+  sprint row.
 - #101 (L05-b), reported 2026-12-06 on 2d8786d2: PARTLY, no wrong render
   at any level. The entry half already landed (d98fd71c, 1f6e08cb):
   `split<T>(T, Int) -> (T, Int)` reads `return (result.0, (arg1 + 23))`
@@ -250,14 +253,13 @@ touches, what has been verified, and what is left.
   `objc-async/v2` 02 and 03 had already landed (21f3d7ee, 00f09eaf), as
   had `return-yes` and `arc-snapshot-other-fields` 01-02. Not yet
   integrated, in order: `objc-literals`
-  `sprint102`, `strong-ivar`, then the `readiness` and
+  `strong-ivar`, then the `readiness` and
   `readiness-harness` tooling. Sprint #101 was delivered twice with the
   same source change; the `objc-literals` copy (newer base, gates on
   `thrownType == nil`) is the one to take, and the `control-flow-lab`
   copies of #101 and #102 are superseded. `tuple-receiver` is the owner's
   hand delivery and waits on its own.
 - Finished Codex deliveries the integrator has not looked at yet: `compiler-objc-async` (`work/objc-async/rebased`), `compiler-objc-behavior`. `compiler-objc-blocks` is still being worked on.
-- 2026-12-06: sprint #102 first behaviour (a reabstraction thunk's name cut inside its `from` type). Leads in `work/handoff/sprint102`. (Sprint #101/#247's call half landed 2026-12-07.)
 - 2026-12-05: tuple-receiver-element (issues.md), delivery expected in its worktree under `work/control-flow-lab/tuple-receiver/`. The task reached Codex on 2026-12-06, delivered by hand by the owner (base 2c51b820 or later); a Codex subagent is working it beside the ARC goal. Do not work it here.
 
 ## Agent investigations, dispatched 2026-12-04

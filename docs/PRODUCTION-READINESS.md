@@ -61,6 +61,36 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-07: a reabstraction thunk keeps its whole name at a call
+
+**FIXED, Codex `objc-literals/sprint102` 01, sprint #102 C05-a first
+behaviour** (this commit). `strippedCallee` shortens a demangled callee
+at its first ` -> ` to drop the return clause. A reabstraction thunk's
+name is two function types, `from (A) -> B to (C) -> D`, so the cut
+landed inside the source type: every thunk read `reabstraction thunk
+helper from @callee_guaranteed (?, ?, ?)`, the arguments appended to
+half a type, and two different conversions read alike. A name that is a
+reabstraction thunk after any `merged ` and `partial apply forwarder
+for ` prefixes is now kept whole. The fixture `reabstractionname.swift`
+(-Onone; -O and -Osize inline the thunk) reads `… from @callee_guaranteed
+(@unowned Swift.Int) -> (@unowned Swift.Int) to @escaping
+@callee_guaranteed (@in_guaranteed Swift.Int) -> (@out Swift.Int)(?, ?,
+?)`. The arguments and the thunk's own body are untouched: its entry
+convention and the forwarder's context are still open on the sprint row.
+
+Blast radius, 32 lines per text view in 8 files, listing unchanged, all
+a thunk name made whole: libBlockFormal.Onone, libClosureContext,
+libF4.Onone, libReabstractionName.Onone, libTypedThrowsNever (the
+typed-error results now show, `@error @owned TypedThrowsNeverLib.ProbeError`),
+libX8EntryReabstract.Onone, sample.debug and libSwiftParserDiagnostics.
+That last one's forwarder rendered `… @callee_guaranteed ()` before and
+after: its zero-argument list is unchanged, only the name grew.
+libSwiftParser structured changes one line, also a forwarder's thunk
+name (rendered directly with both binaries, since the perf cache keeps
+only hashes). Cost: 10939.2G -> 10928.8G instructions (-0.10%) over
+5,068 renders; libSwiftSyntax structured +0.6%, libSwiftParser +0.5%,
+within budget.
+
 ## 2026-12-07: a call to a one-buffer generic tuple function places its formals
 
 **FIXED, Codex `objc-literals/sprint101` 01, sprints #101 L05-b (call

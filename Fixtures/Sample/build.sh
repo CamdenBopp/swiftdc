@@ -2245,3 +2245,9 @@ for level in Onone O Osize; do
     $SWIFTC -parse-as-library -$level -emit-library -module-name Cli -I . -L . -lTupleCallProvider.$level \
         tuplecall_client.swift -o libTupleCallClient.$level.dylib
 done
+
+echo "==> reabstraction thunk names through a partial apply forwarder (reabstractionname.swift, -Onone, -O and -Osize)"
+for level in Onone O Osize; do
+    $SWIFTC -parse-as-library -$level -emit-library -module-name Repro reabstractionname.swift \
+        -o libReabstractionName.$level.dylib
+done
