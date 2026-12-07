@@ -1369,7 +1369,7 @@ claiming, the JSON never claiming. Suite 2,803 passed.
 
 ## 2026-12-07: an enum field compared with a tag reads as its case
 
-**FIXED in part** (this commit; sweep item s08-1, the equality compares).
+**FIXED in part** (e6dfa6a9; sweep item s08-1, the equality compares).
 `Ship.isSouth()` (`dir == .south`) is `ldrb w8, [x20, #0x10]; cmp w8,
 #2; cset eq` and read `(self.dir & 255) == 2`, raw value 2 to a reader,
 `.east`, at -Onone, -O and -Osize; `argShipIs` read
