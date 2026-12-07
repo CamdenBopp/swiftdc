@@ -63,8 +63,8 @@ results do not replace previously recorded release performance measurements.
 
 ## 2026-12-07: a stack block names its invoke at the call that receives it
 
-**FIXED, Codex `objc-literals/stack-blocks` 01, sprint #186 F11-b** (this
-commit). A block literal that captures is built in the caller's frame:
+**FIXED, Codex `objc-literals/stack-blocks` 01, sprint #186 F11-b** (13d1ff6d).
+A block literal that captures is built in the caller's frame:
 isa (a bind to `__NSConcreteStackBlock`), flags and reserved, invoke,
 descriptor, then the captures. The frame address passed to
 `dispatch_async` or `_Block_copy` rendered as `local_48`. The tracer now
