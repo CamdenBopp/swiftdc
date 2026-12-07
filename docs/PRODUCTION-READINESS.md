@@ -1369,7 +1369,7 @@ claiming, the JSON never claiming. Suite 2,803 passed.
 
 ## 2026-12-07: more imported String methods show their receiver
 
-**FIXED in part** (this commit; issues.md receiver-other-imports).
+**FIXED in part** (d0633153; issues.md receiver-other-imports).
 An imported nonmutating String method takes its receiver's two words
 after its formals. Only `hasPrefix` was marked (d6db18e3), so
 `s.lowercased()` read `Swift.String.lowercased()`, a call of nothing,
