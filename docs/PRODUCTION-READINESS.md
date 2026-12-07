@@ -1367,6 +1367,45 @@ killed: every chain whole, orphans ignored, hint sections ignored, the
 header ignoring the proof, the header always hedging, the JSON always
 claiming, the JSON never claiming. Suite 2,803 passed.
 
+## 2026-12-07: a call to another function's closure names its owner
+
+**FIXED** (this commit; sweep item s07-2, the own-name form).
+A closure callee rendered as its bare `closure #N`, the signature and
+owner cut off. In libSwiftParserDiagnostics, `closure #1 (TokenSyntax)
+-> Swift.Bool in ParseDiagnosticsGenerator.visit(TupleTypeElementSyntax)`
+is one `b` to the body merged under `visit(FunctionParameterSyntax)`'s
+closure #1 and read `merged closure #1 (?)`, its own name: a reader sees
+recursion. In libMergedClosure, second()'s closure read the same of
+first()'s.
+
+A call or branch to a closure that is not the caller's own now names
+the owner: `merged closure #1 in
+CompilerSwiftParserDiagnostics.ParseDiagnosticsGenerator.visit(CompilerSwiftSyntax.FunctionParameterSyntax)(?)`,
+`merged closure #1 in MergedClosure.first()(arg0, arg1, 2002)`. The
+owner is its name up to its signature's arrow, without effects or an
+accessor's property type, and a closure in a closure keeps the chain. A
+closure of the caller or of the caller's own closure chain (its
+closures, a forwarder's, a sibling's) keeps the short name. The owner is
+a typed fact (`Facts.closureOwner`) the statement, condition and binding
+renderers read.
+
+Blast radius against 85dc9495's binary: 464 structured lines in 45
+files, every one a foreign closure now named with its owner. Most are
+the default-argument closures of `precondition` and `fatalError` in
+-Onone fixtures (`let r0 = implicit closure #1 in default argument 1 of
+Swift.precondition(…)()`), then merged closures in libMergedClosure and
+libSwiftParserDiagnostics, forwarders of another function's closure,
+and stdlib specializations. Listing changes only in `let r0 = …` notes.
+Cost -0.13% instructions over 5,072 renders; libSwiftSyntax +0.2%. A
+first version paid 0.8% on libSwiftSyntax `xrefs` for `String.contains`
+on every callee; a byte scan replaced it.
+
+Verified: `aForeignClosureCalleeKeepsItsOwner`,
+`aForeignClosureInAConditionKeepsItsOwnerIfPresent` (new assembly
+fixture foreignclosure.s), `aForeignClosuresBoundResultKeepsItsOwnerIfPresent`,
+`aMergedClosureReadsItsAppendedConstantIfPresent`. Eight mutations
+killed by Tools/mutate.py. Suite 2,920 passed (SWIFTDC_REQUIRE_FIXTURES=1).
+
 ## 2026-12-07: an ordered compare of enum tags lists its cases
 
 **FIXED in part** (85dc9495; sweep item s08-1, the ordered compares).

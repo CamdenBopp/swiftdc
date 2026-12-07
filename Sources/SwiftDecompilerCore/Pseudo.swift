@@ -251,7 +251,7 @@ public extension DisassembledFunction {
             return binding.isEmpty ? "await \(call)" : "let \(binding) = await \(call)"
         }
         let parts = insn.callSelf.map { ["self: \($0)"] + arguments } ?? arguments
-        let call = "\(strippedCallee(insn.calleeDisplayName ?? callee))(\(parts.joined(separator: ", ")))"
+        let call = "\(strippedCallee(insn.calleeDisplayName ?? callee, closureOwner: insn.facts.closureOwner))(\(parts.joined(separator: ", ")))"
         // A suspension point: the tail call is an `await`, and its result is
         // bound to the name the resume funclet reads it under, when proven.
         guard let binding = insn.awaitBinding else { return call }
@@ -811,6 +811,83 @@ public extension DisassembledFunction {
     /// Drop a demangled name's trailing return clause and argument-label
     /// signature so the recovered `(args)` reads cleanly:
     /// `String.append(_:)` → `String.append`, `Tree.sum()` → `Tree.sum`.
+    /// The owner a call to a closure names when the closure is not the
+    /// caller's own: `merged closure #1 (TokenSyntax) -> Swift.Bool in
+    /// G.visit(FunctionParameterSyntax) -> Kind`, branched to from
+    /// `closure #1 … in G.visit(TupleTypeElementSyntax)`, read `merged
+    /// closure #1 (?)`, the caller's own name. The owner is its name up to
+    /// its signature's arrow, `G.visit(FunctionParameterSyntax)`, and a
+    /// closure inside a closure keeps the chain. Nil for a name that is not
+    /// a closure's, and for a closure of the caller or of the caller's own
+    /// owner chain: a function's own closures, and a forwarder's or a
+    /// sibling's, keep their short name.
+    static func foreignClosureOwner(of callee: String, caller: String) -> String? {
+        guard let owner = closureOwnerHead(of: callee) else { return nil }
+        let callerChain = closureParts(of: caller).map { "\($0.closure) in \($0.owner)" } ?? head(of: caller)
+        guard callerChain != owner, !callerChain.hasSuffix(" in \(owner)") else { return nil }
+        return owner
+    }
+
+    /// A function's name up to its signature's arrow, without its effects,
+    /// and an accessor's without its property's ` : Type`, which read as a
+    /// call through the type (`….getter : Swift.String(?)`).
+    private static func head(of name: String) -> String {
+        var head = name
+        if let arrow = topLevelRange(of: " -> ", in: head) { head = String(head[..<arrow.lowerBound]) }
+        if !head.contains(" in conformance "), let colon = topLevelRange(of: " : ", in: head),
+           let keyword = head[..<colon.lowerBound].split(separator: ".").last,
+           accessorKeywords.contains(String(keyword)) {
+            head = String(head[..<colon.lowerBound])
+        }
+        while let effect = head.range(of: #" (async|throws|rethrows)(\([^()]*\))?$"#, options: .regularExpression) {
+            head = String(head[..<effect.lowerBound])
+        }
+        return head
+    }
+
+    /// The closure part of a closure's name, `[prefix ]closure #N`, and its
+    /// owner's head, or nil when the name is not a closure's.
+    private static func closureParts(of name: String) -> (closure: Substring, owner: String)? {
+        // Nearly no callee is a closure; the byte scan spares them the regex.
+        guard mayNameClosure(name), let marker = name.range(of: #"closure #[0-9]+ "#, options: .regularExpression),
+              let inRange = topLevelRange(of: " in ", in: String(name[marker.upperBound...]))
+        else { return nil }
+        let tail = String(name[marker.upperBound...])
+        let owner = String(tail[inRange.upperBound...])
+        guard !owner.isEmpty else { return nil }
+        let closure = name[..<name.index(before: marker.upperBound)]
+        if let inner = closureParts(of: owner) {
+            return (closure, "\(inner.closure) in \(inner.owner)")
+        }
+        return (closure, head(of: owner))
+    }
+
+    private static func closureOwnerHead(of name: String) -> String? { closureParts(of: name)?.owner }
+
+    /// Whether `name` contains `closure #`, in one pass over its bytes:
+    /// `String.contains` on every callee of an image cost 0.8% of a
+    /// libSwiftSyntax `xrefs` run.
+    static func mayNameClosure(_ name: String) -> Bool {
+        let needle = Array("closure #".utf8)
+        var matched = 0
+        for byte in name.utf8 {
+            if byte == needle[matched] {
+                matched += 1
+                if matched == needle.count { return true }
+            } else {
+                matched = byte == needle[0] ? 1 : 0
+            }
+        }
+        return false
+    }
+
+    /// `strippedCallee`, naming a foreign closure with its owner:
+    /// `merged closure #1 in G.visit(FunctionParameterSyntax)`.
+    static func strippedCallee(_ name: String, closureOwner: String?) -> String {
+        guard closureOwner != nil, let parts = closureParts(of: name) else { return strippedCallee(name) }
+        return "\(parts.closure) in \(parts.owner)"
+    }
+
     static func strippedCallee(_ name: String) -> String {
         // A thunk's first arrow belongs to its source function type. Its
         // entire demangled name identifies the conversion and its suffix.

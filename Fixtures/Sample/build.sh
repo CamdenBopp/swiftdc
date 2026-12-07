@@ -1982,6 +1982,9 @@ $CLANG -arch arm64 -dynamiclib asyncrecordshape.s -L"$(xcrun --show-sdk-path)/us
 echo "==> a call whose result feeds only a declined overflow test (condconsume.s)"
 $CLANG -arch arm64 -dynamiclib condconsume.s -o libCondConsume.dylib
 
+echo "==> a branch decided by another function's closure (foreignclosure.s)"
+$CLANG -arch arm64 -dynamiclib foreignclosure.s -o libForeignClosure.dylib
+
 echo "==> a run-time sized stack buffer left in x0 at the return (vlareturn.s)"
 $CLANG -arch arm64 -dynamiclib vlareturn.s -o libVLAReturn.dylib
 

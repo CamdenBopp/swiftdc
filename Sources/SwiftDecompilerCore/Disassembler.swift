@@ -247,6 +247,10 @@ public struct Instruction: Sendable {
         /// The exact target body matches a load-only boxed-existential
         /// projection. Its spelling or provider supplies no memory proof.
         var bodyProjectsBoxedExistential: Bool = false
+        /// For a call or branch to a closure that is not the caller's own:
+        /// the closure's owner, which its rendered name keeps
+        /// (`DisassembledFunction.foreignClosureOwner`).
+        var closureOwner: String?
 
         public init(
             exit: Exit? = nil,
@@ -13063,7 +13067,8 @@ public struct Disassembler: Sendable {
         func displayCallee(_ callee: String, at site: UInt64) -> String {
             let display = demangleCache.presentation(of: callee)
             return selfDispatchSites[site].map { DisassembledFunction.selfDispatchCall(display, typeOfSelf: $0) }
-                ?? DisassembledFunction.strippedCallee(display)
+                ?? DisassembledFunction.strippedCallee(display, closureOwner: DisassembledFunction.foreignClosureOwner(
+                    of: display, caller: function.displayName))
         }
         // An async function returns by branching through its own context's
         // ResumeParent slot. Proven only when the tracer followed the pointer
@@ -19281,6 +19286,25 @@ public struct Disassembler: Sendable {
                 resultConsumed: first.resultConsumed, sourceType: first.sourceType,
                 detail: first.detail, calleeDisplayName: first.calleeDisplayName,
                 callee: .kept(first.callee), facts: facts)
+        }
+        // A closure of another function keeps its owner where it is called:
+        // `closure #1` alone reads as the caller's own closure, or as the
+        // caller itself.
+        for index in instructions.indices where instructions[index].callee.map(DisassembledFunction.mayNameClosure) == true {
+            let insn = instructions[index]
+            guard let callee = insn.callee,
+                  let owner = DisassembledFunction.foreignClosureOwner(
+                      of: demangleCache.presentation(of: callee), caller: function.displayName)
+            else { continue }
+            var facts = insn.facts
+            facts.closureOwner = owner
+            instructions[index] = Instruction(
+                address: insn.address, text: insn.text, annotation: insn.annotation,
+                controlFlow: insn.controlFlow, branchTarget: insn.branchTarget,
+                callArguments: insn.callArguments, callSelf: insn.callSelf,
+                resultConsumed: insn.resultConsumed, sourceType: insn.sourceType,
+                detail: insn.detail, calleeDisplayName: insn.calleeDisplayName,
+                callee: .kept(insn.callee), facts: facts)
         }
         return function.replacingInstructions(instructions).retainingCFG(cfg)
     }

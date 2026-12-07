@@ -159,3 +159,61 @@ private let unoptimizedClosureSymbols: Set<String> = [
         }
     }
 }
+
+/// A call to a closure that is not the caller's own names the closure's
+/// owner, so it reads as neither the caller's own closure nor the caller
+/// itself; a function's own closures, a forwarder's and a sibling's keep the
+/// short name.
+@Test func aForeignClosureCalleeKeepsItsOwner() {
+    let foreign = "merged closure #1 (G.Token) -> Swift.Bool in G.visit(G.Parameter) -> G.Kind"
+    let caller = "closure #1 (G.Token) -> Swift.Bool in G.visit(G.Tuple) -> G.Kind"
+    let owner = DisassembledFunction.foreignClosureOwner(of: foreign, caller: caller)
+    #expect(owner == "G.visit(G.Parameter)")
+    #expect(DisassembledFunction.strippedCallee(foreign, closureOwner: owner) == "merged closure #1 in G.visit(G.Parameter)")
+    // Its own closure, a sibling's and a forwarder's.
+    #expect(DisassembledFunction.foreignClosureOwner(
+        of: "closure #1 (Swift.Int) -> Swift.Int in M.f(Swift.Int) -> ()", caller: "M.f(Swift.Int) -> ()") == nil)
+    #expect(DisassembledFunction.foreignClosureOwner(
+        of: "closure #1 (Swift.Int) -> Swift.Int in M.f(Swift.Int) async -> ()",
+        caller: "closure #2 () -> () in M.f(Swift.Int) async -> ()") == nil)
+    #expect(DisassembledFunction.foreignClosureOwner(
+        of: "implicit closure #2 (Swift.Int) -> () in implicit closure #1 (M.Meter) -> (Swift.Int) -> () in M.make(M.Meter) -> (Swift.Int) -> ()",
+        caller: "partial apply forwarder for implicit closure #2 (Swift.Int) -> () in implicit closure #1 (M.Meter) -> (Swift.Int) -> () in M.make(M.Meter) -> (Swift.Int) -> ()") == nil)
+    // A closure inside a closure keeps the whole chain.
+    #expect(DisassembledFunction.foreignClosureOwner(
+        of: "implicit closure #2 (Swift.Int) -> () in implicit closure #1 (M.Meter) -> (Swift.Int) -> () in M.make(M.Meter) -> (Swift.Int) -> ()",
+        caller: "M.other() -> ()") == "implicit closure #1 in M.make(M.Meter)")
+    // An accessor owner drops its property's type.
+    #expect(DisassembledFunction.foreignClosureOwner(
+        of: "merged closure #1 (Swift.Int) -> Swift.Bool in M.T.text.getter : Swift.String", caller: "M.g() -> ()")
+        == "M.T.text.getter")
+    // A name ending in the owner's name is not the owner.
+    #expect(DisassembledFunction.foreignClosureOwner(
+        of: "closure #1 () -> () in M.f() -> ()", caller: "MM.f() -> ()") == "M.f()")
+    // Not a closure, and no owner: the plain stripped name.
+    #expect(DisassembledFunction.foreignClosureOwner(of: "M.g(Swift.Int) -> ()", caller: "M.f() -> ()") == nil)
+    #expect(DisassembledFunction.strippedCallee("closure #1 (Swift.Int) -> Swift.Int in M.f() -> ()", closureOwner: nil) == "closure #1 ")
+}
+
+/// The same where the call decides a branch and is inlined into the
+/// condition: `if (closure #1 ())` in M.g() read as g's own closure.
+/// foreignclosure.s.
+@Test func aForeignClosureInAConditionKeepsItsOwnerIfPresent() async throws {
+    let path = "Fixtures/Sample/libForeignClosure.dylib"
+    guard FileManager.default.fileExists(atPath: path) else { return }
+    let functions = try await withStableDependencies { try await Disassembler().disassemble(path: path) }
+    let g = try #require(functions.first { $0.displayName == "M.g() -> ()" }).renderStructured()
+    #expect(g.contains("if (closure #1 in M.f()()) {"), Comment(rawValue: g))
+}
+
+/// A bound result names the owner too: `fatalError()`'s message is its
+/// default argument's implicit closure, which is no closure of the caller's.
+@Test func aForeignClosuresBoundResultKeepsItsOwnerIfPresent() async throws {
+    let path = "Fixtures/Sample/libF3Errors.Onone.dylib"
+    guard FileManager.default.fileExists(atPath: path) else { return }
+    let functions = try await withStableDependencies { try await Disassembler().disassemble(path: path) }
+    let never = try #require(functions.first { $0.displayName == "F3Errors.uNever(Swift.Int) throws -> Swift.Never" })
+        .renderStructured()
+    #expect(never.contains("= implicit closure #1 in default argument 0 of Swift.fatalError(_: @autoclosure () -> Swift.String, file: Swift.StaticString, line: Swift.UInt)()"),
+            Comment(rawValue: never))
+}
