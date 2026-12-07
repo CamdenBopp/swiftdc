@@ -428,6 +428,9 @@ public extension DisassembledFunction {
             return !digits.isEmpty && digits.allSatisfy(\.isHexDigit)
         } ?? true
         guard !name.isEmpty, arguments.count <= 1, isRequest else { return nil }
+        // A system type the SDK table gives key arguments is generic
+        // however few arguments its rendered call kept.
+        if let keys = SDKMetadataAccessors.keyArguments[name], keys > 0 { return nil }
         return name
     }
 

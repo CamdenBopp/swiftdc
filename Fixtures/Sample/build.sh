@@ -2174,6 +2174,11 @@ $SWIFTC -parse-as-library -Onone -emit-library -module-name OptionalUnreadPayloa
 $SWIFTC -parse-as-library -O -emit-library -module-name OptionalUnreadPayload optionalunreadpayload.swift -o libOptionalUnreadPayload.O.dylib
 $SWIFTC -parse-as-library -Osize -emit-library -module-name OptionalUnreadPayload optionalunreadpayload.swift -o libOptionalUnreadPayload.Osize.dylib
 
+echo "==> a metatype cast to a generic system type instantiated with a forwarded parameter (genericmetatypecast.swift, -Onone, -O and -Osize)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name GenericMetatypeCast genericmetatypecast.swift -o libGenericMetatypeCast.Onone.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name GenericMetatypeCast genericmetatypecast.swift -o libGenericMetatypeCast.O.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name GenericMetatypeCast genericmetatypecast.swift -o libGenericMetatypeCast.Osize.dylib
+
 echo "==> a copied block's invoke beside calls through the same load that are not one (blockinvoke.c, -O0, -O1 and -Os, and arm64e -O1; blockinvoke_own.c, -O1)"
 $CLANG -arch arm64 -O0 -dynamiclib blockinvoke.c -o libBlockInvoke.O0.dylib
 $CLANG -arch arm64 -O1 -dynamiclib blockinvoke.c -o libBlockInvoke.O1.dylib

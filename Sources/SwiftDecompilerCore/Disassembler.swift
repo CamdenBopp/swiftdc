@@ -15981,7 +15981,13 @@ public struct Disassembler: Sendable {
                 // here, where they are still a clean per-argument list — the
                 // string-level fold can't, because a demangled closure/`throws`
                 // type embeds unbalanced parentheses that defeat its parser.
-                let arguments = DisassembledFunction.strippingGenericPlumbing(rawArguments)
+                // A metadata accessor's own arguments are its type's key
+                // arguments, not plumbing after formals: stripped,
+                // `Array<T>`'s accessor read `type metadata accessor for
+                // Swift.Array(0)`, the call a non-generic type's makes, and
+                // `t is Array<T>.Type` rendered `as? Swift.Array.Type`.
+                let arguments = callee.hasPrefix("type metadata accessor for ")
+                    ? rawArguments : DisassembledFunction.strippingGenericPlumbing(rawArguments)
                 if let send = DisassembledFunction.MessageSend(
                     callee: callee, arguments: arguments, takesCommand: !directObjCSites.contains(addr)) {
                     return send.rendered

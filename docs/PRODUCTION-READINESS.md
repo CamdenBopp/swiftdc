@@ -61,6 +61,44 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-06: a generic system type's accessor names no non-generic type
+
+**FIXED, generic-metatype-cast-loses-arguments** (this commit; found by
+the sprint #114 agent, reproduced on a fixture of my own). SOUNDNESS.
+`t is Array<T>.Type` calls the Array accessor with the request and T
+(`mov x0, #0; mov x1, x2; bl $sSaMa`) and casts to its result. The
+display strip removed trailing metadata from every call as generic
+plumbing, and for an accessor that is its key arguments: the call read
+`type metadata accessor for Swift.Array(0)`, the call a non-generic
+type's accessor makes, and the cast rendered `(arg0 as?
+Swift.Array.Type)`, a type the program does not have. Likewise
+`Optional<T>.Type`.
+
+A metadata accessor's own arguments are no longer stripped
+(`Disassembler.swift`, the nested call render), and
+`swiftTypeName(fromMetadata:)` declines a system type the SDK table
+gives key arguments (`Pseudo.swift`). The cast stays the runtime call.
+The agent's third hunk, in the string-level fold, survived its mutant
+and was dropped.
+
+Blast radius against ee0a60b1: 16 structured lines in 5 files: the
+new fixture's six casts, now `swift_dynamicCastMetatype(arg0)`, and
+ten `swift_getTupleTypeMetadata2` calls in
+`libSwiftCompilerPluginMessageHandling.dylib` whose
+`Swift.Optional(255)` accessor shows its key argument. Listing-only
+lines in seven other files are nested accessors keeping theirs
+(`Swift.Array(0, type metadata for A)`, `Swift.CheckedContinuation(0,
+?, type metadata for Swift.Never, …)`). Instructions -0.05% in total.
+
+Not claimed: the declined cast still loses its target in the rendered
+call, as other declined casts already did (`runtime-cast-target-
+stripped` in issues.md).
+
+Verified: `GenericMetatypeCastTests.swift` (two tests);
+`Tools/mutate.py` killed reverting the accessor exemption, reverting
+the table guard, and `keys >= 0`. Suite: 2,882 tests.
+
+
 ## 2026-12-06: an unread Optional payload is not a stale register
 
 **FIXED, optional-scalar-stale-payload** (ee0a60b1; found by the

@@ -42,7 +42,7 @@ Ranked order from the triage, for the items still listed: s19-1, TASKPRIO, s15-2
 - s01-2: resilient foreign getter (`TaskPriority.rawValue.getter`) laid out positionally with x0 instead of self-by-address in x20; SDKMetadataAccessors not consulted. [symptom not seen on the sweep fixtures at e034006e, 2026-12-04; no commit cites it, so not confirmed fixed]
 - s08-1 R: no-payload enum values print as bare tags in args, select arms, stores, ordered compares (`useDir(2)` for .south of `enum Dir: Int {north=1,…}` reads as raw value). [partly: call arguments (e2d9ba6b), returned selects (28c48728) and stores to a field of self (2026-12-05, see fixed.md) fixed. Open, reproduced 2026-12-05 in `libEnumStore.O.dylib`: a store through a class argument (`arg0.dir = 2` in `argShipSet`), a store to a global (`mem8[0x8238] = 2` in `setGlobalSouth`), and enum fields in equality and ordered compares (the enum agent's fix-b1 and fix-b2)]
 - s08-3: raw register redefined by an unrendered load named like the formal (`x0 <= 0xa` after `ldr x0,[x0,#0x10]`). [raw-register form reproduced by an agent 2026-12-04 at -O and -Osize (true at each test, but the load between them is not shown); the `arg0` form not reproduced; not yet checked by the integrator]
-- s19-1 R: subscript setter rendered returning a value (`self.x = arg0; return self.x` in a Void setter); its printed type `(Int) -> Int` is split as its own signature (setter ABI is `(newValue, indices…) -> ()`); modify coroutines seed x0 as arg0 (it is the frame buffer). Also subscript getters seed self in x20 (s19-3). [partly: the setter no longer returns a value; one of the sweep's setters still does, and conditions read raw registers]
+- s19-1 R: subscript setter rendered returning a value (`self.x = arg0; return self.x` in a Void setter); its printed type `(Int) -> Int` is split as its own signature (setter ABI is `(newValue, indices…) -> ()`); modify coroutines seed x0 as arg0 (it is the frame buffer). Also subscript getters seed self in x20 (s19-3). [partly: the setter no longer returns a value; one of the sweep's setters still does, and conditions read raw registers] [rechecked 2026-12-06 on 25b4adbd with a probe of my own (`Grid` and class `Box` subscript setters and modify accessors, -Onone, -O, -Osize, scratchpad `s19/sub.swift`): no setter returns a value and no operand is wrong; newValue is `arg0`, but the index registers are unseeded and read raw (`if (x1 != 0)` for `i != 0`), and the modify resume calls the setter with `?` operands. Wrong render not reproduced; the remainder is completeness]
 - OSIZEASYNC R (s04-1, s03-1): the false "no suspension point" header is fixed (fixed.md, 2026-12-05). Left: at -Osize the await in an outlined body still prints as a plain call and its resumes read "parent not recovered", because AsyncFuncletIndex does not follow OUTLINED_FUNCTION bodies (task_alloc, context fill, tail call, ResumeParent br). [open, reproduced 2026-12-04 at e034006e; header half fixed 2026-12-05]
 - async-absence-proof-reach: the absence proof declines true leaves. 46 -Onone leaves reload the context from a stack slot before the ResumeParent load, and 35 optimized or assembly leaves sit behind the context-alias and stack-address guards (AsyncCallEffects 7, AsyncInteriorReach 4, AsyncIsolation nonsending 21, AsyncLeafAwait 1, NonsendingPrefix throwing 2). They read "suspension points, if any, were not recovered". Needs a spill-reload proof and a narrower alias rule, each with its own tests. Source: the census in the OSIZEASYNC delivery. [open, counted 2026-12-05]
 - TASKPRIO R (s01-2, s02-1, s05-1; generalised): every getter of an imported resilient struct (Date.timeIntervalSince1970, URL.path, UUID.uuidString, TaskPriority.rawValue) takes leftover x0 as its argument; self is by address in x20. Disassembler ~12930-12960 falls to positional. `TaskPriority.rawValue.getter(arg0)`: resilient foreign self is indirect in x20; x0 is leftover. [symptom not seen on the sweep fixtures at e034006e, 2026-12-04; no commit cites it, so not confirmed fixed]
@@ -122,6 +122,14 @@ Ranked order from the triage, for the items still listed: s19-1, TASKPRIO, s15-2
 
 ## Found in passing
 
+- **runtime-cast-target-stripped** (found 2026-12-06 on ee0a60b1 while
+  fixing generic-metatype-cast-loses-arguments). A declined runtime cast
+  loses its target argument in the rendered call: the display strip
+  removes trailing metadata as generic plumbing even from a runtime
+  function of fixed arity. `libCastTargets.dylib` renders
+  `swift_dynamicCastClass(arg0)`, and `libGenericMetatypeCast.O.dylib`
+  `swift_dynamicCastMetatype(arg0)`, where the listing holds the second
+  argument. An omission, no wrong value. Status: open.
 - **await-join-kept-bool** (sprint #111 remainder, 2026-12-06, on
   de35facb). A Bool kept across the first await of a join is
   spilled with `strb` into the own context, which the tracer does not
@@ -147,16 +155,6 @@ Ranked order from the triage, for the items still listed: s19-1, TASKPRIO, s15-2
   `return ?` though its condition is `(arg0 == 0)`; `getEnumTag value
   witness for R113.E` prints `if (w8 == 0) { return } else { return }`.
   None proven wrong. Status: open.
-- **generic-metatype-cast-loses-arguments** (sprint #114 agent,
-  2026-12-06, 9ba98aab; reproduced by the agent at three levels, not yet
-  by me). SOUNDNESS: `t is Array<T>.Type` renders `(arg0 as?
-  Swift.Array.Type)` and `t as? Optional<T>.Type` renders `(arg0 as?
-  Swift.Optional.Type)`. The code calls the Array accessor with (0, T).
-  `renderValue` strips trailing generic plumbing from a nested call's
-  arguments, which for a metadata accessor are its key arguments, and
-  `swiftTypeName(fromMetadata:)` then reads `Array(0)` as a non-generic
-  type. In `agents/sprint114/cast3.swift`; proposed `fix.diff`.
-  Status: open, next soundness item.
 - **metatype-argument-dropped-from-call** (sprint #114 agent,
   2026-12-06, 9ba98aab; reproduced by the agent): a call that passes an
   in-image generic type's metadata to a one-formal function prints
