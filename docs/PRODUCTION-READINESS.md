@@ -1400,7 +1400,7 @@ formal count ignored (the old fixed two), the library not checked. Suite
 
 ## 2026-12-07: an outlined copy into the result is its assignment
 
-**FIXED in part** (this commit; sprint #112, O05-e). A getter that
+**FIXED in part** (c2efde87; sprint #112, O05-e). A getter that
 returns a non-trivial field copies it with an outlined helper
 (`outlined init with copy of T`), and the render was that bare call:
 `outlined init with copy of OutlinedCopy.W2(&self.w, &result, …)`, at
