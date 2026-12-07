@@ -2140,6 +2140,18 @@ for level in Onone O Osize; do
         -I . -L . -lFrozenKit.$level -Xlinker -rpath -Xlinker @loader_path -o libFrozenUse.$level.dylib
 done
 
+echo "==> immutable Objective-C Double objects and near misses (objcstaticdouble.m, -O0/-O2/-Os)"
+for opt in O0 O2 Os; do
+  $CLANG -arch arm64 -$opt -fobjc-arc -dynamiclib -undefined dynamic_lookup -framework Foundation objcstaticdouble.m -o libObjCStaticDouble.$opt.dylib
+  strip -x libObjCStaticDouble.$opt.dylib
+done
+$CLANG -arch arm64 -O1 -dynamiclib objcstaticdouble_fake.c -o libObjCStaticDoubleFake.dylib -install_name @rpath/libObjCStaticDoubleFake.dylib
+$CLANG -arch arm64 -Os -fobjc-arc -dynamiclib -undefined dynamic_lookup objcstaticdouble_other.m -L. -lObjCStaticDoubleFake -o libObjCStaticDoubleOther.Os.dylib
+strip -x libObjCStaticDoubleOther.Os.dylib
+$CLANG -arch arm64 -Os -fobjc-arc -dynamiclib -undefined dynamic_lookup -framework Foundation -Wl,-no_data_const objcstaticdouble.m -o libObjCStaticDoubleWritable.Os.dylib
+strip -x libObjCStaticDoubleWritable.Os.dylib
+$CLANG -arch arm64 -dynamiclib -undefined dynamic_lookup -framework Foundation objcstaticdouble_short.s -o libObjCStaticDoubleShort.dylib
+
 echo "==> a specialization returning a generic struct of two fields, its first word used alone (generictwofield.swift, -Onone, -O and -Osize)"
 $SWIFTC -parse-as-library -Onone -emit-library -module-name GenericTwoField generictwofield.swift -o libGenericTwoField.Onone.dylib
 $SWIFTC -parse-as-library -O -emit-library -module-name GenericTwoField generictwofield.swift -o libGenericTwoField.O.dylib

@@ -245,24 +245,16 @@ touches, what has been verified, and what is left.
 
 ## Handed to Codex
 
-- Inventory 2026-12-06 (by DONE files; integrated so far:
-  `objc-literals/return-yes`, `arc-snapshot-other-fields` 01-02). Finished
-  and NOT yet integrated, oldest first:
-  `compiler-objc-async` `work/objc-async/v2` (12-05);
-  `compiler-objc-literals` `work/objc-literals/` `double-literals`,
-  `array-literals`, `dictionary-literals`, `stack-blocks`, `readiness`
-  (tooling), `sprint101`, `sprint102`, `strong-ivar`,
-  `readiness-harness` (tooling, supersedes `readiness`?);
-  `compiler-control-flow` `work/control-flow-lab/` `sprint101`,
-  `sprint102`, `tuple-receiver` (12-06 19:22). Sprints #101 and #102
-  were delivered twice, once from each worktree on different bases:
-  compare before integrating either. `compiler-objc-behavior` has no
-  DONE file; check it by hand.
-  `git apply --check` against 390e94ce: clean for array-, dictionary-
-  literals, stack-blocks, strong-ivar, objc-literals sprint101/102,
-  both readiness patches and tuple-receiver; failing (needs a 3-way
-  apply) for objc-async v2 02/03 (base 7536b471, 70 commits back),
-  double-literals and control-flow sprint101/102.
+- Inventory 2026-12-06, rechecked against history at 21dc0774:
+  `objc-async/v2` 02 and 03 had already landed (21f3d7ee, 00f09eaf), as
+  had `return-yes` and `arc-snapshot-other-fields` 01-02. Not yet
+  integrated, in order: `objc-literals` `array-literals`, `dictionary-literals`, `stack-blocks`, `sprint101`,
+  `sprint102`, `strong-ivar`, then the `readiness` and
+  `readiness-harness` tooling. Sprint #101 was delivered twice with the
+  same source change; the `objc-literals` copy (newer base, gates on
+  `thrownType == nil`) is the one to take, and the `control-flow-lab`
+  copies of #101 and #102 are superseded. `tuple-receiver` is the owner's
+  hand delivery and waits on its own.
 - Finished Codex deliveries the integrator has not looked at yet: `compiler-objc-async` (`work/objc-async/rebased`), `compiler-objc-behavior`. `compiler-objc-blocks` is still being worked on.
 - 2026-12-06: sprint #101/#247 call half (formals from x1 for a one-buffer generic tuple callee) and sprint #102 first behaviour (a reabstraction thunk's name cut inside its `from` type). Leads in `work/handoff/sprint101` and `sprint102`.
 - 2026-12-05: tuple-receiver-element (issues.md), delivery expected in its worktree under `work/control-flow-lab/tuple-receiver/`. The task reached Codex on 2026-12-06, delivered by hand by the owner (base 2c51b820 or later); a Codex subagent is working it beside the ARC goal. Do not work it here.

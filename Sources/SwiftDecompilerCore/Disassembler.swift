@@ -6612,6 +6612,12 @@ public struct Disassembler: Sendable {
         /// shared by every copy of the resolver.
         let blockInvokeStarts = BlockInvokeStarts()
 
+        /// Where the image keeps its boxed Doubles, found on the first
+        /// lookup and shared by every copy of the resolver: scanning the
+        /// sections on every name lookup cost 1.3% of a whole-image render
+        /// of an image that has none.
+        let doubleObjects = DoubleObjectSection()
+
         /// BLOCK_IS_GLOBAL (Block_private.h): the literal is static storage.
         private static let blockIsGlobal: UInt32 = 1 << 28
         /// `struct Block_layout` up to its descriptor pointer: isa, flags,
@@ -6731,6 +6737,7 @@ public struct Disassembler: Sendable {
             // image names the selector it's about to send.
             if let selector = selectors.byStringAddress[target] { return "@selector(\(selector))" }
             if let literal = cfString(at: target) { return literal }
+            if let literal = staticObjCDouble(at: target) { return literal }
             if stringRanges.contains(where: { $0.contains(target) }),
                let string = Self.cString(at: target, in: machO, ranges: fileRanges) {
                 return "\"\(string)\""
@@ -6740,6 +6747,26 @@ public struct Disassembler: Sendable {
                 return demangled
             }
             return nil
+        }
+
+        /// Clang's boxed Double is an immutable 16-byte record: a bind to
+        /// Foundation's NSConstantDoubleNumber followed by plain IEEE-754
+        /// bits. Name only a complete record with a finite payload.
+        func staticObjCDouble(at address: UInt64) -> String? {
+            let width: UInt64 = 16
+            guard let section = doubleObjects.sections(in: machO).first(where: {
+                      $0.addr <= address && $0.size >= width && address - $0.addr <= $0.size - width
+                  }),
+                  section.segment == "__DATA_CONST",
+                  let offset = machO.fileOffset(of: address),
+                  let isa = chainedFixups.validatedFunctionReference(at: UInt64(offset), in: machO),
+                  isa.rawSymbol == "_OBJC_CLASS_$_NSConstantDoubleNumber",
+                  isa.libraryName == "/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation",
+                  let bits = plainBits(at: address &+ 8, as: UInt64.self)
+            else { return nil }
+            let value = Double(bitPattern: bits)
+            guard value.isFinite else { return nil }
+            return "@(\(value))"
         }
 
         /// The quoted text of a Swift literal of 16 bytes or more, given the
@@ -7106,6 +7133,25 @@ public struct Disassembler: Sendable {
     /// The addresses LC_FUNCTION_STARTS lists, for the question "is this
     /// block's invoke pointer a function": the linker's own record, not the
     /// segmentation's boundaries, which symbols and guesses add to.
+    /// Every `__objc_doubleobj` section of the image, in load-command
+    /// order, with its segment, read once. An image linked with
+    /// `-no_data_const` can have one in `__DATA_CONST` and one in `__DATA`.
+    final class DoubleObjectSection: @unchecked Sendable {
+        struct Section: Sendable { let segment: String; let addr: UInt64; let size: UInt64 }
+        private let lock = NSLock()
+        private var cached: [Section]?
+
+        func sections(in machO: MachOFile) -> [Section] {
+            lock.lock()
+            defer { lock.unlock() }
+            if let cached { return cached }
+            let found = machO.sections64.filter { $0.sectionName == "__objc_doubleobj" }
+                .map { Section(segment: $0.segmentName, addr: $0.layout.addr, size: $0.layout.size) }
+            cached = found
+            return found
+        }
+    }
+
     final class BlockInvokeStarts: @unchecked Sendable {
         private let lock = NSLock()
         private var starts: Set<UInt64>?

@@ -61,6 +61,22 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-07: a boxed Objective-C Double names its value
+
+**FIXED, Codex `objc-literals/double-literals` 01** (this commit).
+Clang emits `@(3.5)` as a 16-byte record in `__DATA_CONST,__objc_doubleobj`:
+a bind to Foundation's `_OBJC_CLASS_$_NSConstantDoubleNumber`, then the
+IEEE-754 bits. `libObjCStaticDouble.{O0,O2,Os}.dylib` printed
+`[arg0 take:0x4010]` and `return // x0 = 0x4010`; they now read
+`[arg0 take:@(3.5)]`, `@(-2.25)`, `@(-0.0)` and `return // x0 = @(3.5)`.
+Only a whole record in a read-only section, with the exact Foundation
+bind and a plain finite payload, is named. Codex's patch scanned the
+section list on every name lookup (+1.3% instructions on
+libSwiftSyntax `disasm --structured`, which has no such section); the
+integrated version reads the sections of that name once per image, and
+measures -0.02% in total. Blast radius: 24 structured lines, all in the
+new fixture. Suite 2,897.
+
 ## 2026-12-06: a result written on the success path survives a shared ret
 
 **FIXED, sprint #116 / O05-f** (86b7ed1b; reproduced by the sprint
