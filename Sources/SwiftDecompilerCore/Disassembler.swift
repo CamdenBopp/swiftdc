@@ -10364,6 +10364,14 @@ public struct Disassembler: Sendable {
     /// payload is integer data here as a Float's is: `Float16?` is one i32,
     /// the half's bits in 0-15 and the tag in 16-23, never h0. Nil for any
     /// other type.
+    /// The result buffer every normal path into a shared `ret` leaves:
+    /// nil unless there is at least one path, each has a recorded buffer
+    /// (one that never touched it has none), and all are the same.
+    static func agreedResultBuffer(_ buffers: [IndirectResultExit?]) -> IndirectResultExit? {
+        guard let first = buffers.first ?? nil, buffers.allSatisfy({ $0 == first }) else { return nil }
+        return first
+    }
+
     static func optionalScalarPayload(ofParameterType type: String) -> (type: String, bytes: Int)? {
         let wrapped: String
         if type.hasPrefix("Swift.Optional<"), type.hasSuffix(">") {
@@ -17380,6 +17388,16 @@ public struct Disassembler: Sendable {
                     }
                     analysis.exitValues[exit] = normalValue(analysis.exitValuesByPredecessor[exit])
                     analysis.exitFloatValues[exit] = normalValue(analysis.exitFloatValuesByPredecessor[exit])
+                    // So is the result buffer: no throwing path initialized
+                    // it, and the caller reads it only where the function
+                    // returned. Every normal path must leave the same buffer
+                    // (a path that never touched it has none, and declines);
+                    // otherwise the join, true of every path, stands.
+                    let normalBuffers = paths.keys.filter { !throwing.contains($0) }
+                        .map { analysis.exitIndirectResultsByPredecessor[exit]?[$0] }
+                    if let buffer = Self.agreedResultBuffer(normalBuffers) {
+                        analysis.exitIndirectResults[exit] = buffer
+                    }
                 }
             }
             // The same for an async function that rethrows a callee's

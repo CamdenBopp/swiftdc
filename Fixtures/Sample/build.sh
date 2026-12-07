@@ -2189,6 +2189,11 @@ $SWIFTC -parse-as-library -Onone -emit-library -module-name TwoPayloadEnum twopa
 $SWIFTC -parse-as-library -O -emit-library -module-name TwoPayloadEnum twopayloadenum.swift -o libTwoPayloadEnum.O.dylib
 $SWIFTC -parse-as-library -Osize -emit-library -module-name TwoPayloadEnum twopayloadenum.swift -o libTwoPayloadEnum.Osize.dylib
 
+echo "==> a generic result copied on the success path only, the throw sharing its ret at -O (outcomeresult.swift, -Onone, -O and -Osize)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name OutcomeResult outcomeresult.swift -o libOutcomeResult.Onone.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name OutcomeResult outcomeresult.swift -o libOutcomeResult.O.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name OutcomeResult outcomeresult.swift -o libOutcomeResult.Osize.dylib
+
 echo "==> a copied block's invoke beside calls through the same load that are not one (blockinvoke.c, -O0, -O1 and -Os, and arm64e -O1; blockinvoke_own.c, -O1)"
 $CLANG -arch arm64 -O0 -dynamiclib blockinvoke.c -o libBlockInvoke.O0.dylib
 $CLANG -arch arm64 -O1 -dynamiclib blockinvoke.c -o libBlockInvoke.O1.dylib

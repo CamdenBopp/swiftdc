@@ -694,6 +694,11 @@ public struct FunctionAnalysis: Sendable {
     /// throwing path's x0 is no result, so the normal paths alone give it.
     public var exitValuesByPredecessor: [UInt64: [UInt64: AbstractValue]] = [:]
     public var exitFloatValuesByPredecessor: [UInt64: [UInt64: AbstractValue]] = [:]
+    /// The result buffer at the same `ret` along each path that wrote it,
+    /// escaped it or poisoned it, keyed the same way. A path that left it
+    /// alone has no entry. A throwing path never initializes the buffer,
+    /// so the normal paths alone say what the success outcome returns.
+    public var exitIndirectResultsByPredecessor: [UInt64: [UInt64: IndirectResultExit]] = [:]
     /// x20 at a proven async return whose block several paths reach, along
     /// each path, keyed like `exitErrorValuesByPredecessor`: a rethrow and
     /// the success return can share one `br` through ResumeParent.
@@ -2038,6 +2043,11 @@ public struct ValueTracer: Sendable {
                         result.exitErrorValuesByPredecessor[insn.address, default: [:]][end] = registers[.x(21)] ?? .unknown
                         result.exitValuesByPredecessor[insn.address, default: [:]][end] = registers[.x(0)] ?? .unknown
                         result.exitFloatValuesByPredecessor[insn.address, default: [:]][end] = Self.scalarView(registers[.v(0)] ?? .unknown, bits: 64, interpretResult: false)
+                        // Recorded on the same terms as `exitIndirectResults`.
+                        let buffer = Self.indirectResultExit(registers)
+                        if buffer.poisoned || buffer.whole != nil || buffer.copyInitialized != nil || !buffer.stores.isEmpty {
+                            result.exitIndirectResultsByPredecessor[insn.address, default: [:]][end] = buffer
+                        }
                         break
                     }
                     transfer(insn, into: &registers, record: nil, recordAccess: nil,

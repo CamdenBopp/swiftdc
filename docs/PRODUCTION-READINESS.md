@@ -61,6 +61,46 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-06: a result written on the success path survives a shared ret
+
+**FIXED, sprint #116 / O05-f** (this commit; reproduced by the sprint
+agent and on a fixture of my own). At -O a throwing function with an
+indirect result often sends the success path (which fills the buffer)
+and the throw path (which leaves it alone) to one epilogue `ret`. The
+join over both paths knew nothing of the buffer, so
+`libOutcomeResult.O.dylib`'s `pick`, `guarded` and `afterCheck` read
+`initializeWithCopy value witness for A(&result, arg0)` then `return
+?`. The merged-throw rewrite in `analyzeFunction` already took x0 and
+v0 from the normal paths alone; it never did so for the buffer.
+
+The tracer's per-predecessor replay of a shared `ret` now records the
+buffer along each path that touched it
+(`exitIndirectResultsByPredecessor`), and the rewrite adopts it when
+every normal path has one and all agree
+(`Disassembler.agreedResultBuffer`). A normal path that left the buffer
+alone, or two that disagree, keep the join. A throwing path never
+initializes the buffer and the caller reads it only on success.
+
+Blast radius against d52abb7e: 87 structured lines in 12 files. The new
+fixture's three `return result`, `RemoteClient.remote` and `keepValue`
+in `libResilientTypedError.dylib`, and the typed-throw fixtures whose
+success path stores a five-word struct: `TypedErrorBuffer.two`,
+`behindTwo` and `none`, `TypedErrorProbe.probeIndirect`,
+`TypedSelectForward.pickBig` and `TypedThrowTail.wideTail` now read
+`return Big(…)` with their stores folded, each true by its source
+(`Big(a: 5, b: 6, c: 7, d: 8, e: k &+ j)` reads `(arg1 + arg0)`).
+Instructions +0.08% in total.
+
+Not claimed: -Onone's two copy sites (`either`), the unresolved -Onone
+and -Osize exits (`sprint-116-onone` in issues.md).
+
+Verified: `OutcomeResultTests.swift` (three tests); `Tools/mutate.py`
+killed no adoption, keeping the throwing paths, any agreement, a missing
+path counted as agreeing, no record and no content gate. The agent's
+`hasResultContents` pre-check survived beside the content gate and was
+dropped. Suite: 2,892 tests.
+
+
 ## 2026-12-06: several word payload cases take two registers too
 
 **FIXED, the footprint of sprint #117 / L06-d** (d52abb7e;

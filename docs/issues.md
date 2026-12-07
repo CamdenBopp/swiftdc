@@ -122,6 +122,13 @@ Ranked order from the triage, for the items still listed: s19-1, TASKPRIO, s15-2
 
 ## Found in passing
 
+- **sprint-116-onone** (sprint #116 agent, 2026-12-06, 90d98d45; seen
+  again on my fixture at d52abb7e): at -Onone `either<T>` (two copy
+  sites, one per branch) reads `return ?`; `afterCheck`'s error-edge
+  ret is `machine_return() /* unresolved */` instead of `throw ?`; the
+  agent's `make` exit after a `memcpy(&result, …)` is unresolved (x21
+  reloaded from a spill across the call). At -Osize the copy is outlined
+  and every exit stays unresolved. Declines. Status: open.
 - **runtime-cast-target-stripped** (found 2026-12-06 on ee0a60b1 while
   fixing generic-metatype-cast-loses-arguments). A declined runtime cast
   loses its target argument in the rendered call: the display strip
