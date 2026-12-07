@@ -53,3 +53,25 @@ func aTagStoredToAnArgumentsEnumFieldIsItsCaseIfPresent(level: String) async thr
     #expect(controls.contains("arg0.maybe = 2") && controls.contains("arg0.byte = 2")
             && controls.contains("arg0.count = 2"), Comment(rawValue: controls))
 }
+
+/// An enum field compared with a tag names the case: `ldrb w8, [x20,
+/// #0x10]; cmp w8, #2` of `dir == .south` read `(self.dir & 255) == 2`,
+/// raw value 2. The same through a class argument and a by-value self.
+/// An Optional of the enum and a UInt8 keep their numbers.
+@Test(arguments: ["Onone", "O", "Osize"])
+func anEnumFieldComparedWithATagNamesTheCaseIfPresent(level: String) async throws {
+    guard let bodies = try await enumStoreBodies(level) else { return }
+    func body(_ name: String) throws -> String { try #require(bodies[name], "no \(name)") }
+    func expectContains(_ name: String, _ text: String) throws {
+        let rendered = try body(name)
+        #expect(rendered.contains(text), Comment(rawValue: rendered))
+    }
+    try expectContains("EnumStore.Ship.isSouth() -> Swift.Bool", "self.dir == EnumStore.Dir.south")
+    try expectContains("EnumStore.Ship.pickBy() -> Swift.Int", "(self.dir != EnumStore.Dir.west) ?")
+    try expectContains("EnumStore.Boat.isEast() -> Swift.Bool", "self.dir == EnumStore.Dir.east")
+    try expectContains("EnumStore.argShipIs(EnumStore.Ship) -> Swift.Bool", "arg0.dir == EnumStore.Dir.south")
+    try expectContains("EnumStore.argBoatIs(EnumStore.Boat) -> Swift.Bool", "arg0.dir == EnumStore.Dir.west")
+    try expectContains("EnumStore.Ship.byteIsTwo() -> Swift.Bool", "(self.byte & 255) == 2")
+    let maybe = try body("EnumStore.Ship.maybeIsSouth() -> Swift.Bool")
+    #expect(!maybe.contains("Dir."), Comment(rawValue: maybe))
+}

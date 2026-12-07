@@ -15390,12 +15390,33 @@ public struct Disassembler: Sendable {
 
         /// The enum type of a comparison operand that is a seeded no-payload enum
         /// argument, unwrapping the optimizer's `& 0xFF` tag-extraction mask.
+        /// The no-payload enum a field at `offset` of `map` is declared,
+        /// when that field is whole at its own width and this image indexes
+        /// the enum.
+        func enumFieldType(_ map: FieldMap?, offset: Int) -> String? {
+            guard let map, let field = map.fields.first(where: { $0.offset == offset }),
+                  case .success(.whole(let name, _)) = map.lookup(offset: offset, bytes: field.bytes),
+                  let type = map.fieldTypeNames[name],
+                  enumCaseIndex.caseName(ofEnum: type, tag: 0) != nil
+            else { return nil }
+            return type
+        }
+
         func enumArgumentType(of value: AbstractValue) -> String? {
             switch value {
             case .argument(let index):
                 return argumentEnumTypes[index]
             case .selfFieldValue(offset: 0) where selfEnumType != nil:
                 return selfEnumType
+            // A field declared a no-payload enum holds its case's tag:
+            // `ldrb w8, [x20, #0x10]; cmp w8, #2` of `dir == .south` read
+            // `self.dir == 2`, raw value 2, `.east`. Only a whole field whose
+            // record names an enum this image indexes, so an Optional of it
+            // (nil is a tag past the cases) keeps its number.
+            case .selfFieldValue(let offset):
+                return enumFieldType(fieldMap, offset: offset)
+            case .argumentField(let argument, let offset):
+                return enumFieldType(argumentFieldMaps[argument] ?? classArgumentFieldMaps[argument], offset: offset)
             case .binary(.bitAnd, let inner, .immediate(let mask))
                 where mask == 0xFF || mask == 0xFFFF || mask == 0xFFFF_FFFF:
                 return enumArgumentType(of: inner)

@@ -1367,6 +1367,39 @@ killed: every chain whole, orphans ignored, hint sections ignored, the
 header ignoring the proof, the header always hedging, the JSON always
 claiming, the JSON never claiming. Suite 2,803 passed.
 
+## 2026-12-07: an enum field compared with a tag reads as its case
+
+**FIXED in part** (this commit; sweep item s08-1, the equality compares).
+`Ship.isSouth()` (`dir == .south`) is `ldrb w8, [x20, #0x10]; cmp w8,
+#2; cset eq` and read `(self.dir & 255) == 2`, raw value 2 to a reader,
+`.east`, at -Onone, -O and -Osize; `argShipIs` read
+`(arg0.dir & 0xffffffff) == 2`. The compare named a case only when the
+other side was an enum argument or an enum self.
+
+An operand that is a whole field of self or of a class argument, whose
+record names a no-payload enum this image indexes, now carries that
+enum, so the tag side names its case and the mask goes:
+`self.dir == EnumStore.Dir.south`, `arg0.dir == EnumStore.Dir.west`,
+`(self.dir != EnumStore.Dir.west) ? …`, `self.odd ==
+EnumStore.Odd.five` (raw value 5, tag 0). Controls keep their numbers:
+`(self.byte & 255) == 2` and the `Optional<Dir>` compares.
+
+Blast radius against e9565e16's binary, four views: only
+`libEnumStore` at three levels, 42 structured lines, each one of the
+above. Two ordered compares lose only their mask, `self.level <ᵁ 3`
+and `self.odd <ᵁ 2`: the tag stays a number there, as for an enum
+argument (`arg0 <ᵁ 3`), and stays open. Cost -0.14% instructions over
+5,068 renders. libSwiftParser `--structured` showed +21% footprint in
+the blast run with identical output; three alternating runs gave
+medians 79 MB before and 78 MB after.
+
+Left open in s08-1: ordered compares and the global store.
+
+Verified: `anEnumFieldComparedWithATagNamesTheCaseIfPresent` (three
+levels). Three mutations killed by Tools/mutate.py: the self field
+omitted, the argument field omitted, the indexed-enum check dropped.
+Suite 2,916 passed (SWIFTDC_REQUIRE_FIXTURES=1).
+
 ## 2026-12-07: a tag stored through a class argument reads as its case
 
 **FIXED in part** (e9565e16; sweep item s08-1, the argument store).
