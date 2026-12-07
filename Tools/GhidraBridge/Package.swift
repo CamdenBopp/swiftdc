@@ -36,17 +36,27 @@ let package = Package(
     targets: [
         .target(
             name: "GhidraKit",
-            dependencies: [.product(name: "SwiftJava", package: "swift-java")],
+            dependencies: [
+                .product(name: "SwiftDecompilerCore", package: "compiler"),
+                .product(name: "SwiftJava", package: "swift-java"),
+            ],
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
         .executableTarget(
             name: "swiftdc-ghidra",
             dependencies: [
                 "GhidraKit",
-                .product(name: "SwiftDecompilerCore", package: "compiler"),
                 .product(name: "SwiftJava", package: "swift-java"),
                 .product(name: "ArgumentParser", package: "swift-argument-parser"),
             ],
+            swiftSettings: [.swiftLanguageMode(.v5)]
+        ),
+        // Optional: the root package's suite and the integration gate never
+        // build this package. Run with `Tools/test.sh ghidra`.
+        .testTarget(
+            name: "GhidraKitTests",
+            // The tests run the CLI as a child process, so it is built first.
+            dependencies: ["GhidraKit", "swiftdc-ghidra"],
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
     ]

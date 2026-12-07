@@ -4,7 +4,6 @@
 import ArgumentParser
 import Foundation
 import GhidraKit
-import SwiftDecompilerCore
 import SwiftJava
 import SwiftJavaJNICore
 
@@ -56,24 +55,10 @@ struct GhidraBridgeCommand: AsyncParsableCommand {
         guard FileManager.default.fileExists(atPath: binary) else {
             throw ValidationError("No file at \(binary).")
         }
-        let facts = plain ? [] : try await swiftdcFacts()
+        let facts = plain ? [] : try await SwiftdcFunction.analyze(binary, matching: function)
         // Everything after this point is synchronous: a JNI environment
         // belongs to one thread, and an await could resume on another.
         try runGhidra(utility: utility, facts: facts)
-    }
-
-    /// swiftdc's name and structured render for each function, streamed so
-    /// only the text stays resident.
-    func swiftdcFacts() async throws -> [SwiftdcFunction] {
-        func fact(_ f: DisassembledFunction) -> SwiftdcFunction {
-            let real = f.demangledName ?? (f.symbol.hasPrefix("sub_") ? nil : f.symbol)
-            return SwiftdcFunction(entry: f.startAddress, name: real, structured: f.renderStructured())
-        }
-        if let function {
-            return try await Disassembler().disassemble(path: binary, functionFilter: function).map(fact)
-        }
-        let machO = try BinaryLoader.load(path: binary)
-        return await Disassembler().disassembleStreaming(machO: machO, transform: fact)
     }
 
     func runGhidra(utility: String, facts: [SwiftdcFunction]) throws {

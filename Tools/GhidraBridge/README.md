@@ -79,6 +79,35 @@ Before the thunk rule, the two value-witness thunks at 0xe04 and 0xe08
 showed their target's new name, `…ABITwoWords`. They are ABIVec2's
 witnesses, and swiftdc names them that way.
 
+## Tests
+
+The tests are optional and live only in this package: the root suite,
+`Tools/test.sh full` and the integration gate never build them. Run
+them with:
+
+```bash
+Tools/test.sh ghidra
+```
+
+The script sets `JAVA_HOME` to openjdk@25 when it is unset. Without
+Ghidra or the `abi-source-oracle` fixture, the Ghidra test returns early
+and passes. It strips the fixture and runs the built CLI four times: the
+unstripped image (nothing renamed), `--plain`, with facts and
+`--project`, then `--reopen`. It checks:
+
+- every renamed function shows swiftdc's own name for its entry, never a
+  `sub_` name;
+- a thunk is among the renamed;
+- functions swiftdc names nothing keep their names;
+- every function carries the render;
+- the reopened project matches.
+
+About two minutes.
+
+The JVM cannot start inside the test runner. JNI_CreateJavaVM faults
+with SIGBUS in `CodeHeap::allocate` there, on a cooperative thread and
+on an 8 MB thread alike. So the tests drive the CLI as a child process.
+
 ## Adding an API
 
 Check the Java signature with `javap` against the jar in Ghidra's

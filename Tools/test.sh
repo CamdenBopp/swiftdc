@@ -12,6 +12,13 @@
 #   Tools/test.sh go                   the Go tests, which no other tier runs
 #                                      (SWIFTDC_GO_TESTS=1; the longest takes
 #                                      28 minutes alone). Go is not a target.
+#   Tools/test.sh ghidra               the Ghidra bridge's tests, in its own
+#                                      package (Tools/GhidraBridge), which no
+#                                      other tier or the gate builds. Needs a
+#                                      JDK (JAVA_HOME, default openjdk@25) and
+#                                      Ghidra (GHIDRA_INSTALL_DIR, default
+#                                      Homebrew's); without Ghidra they pass
+#                                      without running.
 #
 # Subsystems: arm64 abi tracer cflow meta render audit. Every tier builds
 # tests first and requires fixtures. Before a push, run Tools/test.sh full.
@@ -50,6 +57,14 @@ if [ $# -eq 0 ] || [[ $1 == --help || $1 == -h ]]; then
   sed -n '/^# Run one test tier/,/^set /{ /^set /d; s/^# \{0,1\}//; p; }' "$0"
   if [ $# -gt 0 ]; then exit 0; fi
   exit 2
+fi
+if [ "$1" = ghidra ]; then
+  if [ -z "${JAVA_HOME-}" ]; then
+    JAVA_HOME=$(brew --prefix openjdk@25)/libexec/openjdk.jdk/Contents/Home
+    export JAVA_HOME
+  fi
+  echo "test.sh: the Ghidra bridge's tests, JAVA_HOME=$JAVA_HOME" >&2
+  exec swift test --package-path Tools/GhidraBridge
 fi
 args=()
 case $1 in
