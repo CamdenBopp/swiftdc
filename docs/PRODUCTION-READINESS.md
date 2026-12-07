@@ -1369,7 +1369,7 @@ claiming, the JSON never claiming. Suite 2,803 passed.
 
 ## 2026-12-07: an ordered compare of enum tags lists its cases
 
-**FIXED in part** (this commit; sweep item s08-1, the ordered compares).
+**FIXED in part** (85dc9495; sweep item s08-1, the ordered compares).
 A switch over the leading cases of a no-payload enum lowers to an
 unsigned compare of the tag: `Ship.firstTwo()` (`case .five, .one` of
 `Odd: Int { five = 5, one = 1, nine = 9, two = 2 }`) is `cmp w8, #2;
