@@ -6762,6 +6762,48 @@ public struct Disassembler: Sendable {
             text.count > 48 ? escapedLiteralText(String(text.prefix(48))) + "…" : escapedLiteralText(text)
         }
 
+        /// Clang's immutable `__objc_dictobj` record has a class bind,
+        /// version word, count, and separate key and value pointer tables.
+        /// Only independently decoded constant strings become source text.
+        func staticObjCDictionary(at address: UInt64) -> String? {
+            guard !machO.isLoadedFromDyldCache, let fileRanges else { return nil }
+            guard let objects = sectionsByName.section("__objc_dictobj", in: "__DATA_CONST", of: machO)
+            else { return nil }
+            let start = objects.addr, size = objects.size
+            guard address >= start, (address - start).isMultiple(of: 40),
+                  address - start <= size, size - (address - start) >= 40,
+                  fileRanges.holdsBytes(at: address, count: 40),
+                  holdsFixedPointer(at: address),
+                  let isaOffset = machO.fileOffset(of: address),
+                  let isa = chainedFixups.validatedFunctionReference(at: UInt64(isaOffset), in: machO),
+                  isa.rawSymbol == "_OBJC_CLASS_$_NSConstantDictionary",
+                  isa.libraryName == "/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation",
+                  plainBits(at: address + 8, as: UInt64.self) == 1,
+                  let count = plainBits(at: address + 16, as: UInt64.self), (1...64).contains(count),
+                  let keys = pointerTarget(at: address + 24),
+                  let values = pointerTarget(at: address + 32),
+                  let data = sectionsByName.section("__objc_arraydata", in: "__DATA_CONST", of: machO)
+            else { return nil }
+            let dataStart = data.addr, dataSize = data.size
+            let bytes = Int(count * 8)
+            guard keys >= dataStart, values >= dataStart,
+                  keys - dataStart <= dataSize, values - dataStart <= dataSize,
+                  count * 8 <= dataSize - (keys - dataStart),
+                  count * 8 <= dataSize - (values - dataStart),
+                  fileRanges.holdsBytes(at: keys, count: bytes),
+                  fileRanges.holdsBytes(at: values, count: bytes),
+                  holdsFixedPointer(at: keys), holdsFixedPointer(at: values)
+            else { return nil }
+            var pairs: [String] = []
+            for index in 0..<count {
+                guard let key = pointerTarget(at: keys + index * 8).flatMap(cfString(at:)),
+                      let value = pointerTarget(at: values + index * 8).flatMap(cfString(at:))
+                else { return nil }
+                pairs.append("\(key): \(value)")
+            }
+            return "@{\(pairs.joined(separator: ", "))}"
+        }
+
         /// A printable C string, crossing subcaches when needed.
         private func readCString(at address: UInt64) -> String? {
             if let cacheReader { return cacheReader.cString(at: address).flatMap(Self.printableLiteralText) }
@@ -6773,6 +6815,7 @@ public struct Disassembler: Sendable {
             // A direct reference to a uniqued selector string — how a shared-cache
             // image names the selector it's about to send.
             if let selector = selectors.byStringAddress[target] { return "@selector(\(selector))" }
+            if let literal = staticObjCDictionary(at: target) { return literal }
             if let literal = cfString(at: target) { return literal }
             if let literal = staticObjCDouble(at: target) { return literal }
             if let literal = staticObjCArray(at: target) { return literal }

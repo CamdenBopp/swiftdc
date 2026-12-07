@@ -248,7 +248,7 @@ touches, what has been verified, and what is left.
 - Inventory 2026-12-06, rechecked against history at 21dc0774:
   `objc-async/v2` 02 and 03 had already landed (21f3d7ee, 00f09eaf), as
   had `return-yes` and `arc-snapshot-other-fields` 01-02. Not yet
-  integrated, in order: `objc-literals` `dictionary-literals`, `stack-blocks`, `sprint101`,
+  integrated, in order: `objc-literals` `stack-blocks`, `sprint101`,
   `sprint102`, `strong-ivar`, then the `readiness` and
   `readiness-harness` tooling. Sprint #101 was delivered twice with the
   same source change; the `objc-literals` copy (newer base, gates on

@@ -2076,6 +2076,11 @@ for opt in O0 O2 Os; do
   $CLANG -$opt -fobjc-arc -dynamiclib -undefined dynamic_lookup -framework Foundation -mmacosx-version-min=14.0 objcstaticarray.m -o libObjCStaticArray.$opt.dylib
 done
 
+echo "==> static Objective-C constant-string dictionaries (objcstaticdictionary.m, -O0/-O2/-Os)"
+for opt in O0 O2 Os; do
+  $CLANG -$opt -fobjc-arc -dynamiclib -undefined dynamic_lookup -framework Foundation -mmacosx-version-min=14.0 objcstaticdictionary.m -o libObjCStaticDictionary.$opt.dylib
+done
+
 echo "==> a pair result's members stored one word apart: hand-edited assembly (objcpairgap.s)"
 $CLANG -dynamiclib -undefined dynamic_lookup -framework Foundation objcpairgap.s -o libObjCPairGap.dylib
 
