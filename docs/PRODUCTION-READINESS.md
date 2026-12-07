@@ -63,7 +63,7 @@ results do not replace previously recorded release performance measurements.
 
 ## 2026-12-06: several word payload cases take two registers too
 
-**FIXED, the footprint of sprint #117 / L06-d** (this commit;
+**FIXED, the footprint of sprint #117 / L06-d** (d52abb7e;
 reproduced by the sprint agent and on a fixture of my own). An enum
 with several payload cases, each one word scalar
 (`Either { first(UInt64); second(Int); neither }`), uses the
