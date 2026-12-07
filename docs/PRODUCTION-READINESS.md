@@ -1398,6 +1398,45 @@ Five mutations killed by Tools/mutate.py: each table entry dropped, the
 formal count ignored (the old fixed two), the library not checked. Suite
 2,922 passed (SWIFTDC_REQUIRE_FIXTURES=1).
 
+## 2026-12-07: an outlined copy into the result is its assignment
+
+**FIXED in part** (this commit; sprint #112, O05-e). A getter that
+returns a non-trivial field copies it with an outlined helper
+(`outlined init with copy of T`), and the render was that bare call:
+`outlined init with copy of OutlinedCopy.W2(&self.w, &result, …)`, at
+-Onone, -O and -Osize (outlinedcopy.swift).
+
+The four copy helpers (`init`/`assign` `with copy`/`with take`) are
+now recognised from the demangler's node kind, never from the printed
+name. A call to one reads `result = self.w` (`consume` for a take) only
+when its source is a field of self whose declared type is the helper's
+type, and its destination is the indirect result whose return type is
+the helper's type. The narrow form is on purpose: `&self.w` is also the
+address of `w`'s first member, so a helper of that member's type
+(`First.C.firstE()`) stays a call. Argument pointers, frame locals,
+destroys and merged helpers stay calls.
+
+Blast radius against d0633153's binary: 34 structured lines in 10
+files, each `outlined init with copy of T(&self.f, &result, …)` becoming
+`result = self.f` with T the field's declared type: libOutlinedCopy at
+three levels (`w`), libHiddenStore -O and -Onone (`ao`, `any`),
+libInterfaceFacts and its -Onone copy (existential fields `composed`,
+`two`, `nested`, `constant`, `mutable`, and `copied`), libReceiverKit,
+libReceiverKitResilient (`e`) and libRethrowCleanup.opt (`store`).
+Cost -0.04% instructions over 5,084 renders.
+
+Left: copies into a frame local or through an argument pointer, and
+the merged `Tm` helpers.
+
+Verified: `anOutlinedCopyBetweenStorageOfItsTypeIsAnAssignmentIfPresent`
+(three levels, including the first-member decline),
+`onlyTheFourCopyHelpersAreOutlinedCopies`. Six mutations killed by
+Tools/mutate.py: the assignment never noted, the field type not
+checked, the result type not checked, the demangler tree not checked, a
+take read as a copy, a destroy accepted. ExitFactTests' statement
+oracle learned the `result = self.f` note. Suite 2,924 passed
+(SWIFTDC_REQUIRE_FIXTURES=1).
+
 ## 2026-12-07: a call to another function's closure names its owner
 
 **FIXED** (96cdfba5; sweep item s07-2, the own-name form).

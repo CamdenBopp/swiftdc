@@ -75,6 +75,8 @@ private func isStatementNote(_ note: String) -> Bool {
     // `let local_30 = r0`.
     if note.range(of: #"^let local_[0-9a-f]+ = r\d+$"#, options: .regularExpression) != nil { return true }
     if note.range(of: #"^arg\d+\.\S+ = "#, options: .regularExpression) != nil { return true }
+    // An outlined copy into the indirect result: `result = self.e`.
+    if note.range(of: #"^result = (consume )?self[.>-]"#, options: .regularExpression) != nil { return true }
     // What a straight-line loop's registers become on each lap:
     // `x0 = (x0 + mem64[x8]); x8 = (x8 + 8)`.
     if note.range(of: #"^[xbhsdq]\d+ = "#, options: .regularExpression) != nil { return true }

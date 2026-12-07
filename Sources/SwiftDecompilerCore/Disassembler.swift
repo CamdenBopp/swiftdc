@@ -1238,6 +1238,8 @@ public struct Disassembler: Sendable {
             specializationSymbols: ReferenceResolver.specializationSymbols(
                 labels: labelByAddress, names: names, folded: referenceFolds),
             compilerHelperGPInputPrefixes: ReferenceResolver.compilerHelperGPInputPrefixes(
+                labels: labelByAddress, names: names, folded: referenceFolds),
+            outlinedCopyOperations: ReferenceResolver.outlinedCopyOperations(
                 labels: labelByAddress, names: names, folded: referenceFolds)
         )
         CalleeRegisterSummary.closeOverCallerFrameReach(&registerSummaries)
@@ -1638,6 +1640,8 @@ public struct Disassembler: Sendable {
             specializationSymbols: ReferenceResolver.specializationSymbols(
                 labels: labelByAddress, names: resolvedNames, folded: referenceFolds),
             compilerHelperGPInputPrefixes: ReferenceResolver.compilerHelperGPInputPrefixes(
+                labels: labelByAddress, names: resolvedNames, folded: referenceFolds),
+            outlinedCopyOperations: ReferenceResolver.outlinedCopyOperations(
                 labels: labelByAddress, names: resolvedNames, folded: referenceFolds)
         )
         var swiftTargets = Set(labelByAddress.compactMap { address, symbol in
@@ -1920,6 +1924,8 @@ public struct Disassembler: Sendable {
             specializationSymbols: ReferenceResolver.specializationSymbols(
                 labels: labelByAddress, names: resolvedNames, folded: referenceFolds),
             compilerHelperGPInputPrefixes: ReferenceResolver.compilerHelperGPInputPrefixes(
+                labels: labelByAddress, names: resolvedNames, folded: referenceFolds),
+            outlinedCopyOperations: ReferenceResolver.outlinedCopyOperations(
                 labels: labelByAddress, names: resolvedNames, folded: referenceFolds)
         )
         // Addresses whose callee uses the Swift calling convention, so `self` in
@@ -6189,6 +6195,25 @@ public struct Disassembler: Sendable {
                 prefixes[address] = prefix
             }
             return prefixes
+        }
+
+        /// The compiler's own copy helpers, by address: which of the four
+        /// operations each is and the type it copies, proved by its symbol
+        /// (`outlinedCopyOperation`). An address several symbols fold onto
+        /// has none, and neither has a merged helper.
+        var outlinedCopyOperations: [UInt64: DisassembledFunction.OutlinedCopyOperation] = [:]
+
+        static func outlinedCopyOperations(
+            labels: [UInt64: String], names: [UInt64: String], folded: [UInt64: [String]]
+        ) -> [UInt64: DisassembledFunction.OutlinedCopyOperation] {
+            var operations: [UInt64: DisassembledFunction.OutlinedCopyOperation] = [:]
+            for (address, symbol) in labels {
+                guard (folded[address]?.count ?? 0) <= 1, let name = names[address],
+                      let operation = DisassembledFunction.outlinedCopyOperation(symbol: symbol, printedName: name)
+                else { continue }
+                operations[address] = operation
+            }
+            return operations
         }
 
         /// The substituted signature of the specialization a call to `target`
@@ -19080,6 +19105,52 @@ public struct Disassembler: Sendable {
                let site = sites[insn.address],
                let helper = objcHelperStatement(callee: callee, site: site) {
                 noteStatement(.assignment(helper))
+            }
+
+            // A call to the compiler's own copy helper is the assignment it
+            // performs. The helper takes (source, destination, metadata…)
+            // and returns the destination (swift/lib/IRGen/Outlining.cpp,
+            // `getOrCreateOutlinedCopyAddrHelperFunction`): the reverse of
+            // a value witness's (destination, source). Only where both
+            // addresses are storage of the helper's own type: a field of
+            // self declared with it, or the whole result of a function that
+            // returns it. `&self.w` is also the address of w's first
+            // member, so a helper for that member's type (`outlined init
+            // with copy of P(&self.w, &result)` in a getter of `w.e`) stays
+            // a call. A pointer in an argument register stays a call too:
+            // whether it is the formal's own storage or a pointer's pointee
+            // is its type's to say. A frame local has no declared type, and
+            // `foldSwiftIdioms` steps over a temporary's copy by its
+            // helper name. So does a call whose returned destination
+            // something reads.
+            if let target = insn.branchTarget, insn.controlFlow == .call || insn.controlFlow == .branch,
+               let operation = resolver.outlinedCopyOperations[target],
+               let values = argumentsByAddress[insn.address], values.count >= 2,
+               !consumedCallResults.contains(insn.address), boundResultSites[insn.address] == nil {
+                func storage(_ value: AbstractValue) -> String? {
+                    switch sanitizeValue(value) {
+                    case .selfField(let offset):
+                        // The field that starts here, and its declared type
+                        // as its field record prints it.
+                        guard let fieldMap, case .success(let hit) = fieldMap.lookup(offset: offset, bytes: 1)
+                        else { return nil }
+                        let name: String
+                        switch hit {
+                        case .whole(let field, _): name = field
+                        case .part(let field, _, 0, _): name = field
+                        default: return nil
+                        }
+                        guard fieldMap.fieldTypeNames[name] == operation.type else { return nil }
+                        return fieldPath(name)
+                    case .indirectResultPointer:
+                        return returnTypeName == operation.type ? "result" : nil
+                    default:
+                        return nil
+                    }
+                }
+                if let source = storage(values[0]), let destination = storage(values[1]), source != destination {
+                    noteStatement(.assignment("\(destination) = \(operation.isTake ? "consume " : "")\(source)"))
+                }
             }
 
             // A vtable dispatch to one of `self`'s own setters is the assignment

@@ -122,6 +122,15 @@ Ranked order from the triage, for the items still listed: s19-1, TASKPRIO, s15-2
 
 ## Found in passing
 
+- **outlined-copy-other-storage** (remainder of sprint #112, 2026-12-07;
+  completeness): an outlined copy renders as its assignment only from a
+  field of self into the indirect result. Copies into a frame local,
+  through an argument pointer, and the merged `Tm` helpers stay bare
+  `outlined init with copy of T(…)` calls. A helper whose type is a
+  field's first member (`First.C.firstE()` in outlinedcopy.swift) must
+  keep declining. [open, reproduced by the sprint #112 agent on
+  9ba98aab]
+
 - **enum-tag-bit-test** (found 2026-12-07 on e6dfa6a9 while fixing
   s08-1's ordered compares; soundness, misleading): a switch over two
   adjacent cases lowers to a bit test of the tag, and `topTwo` (`case

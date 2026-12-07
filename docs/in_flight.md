@@ -96,7 +96,8 @@ touches, what has been verified, and what is left.
   naive `result = self.w` would be wrong. Argument pointers, frame
   locals and merged helpers stay calls. Not started. In
   `agents/sprint112/` (the report is the agent's hand-back; no
-  REPORT.md).
+  REPORT.md). LANDED 2026-12-07 (see fixed.md); the remaining
+  copy shapes are in issues.md (`outlined-copy-other-storage`).
 
 ## Sprints #109, #110 and #111: reproduction agents, dispatched 2026-12-06
 
