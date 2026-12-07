@@ -2179,6 +2179,11 @@ $SWIFTC -parse-as-library -Onone -emit-library -module-name GenericMetatypeCast 
 $SWIFTC -parse-as-library -O -emit-library -module-name GenericMetatypeCast genericmetatypecast.swift -o libGenericMetatypeCast.O.dylib
 $SWIFTC -parse-as-library -Osize -emit-library -module-name GenericMetatypeCast genericmetatypecast.swift -o libGenericMetatypeCast.Osize.dylib
 
+echo "==> single-payload enums of one word-sized scalar and a tag byte, beside a class payload and two payload cases (wordtagenum.swift, -Onone, -O and -Osize)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name WordTagEnum wordtagenum.swift -o libWordTagEnum.Onone.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name WordTagEnum wordtagenum.swift -o libWordTagEnum.O.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name WordTagEnum wordtagenum.swift -o libWordTagEnum.Osize.dylib
+
 echo "==> a copied block's invoke beside calls through the same load that are not one (blockinvoke.c, -O0, -O1 and -Os, and arm64e -O1; blockinvoke_own.c, -O1)"
 $CLANG -arch arm64 -O0 -dynamiclib blockinvoke.c -o libBlockInvoke.O0.dylib
 $CLANG -arch arm64 -O1 -dynamiclib blockinvoke.c -o libBlockInvoke.O1.dylib

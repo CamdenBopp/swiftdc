@@ -61,6 +61,44 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-06: a word-and-tag payload enum takes two registers
+
+**FIXED, the footprint of sprint #113 / L06-c** (this commit;
+reproduced by the sprint agent and on a fixture of my own). A
+single-payload enum whose payload is one word-sized scalar with no
+spare bits (`Tally { count(UInt64); missing }`) is nine bytes and
+lowers like `UInt64?`, `{ i64, i8 }`: the payload in one integer
+register, the tag byte in the next. It had no footprint, so it and
+every formal after it were unplaced: in `libWordTagEnum.O.dylib`
+`pickRoute(e, k)` read `mix(?, ?)` and `passOn` read `pick(?, ?)`.
+
+`EnumCaseIndex.wordAndTagPayloadEnums` collects the non-generic,
+non-resilient enums with one payload case whose payload is a standard
+word scalar and whose static layout is nine bytes; the entry walk and
+the call layout give them two integer registers, neither seeded. The
+agent's scan read the payload type from its mangled text only, and a
+`UInt64` payload is a symbolic reference into the standard library:
+its own example would have been missed. The scan now resolves the
+reference (`SymbolicDemangler`) and compares the name with a set of
+word scalars. The size is the proof: a class or raw pointer payload
+with extra inhabitants is eight bytes and is not claimed.
+
+Blast radius against 90d98d45: 64 structured lines in 6 files. The new
+fixture's placements, and in `libEnumFam.*` the calls `wtSPInt`,
+`wtSPPtr` and `sameSPInt`, whose enum argument is now the call that
+made it: `wtSPInt(mkSPInt(arg0, arg1))`, true by `bl mkSPInt; b
+wtSPInt` with x0 and w1 handed on. Instructions +0.01% in total.
+
+Not claimed: naming the case a tag test checks (`(w1 & 0xff) == 1`
+stays raw), two payload cases (sprint #117), a class payload.
+
+Verified: `WordTagEnumTests.swift` (five tests); `Tools/mutate.py`
+killed no entry placement, no call layout, one register at entry, an
+eight-byte size, no symbolic resolution, any symbolic name, any payload
+count, no repeated-name filter and no resilience check. The agent's
+slot decline survived its mutant and was dropped. Suite: 2,887 tests.
+
+
 ## 2026-12-06: a generic system type's accessor names no non-generic type
 
 **FIXED, generic-metatype-cast-loses-arguments** (90d98d45; found by

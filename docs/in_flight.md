@@ -11,6 +11,50 @@ Each entry says: the id and where it came from, when it started, what was
 reproduced and on which binary, the change so far and the files it
 touches, what has been verified, and what is left.
 
+## Sprints #115, #116 and #117: reproduction agents, dispatched 2026-12-06
+
+- Read-only agents on 90d98d45 (binary `agents/swiftdc`), outputs in
+  `agents/sprint115/`, `sprint116/` and `sprint117/`.
+- #115 (A07-c), reported 2026-12-06 on b3751ba2: NOT REPRODUCED, and no
+  target. `await x` lowers to `swift_asyncLet_get` and a copy out of
+  the buffer, the scope end to `swift_asyncLet_finish`; nothing in
+  /Users/camden/swift/lib or the Concurrency Swift sources emits
+  `swift_asyncLet_consume` (checked by grep: only the runtime header and
+  AsyncLet.cpp). Every read of a child result renders `?`; begin, get
+  and finish are in disassembly order at three levels. Constraints for
+  #103's fix: `readTwice` must read one token for both gets, and a load
+  after finish stays `?`. In passing: at -Osize begin hides inside an
+  `OUTLINED_FUNCTION` and `swift_asyncLet_get(OUTLINED_FUNCTION_8())`
+  prints a register-setting helper as an argument (missing, not
+  wrong). Material in `agents/sprint115/`.
+- #117 (L06-d), reported 2026-12-06 on 90d98d45: PARTLY. No wrong case,
+  payload or formal at three levels; the gap REPRODUCED. A two-payload
+  enum of word scalars (`Pair { a(Int); b(Int); empty }`) lowers to
+  `(i64, i8)` like the #113 shape (IR checked, GenEnum.cpp's
+  multi-payload schema is integer chunks then an extra tag byte; a
+  Double payload also rides in x0), but has no footprint: `sw`'s
+  `.empty` arm reads `mix(?, 3)` for `mix(arg1, 3)`, `fwd` reads
+  `sw(?, ?)` for `sw(?, arg1 + 100)`. Proposed, uncompiled: `fix.diff`
+  (two lines on top of #113: any number of payload cases, each a word
+  scalar, nine bytes). Tag-test naming is a second behaviour after
+  #113's case-naming steps. Not started; waits for #113 to land.
+  Material in `agents/sprint117/`.
+- #116 (O05-f), reported 2026-12-06 on 90d98d45: PARTLY. No path that
+  never writes the buffer renders `return result` at any level (joins
+  intersect, Optional<T> results never render). The gap REPRODUCED at
+  -O: when the success and throw paths share one epilogue `ret`,
+  `pickOrThrow`, `checked` and `afterCheck` read `return ?` after
+  `initializeWithCopy … (&result, arg0)`; the truth is `return result`.
+  The per-predecessor replay of a shared ret records x0/x21/v0 but not
+  the result buffer, and the merged-throw rewrite in `analyzeFunction`
+  never rewrites `exitIndirectResults`. Proposed, uncompiled: `fix.diff`
+  (record the buffer per predecessor; adopt it when every normal path
+  agrees). Expected blast: up to 19 throwing functions in the fixtures
+  (TypedThrowTail.wideTail, TypedSelectForward.pickBig, …). In passing:
+  -Onone `choose<T>` (two copy sites) reads `return ?`; -Onone `make`'s
+  exit after a memcpy and `afterCheck`'s error ret are unresolved. Not
+  started. Material in `agents/sprint116/`.
+
 ## Sprints #112, #113 and #114: reproduction agents, dispatched 2026-12-06
 
 - #113 (L06-c), reported 2026-12-06 on 9ba98aab: no wrong render in the
@@ -24,7 +68,8 @@ touches, what has been verified, and what is left.
   set and a two-register footprint), with four later steps listed
   (name a constant case, render the tag test, name the payload under
   its case, the one-register shapes). Not started. In
-  `agents/sprint113/`.
+  `agents/sprint113/`. The footprint LANDED 2026-12-06 (see fixed.md);
+  the tag decoding is left (ABI-SPRINTS.md row 113).
 - #114 (G08-a), reported 2026-12-06 on 9ba98aab: PARTLY. Request values,
   key order, witness tables and the four-key pointer are right in the
   tracer at 45 forwarded call sites. Declined: every call of an

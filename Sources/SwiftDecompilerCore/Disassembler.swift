@@ -9457,6 +9457,22 @@ public struct Disassembler: Sendable {
                     integerIndex += 1
                     continue
                 }
+                // A single-payload enum of a word-sized integer payload and
+                // a ninth tag byte is `{ i64, i8 }`: the payload's register,
+                // then the tag's. Neither register is the parameter, so
+                // neither is seeded, and the formal after them is placed:
+                // `cardE(_ e: E, _ k: Int)` with `E { value(UInt64);
+                // absent }` tests `w1 & 0xff` and reads k from x2.
+                // Declined, k was not seeded and a call from the body read
+                // `sink(?, ?)`. A pair that does not fit the registers left
+                // is not split here.
+                if enumCaseIndex.isWordAndTagPayloadEnum(type) {
+                    guard split.thrownType == nil,
+                          integerIndex + Self.wordAndTagEnumRegisters <= Self.generalArgumentRegisterCount
+                    else { return provenPrefix() }
+                    integerIndex += Self.wordAndTagEnumRegisters
+                    continue
+                }
                 // A struct this image lays out takes its fields' registers
                 // (`SwiftLowering.aggregateRegisters`): no one of them is the
                 // parameter, but those after it are placed. Declined,
@@ -10081,6 +10097,12 @@ public struct Disassembler: Sendable {
                 // Unplaced, it took the Int after it too:
                 // `exprThen(e, 7)` read `exprThen(?, ?)`.
                 (kind, registers) = (.integer, 1)
+            } else if signature.thrownType == nil, enumCaseIndex.isWordAndTagPayloadEnum(type) {
+                // A word-sized payload and its tag byte, two integer
+                // registers (as `swiftArgumentRegisters` counts them).
+                // Unplaced, it took the Int after it too: `cardE(e, k +
+                // 100)` read `cardE(?, ?)`.
+                (kind, registers) = (.integer, Self.wordAndTagEnumRegisters)
             // A complete storage layout does not prove a newly admitted
             // operator's aggregate ABI. A resilient two-Int value is passed
             // by address, so sizing it as two integer registers reads the
@@ -10304,6 +10326,9 @@ public struct Disassembler: Sendable {
     private static let wideIntegerParameterTypes: Set<String> = ["Swift.Int128", "Swift.UInt128"]
     private static let wideIntegerRegisterWords = 2
     private static let wideIntegerStackAlignment = 16
+    /// The integer registers of a `{ i64, i8 }` payload enum: the payload,
+    /// then the tag.
+    static let wordAndTagEnumRegisters = 2
 
     /// The integer registers a parameter that is not a scalar takes, for the
     /// shapes whose footprint the Swift ABI fixes whatever the image holds:

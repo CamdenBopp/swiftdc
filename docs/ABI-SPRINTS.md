@@ -203,9 +203,9 @@ moves up and the move is recorded here.
 | 110 | [C04-b](research/abi-sprints-2026-11-23/02-generics-closures.md) | Recover a block invoke's implicit object argument | completeness | M | landed 2026-12-06 in two parts (fixed.md) |
 | 111 | [A04-b](research/abi-sprints-2026-11-23/03-async-errors.md) | Join two ordinary-await results in order | completeness | M | landed 2026-12-06 (de35facb; fixed.md), a kept Bool left |
 | 112 | [O05-e](research/abi-sprints-2026-11-23/04-foreign-ownership.md) | Render a proved outlined copy as destination assignment | completeness | S | open |
-| 113 | [L06-c](research/abi-sprints-2026-11-23/01-lowering-machine.md) | Decode one fixed single-payload enum's register tag | completeness | M | open |
+| 113 | [L06-c](research/abi-sprints-2026-11-23/01-lowering-machine.md) | Decode one fixed single-payload enum's register tag | completeness | M | partly landed 2026-12-06: the footprint (this commit; fixed.md); naming the case of a tag test is left |
 | 114 | [G08-a](research/abi-sprints-2026-11-23/02-generics-closures.md) | Decode a descriptor-backed metadata accessor's key operands | completeness | M | open |
-| 115 | [A07-c](research/abi-sprints-2026-11-23/03-async-errors.md) | Consume an async-let result exactly once | completeness | M | open |
+| 115 | [A07-c](research/abi-sprints-2026-11-23/03-async-errors.md) | Consume an async-let result exactly once | completeness | M | checked 2026-12-06 on b3751ba2: no target, swiftc never emits `swift_asyncLet_consume` (only the runtime defines it); the read after get is #103, whose fix must keep one token per buffer and kill the slot at finish (in_flight.md) |
 | 116 | [O05-f](research/abi-sprints-2026-11-23/04-foreign-ownership.md) | Mark indirect result initialized only on its producing outcome | completeness | M | open |
 | 117 | [L06-d](research/abi-sprints-2026-11-23/01-lowering-machine.md) | Decode one two-payload enum's proven common tag bits | completeness | M | open |
 | 118 | [G08-b](research/abi-sprints-2026-11-23/02-generics-closures.md) | Track metadata response state separately from its pointer | completeness | M | open |
