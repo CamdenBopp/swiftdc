@@ -1369,7 +1369,7 @@ claiming, the JSON never claiming. Suite 2,803 passed.
 
 ## 2026-12-07: a tag stored through a class argument reads as its case
 
-**FIXED in part** (this commit; sweep item s08-1, the argument store).
+**FIXED in part** (e9565e16; sweep item s08-1, the argument store).
 `argShipSet(_ s: Ship) { s.dir = .south }` in `libEnumStore` stores tag
 2 through x0 and read `arg0.dir = 2`, raw value 2 to a reader, `.east`,
 at -Onone, -O and -Osize. The class-argument store path named the field
