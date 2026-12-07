@@ -200,7 +200,7 @@ touches, what has been verified, and what is left.
 
 - Finished Codex deliveries the integrator has not looked at yet: `compiler-objc-async` (`work/objc-async/rebased`), `compiler-objc-behavior`. `compiler-objc-blocks` is still being worked on.
 - 2026-12-06: sprint #101/#247 call half (formals from x1 for a one-buffer generic tuple callee) and sprint #102 first behaviour (a reabstraction thunk's name cut inside its `from` type). Leads in `work/handoff/sprint101` and `sprint102`.
-- 2026-12-05: tuple-receiver-element (issues.md), delivery expected in its worktree under `work/control-flow-lab/tuple-receiver/`.
+- 2026-12-05: tuple-receiver-element (issues.md), delivery expected in its worktree under `work/control-flow-lab/tuple-receiver/`. The task reached Codex on 2026-12-06, delivered by hand by the owner (base 2c51b820 or later); a Codex subagent is working it beside the ARC goal. Do not work it here.
 
 ## Agent investigations, dispatched 2026-12-04
 

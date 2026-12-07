@@ -139,17 +139,6 @@ Ranked order from the triage, for the items still listed: s19-1, TASKPRIO, s15-2
   `x8=self[16]` among the inputs of `outlined destroy` where x8 is a
   just-stored 7 (lab only). None proven wrong. In `agents/sprint112/`.
   Status: open.
-- **optional-scalar-stale-payload** (sprint #113 agent, 2026-12-06,
-  9ba98aab; reproduced by the agent at -O and -Osize, not yet by me).
-  SOUNDNESS: a callee that never reads an Optional scalar's payload
-  (`tagOnly(_ o: Int?, _ k: Int)`) is called without the payload
-  register being written, and the render takes whatever x0 holds as
-  the payload under tag 0: `sink(1234, 5) &+ tagOnly(77, 22)` reads
-  `tagOnly(r0, 22)`, and `tagOnly(77, x)` reads `tagOnly(arg0, arg0)`.
-  `optionalScalarArgument` accepts any known payload under tag 0; the
-  metatype slot already declines the same case. The narrow payloads,
-  `Float16?` among them, share the code. In
-  `agents/sprint113/stale.swift`. Status: open, next soundness item.
 - **sprint-113-declines** (sprint #113 agent, 2026-12-06, 9ba98aab):
   -Onone `callI32` prints `if (w8 == 0)` where w8 is the tag minus one
   (more data for `onone-optional-test-same-register-name`); -Osize

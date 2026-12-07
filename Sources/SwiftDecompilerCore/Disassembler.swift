@@ -14229,8 +14229,16 @@ public struct Disassembler: Sendable {
                         if slot.registers == 1, Self.twoWordStringTypes.contains(slot.type) {
                             raw.append(site.stackArguments.first ?? .unknown)
                         }
-                        let words = raw.map(sanitizeValue)
+                        var words = raw.map(sanitizeValue)
                         if let payload = Self.optionalScalarPayload(ofParameterType: slot.type) {
+                            // A callee that never reads the payload's register
+                            // is passed poison there: at -O its callers write
+                            // only the tag, and the register keeps an earlier
+                            // value. `present(77, 22)` read `present(r0, 22)`.
+                            if let target = callTargets[address], let mask = registerSummaries[target]?.mayReadRegisters,
+                               integer < 29, mask & (1 << UInt32(integer)) == 0 {
+                                words[0] = .unknown
+                            }
                             return Self.optionalScalarArgument(words, payloadBytes: payload.bytes)
                         }
                         // A StaticString is its text when its first word

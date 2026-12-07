@@ -2169,6 +2169,11 @@ $SWIFTC -parse-as-library -Onone -emit-library -module-name BlockFormal blockfor
 $SWIFTC -parse-as-library -O -emit-library -module-name BlockFormal blockformal.swift -o libBlockFormal.O.dylib
 $SWIFTC -parse-as-library -Osize -emit-library -module-name BlockFormal blockformal.swift -o libBlockFormal.Osize.dylib
 
+echo "==> an Optional scalar whose callee never reads the payload, called with the tag alone at -O (optionalunreadpayload.swift, -Onone, -O and -Osize)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name OptionalUnreadPayload optionalunreadpayload.swift -o libOptionalUnreadPayload.Onone.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name OptionalUnreadPayload optionalunreadpayload.swift -o libOptionalUnreadPayload.O.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name OptionalUnreadPayload optionalunreadpayload.swift -o libOptionalUnreadPayload.Osize.dylib
+
 echo "==> a copied block's invoke beside calls through the same load that are not one (blockinvoke.c, -O0, -O1 and -Os, and arm64e -O1; blockinvoke_own.c, -O1)"
 $CLANG -arch arm64 -O0 -dynamiclib blockinvoke.c -o libBlockInvoke.O0.dylib
 $CLANG -arch arm64 -O1 -dynamiclib blockinvoke.c -o libBlockInvoke.O1.dylib

@@ -61,6 +61,36 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-06: an unread Optional payload is not a stale register
+
+**FIXED, optional-scalar-stale-payload** (this commit; found by the
+sprint #113 agent, reproduced on a fixture of my own). SOUNDNESS. A
+callee that tests an `Int?`'s tag and never reads its payload is passed
+poison there: at -O and -Osize LLVM's dead-argument pass has every
+caller in the module write only the tag (`mov w1, #0; mov x2, x0; b
+present`), and the payload register keeps an earlier value. The slot
+reader accepted any known payload under tag 0, so in
+`libOptionalUnreadPayload.O.dylib` `present(77, 22)` after a call read
+`present(r0, 22)`, `present(77, x &+ 1)` read `present(arg0, (arg0 +
+1))` and `present(y, x)` read `present(arg0, arg0)`.
+
+The Optional scalar slot now drops the payload when the in-image
+callee's `mayReadRegisters` lacks its register; the argument then reads
+`?`. `nil` needs only the tag and stays named; a callee that reads the
+payload, and a narrow payload that shares the tag's register, are
+unchanged. A plain unread `Int` formal is not affected: swiftc
+specializes it away (`<Arg[0] = Dead>`), and the render names that.
+
+Blast radius against de35facb: 6 structured lines in 2 files, all the
+new fixture at -O and -Osize. None in the swift-syntax dylibs.
+Instructions +0.02% in total.
+
+Verified: `OptionalUnreadPayloadTests.swift` (two tests);
+`Tools/mutate.py` killed no guard, the tag's register in place of the
+payload's, always unknown, and clearing the tag too. Suite: 2,880
+tests.
+
+
 ## 2026-12-06: a spilled callee context does not hide an await join
 
 **FIXED, sprint #111 / A04-b** (de35facb; reproduced by the sprint
