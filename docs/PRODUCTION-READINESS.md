@@ -63,7 +63,7 @@ results do not replace previously recorded release performance measurements.
 
 ## 2026-12-06: a generic system type's accessor names no non-generic type
 
-**FIXED, generic-metatype-cast-loses-arguments** (this commit; found by
+**FIXED, generic-metatype-cast-loses-arguments** (90d98d45; found by
 the sprint #114 agent, reproduced on a fixture of my own). SOUNDNESS.
 `t is Array<T>.Type` calls the Array accessor with the request and T
 (`mov x0, #0; mov x1, x2; bl $sSaMa`) and casts to its result. The
