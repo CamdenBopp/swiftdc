@@ -48,3 +48,8 @@ public final class Holder {
 @inline(never) public func pairLikeSmallString(_ k: Int) -> Int {
     Pair(a: 0x657270, b: Int(bitPattern: 0xE300_0000_0000_0000)).scaled(k)
 }
+
+// Other nonmutating String methods of libswiftCore: the receiver follows
+// the formals (none for lowercased). TRUE: s.hasSuffix(t), s.uppercased()
+@inline(never) public func hsBoth(_ s: String, _ t: String) -> Bool { s.hasSuffix(t) }
+@inline(never) public func upper(_ s: String) -> String { s.uppercased() }

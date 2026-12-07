@@ -4157,12 +4157,23 @@ public struct Disassembler: Sendable {
         let rawSymbol: String
         let libraryName: String
 
-        /// Compiler/native ABI reference: one formal String followed by the
-        /// two ordinary receiver words; no context self in x20.
-        var isStringHasPrefix: Bool {
-            Disassembler.stripLeadingUnderscore(rawSymbol) == "$sSS9hasPrefixySbSSF"
-                && ["/usr/lib/swift/libswiftCore.dylib", "@rpath/libswiftCore.dylib"].contains(libraryName)
+        /// For a nonmutating String method of libswiftCore whose receiver
+        /// travels directly after its formals: how many integer registers
+        /// the formals take, so the receiver is the next two. Each is checked
+        /// against the standard library's declaration: a mutating method
+        /// takes `self` by address in x20, and its mangling does not say so.
+        var stringReceiverFormalWords: Int? {
+            guard ["/usr/lib/swift/libswiftCore.dylib", "@rpath/libswiftCore.dylib"].contains(libraryName)
+            else { return nil }
+            return Self.stringReceiverMethods[Disassembler.stripLeadingUnderscore(rawSymbol)]
         }
+
+        static let stringReceiverMethods: [String: Int] = [
+            "$sSS9hasPrefixySbSSF": 2,     // hasPrefix(String) -> Bool
+            "$sSS9hasSuffixySbSSF": 2,     // hasSuffix(String) -> Bool
+            "$sSS10lowercasedSSyF": 0,     // lowercased() -> String
+            "$sSS10uppercasedSSyF": 0,     // uppercased() -> String
+        ]
 
         /// Whether the system ships the library this import binds to. Each
         /// of those is built with library evolution, so a struct or enum of
@@ -13407,6 +13418,8 @@ public struct Disassembler: Sendable {
         // Missing body summaries and demangled names are not external ABI
         // proof. Both receiver consumers use the same exact loader binding.
         var importedStringReceiverSites: Set<UInt64> = []
+        /// Each such site's formal integer words: its receiver follows them.
+        var importedStringFormalWords: [UInt64: Int] = [:]
         /// The sites whose `self` is that proven String receiver: its two
         /// words render as one String, never as a pair of words.
         var stringReceiverSelfSites: Set<UInt64> = []
@@ -13423,9 +13436,10 @@ public struct Disassembler: Sendable {
             } else {
                 imported = analysis.indirectControlFlowTargets[insn.address].flatMap { resolver.importedFunction(for: $0) }
             }
-            if let imported, imported.isStringHasPrefix,
+            if let imported, let words = imported.stringReceiverFormalWords,
                resolver.demangleSymbol(imported.rawSymbol) == calleeByAddress[insn.address] {
                 importedStringReceiverSites.insert(insn.address)
+                importedStringFormalWords[insn.address] = words
             }
             if let imported, !imported.isSystemLibrary,
                resolver.demangleSymbol(imported.rawSymbol) == calleeByAddress[insn.address] {
@@ -14612,7 +14626,7 @@ public struct Disassembler: Sendable {
                     let receiverSummary = callTargets[address].flatMap { registerSummaries[$0] }
                     let hasContextRole = receiverSummary.map { $0.provenEntryRegisterReads & (1 << 20) != 0 } ?? false
                     if selfValueBySite[address] == nil, !hasContextRole, leadingLayout?.unplaced == 0, !isGeneric {
-                        if importedStringReceiverSites.contains(address), integer == 2 {
+                        if importedStringReceiverSites.contains(address), integer == importedStringFormalWords[address] {
                             // The receiver, not a second argument: listed
                             // after the formal, `"lit".hasPrefix(s)` read
                             // `hasPrefix(?, "lit")` and `s.hasPrefix("pre")`

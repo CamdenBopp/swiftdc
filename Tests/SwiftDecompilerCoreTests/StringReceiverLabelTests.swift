@@ -69,5 +69,39 @@ func anImportedStringReceiverIsLabelledIfPresent(level: String) async throws {
             #expect(text.contains("Swift.String.hasPrefix(self: self.name, \"pre\")"), Comment(rawValue: text))
         }
     }
-    for text in try views("lower") { #expect(text.contains("Swift.String.lowercased()"), Comment(rawValue: text)) }
+}
+
+/// The other nonmutating String methods of libswiftCore take their
+/// receiver after their formals the same way: `s.lowercased()` read
+/// `Swift.String.lowercased()`, a call of nothing, and `s.hasSuffix(t)`
+/// listed one word less than it reads.
+@Test(arguments: levels)
+func anImportedStringMethodsReceiverIsLabelledIfPresent(level: String) async throws {
+    let path = "Fixtures/Sample/libStringReceiverLabel.\(level).dylib"
+    guard FileManager.default.fileExists(atPath: path) else { return }
+    let functions = try await withStableDependencies { try await Disassembler().disassemble(path: path) }
+    let expected = [
+        "lower": "Swift.String.lowercased(self: ?)",
+        "upper": "Swift.String.uppercased(self: ?)",
+        "hsBoth": "Swift.String.hasSuffix(self: ?, ?)",
+    ]
+    for (name, line) in expected {
+        let function = try #require(functions.first { $0.displayName.hasPrefix("ReceiverLabel.\(name)(") }, "no \(name)")
+        for text in [function.renderStructured(), function.renderPseudo()] {
+            #expect(text.contains(line), "\(level) \(name):\n\(text)")
+        }
+    }
+}
+
+/// Only libswiftCore's own String methods have that layout: a library
+/// exporting the same symbol is not the standard library.
+@Test func onlyLibswiftCoresStringMethodsTakeTheReceiverAfterTheFormals() {
+    func words(_ symbol: String, _ library: String) -> Int? {
+        Disassembler.ImportedFunctionReference(rawSymbol: symbol, libraryName: library).stringReceiverFormalWords
+    }
+    #expect(words("_$sSS10lowercasedSSyF", "/usr/lib/swift/libswiftCore.dylib") == 0)
+    #expect(words("_$sSS9hasSuffixySbSSF", "@rpath/libswiftCore.dylib") == 2)
+    #expect(words("_$sSS10lowercasedSSyF", "@rpath/libOther.dylib") == nil)
+    // A mutating method is not listed: its receiver is in x20.
+    #expect(words("_$sSS6appendyySSF", "/usr/lib/swift/libswiftCore.dylib") == nil)
 }

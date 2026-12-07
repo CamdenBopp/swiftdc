@@ -1367,6 +1367,37 @@ killed: every chain whole, orphans ignored, hint sections ignored, the
 header ignoring the proof, the header always hedging, the JSON always
 claiming, the JSON never claiming. Suite 2,803 passed.
 
+## 2026-12-07: more imported String methods show their receiver
+
+**FIXED in part** (this commit; issues.md receiver-other-imports).
+An imported nonmutating String method takes its receiver's two words
+after its formals. Only `hasPrefix` was marked (d6db18e3), so
+`s.lowercased()` read `Swift.String.lowercased()`, a call of nothing,
+and `s.hasSuffix(t)` read `hasSuffix(?)`, at -Onone, -O and -Osize
+(stringreceiverlabel.swift).
+
+The import's mark is now a table of libswiftCore String methods with
+their formal word counts, each checked as nonmutating against the
+standard library source (a mutating method takes `self` by address in
+x20, and its mangling does not say so): `hasPrefix` and `hasSuffix` (2),
+`lowercased` and `uppercased` (0). They read `lowercased(self: ?)`,
+`hasSuffix(self: ?, ?)`. A library other than libswiftCore exporting
+the same symbol is not marked.
+
+Blast radius against 96cdfba5's binary: only libStringReceiverLabel at
+three levels, 18 structured lines, those calls. Cost +0.04%
+instructions over 5,072 renders.
+
+Left in receiver-other-imports: an in-image String extension method
+(`appending2`), `Array.contains` at -Onone, and an in-image two-word
+struct's receiver `(?, ?)` at -Onone.
+
+Verified: `anImportedStringMethodsReceiverIsLabelledIfPresent` (three
+levels), `onlyLibswiftCoresStringMethodsTakeTheReceiverAfterTheFormals`.
+Five mutations killed by Tools/mutate.py: each table entry dropped, the
+formal count ignored (the old fixed two), the library not checked. Suite
+2,922 passed (SWIFTDC_REQUIRE_FIXTURES=1).
+
 ## 2026-12-07: a call to another function's closure names its owner
 
 **FIXED** (96cdfba5; sweep item s07-2, the own-name form).
