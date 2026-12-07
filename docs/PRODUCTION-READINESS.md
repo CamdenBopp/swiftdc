@@ -63,7 +63,7 @@ results do not replace previously recorded release performance measurements.
 
 ## 2026-12-06: an unread Optional payload is not a stale register
 
-**FIXED, optional-scalar-stale-payload** (this commit; found by the
+**FIXED, optional-scalar-stale-payload** (ee0a60b1; found by the
 sprint #113 agent, reproduced on a fixture of my own). SOUNDNESS. A
 callee that tests an `Int?`'s tag and never reads its payload is passed
 poison there: at -O and -Osize LLVM's dead-argument pass has every
