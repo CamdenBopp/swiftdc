@@ -63,7 +63,7 @@ results do not replace previously recorded release performance measurements.
 
 ## 2026-12-07: a static dictionary of constant strings names its pairs
 
-**FIXED, Codex `objc-literals/dictionary-literals` 01** (this commit).
+**FIXED, Codex `objc-literals/dictionary-literals` 01** (839da75a).
 Clang emits `@{@"k": @"v"}` as a 40-byte `__objc_dictobj` record (a bind
 to CoreFoundation's `_OBJC_CLASS_$_NSConstantDictionary`, version 1, a
 count, and rebased pointers to a key table and a value table in
