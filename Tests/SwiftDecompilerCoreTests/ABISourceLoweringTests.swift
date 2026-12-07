@@ -382,7 +382,7 @@ struct ABISourceLoweringTests {
     let functions = try await withStableDependencies { try await Disassembler().disassemble(path: path) }
     let text = functions.map { $0.renderStructured() }.joined(separator: "\n")
     #expect(text.contains("GenericCalls.identity<A>(local_20)\n"), Comment(rawValue: text))
-    #expect(text.contains("GenericCalls.split<A>(?, ?)\n"), Comment(rawValue: text))
+    #expect(text.contains("GenericCalls.split<A>(local_20, arg1)\n"), Comment(rawValue: text))
 }
 
 /// A `Tt` generic specialization drops the arguments its substitution made

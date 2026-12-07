@@ -70,10 +70,11 @@ func aTupleResultOfAnotherShapeIsNotPlacedIfPresent(image: String) async throws 
                     "\(image) \(name):\n\(body)")
         }
     }
-    // A call to such a function still shows its declared parameters, unread.
+    // A call to such a function takes its formals after the result
+    // buffer in x0: &k in x1 and k + 1 in x2.
     if !image.contains(".opt") {
         for body in try #require(bodies["useSplit"]) {
-            #expect(body.contains("TupleBuffer.split<A>(?, ?)"), "\(body)")
+            #expect(body.contains("TupleBuffer.split<A>(local_28, (arg0 + 1))"), "\(body)")
         }
     }
 }

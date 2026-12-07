@@ -2237,3 +2237,11 @@ echo "==> a @convention(c) function pointer formal ahead of other formals, calle
 $SWIFTC -parse-as-library -Onone -emit-library -module-name CFunctionPointer cfunctionpointer.swift -o libCFunctionPointer.Onone.dylib
 $SWIFTC -parse-as-library -O -emit-library -module-name CFunctionPointer cfunctionpointer.swift -o libCFunctionPointer.O.dylib
 $SWIFTC -parse-as-library -Osize -emit-library -module-name CFunctionPointer cfunctionpointer.swift -o libCFunctionPointer.Osize.dylib
+
+echo "==> one generic tuple-result buffer ahead of call formals, with ABI decline controls (tuplecall_provider.swift, tuplecall_client.swift, -Onone, -O and -Osize)"
+for level in Onone O Osize; do
+    $SWIFTC -parse-as-library -$level -emit-library -emit-module -module-name Prov tuplecall_provider.swift \
+        -o libTupleCallProvider.$level.dylib
+    $SWIFTC -parse-as-library -$level -emit-library -module-name Cli -I . -L . -lTupleCallProvider.$level \
+        tuplecall_client.swift -o libTupleCallClient.$level.dylib
+done

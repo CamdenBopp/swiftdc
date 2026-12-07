@@ -228,7 +228,8 @@ touches, what has been verified, and what is left.
   ?)` and `return ?`, by the `declared-count` layout, and is the same
   work as sprint #247 (G02-f). Proposed `fix.diff` (uncompiled): lay the
   formals out from x1 for a one-buffer callee; the return must stay `?`.
-  In `agents/sprint101/`. Not started by the integrator.
+  Landed 2026-12-07 from Codex's `objc-literals/sprint101` delivery (see
+  [fixed](fixed.md)).
 - #100 (O05-b), reported 2026-12-06 on 2d8786d2: PARTLY. Soundness not
   reproduced: no stale source value renders after a take at any level,
   nor in hand-assembled bodies (a taken slot reloaded reads `return ?`).
@@ -248,7 +249,7 @@ touches, what has been verified, and what is left.
 - Inventory 2026-12-06, rechecked against history at 21dc0774:
   `objc-async/v2` 02 and 03 had already landed (21f3d7ee, 00f09eaf), as
   had `return-yes` and `arc-snapshot-other-fields` 01-02. Not yet
-  integrated, in order: `objc-literals` `sprint101`,
+  integrated, in order: `objc-literals`
   `sprint102`, `strong-ivar`, then the `readiness` and
   `readiness-harness` tooling. Sprint #101 was delivered twice with the
   same source change; the `objc-literals` copy (newer base, gates on
@@ -256,7 +257,7 @@ touches, what has been verified, and what is left.
   copies of #101 and #102 are superseded. `tuple-receiver` is the owner's
   hand delivery and waits on its own.
 - Finished Codex deliveries the integrator has not looked at yet: `compiler-objc-async` (`work/objc-async/rebased`), `compiler-objc-behavior`. `compiler-objc-blocks` is still being worked on.
-- 2026-12-06: sprint #101/#247 call half (formals from x1 for a one-buffer generic tuple callee) and sprint #102 first behaviour (a reabstraction thunk's name cut inside its `from` type). Leads in `work/handoff/sprint101` and `sprint102`.
+- 2026-12-06: sprint #102 first behaviour (a reabstraction thunk's name cut inside its `from` type). Leads in `work/handoff/sprint102`. (Sprint #101/#247's call half landed 2026-12-07.)
 - 2026-12-05: tuple-receiver-element (issues.md), delivery expected in its worktree under `work/control-flow-lab/tuple-receiver/`. The task reached Codex on 2026-12-06, delivered by hand by the owner (base 2c51b820 or later); a Codex subagent is working it beside the ARC goal. Do not work it here.
 
 ## Agent investigations, dispatched 2026-12-04

@@ -9973,7 +9973,11 @@ public struct Disassembler: Sendable {
     /// Whether a generic function's printed result is a tuple with a generic
     /// element, whose buffers come before the formals from x0.
     static func returnsGenericTupleFromX0(_ callee: String) -> Bool {
-        guard let signature = DisassembledFunction.splitSignature(callee),
+        // Necessary text, checked before the signature is split: a generic
+        // name right before its arguments, and somewhere `-> (` opening a
+        // non-empty tuple. Most callees fail here.
+        guard Self.mayReturnGenericTuple(callee),
+              let signature = DisassembledFunction.splitSignature(callee),
               let range = DisassembledFunction.outermostArgumentListRange(of: signature.head)
         else { return false }
         let name = signature.head[..<range.lowerBound].dropLast()
@@ -9984,6 +9988,21 @@ public struct Disassembler: Sendable {
         guard names.allSatisfy({ $0.wholeMatch(of: #/[A-Z][0-9]*/#) != nil }) else { return false }
         let result = signature.result.trimmingCharacters(in: .whitespaces)
         return result.hasPrefix("(") && !result.hasPrefix("()") && mentionsGenericParameter(result, Set(names))
+    }
+
+    /// One pass over the bytes: `>(` somewhere, and `-> (` not followed
+    /// by `)` somewhere. False proves the callee returns no generic tuple.
+    static func mayReturnGenericTuple(_ callee: String) -> Bool {
+        var genericCall = false, tupleResult = false
+        var a: UInt8 = 0, b: UInt8 = 0, c: UInt8 = 0, d: UInt8 = 0 // the last four bytes
+        for byte in callee.utf8 {
+            if d == UInt8(ascii: ">"), byte == UInt8(ascii: "(") { genericCall = true }
+            if a == UInt8(ascii: "-"), b == UInt8(ascii: ">"), c == UInt8(ascii: " "), d == UInt8(ascii: "("),
+               byte != UInt8(ascii: ")") { tupleResult = true }
+            if genericCall && tupleResult { return true }
+            (a, b, c, d) = (b, c, d, byte)
+        }
+        return false
     }
 
     /// The count of leading result buffers, not including any result in x8.
@@ -14341,6 +14360,17 @@ public struct Disassembler: Sendable {
                 strategy = "integer-getter-self"
                 continue
             }
+            // One generic element of a tuple result takes a buffer in x0,
+            // before the source formals. Place only a proven one-buffer call
+            // whose formals all fit in the remaining argument registers.
+            let calleeLayoutName = calleeByAddress[address].map { layoutName(at: address, callee: $0) }
+            let leadingResultBuffers: Int = calleeLayoutName.map { name in
+                guard Self.leadingTupleResultBuffers(name) == 1,
+                      let signature = DisassembledFunction.splitSignature(name),
+                      signature.thrownType == nil
+                else { return 0 }
+                return 1
+            } ?? 0
             // A Swift callee gets exactly its declared parameters. Async GP
             // slots use only facts common to both candidate prefixes; FP
             // slots keep their independent bank. No trailing trim hides arity.
@@ -14349,10 +14379,20 @@ public struct Disassembler: Sendable {
             // not that String. Read one register per word, `takeTwo(_: String,
             // _: Int)` with nothing tracked rendered `takeTwo()`, and with 7
             // in x2 `takeTwo(?, ?, 7)`.
-            let swiftLayout: SwiftArgumentLayout? = calleeByAddress[address].flatMap {
-                Self.swiftCallArgumentLayout(
-                    callee: layoutName(at: address, callee: $0),
-                    enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex, fieldMaps: typeFieldMaps)
+            let swiftLayout: SwiftArgumentLayout? = calleeLayoutName.flatMap { name in
+                let layout = Self.swiftCallArgumentLayout(
+                    callee: name,
+                    enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex, fieldMaps: typeFieldMaps,
+                    formalsOnly: leadingResultBuffers == 1)
+                guard leadingResultBuffers == 1, let layout else { return layout }
+                let integers = layout.slots.reduce(leadingResultBuffers) { total, slot in
+                    switch slot.kind {
+                    case .integer: total + slot.registers
+                    case .floating: total
+                    case .aggregate(let x, _): total + x
+                    }
+                }
+                return layout.stack.isEmpty && integers <= 8 ? layout : nil
             }
             let swiftSlots = swiftLayout?.slots
             let cLayout = hasAsyncIsolationPrefix || swiftSlots != nil || isNameTwin(address)
@@ -14420,7 +14460,7 @@ public struct Disassembler: Sendable {
                 }
             }
             if let slots = swiftSlots ?? cLayout?.slots ?? leadingSlots {
-                var integer = 0, floating = 0
+                var integer = swiftSlots != nil ? leadingResultBuffers : 0, floating = 0
                 let laidOut: [AbstractValue] = slots.map { slot in
                     switch slot.kind {
                     case .integer:

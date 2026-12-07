@@ -61,6 +61,49 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-07: a call to a one-buffer generic tuple function places its formals
+
+**FIXED, Codex `objc-literals/sprint101` 01, sprints #101 L05-b (call
+half) and #247 G02-f** (this commit). A function like `split<T>(_ t: T,
+_ k: Int) -> (T, Int)` returns its generic element through a buffer in
+x0 and its Int directly, so its formals start at x1 (GenCall.cpp,
+`expandIndirectResults`). The entry half landed earlier (d98fd71c,
+1f6e08cb). At a call, the `declared-count` layout read the formals from
+x0, saw the buffer where `t` should be, and declined:
+`Prov.split<A>(?, ?)`. Now a callee proven to take exactly one leading
+tuple-result buffer is laid out from its formals alone, starting at x1,
+when it has no typed throw, no formal on the stack and every formal fits
+in x1 to x7. `useSplit` in libTupleBuffer reads `TupleBuffer.split<A>(local_28,
+(arg0 + 1))`; the return stays `?`. Two-buffer and other tuple shapes
+stay declined.
+
+The first build cost +0.72% instructions over all renders and +1.4% on
+libSwiftSyntax with identical output. Forcing the detection to 0 removed
+it (libSwiftParser 314.95G against 314.86G), so the cost was the
+signature parse of every callee's name. A string precheck (`>(` and
+`->`) recovered a fifth of it. Requiring `-> (` before a non-`)`
+recovered more (+0.28%). Doing both in one pass over the UTF-8 bytes,
+before the split, removed it: libSwiftParser 314.933G against 314.928G,
+the same output (`/usr/bin/time -l swiftdc disasm libSwiftParser.dylib
+--structured`, release builds). The precheck also guards the existing
+callers of `returnsGenericTupleFromX0`, so the blast radius's cost
+budget ends below baseline: 10904.8G -> 10888.2G instructions (-0.15%)
+over 5,056 renders, libSwiftSyntax structured -0.3%. Computing the callee's layout name once
+instead of twice changed nothing measurable, and is kept as the simpler
+code.
+
+Blast radius, 40 lines per text view in 10 files, all checked true:
+libGenericCalls `split<A>(local_20, arg1)` (x1 = &w, x2 = n);
+libTupleBuffer `split<A>(local_28, (arg0 + 1))` (x1 = sp+8 holding k);
+the new libTupleCallClient fixture at -Onone, -O and -Osize, including
+`flip<A>(arg1, local_20)` for `flip(_ k: Int, _ t: T)` called as
+`flip(m, k)`, and `split<A>(sp, ?)` in an outlined tail where x1 is the
+caller's sp (at -Osize the Int is `x8 + 1` from an unknown x8, so it stays `?`); and the x8-entry oracles' `EntryResults.mixed<A>(local_1e0)`
+and `(buffer5)`, where x0 is the buffer, x1 = &a and x2 the metadata.
+Two old tests pinned the `?` render (`aGenericCallTakesItsDeclaredParametersIfPresent`,
+`aTupleResultOfAnotherShapeIsNotPlacedIfPresent`) and now expect the
+placed formals.
+
 ## 2026-12-07: a stack block names its invoke at the call that receives it
 
 **FIXED, Codex `objc-literals/stack-blocks` 01, sprint #186 F11-b** (13d1ff6d).
