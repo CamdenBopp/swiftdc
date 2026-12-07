@@ -63,7 +63,7 @@ results do not replace previously recorded release performance measurements.
 
 ## 2026-12-06: a result written on the success path survives a shared ret
 
-**FIXED, sprint #116 / O05-f** (this commit; reproduced by the sprint
+**FIXED, sprint #116 / O05-f** (86b7ed1b; reproduced by the sprint
 agent and on a fixture of my own). At -O a throwing function with an
 indirect result often sends the success path (which fills the buffer)
 and the throw path (which leaves it alone) to one epilogue `ret`. The
