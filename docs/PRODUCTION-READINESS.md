@@ -64,7 +64,7 @@ results do not replace previously recorded release performance measurements.
 ## 2026-12-07: a strong store to an own ivar of the super result adopts it
 
 **FIXED, Codex `objc-literals/strong-ivar` 01, extends sprint #124
-F07-b** (this commit). Under ARC, `if ((self = [super init])) _obj = o;
+F07-b** (8340de5c). Under ARC, `if ((self = [super init])) _obj = o;
 return self;` writes the ivar with `objc_storeStrong(&result->_obj, o)`.
 The adoption consumer looked only at direct memory writes based on the
 super result, so it missed this call's write and the method read
