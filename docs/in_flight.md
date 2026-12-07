@@ -252,8 +252,10 @@ touches, what has been verified, and what is left.
 - Inventory 2026-12-06, rechecked against history at 21dc0774:
   `objc-async/v2` 02 and 03 had already landed (21f3d7ee, 00f09eaf), as
   had `return-yes` and `arc-snapshot-other-fields` 01-02. Not yet
-  integrated, in order: the `objc-literals` `readiness` and
-  `readiness-harness` tooling. Sprint #101 was delivered twice with the
+  integrated: none. The `readiness-harness` tooling landed
+  2026-12-07 as `Tools/readiness`; the earlier `readiness` delivery
+  (base dcaa0809, the Objective-C area only) wrote the same
+  `score.py` and is superseded by it. Sprint #101 was delivered twice with the
   same source change; the `objc-literals` copy (newer base, gates on
   `thrownType == nil`) is the one to take, and the `control-flow-lab`
   copies of #101 and #102 are superseded. `tuple-receiver` is the owner's
