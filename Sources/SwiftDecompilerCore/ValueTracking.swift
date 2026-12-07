@@ -470,6 +470,18 @@ public enum MethodEntryConvention: Sendable, Equatable {
     }
 }
 
+/// The five header words of a stack block literal (Block_private.h:
+/// isa, flags and reserved, invoke, descriptor) as the frame holds them
+/// just before a call receives the block's address.
+struct StackBlockHeader: Equatable, Sendable {
+    let isa: AbstractValue
+    let flagsWord: AbstractValue
+    let flags: AbstractValue
+    let reserved: AbstractValue
+    let invoke: AbstractValue
+    let descriptor: AbstractValue
+}
+
 /// The values reaching one call, snapshotted just before it executes.
 public struct CallSite: Equatable, Sendable {
     /// x0–x7, trailing unknowns trimmed.
@@ -516,6 +528,9 @@ public struct CallSite: Equatable, Sendable {
     var savesOriginalObjCSelf = false
     /// The caller also uses the result as its replacement receiver.
     var adoptsObjCSuperResult = false
+    /// Complete frame words at a block address passed to this call. A later
+    /// call cannot reuse this witness after an intervening write or escape.
+    var stackBlockHeaders: [Int64: StackBlockHeader] = [:]
 
     /// Whether nothing at all was inferred (so there's nothing worth showing).
     public var isEmpty: Bool {
@@ -2457,6 +2472,22 @@ public struct ValueTracer: Sendable {
         if insn.controlFlow == .call {
             let call = facts.call(insn)
             var site = Self.snapshot(registers, saveSlots: facts.frame.saveSlots)
+            for argument in site.arguments {
+                guard case .frame(let offset) = argument,
+                      offset <= -32,
+                      case .frame(let stackPointer)? = registers[.sp], offset >= stackPointer
+                else { continue }
+                let header = StackBlockHeader(
+                    isa: Self.stackValue(at: offset, bytes: 8, in: registers),
+                    flagsWord: Self.stackValue(at: offset + 8, bytes: 8, in: registers),
+                    flags: Self.stackValue(at: offset + 8, bytes: 4, in: registers),
+                    reserved: Self.stackValue(at: offset + 12, bytes: 4, in: registers),
+                    invoke: Self.stackValue(at: offset + 16, bytes: 8, in: registers),
+                    descriptor: Self.stackValue(at: offset + 24, bytes: 8, in: registers))
+                if header.isa != .unknown && header.invoke != .unknown && header.descriptor != .unknown {
+                    site.stackBlockHeaders[offset] = header
+                }
+            }
             if let source = call.retainedRegister { site.retainedValue = registers[.x(source)] ?? .unknown }
             if let offset = Self.objcSuperHeaderOffset(
                 bound: call.namedABIContract, callee: call.callee,

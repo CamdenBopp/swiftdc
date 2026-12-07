@@ -2113,6 +2113,13 @@ done
 $CLANG -arch arm64 -O1 -dynamiclib objcglobalblocks_fakeruntime.c -o libObjCGlobalBlocksFakeRuntime.dylib -install_name @rpath/libObjCGlobalBlocksFakeRuntime.dylib
 $CLANG -arch arm64 -O1 -dynamiclib objcglobalblocks_other.c -L. -lObjCGlobalBlocksFakeRuntime -o libObjCGlobalBlocksOther.dylib
 
+echo "==> Objective-C stack block headers built by reaching frame stores (objcstackblocks.c, -O0/-O1/-Os)"
+for opt in O0 O1 Os; do
+  $CLANG -arch arm64 -$opt -fblocks -dynamiclib -undefined dynamic_lookup -mmacosx-version-min=14.0 objcstackblocks.c -o libObjCStackBlocks.$opt.dylib
+done
+$CLANG -arch arm64 -O1 -dynamiclib objcstackblocks_fake.c -install_name @rpath/libObjCStackBlocksFake.dylib -o libObjCStackBlocksFake.dylib
+$CLANG -arch arm64 -O0 -fblocks -dynamiclib objcstackblocks_other.c -L. -lObjCStackBlocksFake -o libObjCStackBlocksOther.dylib
+
 echo "==> super2 floating result with a known superclass declaration (objc_super_scale.m, -O0/-O2/-Os)"
 for opt in O0 O2 Os; do
   $CLANG -fobjc-arc -$opt -dynamiclib -framework Foundation objc_super_scale.m -o libObjCSuperScale.$opt.dylib

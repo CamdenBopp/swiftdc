@@ -271,7 +271,7 @@ moves up and the move is recorded here.
 | 183 | [F11-a](research/abi-sprints-2026-11-23/04-foreign-ownership.md) | Identify a global block literal and its invoke target | completeness | M | fixed in `535b4c66`: see [readiness](PRODUCTION-READINESS.md#2026-12-05-a-global-block-literal-names-its-invoke-function) |
 | 184 | [G07-e](research/abi-sprints-2026-11-23/02-generics-closures.md) | Gate one generic value-parameter role by descriptor version | completeness | S/M | open |
 | 185 | [A08-b](research/abi-sprints-2026-11-23/03-async-errors.md) | Establish one versioned switch-effect contract | completeness | M/L | open |
-| 186 | [F11-b](research/abi-sprints-2026-11-23/04-foreign-ownership.md) | Identify a stack block from reaching header stores | completeness | M | open |
+| 186 | [F11-b](research/abi-sprints-2026-11-23/04-foreign-ownership.md) | Identify a stack block from reaching header stores | completeness | M | landed 2026-12-07 (this commit, Codex `objc-literals/stack-blocks`) |
 | 187 | [C08-a](research/abi-sprints-2026-11-23/02-generics-closures.md) | Restore one synchronous generic closure binding from its context | completeness | M | open |
 | 188 | [F11-c](research/abi-sprints-2026-11-23/04-foreign-ownership.md) | Recover one scalar block capture at its proved field offset | completeness | M | open |
 | 189 | [C08-b](research/abi-sprints-2026-11-23/02-generics-closures.md) | Associate a generic async forwarder's descriptor with its binding context | completeness | M | open |

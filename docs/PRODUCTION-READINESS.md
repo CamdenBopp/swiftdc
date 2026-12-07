@@ -61,6 +61,30 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-07: a stack block names its invoke at the call that receives it
+
+**FIXED, Codex `objc-literals/stack-blocks` 01, sprint #186 F11-b** (this
+commit). A block literal that captures is built in the caller's frame:
+isa (a bind to `__NSConcreteStackBlock`), flags and reserved, invoke,
+descriptor, then the captures. The frame address passed to
+`dispatch_async` or `_Block_copy` rendered as `local_48`. The tracer now
+snapshots the five header words at a call that receives a frame address
+(only what the ordinary frame model still proves there, so an overlapping
+store or an escape drops them), and the resolver names the block only
+when the image proves the class, a non-global flag word, an invoke at a
+function start and a read-only descriptor whose size covers the header
+and fits the frame. `libObjCStackBlocks` reads
+`dispatch_async(arg0, block(__sendStackBlock_block_invoke))` at O0, O1
+and Os. Blast radius, 42 structured lines in 13 files, all checked true:
+the new fixture; `-[CCLoader loadWithCompletionHandler:]` in
+ObjCAsyncCompletion and AsyncLoopCount (`dispatch_async(r0,
+block(__38-[CCLoader loadWithCompletionHandler:]_block_invoke))`, the
+header stored at sp+8 at 0x1cd4–0x1ce0 in the -O image); the Swift
+closure-to-block bridges in BlockFormal, F4 and ObjCAsyncCompletion
+(`_Block_copy(block(reabstraction thunk helper …))`); and
+`objc_retainBlock(block(__heap_block_invoke))` in RuntimeStatements.
+Instructions -0.01% in total. Suite 2,907.
+
 ## 2026-12-07: a static dictionary of constant strings names its pairs
 
 **FIXED, Codex `objc-literals/dictionary-literals` 01** (839da75a).

@@ -6657,6 +6657,41 @@ public struct Disassembler: Sendable {
             return invoke
         }
 
+        /// A stack block whose complete header reached this call through
+        /// exact frame stores. The tracer owns the temporal proof; here the
+        /// linked image proves the runtime class, invoke and descriptor.
+        func stackBlockInvoke(_ header: StackBlockHeader, frameOffset: Int64) -> UInt64? {
+            let flags: UInt64
+            switch header.flagsWord {
+            case .immediate(let word): flags = word
+            case .loaded(let address):
+                guard let word = literalWord(at: address) else { return nil }
+                flags = word
+            default:
+                guard case .immediate(let low) = header.flags,
+                      header.reserved == .immediate(0) else { return nil }
+                flags = low
+            }
+            guard frameOffset > Int64.min, frameOffset <= -32,
+                  case .loaded(let isaSlot) = header.isa,
+                  holdsFixedPointer(at: isaSlot),
+                  let isaOffset = machO.fileOffset(of: isaSlot),
+                  let isa = chainedFixups.validatedFunctionReference(at: UInt64(isaOffset), in: machO),
+                  isa.rawSymbol == "__NSConcreteStackBlock", isa.libraryName == Self.blockRuntimeLibrary,
+                  flags <= UInt32.max, flags & UInt64(Self.blockIsGlobal) == 0,
+                  case .address(let invoke) = header.invoke,
+                  blockInvokeStarts.contains(invoke, in: machO),
+                  case .address(let descriptor) = header.descriptor,
+                  let size = literalWord(at: descriptor &+ 8)
+                    ?? ((holdsFixedPointer(at: descriptor &+ 8)
+                        && fileRanges?.holdsBytes(at: descriptor &+ 8, count: 8) == true)
+                        ? plainBits(at: descriptor &+ 8, as: UInt64.self) : nil),
+                  size >= Self.blockHeaderBytes,
+                  size <= UInt64(-frameOffset)
+            else { return nil }
+            return invoke
+        }
+
         /// The bytes the file holds at `address`, where no part of them is
         /// a fixup: a fixup's bytes on disk are its encoding, not a value.
         /// Whether the program can rewrite them is the caller's question.
@@ -15718,6 +15753,14 @@ public struct Disassembler: Sendable {
                   let name = resolver.name(at: invoke) else { return nil }
             return "block(\(name))"
         }
+        func stackBlockName(_ value: AbstractValue, at site: UInt64?) -> String? {
+            guard let site, case .frame(let offset) = value,
+                  let header = sites[site]?.stackBlockHeaders[offset],
+                  let invoke = resolver.stackBlockInvoke(header, frameOffset: offset),
+                  let name = resolver.name(at: invoke)
+            else { return nil }
+            return "block(\(name))"
+        }
         /// A call's `self` as it prints after `self: `. A proven String
         /// receiver's two words are one String: its literal, its field of
         /// self, or the call that returned it.
@@ -16238,7 +16281,9 @@ public struct Disassembler: Sendable {
                         index += 2
                         continue
                     }
-                    if case .immediate(let bits) = values[index],
+                    if let block = stackBlockName(values[index], at: site) {
+                        parts.append(block)
+                    } else if case .immediate(let bits) = values[index],
                        let constant = Self.renderTypedConstant(bits: bits, type: types[index]) {
                         parts.append(constant)
                     } else if let enumCase = enumCaseOperand(values[index], enumType: types[index]) {
@@ -16271,7 +16316,8 @@ public struct Disassembler: Sendable {
                     parts.append("\"\(ReferenceResolver.escapedLiteralText(string))\"")
                     index += 2
                 } else {
-                    parts.append(renderValue(values[index], depth: depth))
+                    parts.append(stackBlockName(values[index], at: site)
+                        ?? renderValue(values[index], depth: depth))
                     index += 1
                 }
             }
