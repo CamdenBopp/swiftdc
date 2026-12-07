@@ -102,3 +102,17 @@ nonisolated(unsafe) public var plain: Int = 0
 // tag arithmetic no case names. -O: `sub w8,w0,#1; cmp w8,#2; cset lo`.
 // TRUE: d is .east or .south
 @inline(never) public func twoOf(_ d: Dir) -> Int { switch d { case .east, .south: return 7; default: return 9 } }
+
+// ---- (b) an ordered compare of tags is a set of cases ----
+// Ten cases. -O: `cmp w0,#5; cset lo`. TRUE: w is one of w0...w4; five
+// cases either way, too many to list, so the tag stays a number.
+public enum Wide { case w0, w1, w2, w3, w4, w5, w6, w7, w8, w9 }
+@inline(never) public func lowHalf(_ w: Wide) -> Bool {
+    switch w { case .w0, .w1, .w2, .w3, .w4: return true; default: return false }
+}
+// TRUE: w is w8 or w9 (tags above 7).
+@inline(never) public func topTwo(_ w: Wide) -> Bool {
+    switch w { case .w8, .w9: return true; default: return false }
+}
+// control: a UInt8 field, not an enum. TRUE: s.byte < 3
+@inline(never) public func byteBelowThree(_ s: Ship) -> Bool { s.byte < 3 }

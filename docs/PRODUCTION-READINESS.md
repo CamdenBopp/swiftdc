@@ -1367,6 +1367,42 @@ killed: every chain whole, orphans ignored, hint sections ignored, the
 header ignoring the proof, the header always hedging, the JSON always
 claiming, the JSON never claiming. Suite 2,803 passed.
 
+## 2026-12-07: an ordered compare of enum tags lists its cases
+
+**FIXED in part** (this commit; sweep item s08-1, the ordered compares).
+A switch over the leading cases of a no-payload enum lowers to an
+unsigned compare of the tag: `Ship.firstTwo()` (`case .five, .one` of
+`Odd: Int { five = 5, one = 1, nine = 9, two = 2 }`) is `cmp w8, #2;
+cset lo` and read `self.odd <ᵁ 2`, raw value under 2 to a reader, so
+`.one` alone. `belowTop`, `atMostHigh` and `atLeastHigh` read
+`<ᵁ 3` and `>ᵁ 1` the same way, at -O and -Osize.
+
+An unsigned compare of an enum operand (an enum argument, enum self, or
+a field declared an enum) with a constant now lists the cases it
+admits, or the cases it excludes when fewer: `((self.odd ==
+EnumStore.Odd.five) || (self.odd == EnumStore.Odd.one))`,
+`(self.level != EnumStore.Level.top)`, `((arg0 ==
+EnumStore.Level.high) || (arg0 == EnumStore.Level.top))`. That needs no
+`Comparable` conformance. More than four terms either way keeps the
+number (`lowHalf` over ten cases stays `arg0 <ᵁ 5`); a `UInt8` field
+stays `<ᵁ 3`.
+
+Blast radius against e6dfa6a9's binary, four views: `libEnumStore` at
+-O and -Osize, 16 structured lines, the four functions above. One line
+in libSwiftSyntax (perf input): `RawTokenKind.isPunctuation.getter`'s
+`self <ᵁ 48` reads `self != .stringSegment && self != .unknown && self
+!= .wildcard`, the three cases of 51 at tags 48 to 50 (checked against
+`swiftdc interface`). Cost +0.01% instructions over 5,068 renders.
+
+Left open in s08-1: the global store. Found in passing: a two-case
+switch lowered to a bit test of the tag (`(arg0 & 254) == 8`), filed as
+enum-tag-bit-test in issues.md.
+
+Verified: `anOrderedTagCompareListsItsCasesIfPresent` (-O, -Osize).
+Four mutations killed by Tools/mutate.py: the tag range omitted, the
+complement never chosen, the four-term bound dropped, greater-than
+treated as less. Suite 2,917 passed (SWIFTDC_REQUIRE_FIXTURES=1).
+
 ## 2026-12-07: an enum field compared with a tag reads as its case
 
 **FIXED in part** (e6dfa6a9; sweep item s08-1, the equality compares).

@@ -15584,6 +15584,35 @@ public struct Disassembler: Sendable {
         ///    constant `N` → the proven range idiom `(0 <= x) && (x < N)`
         ///    (`x <ᵤ N ⇔ 0<=x && x<N` for `N < 2^63`);
         ///  · otherwise → the exposed unsigned operation `x <ᵁ y`.
+        /// The cases of `enumType` an unsigned compare of its tag with `n`
+        /// admits, as `x == A || x == B`, or `x != C && x != D` when the
+        /// excluded cases are fewer. Nil when every case or none passes, or
+        /// more than four would be listed.
+        func enumTagRange(_ op: AbstractBinaryOperator, _ n: UInt64, x: String, enumType: String) -> String? {
+            var names: [String] = []
+            while names.count <= 256, let name = enumCaseIndex.caseName(ofEnum: enumType, tag: names.count) {
+                names.append(name)
+            }
+            guard !names.isEmpty, names.count <= 256 else { return nil }
+            let admitted = names.indices.filter { tag in
+                let t = UInt64(tag)
+                switch op {
+                case .unsignedLess: return t < n
+                case .unsignedLessEqual: return t <= n
+                case .unsignedGreater: return t > n
+                case .unsignedGreaterEqual: return t >= n
+                default: return false
+                }
+            }
+            guard !admitted.isEmpty, admitted.count < names.count else { return nil }
+            let excluded = names.indices.filter { !admitted.contains($0) }
+            let (tags, eq, join) = admitted.count <= excluded.count
+                ? (admitted, "==", " || ") : (excluded, "!=", " && ")
+            guard tags.count <= 4 else { return nil }
+            let terms = tags.map { "\(x) \(eq) \(enumType).\(names[$0])" }
+            return terms.count == 1 ? "(\(terms[0]))" : "(\(terms.map { "(\($0))" }.joined(separator: join)))"
+        }
+
         func renderUnsignedComparison(
             _ op: AbstractBinaryOperator, _ lhs: AbstractValue, _ rhs: AbstractValue,
             negated: Bool, depth: Int
@@ -15601,6 +15630,15 @@ public struct Disassembler: Sendable {
             }
             let varType = TypeInference.typeOf(varSide, arguments: argumentTypes)
             let x = comparisonOperand(varSide, enumType: nil, depth: depth)
+            // A no-payload enum's value is its tag, and an ordered compare of
+            // tags is a set of cases: `level < .top` is `cmp w8, #3; cset
+            // lo`, and `self.odd <ᵁ 2` of `Odd: Int { five = 5, one = 1, … }`
+            // read as raw value under 2. Listed as the cases it admits, or
+            // the ones it excludes when fewer, which needs no Comparable.
+            if let n = constant, let enumType = enumArgumentType(of: varSide),
+               let listed = enumTagRange(viewOp, n, x: x, enumType: enumType) {
+                return listed
+            }
 
             // Proven unsigned (UInt): the unsigned compare IS a plain Swift `<`,
             // unless the other side is a signed value: Swift compares a UInt

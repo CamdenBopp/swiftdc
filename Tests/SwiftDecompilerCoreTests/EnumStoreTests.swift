@@ -75,3 +75,25 @@ func anEnumFieldComparedWithATagNamesTheCaseIfPresent(level: String) async throw
     let maybe = try body("EnumStore.Ship.maybeIsSouth() -> Swift.Bool")
     #expect(!maybe.contains("Dir."), Comment(rawValue: maybe))
 }
+
+/// An unsigned compare of a no-payload enum's tag admits a set of cases,
+/// listed by name: `firstTwo` (`cmp w8, #2; cset lo` over `Odd: Int {
+/// five = 5, one = 1, … }`) read `(self.odd & 255) <ᵁ 2`, raw value
+/// under 2. The excluded cases are listed when fewer, and more than four
+/// either way keeps the number. Only the optimized levels lower to it.
+@Test(arguments: ["O", "Osize"])
+func anOrderedTagCompareListsItsCasesIfPresent(level: String) async throws {
+    guard let bodies = try await enumStoreBodies(level) else { return }
+    func expectContains(_ name: String, _ text: String) throws {
+        let rendered = try #require(bodies[name], "no \(name)")
+        #expect(rendered.contains(text), Comment(rawValue: rendered))
+    }
+    try expectContains("EnumStore.Ship.firstTwo() -> Swift.Bool",
+                       "((self.odd == EnumStore.Odd.five) || (self.odd == EnumStore.Odd.one))")
+    try expectContains("EnumStore.Ship.belowTop() -> Swift.Bool", "(self.level != EnumStore.Level.top)")
+    try expectContains("EnumStore.atMostHigh(EnumStore.Level) -> Swift.Bool", "(arg0 != EnumStore.Level.top)")
+    try expectContains("EnumStore.atLeastHigh(EnumStore.Level) -> Swift.Bool",
+                       "((arg0 == EnumStore.Level.high) || (arg0 == EnumStore.Level.top))")
+    try expectContains("EnumStore.lowHalf(EnumStore.Wide) -> Swift.Bool", "(arg0 <ᵁ 5)")
+    try expectContains("EnumStore.byteBelowThree(EnumStore.Ship) -> Swift.Bool", "<ᵁ 3)")
+}
