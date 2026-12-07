@@ -63,7 +63,7 @@ results do not replace previously recorded release performance measurements.
 
 ## 2026-12-06: a word-and-tag payload enum takes two registers
 
-**FIXED, the footprint of sprint #113 / L06-c** (this commit;
+**FIXED, the footprint of sprint #113 / L06-c** (b2eebd5c;
 reproduced by the sprint agent and on a fixture of my own). A
 single-payload enum whose payload is one word-sized scalar with no
 spare bits (`Tally { count(UInt64); missing }`) is nine bytes and
