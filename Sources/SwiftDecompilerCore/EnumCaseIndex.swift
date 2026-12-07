@@ -242,8 +242,8 @@ public struct EnumCaseIndex: Sendable {
         "Swift.Int", "Swift.UInt", "Swift.Int64", "Swift.UInt64", "Swift.Double",
     ]
 
-    /// The qualified names of the single-payload enums that are a word and
-    /// a tag byte.
+    /// The qualified names of the payload enums that are a word and a tag
+    /// byte.
     ///
     /// One payload case whose payload is a single word-sized standard
     /// scalar, any number of empty cases, and a size of nine bytes: the
@@ -254,7 +254,14 @@ public struct EnumCaseIndex: Sendable {
     /// is `{ i64, i8 }`, as `UInt64?` is: x0 and w1, and the formal after
     /// it is x2. The size is the proof. A pointer payload has extra
     /// inhabitants and the enum is eight bytes; an `indirect` case is its
-    /// box; two payload cases are another strategy with its own tags.
+    /// box.
+    ///
+    /// Several payload cases, each a word scalar, lower the same way
+    /// (the multi-payload strategy: the payload area as integer chunks,
+    /// then the extra tag byte, with no common spare bits to use):
+    /// `Pair { a(UInt64); b(UInt64); empty }` is `{ i64, i8 }` too. Only
+    /// the footprint is claimed; the tag's meaning differs between the
+    /// two strategies. A narrower payload beside a word one is left out.
     ///
     /// Left out, as `oneWordPayloadEnums(in:)` leaves them: two enums that
     /// share a qualified name, and a generic enum.
@@ -272,11 +279,11 @@ public struct EnumCaseIndex: Sendable {
         for type in UnrecordedTypes.all(in: machO) {
             guard case .enum(let model) = type else { continue }
             let descriptor = model.descriptor
-            guard descriptor.numberOfPayloadCases == 1, descriptor.numberOfCases >= 2,
+            guard descriptor.numberOfPayloadCases >= 1, descriptor.numberOfCases >= 2,
                   let records = try? descriptor.fieldDescriptor(in: machO.context).records(in: machO.context),
                   records.count == descriptor.numberOfCases,
                   !records.contains(where: { $0.layout.flags.contains(.isIndirectCase) }),
-                  records.count(where: { isWordScalarPayload($0) }) == 1,
+                  records.count(where: { isWordScalarPayload($0) }) == descriptor.numberOfPayloadCases,
                   let qualified = FieldMapBuilder.qualifiedName(of: type, in: machO)
             else { continue }
             candidates.append((qualified, descriptor))

@@ -37,7 +37,8 @@ touches, what has been verified, and what is left.
   `sw(?, ?)` for `sw(?, arg1 + 100)`. Proposed, uncompiled: `fix.diff`
   (two lines on top of #113: any number of payload cases, each a word
   scalar, nine bytes). Tag-test naming is a second behaviour after
-  #113's case-naming steps. Not started; waits for #113 to land.
+  #113's case-naming steps. The footprint LANDED 2026-12-06 (see
+  fixed.md); tag naming is left (ABI-SPRINTS.md row 117).
   Material in `agents/sprint117/`.
 - #116 (O05-f), reported 2026-12-06 on 90d98d45: PARTLY. No path that
   never writes the buffer renders `return result` at any level (joins

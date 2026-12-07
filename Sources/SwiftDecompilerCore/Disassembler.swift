@@ -9457,7 +9457,7 @@ public struct Disassembler: Sendable {
                     integerIndex += 1
                     continue
                 }
-                // A single-payload enum of a word-sized integer payload and
+                // A payload enum of word-sized scalar payloads and
                 // a ninth tag byte is `{ i64, i8 }`: the payload's register,
                 // then the tag's. Neither register is the parameter, so
                 // neither is seeded, and the formal after them is placed:

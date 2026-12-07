@@ -61,6 +61,34 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-06: several word payload cases take two registers too
+
+**FIXED, the footprint of sprint #117 / L06-d** (this commit;
+reproduced by the sprint agent and on a fixture of my own). An enum
+with several payload cases, each one word scalar
+(`Either { first(UInt64); second(Int); neither }`), uses the
+multi-payload strategy: the payload area as one integer chunk and an
+extra tag byte, `{ i64, i8 }`, the same registers as the single-payload
+shape (IR checked at three levels: `(i64 %0, i8 %1, i64 %2)`). It had
+no footprint: in `libTwoPayloadEnum.O.dylib` `route(e, k)`'s empty arm
+read `mix(?, 3)` and `carry` read `route(?, ?)`.
+
+`wordAndTagPayloadEnums` now admits any number of payload cases when
+every one is a word scalar; the nine-byte size is still the proof.
+Only the footprint is claimed: the tag means a payload case's index
+here and empty-or-not in the single-payload strategy. A class payload
+beside a word one and narrow payloads (one register for the whole
+enum) are not claimed.
+
+Blast radius against b2eebd5c: 20 structured lines, all in the new
+fixture. Instructions +0.03% in total.
+
+Verified: `TwoPayloadEnumTests.swift` (two tests, with
+`WordTagEnumTests`); `Tools/mutate.py` killed one payload case only,
+any other payload beside a word one, and one word payload. Suite:
+2,889 tests.
+
+
 ## 2026-12-06: a word-and-tag payload enum takes two registers
 
 **FIXED, the footprint of sprint #113 / L06-c** (b2eebd5c;
