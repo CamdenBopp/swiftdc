@@ -1369,7 +1369,7 @@ claiming, the JSON never claiming. Suite 2,803 passed.
 
 ## 2026-12-07: a call to another function's closure names its owner
 
-**FIXED** (this commit; sweep item s07-2, the own-name form).
+**FIXED** (96cdfba5; sweep item s07-2, the own-name form).
 A closure callee rendered as its bare `closure #N`, the signature and
 owner cut off. In libSwiftParserDiagnostics, `closure #1 (TokenSyntax)
 -> Swift.Bool in ParseDiagnosticsGenerator.visit(TupleTypeElementSyntax)`
