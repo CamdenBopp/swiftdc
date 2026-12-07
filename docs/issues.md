@@ -122,6 +122,18 @@ Ranked order from the triage, for the items still listed: s19-1, TASKPRIO, s15-2
 
 ## Found in passing
 
+- **audit-invariants** (owner request 2026-12-07, idea from redec's
+  `audit.rs`, github.com/Componentopierce/redec, MIT, x86 only). A
+  whole-image self-check that counts violations of invariants true of
+  every target, so a whole-app run catches silently dropped code without
+  a fixture: each `bl`/`blr` site of a function appears as exactly one
+  call in its rendered body (or is hidden by a named noise rule); every
+  basic block is placed by the structurer; no branch is left as a raw
+  conditional jump when its flags are modelled; switch tables bounded by
+  a proven compare, not by their contents. Proposed as probe claims
+  (`--probe-summary` already counts declines and limits), each with a
+  fixture that breaks it. Completeness and diagnostics. Status: not
+  started, not reproduced.
 - **sprint-116-onone** (sprint #116 agent, 2026-12-06, 90d98d45; seen
   again on my fixture at d52abb7e): at -Onone `either<T>` (two copy
   sites, one per branch) reads `return ?`; `afterCheck`'s error-edge

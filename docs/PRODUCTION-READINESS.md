@@ -63,7 +63,7 @@ results do not replace previously recorded release performance measurements.
 
 ## 2026-12-07: a boxed Objective-C Double names its value
 
-**FIXED, Codex `objc-literals/double-literals` 01** (this commit).
+**FIXED, Codex `objc-literals/double-literals` 01** (f5d702d3).
 Clang emits `@(3.5)` as a 16-byte record in `__DATA_CONST,__objc_doubleobj`:
 a bind to Foundation's `_OBJC_CLASS_$_NSConstantDoubleNumber`, then the
 IEEE-754 bits. `libObjCStaticDouble.{O0,O2,Os}.dylib` printed
