@@ -37,3 +37,19 @@ func aTagStoredToAnEnumFieldIsItsCaseIfPresent(level: String) async throws {
         #expect(quad.contains("self.{a, b, c, d} = 0") && !quad.contains("Dir.north"), Comment(rawValue: quad))
     }
 }
+
+/// The same through a class argument: `s.dir = .south` stores tag 2, and
+/// `arg0.dir = 2` read as raw value 2. An Optional of the enum, a UInt8
+/// and an Int stored through the argument keep their numbers.
+@Test(arguments: ["Onone", "O", "Osize"])
+func aTagStoredToAnArgumentsEnumFieldIsItsCaseIfPresent(level: String) async throws {
+    guard let bodies = try await enumStoreBodies(level) else { return }
+    func body(_ name: String) throws -> String { try #require(bodies[name], "no \(name)") }
+    let set = try body("EnumStore.argShipSet(EnumStore.Ship) -> ()")
+    #expect(set.contains("arg0.dir = EnumStore.Dir.south"), Comment(rawValue: set))
+    let choose = try body("EnumStore.argShipChoose(EnumStore.Ship, Swift.Bool) -> ()")
+    #expect(choose.contains("arg0.dir = (!arg1 ? EnumStore.Dir.west : EnumStore.Dir.east)"), Comment(rawValue: choose))
+    let controls = try body("EnumStore.argShipControls(EnumStore.Ship) -> ()")
+    #expect(controls.contains("arg0.maybe = 2") && controls.contains("arg0.byte = 2")
+            && controls.contains("arg0.count = 2"), Comment(rawValue: controls))
+}

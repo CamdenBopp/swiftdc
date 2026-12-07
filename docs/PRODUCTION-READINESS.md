@@ -1367,6 +1367,35 @@ killed: every chain whole, orphans ignored, hint sections ignored, the
 header ignoring the proof, the header always hedging, the JSON always
 claiming, the JSON never claiming. Suite 2,803 passed.
 
+## 2026-12-07: a tag stored through a class argument reads as its case
+
+**FIXED in part** (this commit; sweep item s08-1, the argument store).
+`argShipSet(_ s: Ship) { s.dir = .south }` in `libEnumStore` stores tag
+2 through x0 and read `arg0.dir = 2`, raw value 2 to a reader, `.east`,
+at -Onone, -O and -Osize. The class-argument store path named the field
+but rendered the value as a number; the self-field path already named
+the case (b630af8f).
+
+`classArgumentField` now returns the argument's field map with the
+field, and a store to a field whose record names a no-payload enum this
+image indexes renders the case of that tag, or a select of cases:
+`arg0.dir = EnumStore.Dir.south`, `arg0.dir = (!arg1 ?
+EnumStore.Dir.west : EnumStore.Dir.east)`. Controls through the same
+argument keep their numbers at three levels: `arg0.maybe = 2`
+(`Optional<Dir>`), `arg0.byte = 2`, `arg0.count = 2`.
+
+Blast radius against 9f8472a2's binary, four views: only `libEnumStore`
+at its three levels changes, 12 lines in each text view (24 in JSON),
+each `argShipSet` or `argShipChoose` naming its cases. Cost -0.02%
+instructions over 5,068 renders, footprint +0.46%.
+
+Left open in s08-1: a store to a global (`mem8[0x8430] = 2`; the global
+is not named either) and enum fields in equality and ordered compares.
+
+Verified: `aTagStoredToAnArgumentsEnumFieldIsItsCaseIfPresent` (three
+levels). Mutations by Tools/mutate.py: the constant case omitted, the
+select of cases omitted. Suite 2,915 passed (SWIFTDC_REQUIRE_FIXTURES=1).
+
 ## 2026-12-05: a tag stored to an enum field reads as its case
 
 **FIXED in part** (b630af8f; sweep item s08-1, stores; from the enum

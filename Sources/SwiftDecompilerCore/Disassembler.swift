@@ -18494,8 +18494,16 @@ public struct Disassembler: Sendable {
             return Self.joinedAssignments(zip(write.values, write.valueRegisters).enumerated().map { index, pair in
                 let (value, register) = pair
                 let offset = write.displacement + Int64(index * write.bytes)
-                if let field = Self.classArgumentFieldTarget(of: write, offset: offset, maps: classArgumentFieldMaps) {
-                    return (field, rendered(value, register: register))
+                if let field = Self.classArgumentField(of: write, offset: offset, maps: classArgumentFieldMaps) {
+                    let path = "arg\(field.argument).\(field.name)"
+                    // A field declared a no-payload enum holds its case's
+                    // tag, not its raw value: `s.dir = .south` stores 2,
+                    // which `arg0.dir = 2` read as raw value 2.
+                    if let enumType = field.map.fieldTypeNames[field.name] {
+                        if let enumCase = enumCaseOperand(value, enumType: enumType) { return (path, enumCase) }
+                        if let select = enumCaseSelect(value, enumType: enumType, depth: 0) { return (path, select) }
+                    }
+                    return (path, rendered(value, register: register))
                 }
                 let address = offset == 0 ? base
                     : offset > 0 ? "\(base) + 0x\(String(offset, radix: 16))" : "\(base) - 0x\(String(-offset, radix: 16))"

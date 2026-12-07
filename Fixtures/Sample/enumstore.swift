@@ -73,6 +73,11 @@ public struct Boat {
 
 // (a) through a class argument. TRUE: s.dir = .south
 @inline(never) public func argShipSet(_ s: Ship) { s.dir = .south }
+// (a) TRUE: s.dir = b ? .east : .west
+@inline(never) public func argShipChoose(_ s: Ship, _ b: Bool) { s.dir = b ? .east : .west }
+// controls through a class argument. TRUE: s.maybe = .south (Optional<Dir>,
+// whose .some(.south) is 2 and nil 4), s.byte = 2, s.count = 2: numbers.
+@inline(never) public func argShipControls(_ s: Ship) { s.maybe = .south; s.byte = 2; s.count = 2 }
 // (b) TRUE: s.dir == .south ; b.dir == .west (tag 3)
 @inline(never) public func argShipIs(_ s: Ship) -> Bool { s.dir == .south }
 @inline(never) public func argBoatIs(_ b: Boat) -> Bool { b.dir == .west }
