@@ -2071,6 +2071,11 @@ $CLANG -Os -fobjc-arc -dynamiclib -undefined dynamic_lookup -framework Foundatio
 $CLANG -Os -dynamiclib objcliteralboolean_fake.c -install_name @rpath/libObjCLiteralFake.dylib -o libObjCLiteralFake.dylib
 $CLANG -Os -fobjc-arc -dynamiclib -undefined dynamic_lookup objcliteralboolean_other.m libObjCLiteralFake.dylib -o libObjCLiteralBooleanOther.Os.dylib
 
+echo "==> static Objective-C constant-string arrays (objcstaticarray.m, -O0/-O2/-Os)"
+for opt in O0 O2 Os; do
+  $CLANG -$opt -fobjc-arc -dynamiclib -undefined dynamic_lookup -framework Foundation -mmacosx-version-min=14.0 objcstaticarray.m -o libObjCStaticArray.$opt.dylib
+done
+
 echo "==> a pair result's members stored one word apart: hand-edited assembly (objcpairgap.s)"
 $CLANG -dynamiclib -undefined dynamic_lookup -framework Foundation objcpairgap.s -o libObjCPairGap.dylib
 

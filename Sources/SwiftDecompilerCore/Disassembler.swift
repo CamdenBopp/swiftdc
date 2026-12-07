@@ -6612,11 +6612,10 @@ public struct Disassembler: Sendable {
         /// shared by every copy of the resolver.
         let blockInvokeStarts = BlockInvokeStarts()
 
-        /// Where the image keeps its boxed Doubles, found on the first
-        /// lookup and shared by every copy of the resolver: scanning the
-        /// sections on every name lookup cost 1.3% of a whole-image render
-        /// of an image that has none.
-        let doubleObjects = DoubleObjectSection()
+        /// The sections by name, for the literal readers: scanning the
+        /// section list on every name lookup cost 1.3% of a whole-image
+        /// render of an image that has no literal sections at all.
+        let sectionsByName = SectionsByName()
 
         /// BLOCK_IS_GLOBAL (Block_private.h): the literal is static storage.
         private static let blockIsGlobal: UInt32 = 1 << 28
@@ -6720,6 +6719,44 @@ public struct Disassembler: Sendable {
             }
         }
 
+        /// Clang's immutable `__objc_arrayobj` record: class, count, and an
+        /// `__objc_arraydata` pointer. Name only arrays whose complete table
+        /// consists of independently decoded constant-string objects.
+        func staticObjCArray(at address: UInt64) -> String? {
+            guard !machO.isLoadedFromDyldCache, let fileRanges else { return nil }
+            guard let objects = sectionsByName.section("__objc_arrayobj", in: "__DATA_CONST", of: machO),
+                  let data = sectionsByName.section("__objc_arraydata", in: "__DATA_CONST", of: machO)
+            else { return nil }
+            let objectStart = objects.addr, objectSize = objects.size
+            let dataStart = data.addr, dataSize = data.size
+            guard address >= objectStart, (address - objectStart).isMultiple(of: 24),
+                  address - objectStart <= objectSize,
+                  objectSize - (address - objectStart) >= 24,
+                  fileRanges.holdsBytes(at: address, count: 24),
+                  holdsFixedPointer(at: address), holdsFixedPointer(at: address + 16),
+                  let isaOffset = machO.fileOffset(of: address),
+                  let isa = chainedFixups.validatedFunctionReference(at: UInt64(isaOffset), in: machO),
+                  isa.rawSymbol == "_OBJC_CLASS_$_NSConstantArray",
+                  isa.libraryName == "/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation",
+                  let count = plainBits(at: address + 8, as: UInt64.self), (1...64).contains(count),
+                  let table = pointerTarget(at: address + 16),
+                  table >= dataStart, table - dataStart <= dataSize,
+                  count * 8 <= dataSize - (table - dataStart),
+                  let byteCount = Int(exactly: count * 8),
+                  fileRanges.holdsBytes(at: table, count: byteCount)
+            else { return nil }
+            var elements: [String] = []
+            for index in 0..<count {
+                let slot = table + index * 8
+                guard holdsFixedPointer(at: slot),
+                      let object = pointerTarget(at: slot),
+                      let literal = cfString(at: object)
+                else { return nil }
+                elements.append(literal)
+            }
+            return "@[\(elements.joined(separator: ", "))]"
+        }
+
         /// A CFString's text, escaped, cut after 48 characters as C strings are.
         private static func literalText(_ text: String) -> String {
             text.count > 48 ? escapedLiteralText(String(text.prefix(48))) + "…" : escapedLiteralText(text)
@@ -6738,6 +6775,7 @@ public struct Disassembler: Sendable {
             if let selector = selectors.byStringAddress[target] { return "@selector(\(selector))" }
             if let literal = cfString(at: target) { return literal }
             if let literal = staticObjCDouble(at: target) { return literal }
+            if let literal = staticObjCArray(at: target) { return literal }
             if stringRanges.contains(where: { $0.contains(target) }),
                let string = Self.cString(at: target, in: machO, ranges: fileRanges) {
                 return "\"\(string)\""
@@ -6754,7 +6792,7 @@ public struct Disassembler: Sendable {
         /// bits. Name only a complete record with a finite payload.
         func staticObjCDouble(at address: UInt64) -> String? {
             let width: UInt64 = 16
-            guard let section = doubleObjects.sections(in: machO).first(where: {
+            guard let section = sectionsByName.sections(named: "__objc_doubleobj", in: machO).first(where: {
                       $0.addr <= address && $0.size >= width && address - $0.addr <= $0.size - width
                   }),
                   section.segment == "__DATA_CONST",
@@ -7133,22 +7171,31 @@ public struct Disassembler: Sendable {
     /// The addresses LC_FUNCTION_STARTS lists, for the question "is this
     /// block's invoke pointer a function": the linker's own record, not the
     /// segmentation's boundaries, which symbols and guesses add to.
-    /// Every `__objc_doubleobj` section of the image, in load-command
-    /// order, with its segment, read once. An image linked with
-    /// `-no_data_const` can have one in `__DATA_CONST` and one in `__DATA`.
-    final class DoubleObjectSection: @unchecked Sendable {
+    /// The image's sections by name, in load-command order, each with its
+    /// segment, read once and shared by every copy of the resolver. An
+    /// image linked with `-no_data_const` can have two of one name, one in
+    /// `__DATA_CONST` and one in `__DATA`.
+    final class SectionsByName: @unchecked Sendable {
         struct Section: Sendable { let segment: String; let addr: UInt64; let size: UInt64 }
         private let lock = NSLock()
-        private var cached: [Section]?
+        private var cached: [String: [Section]]?
 
-        func sections(in machO: MachOFile) -> [Section] {
+        func sections(named name: String, in machO: MachOFile) -> [Section] {
             lock.lock()
             defer { lock.unlock() }
-            if let cached { return cached }
-            let found = machO.sections64.filter { $0.sectionName == "__objc_doubleobj" }
-                .map { Section(segment: $0.segmentName, addr: $0.layout.addr, size: $0.layout.size) }
-            cached = found
-            return found
+            if let cached { return cached[name] ?? [] }
+            var built: [String: [Section]] = [:]
+            for section in machO.sections64 {
+                built[section.sectionName, default: []].append(
+                    Section(segment: section.segmentName, addr: section.layout.addr, size: section.layout.size))
+            }
+            cached = built
+            return built[name] ?? []
+        }
+
+        /// The first section of `name` in `segment`.
+        func section(_ name: String, in segment: String, of machO: MachOFile) -> Section? {
+            sections(named: name, in: machO).first { $0.segment == segment }
         }
     }
 

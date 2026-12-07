@@ -61,6 +61,22 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-07: a static array of constant strings names its elements
+
+**FIXED, Codex `objc-literals/array-literals` 01** (this commit).
+Clang emits `@[@"a", @"b"]` as a 24-byte `__objc_arrayobj` record (a
+bind to CoreFoundation's `_OBJC_CLASS_$_NSConstantArray`, a count, a
+rebased pointer into `__objc_arraydata`) over a table of `__cfstring`
+pointers. `libObjCStaticArray.{O0,O2,Os}.dylib` printed
+`[arg0 take:0x4098]`, `0x40b0` and `return // x0 = 0x40e0`; they read
+`@[@"a"]`, `@[@"a", @"b"]` and `x0 = @[@"a", @"b"]`. Only a whole record
+in `__DATA_CONST` with the exact class and library, a count of 1 to 64
+inside the table section, and fixed pointers to constant strings is
+named. The section lookups use a per-image cache of the sections by
+name (the double-literal cache, generalized), not a scan per lookup:
+instructions -0.00% in total. Blast radius: 18 structured lines, all in
+the new fixture. Suite 2,900.
+
 ## 2026-12-07: a boxed Objective-C Double names its value
 
 **FIXED, Codex `objc-literals/double-literals` 01** (f5d702d3).
