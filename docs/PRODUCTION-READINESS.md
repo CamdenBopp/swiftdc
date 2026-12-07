@@ -64,7 +64,7 @@ results do not replace previously recorded release performance measurements.
 ## 2026-12-07: a reabstraction thunk keeps its whole name at a call
 
 **FIXED, Codex `objc-literals/sprint102` 01, sprint #102 C05-a first
-behaviour** (this commit). `strippedCallee` shortens a demangled callee
+behaviour** (2ad1f806). `strippedCallee` shortens a demangled callee
 at its first ` -> ` to drop the return clause. A reabstraction thunk's
 name is two function types, `from (A) -> B to (C) -> D`, so the cut
 landed inside the source type: every thunk read `reabstraction thunk
