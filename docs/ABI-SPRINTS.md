@@ -214,7 +214,7 @@ moves up and the move is recorded here.
 | 121 | [L09-a](research/abi-sprints-2026-11-23/01-lowering-machine.md) | Place one Swift SIMD2<Float> without scalarizing it | completeness | M | open |
 | 122 | [G03-a](research/abi-sprints-2026-11-23/02-generics-closures.md) | Name a generic witness slot without a method-name descriptor | completeness | S | open |
 | 123 | [A07-e](research/abi-sprints-2026-11-23/03-async-errors.md) | Recover immediate continuation completion | completeness | M | open |
-| 124 | [F07-b](research/abi-sprints-2026-11-23/04-foreign-ownership.md) | Prove adoption through an exact objc_storeStrong helper | completeness | M | fixed in `55f2441e`, see [readiness](PRODUCTION-READINESS.md#2026-12-05-a-bound-objc_storestrong-writes-its-frame-slot) |
+| 124 | [F07-b](research/abi-sprints-2026-11-23/04-foreign-ownership.md) | Prove adoption through an exact objc_storeStrong helper | completeness | M | fixed in `55f2441e`, see [readiness](PRODUCTION-READINESS.md#2026-12-05-a-bound-objc_storestrong-writes-its-frame-slot); a strong store to an own ivar of the super result adopts too (this commit) |
 | 125 | [L09-b](research/abi-sprints-2026-11-23/01-lowering-machine.md) | Keep SIMD3 padding outside source value lanes | completeness | M | open |
 | 126 | [G03-b](research/abi-sprints-2026-11-23/02-generics-closures.md) | Follow one inherited protocol witness-table path | completeness | M | open |
 | 127 | [A07-f](research/abi-sprints-2026-11-23/03-async-errors.md) | Join delayed continuation completion with the inline case | completeness | M | open |

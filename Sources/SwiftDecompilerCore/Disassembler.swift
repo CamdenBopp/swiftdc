@@ -8054,6 +8054,21 @@ public struct Disassembler: Sendable {
         return superclass
     }
 
+    /// A bound strong store whose destination is exactly one field of the
+    /// result of a super initializer. The helper writes that field through
+    /// x0; its name alone is no contract for an in-image same-name function.
+    static func boundStrongFieldOfSuperResult(
+        _ instruction: Instruction, site: CallSite
+    ) -> (producer: UInt64, offset: Int)? {
+        guard instruction.facts.namedABIContract,
+              DisassembledFunction.calleeName(of: instruction) == "objc_storeStrong",
+              !site.arguments.isEmpty,
+              case .binary(.add, .callResult(let producer), .immediate(let bits)) = site.arguments[0],
+              let offset = Int(exactly: bits)
+        else { return nil }
+        return (producer, offset)
+    }
+
     /// The conventional family ignores leading underscores and uses an ASCII
     /// word boundary. A declaration may override this classification.
     private static func isObjCInitFamily(_ selector: String) -> Bool {
@@ -13014,6 +13029,15 @@ public struct Disassembler: Sendable {
                       Self.forwardsObjCSuperResultAsSelf(at: site, in: function, cfg: cfg, analysis: analysis)
                 else { continue }
                 tracer.objcSuperResultAdoptions.insert(site)
+            }
+            for instruction in function.instructions where instruction.controlFlow == .call {
+                guard let call = analysis.callSites[instruction.address],
+                      let candidate = Self.boundStrongFieldOfSuperResult(instruction, site: call),
+                      case .success = fieldMap.lookup(offset: candidate.offset, bytes: 8),
+                      Self.forwardsObjCSuperResultAsSelf(at: candidate.producer,
+                          in: function, cfg: cfg, analysis: analysis)
+                else { continue }
+                tracer.objcSuperResultAdoptions.insert(candidate.producer)
             }
             if !tracer.objcSuperResultAdoptions.isEmpty {
                 analysis = tracer.reanalyze(function, entry: entry, cfg: cfg)

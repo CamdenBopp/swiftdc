@@ -111,6 +111,10 @@ func aBoundStrongStoreAdoptsOnlyProvenSuperResultIfPresent(image: String) async 
         #expect(body.contains("self->_x = arg0"), "\(image):\n\(body)")
         #expect(body.contains("return self"), "\(image):\n\(body)")
     }
+    for body in try #require(bodies["-[SISub initWithObj:]"]) {
+        #expect(body.contains("self = [super init]"), "\(image):\n\(body)")
+        #expect(body.contains("return self"), "\(image):\n\(body)")
+    }
     for selector in ["initOverwritten:", "initReplacedByCall", "initEscaping:", "initKeeping:"] {
         for body in try #require(bodies["-[SISub \(selector)]"]) {
             #expect(!body.contains("self = [super"), "false adoption in \(image) \(selector):\n\(body)")
@@ -121,6 +125,59 @@ func aBoundStrongStoreAdoptsOnlyProvenSuperResultIfPresent(image: String) async 
             for body in try #require(bodies["-[SISub \(selector)]"]) {
                 #expect(!body.contains("self = [super"), "unproven stack argument in \(image) \(selector):\n\(body)")
             }
+        }
+    }
+}
+
+@Test func onlyABoundStrongStoreToOneSuperResultFieldCanProveAdoption() {
+    var facts = Instruction.Facts()
+    facts.namedABIContract = true
+    func call(_ name: String, _ facts: Instruction.Facts) -> Instruction {
+        Instruction(address: 0x1000, text: "bl 0x2000", controlFlow: .call,
+                    branchTarget: 0x2000, callee: .kept(name), facts: facts)
+    }
+    var site = CallSite()
+    site.arguments = [.binary(.add, .callResult(0x3000), .immediate(16)), .argument(0)]
+    let candidate = Disassembler.boundStrongFieldOfSuperResult(call("objc_storeStrong", facts), site: site)
+    #expect(candidate?.producer == 0x3000 && candidate?.offset == 16)
+    var unbound = facts
+    unbound.namedABIContract = false
+    #expect(Disassembler.boundStrongFieldOfSuperResult(call("objc_storeStrong", unbound), site: site) == nil)
+    #expect(Disassembler.boundStrongFieldOfSuperResult(call("other_store", facts), site: site) == nil)
+    site.arguments = [.binary(.add, .callResult(0x3000), .immediate(16))]
+    #expect(Disassembler.boundStrongFieldOfSuperResult(call("objc_storeStrong", facts), site: site)?.producer == 0x3000)
+    site.arguments = []
+    #expect(Disassembler.boundStrongFieldOfSuperResult(call("objc_storeStrong", facts), site: site) == nil)
+    site.arguments = [.binary(.add, .argument(0), .immediate(16)), .argument(1)]
+    #expect(Disassembler.boundStrongFieldOfSuperResult(call("objc_storeStrong", facts), site: site) == nil)
+}
+
+@Test func aStrongFieldNeedsAnOwnIvarAndAForwardedResultIfPresent() async throws {
+    let path = "Fixtures/Sample/libObjCSuperLocal.ARC.O0.dylib"
+    guard FileManager.default.fileExists(atPath: path) else { return }
+    let image = try BinaryLoader.load(path: path)
+    let original = try Data(contentsOf: URL(fileURLWithPath: path))
+    for (label, address, expected, replacement) in [
+        ("outside-ivar", UInt64(0xd98), [UInt8(0x00), 0x41, 0x00, 0x91],
+         [UInt8(0x00), 0x81, 0x00, 0x91]), // add x0, x8, #0x20: beyond SISub's ivars
+        ("return-other", UInt64(0xddc), [UInt8(0xe0), 0x0f, 0x40, 0xf9],
+         [UInt8(0xe0), 0x03, 0x1f, 0xaa]), // mov x0, xzr instead of returning the super result
+    ] {
+        let offset = Int(try #require(image.fileOffset(of: address)))
+        try #require(Array(original[offset..<(offset + 4)]) == expected, "\(label) fixture changed")
+        var data = original
+        data.replaceSubrange(offset..<(offset + 4), with: replacement)
+        let copy = FileManager.default.temporaryDirectory
+            .appendingPathComponent("swiftdc-strong-ivar-\(label)-\(UUID().uuidString).dylib")
+        try data.write(to: copy)
+        defer { try? FileManager.default.removeItem(at: copy) }
+        let functions = try await withStableDependencies {
+            try await Disassembler(preset: .simplified).disassemble(path: copy.path,
+                                                                     functionFilter: "initWithObj:")
+        }
+        for body in [functions.map { $0.renderStructured() }.joined(separator: "\n"),
+                     functions.map { $0.renderPseudo() }.joined(separator: "\n")] {
+            #expect(!body.contains("self = [super init]"), "\(label):\n\(body)")
         }
     }
 }

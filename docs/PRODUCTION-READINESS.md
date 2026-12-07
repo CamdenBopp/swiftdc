@@ -61,6 +61,30 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-07: a strong store to an own ivar of the super result adopts it
+
+**FIXED, Codex `objc-literals/strong-ivar` 01, extends sprint #124
+F07-b** (this commit). Under ARC, `if ((self = [super init])) _obj = o;
+return self;` writes the ivar with `objc_storeStrong(&result->_obj, o)`.
+The adoption consumer looked only at direct memory writes based on the
+super result, so it missed this call's write and the method read
+`let r0 = [super init]` … `objc_storeStrong((r0 + 16), arg0)` …
+`return r0`. Now a call that is bound to `objc_storeStrong` (a named ABI
+contract, so no same-name image function), whose x0 is exactly the
+super result plus an immediate that resolves to an own 8-byte ivar,
+proves the result is used as the object. Then the existing whole-path
+`forwardsObjCSuperResultAsSelf` proof (which itself requires a
+super-init candidate) adopts it: `self = [super init]`, `(self + 16)`,
+`return self`, and at -O1/-Os `if (self != 0)`.
+
+Blast radius, 40 structured lines in 5 files, all true:
+`-[SISub initWithObj:]` in libObjCSuperLocal.ARC at O0, O1 and Os, and
+`-[SDNonselfCaller initWithTarget:]` in libObjCNonselfOutgoing and its
+stripped copy, whose source is `if ((self = [super init])) { _target =
+target; } return self;` with `_target` at +8. The MRC images do not
+change. Cost: 10928.8G -> 10917.0G instructions (-0.11%) over 5,068
+renders.
+
 ## 2026-12-07: a reabstraction thunk keeps its whole name at a call
 
 **FIXED, Codex `objc-literals/sprint102` 01, sprint #102 C05-a first
