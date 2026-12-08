@@ -1514,7 +1514,7 @@ conflicting counts kept. Suite 2,928 passed (SWIFTDC_REQUIRE_FIXTURES=1).
 
 ## 2026-12-07: a private type's name keeps its discriminator at a call
 
-**FIXED** (this commit; issues.md private-type-callee-name-cut, found
+**FIXED** (431e21ff; issues.md private-type-callee-name-cut, found
 in sprint #114's blast radius). A private type's demangled name ends in
 its discriminator group, `PrivateTypeName.Cache.(Node in _5AAF…)`.
 `strippedCallee` took any trailing group for a parameter list, so a
