@@ -1992,6 +1992,11 @@ for opt in Onone O Osize; do
   $SWIFTC -$opt -parse-as-library -emit-library -module-name AccessorKeys accessorkeys.swift -o libAccessorKeys.$opt.dylib
 done
 
+echo "==> a private type's accessor named whole where its value is an argument (privatetypename.swift, -Onone/-O/-Osize)"
+for opt in Onone O Osize; do
+  $SWIFTC -$opt -parse-as-library -emit-library -module-name PrivateTypeName privatetypename.swift -o libPrivateTypeName.$opt.dylib
+done
+
 echo "==> a branch decided by another function's closure (foreignclosure.s)"
 $CLANG -arch arm64 -dynamiclib foreignclosure.s -o libForeignClosure.dylib
 

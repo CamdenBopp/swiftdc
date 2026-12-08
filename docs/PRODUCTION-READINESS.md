@@ -1511,6 +1511,34 @@ Verified: `aGenericMetadataAccessorTakesItsDescriptorsKeyArgumentsIfPresent`
 killed by Tools/mutate.py: the layout never applied, three keys passed
 by pointer, four keys passed directly, non-generic accessors laid out,
 conflicting counts kept. Suite 2,928 passed (SWIFTDC_REQUIRE_FIXTURES=1).
+
+## 2026-12-07: a private type's name keeps its discriminator at a call
+
+**FIXED** (this commit; issues.md private-type-callee-name-cut, found
+in sprint #114's blast radius). A private type's demangled name ends in
+its discriminator group, `PrivateTypeName.Cache.(Node in _5AAF…)`.
+`strippedCallee` took any trailing group for a parameter list, so a
+call's callee lost it: `type metadata accessor for
+PrivateTypeName.Cache.(0, ?, ?, ?)` read as Cache's own accessor, a
+private class's as `PrivateTypeName.()`, and a value witness of a
+private `CodingKeys` as `ChkstkWitness.Message.(arg0, ?)`, at -Onone,
+-O and -Osize (privatetypename.swift). A group right after a `.` is now
+never a parameter list.
+
+Blast radius against cac0ce62's binary: 120 changed lines in each of
+structured and pseudo (21 files) and 106 listing lines (19 files),
+every one differing only by the restored `(Name in _…)` or `(unknown
+context at $…)` group (checked by script): libPrivateTypeName at three
+levels, LocalTypes and its named, stripped and pair variants,
+ResultIdentity's eight builds, ChkstkWitness and WitnessNaming (value
+witnesses of private coding keys), and four swift-syntax libraries;
+whole-image libSwiftParser gains the group in 6 lines. Cost -0.01%
+instructions over 5,108 renders.
+
+Verified: `aPrivateTypesAccessorValueKeepsItsWholeNameIfPresent` (three
+levels, structured and pseudo), `aDiscriminatorGroupIsNoParameterList`;
+the check removed, Tools/mutate.py saw both red. Suite 2,930 passed
+(SWIFTDC_REQUIRE_FIXTURES=1).
 ## 2026-12-07: a call to another function's closure names its owner
 
 **FIXED** (96cdfba5; sweep item s07-2, the own-name form).

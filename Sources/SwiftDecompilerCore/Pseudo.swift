@@ -937,6 +937,11 @@ public extension DisassembledFunction {
             else if s[index] == "(" {
                 depth -= 1
                 if depth == 0 {
+                    // A group after a `.` is a private name's discriminator,
+                    // never a parameter list: `M.Cache.(Node in _5AAF…)`
+                    // cut there read `M.Cache.(0, ?, ?, ?)`, the call of
+                    // Cache's own accessor.
+                    if index > s.startIndex, s[s.index(before: index)] == "." { return s }
                     let parameters = s[s.index(after: index)..<s.index(before: s.endIndex)]
                     return String(s[..<index]) + argumentLabelSuffix(parameters)
                 }
