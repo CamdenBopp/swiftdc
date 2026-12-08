@@ -234,7 +234,7 @@ moves up and the move is recorded here.
 | 141 | [M02-b](research/abi-sprints-2026-11-23/01-lowering-machine.md) | Give a proven coroutine role its own input reach | soundness | M | checked 2026-12-08 on 4a67aa26: no target. x23, the coroutine allocator, holds only a global allocator record, null or the incoming x23 in compiler output (GenCoro.cpp `emitYieldOnce2CoroutineAllocator`), never a frame address; every coroutine caller renders `return ?`, no stale value (in_flight.md) |
 | 142 | [G05-a](research/abi-sprints-2026-11-23/02-generics-closures.md) | Select the correct table in a two-protocol existential | completeness | M | open |
 | 143 | [E06-b](research/abi-sprints-2026-11-23/03-async-errors.md) | Preserve catch dispatch and error cleanup | completeness | M | open |
-| 144 | [O02-b](research/abi-sprints-2026-11-23/04-foreign-ownership.md) | Keep observable last-release ordering | soundness | M | in flight 2026-12-08: fixed (this commit): a stack-promoted object's release stays; the heap release is issues.md sprint-144-heap-release |
+| 144 | [O02-b](research/abi-sprints-2026-11-23/04-foreign-ownership.md) | Keep observable last-release ordering | soundness | M | fixed (4029ef87): a stack-promoted object's release stays; the heap release is issues.md sprint-144-heap-release |
 | 145 | [M03-a](research/abi-sprints-2026-11-23/01-lowering-machine.md) | Preserve a proved low SIMD slice across an upper-lane-only write | completeness | M | open |
 | 146 | [G05-b](research/abi-sprints-2026-11-23/02-generics-closures.md) | Preserve out-of-line existential payload identity | completeness | M | open |
 | 147 | [E06-c](research/abi-sprints-2026-11-23/03-async-errors.md) | Distinguish forced-try trap from catch | completeness | S/M | open |

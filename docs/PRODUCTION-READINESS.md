@@ -1617,7 +1617,7 @@ skipped. Suite 2,934 passed (SWIFTDC_REQUIRE_FIXTURES=1).
 
 ## 2026-12-08: a stack-promoted object's release stays a statement
 
-**FIXED** (this commit; sprint #144, O02-b). Pseudocode hides
+**FIXED** (4029ef87; sprint #144, O02-b). Pseudocode hides
 retain/release as runtime bookkeeping, but the last release of an object
 runs its deinit, and a deinit can have effects. The compiler promotes an
 object to the stack (`swift_initStackObject`) only when it does not
