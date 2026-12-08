@@ -430,7 +430,7 @@ public enum MethodEntryConvention: Sendable, Equatable {
     /// receives after its formals (register key -> name): `Self` for the
     /// metadata of a generic struct whose `self` arrives by address.
     case swiftInstance(scalarArguments: [String: Int], existentialTables: [String: Int] = [:],
-                       genericMetadata: [String: String] = [:])
+                       genericMetadata: [String: String] = [:], genericWitnessTables: [String: Int] = [:])
     /// Objective-C class or instance method: `self` is x0, `_cmd` is x1, and
     /// explicit selector arguments begin in x2.
     case objectiveC(argumentCount: Int, scalarArguments: [String: Int]? = nil)
@@ -1557,9 +1557,12 @@ public struct ValueTracer: Sendable {
         var state: State = [.sp: .frame(0)]
         if entryHasResultBuffer { state[.x(8)] = .indirectResultPointer }
         switch entry {
-        case .swiftInstance(let scalarArguments, let existentialTables, let genericMetadata):
+        case .swiftInstance(let scalarArguments, let existentialTables, let genericMetadata, let genericWitnessTables):
             state[.x(20)] = .selfPointer
             for (register, name) in genericMetadata { if let location = Location(key: register) { state[location] = .genericMetadata(name) } }
+            for (register, index) in genericWitnessTables {
+                if let location = Location(key: register) { state[location] = .genericWitnessTable(index) }
+            }
             // Parameters occupy x0…/v0… independently of the `self` register
             // (x20), so an instance method's scalar arguments are seeded the same
             // way a free function's are.

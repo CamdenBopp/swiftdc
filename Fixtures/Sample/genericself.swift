@@ -33,7 +33,8 @@ extension Holder {
 }
 
 // A constrained extension has a generic signature of its own, and its
-// witness table follows the metadata. Declined.
+// witness table follows the metadata: x0 = &x, x1 = Self, x2 = A's
+// Equatable table (sprint #130).
 extension Holder where T: Equatable {
     @inline(never) public func same(_ x: T) -> Bool { note(14); return t == x }
 }

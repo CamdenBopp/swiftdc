@@ -37,12 +37,15 @@ func aGenericStructsMethodReceivesItsMetadataAfterItsFormalsIfPresent(image: Str
         ("GenericSelf.Holder.scaled(", "x1"),
         // An unconstrained extension is the struct's own context.
         ("GenericSelf.Holder.viaExtension(", "x0"),
+        // A constrained extension: the formal's address in x0, Self in x1,
+        // then its Equatable table in x2 (sprint #130).
+        (">.same(", "x1"),
         ("GenericSelf.Pair.first(", "x0"),
         ("GenericSelf.Pair.second(", "x0"),
-        // A generic signature of its own, a throwing method, a constrained
-        // extension, a struct that stores no value of its parameter, a
-        // class bound, a conformance requirement, and a class.
-        ("GenericSelf.Holder.mapped<", nil), ("GenericSelf.Holder.tryReplace(", nil), (">.same(", nil),
+        // A generic signature of its own, a throwing method, a struct that
+        // stores no value of its parameter, a class bound, a conformance
+        // requirement, and a class.
+        ("GenericSelf.Holder.mapped<", nil), ("GenericSelf.Holder.tryReplace(", nil),
         ("GenericSelf.Tagged.size(", nil), ("GenericSelf.Bound.replace(", nil), ("GenericSelf.Keyed.hash(", nil),
         ("GenericSelf.Cell.get(", nil),
         // Two structs that share a simple name.
@@ -127,13 +130,13 @@ func aGenericStructsMethodReceivesItsMetadataAfterItsFormalsIfPresent(image: Str
     let eight = Array(repeating: "Swift.Int", count: 8).joined(separator: ", ")
     #expect(register("_$s11GenericSelf6HolderV7replaceyyxF", "GenericSelf.Holder.replace(\(eight)) -> ()", "Holder").isEmpty)
 
-    // The symbol: a member of the struct itself, with no generic signature
-    // of its own, that neither throws nor is in a constrained extension.
+    // The symbol: a member of the struct or an extension of it, with no
+    // generic signature of its own, that does not throw.
     #expect(Disassembler.isPlainMethodOfStruct(symbol: "_$s11GenericSelf6HolderV7replaceyyxF"))
     #expect(Disassembler.isPlainMethodOfStruct(symbol: "_$s11GenericSelf6HolderV12viaExtensionxyF"))
     #expect(!Disassembler.isPlainMethodOfStruct(symbol: "_$s11GenericSelf6HolderV6mappedySiqd__lF"))
     #expect(!Disassembler.isPlainMethodOfStruct(symbol: "_$s11GenericSelf6HolderV10tryReplaceyyxKF"))
-    #expect(!Disassembler.isPlainMethodOfStruct(symbol: "_$s11GenericSelf6HolderVAASQRzlE4sameySbxF"))
+    #expect(Disassembler.isPlainMethodOfStruct(symbol: "_$s11GenericSelf6HolderVAASQRzlE4sameySbxF"))
     #expect(!Disassembler.isPlainMethodOfStruct(symbol: "_$s11GenericSelf4CellC3getxyF"))
     #expect(!Disassembler.isPlainMethodOfStruct(symbol: "_main"))
 

@@ -1748,6 +1748,48 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-08: a constrained extension's method names calls through its tables
+
+**FIXED** (this commit; sprint #130, G03-c). A method of a constrained
+extension of a generic struct received no seeds but `self`, so a call
+through its extension's witness table rendered `/* unresolved call */`.
+On condwitness.swift (-Onone, -O), `extension Wrap: P where T: Q`'s
+witness thunk loads T's Q table from word -1 of its P table (`ldur x1,
+[x1, #-8]`) and tail calls the extension's `p()`, which takes Wrap<T>'s
+metadata in x0 and the Q table in x1 and calls `ldr x8, [x1, #8]; blr
+x8`. Such a method now counts as a plain struct method for Self's
+metadata (after the formals), and the extension's conformance tables
+are seeded right after it, in signature order, read from the
+extension's signature. The mangling leaves that signature's parameter
+count out when the parameters are the extended type's own (`Pair<T,
+U> … where T: Q, U: R` mangles `…R_rlE`), which is accepted.
+`x.q() + 31` reads `CondWitness.Q requirement 0 (method) witness for
+A(self: self, …)`, and Pair's two calls name Q for A and R for B.
+Declined: a struct with requirements of its own (its metadata fulfils
+them, so only some tables are passed), a class extension (Self comes
+from the isa), and a table past x7.
+
+Blast radius against 8dd656eb's binary: 42 structured lines in 5
+files. libCondWitness at two levels is the new fixture. libGenericSelf
+at three levels: `Holder<A where A: Equatable>.same(_:)`'s `==` now
+reads `infix(self: type metadata for A, ?, ?)` for `infix(self: ?, ?,
+?)`; the thunk's self (x20) is `ldr x2, [x21, #0x10]`, A's metadata out
+of Self's in x1, true by the listing. GenericSelfTests pinned that
+method as declined, and now pins x1. No other fixture changed; the
+swift-syntax renders are the same. Cost -0.01% instructions over 5,204
+renders.
+
+Verified: `anExtensionMethodsConditionalTableNamesItsRequirementIfPresent`
+(Wrap.p, Wrap.plus with a formal first, Pair.p),
+`otherConditionalLayoutsNameNothingIfPresent` (Boxed, Holder, seven
+formals, a result through x8),
+`aGenericStructsMethodReceivesItsMetadataAfterItsFormalsIfPresent`.
+Nine mutations killed by Tools/mutate.py: no tables, tables from the
+metadata register, reversed order, the extension refused, its signature
+unread, the count required, the tracer ignoring the seed, no metadata
+required, and no x7 bound. Suite 2,960 passed
+(SWIFTDC_REQUIRE_FIXTURES=1).
+
 ## 2026-12-08: class-method super through metaclasses is guarded
 
 **FIXED** (500a05bb, tests only; sprint #132, F07-d). The

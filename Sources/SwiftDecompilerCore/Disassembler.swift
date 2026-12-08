@@ -2548,12 +2548,15 @@ public struct Disassembler: Sendable {
                     of: function, enumCaseIndex: context.enumCaseIndex, classTypeIndex: context.classTypeIndex,
                     fieldMaps: context.fieldMaps, isOpaqueExistential: isOpaqueExistential,
                     isClassBoundExistential: isClassBoundExistential)
+                let selfMetadata = Self.selfMetadataRegister(
+                    of: function, selfType: classSelfTypeName, vtableIndex: context.vtableIndex,
+                    enumCaseIndex: context.enumCaseIndex, classTypeIndex: context.classTypeIndex,
+                    fieldMaps: context.fieldMaps)
                 return .swiftInstance(scalarArguments: arguments?.scalars ?? [:],
                                       existentialTables: arguments?.existentialTables ?? [:],
-                                      genericMetadata: Self.selfMetadataRegister(
-                                        of: function, selfType: classSelfTypeName, vtableIndex: context.vtableIndex,
-                                        enumCaseIndex: context.enumCaseIndex, classTypeIndex: context.classTypeIndex,
-                                        fieldMaps: context.fieldMaps))
+                                      genericMetadata: selfMetadata,
+                                      genericWitnessTables: Self.extensionWitnessTableRegisters(
+                                        of: function, selfMetadata: selfMetadata))
             }()
         } else if let arguments = Self.swiftArgumentRegisters(of: function, enumCaseIndex: context.enumCaseIndex, classTypeIndex: context.classTypeIndex, fieldMaps: context.fieldMaps, isOpaqueExistential: isOpaqueExistential, isClassBoundExistential: isClassBoundExistential, keepingProvenPrefix: true) {
             {
@@ -2851,7 +2854,7 @@ public struct Disassembler: Sendable {
         case .swiftFunction(let arguments, _, _, _, let fields):
             return .swiftFunction(scalarArguments: arguments.filter { floating($0.key) },
                 argumentFields: fields.filter { floating($0.key) })
-        case .swiftInstance(let arguments, _, _):
+        case .swiftInstance(let arguments, _, _, _):
             return .swiftInstance(scalarArguments: arguments.filter { floating($0.key) })
         case .swiftValueInstance(let seeds):
             return .swiftValueInstance(seededRegisters: seeds.filter { floating($0.key) || $0.key == "x20" })
@@ -9218,15 +9221,19 @@ public struct Disassembler: Sendable {
         return ["x\(integers)": ValueTracer.selfMetadataName]
     }
 
-    /// Whether a symbol is a function declared in a struct itself, not an
-    /// extension, with no generic signature of its own, that is neither
-    /// async nor throwing.
+    /// Whether a symbol is a function declared in a struct, or in an
+    /// extension of one (its signature's extra conformances are passed after
+    /// Self's metadata, `extensionWitnessTableRegisters`), with no generic
+    /// signature of its own, that is neither async nor throwing.
     static func isPlainMethodOfStruct(symbol: String) -> Bool {
         var mangled = Substring(symbol)
         if mangled.hasPrefix("_$s") { mangled = mangled.dropFirst() }
         guard mangled.hasPrefix("$s"), let global = try? demangleAsNode(String(mangled)), global.kind == .global,
               global.children.count == 1, let declaration = global.children.first, declaration.kind == .function,
-              declaration.children.first?.kind == .structure,
+              let context = declaration.children.first,
+              context.kind == .structure
+                || (context.kind == .extension && context.children.count >= 2
+                    && context.children[1].kind == .structure),
               let typeNode = declaration.children.last, typeNode.kind == .type, typeNode.children.count == 1,
               let type = typeNode.children.first, type.kind == .functionType
         else { return false }
@@ -9505,6 +9512,30 @@ public struct Disassembler: Sendable {
         return tables
     }
 
+    /// The registers a method of a constrained extension of a generic
+    /// struct receives the extension's witness tables in: right after
+    /// Self's metadata, one per conformance requirement in signature order
+    /// (`extension Wrap: P where T: Q`'s `p()` takes Wrap<T>'s metadata in
+    /// x0 and T's Q table in x1). Self's metadata fulfils the struct's own
+    /// requirements, and `selfMetadataRegister` proves there are none, so
+    /// every requirement of the extension is passed. Empty for anything
+    /// else, or past x7. A method with no generic signature of its own
+    /// has requirements only from its extension's
+    /// (`genericProtocolRequirements`).
+    static func extensionWitnessTableRegisters(
+        of function: DisassembledFunction, selfMetadata: [String: String]
+    ) -> [String: Int] {
+        guard selfMetadata.count == 1, let (register, name) = selfMetadata.first,
+              name == ValueTracer.selfMetadataName, register.hasPrefix("x"),
+              let metadataRegister = Int(register.dropFirst()),
+              let generic = genericProtocolRequirements(of: function), !generic.requirements.isEmpty,
+              metadataRegister + generic.requirements.count < generalArgumentRegisterCount
+        else { return [:] }
+        var tables: [String: Int] = [:]
+        for index in generic.requirements.indices { tables["x\(metadataRegister + 1 + index)"] = index }
+        return tables
+    }
+
     /// A generic free function's protocol requirements, in signature order:
     /// the depth-0 parameter each constrains (nil for a member type such as
     /// `A.Element`) and the protocol, printed. Read from the mangled
@@ -9521,16 +9552,40 @@ public struct Disassembler: Sendable {
         if mangled.hasPrefix("_$s") { mangled = mangled.dropFirst() }
         guard mangled.hasPrefix("$s"), let global = try? demangleAsNode(String(mangled)), global.kind == .global,
               global.children.count == 1, let declaration = global.children.first, declaration.kind == .function,
-              let type = declaration.children.last, type.kind == .type,
-              let generic = type.children.first, generic.kind == .dependentGenericType,
-              let signature = generic.children.first, signature.kind == .dependentGenericSignature
+              let type = declaration.children.last, type.kind == .type, let generic = type.children.first
         else { return nil }
-        let entries = Array(signature.children)
-        guard let count = entries.first, count.kind == .dependentGenericParamCount, let parameters = count.index,
-              !entries.dropFirst().contains(where: { $0.kind == .dependentGenericParamCount })
-        else { return nil }
+        // A free function's own signature, or, for a method with none of its
+        // own, the signature of the extension it is declared in.
+        let signature: Node
+        var isExtensionSignature = false
+        if generic.kind == .dependentGenericType, let own = generic.children.first,
+           own.kind == .dependentGenericSignature {
+            signature = own
+        } else if generic.kind == .functionType, let context = declaration.children.first,
+                  context.kind == .extension, context.children.count == 3,
+                  context.children[2].kind == .dependentGenericSignature {
+            signature = context.children[2]
+            isExtensionSignature = true
+        } else {
+            return nil
+        }
+        var entries = Array(signature.children)
+        guard entries.filter({ $0.kind == .dependentGenericParamCount }).count <= 1 else { return nil }
+        let parameters: UInt64
+        if let count = entries.first, count.kind == .dependentGenericParamCount, let index = count.index {
+            parameters = index
+            entries.removeFirst()
+        } else if isExtensionSignature, !entries.contains(where: { $0.kind == .dependentGenericParamCount }) {
+            // An extension's signature leaves the count out when its
+            // parameters are the extended type's own
+            // (`Pair<T, U> … where T: Q, U: R` mangles `…R_rlE`). The
+            // subjects are still bounded below.
+            parameters = 26
+        } else {
+            return nil
+        }
         var requirements: [(subject: String?, protocolName: String)] = []
-        for entry in entries.dropFirst() {
+        for entry in entries {
             switch entry.kind {
             case .dependentGenericLayoutRequirement:
                 continue
@@ -11201,7 +11256,7 @@ public struct Disassembler: Sendable {
             values.compactMapValues(width).filter { $0.key.hasPrefix("v") && [16, 32, 64].contains($0.value) }
         }
         switch entry {
-        case .swiftInstance(let map, _, _):
+        case .swiftInstance(let map, _, _, _):
             return seeds(map.mapValues { .argument($0) })
         case .swiftFunction(let map, _, _, _, let fields):
             var values = map.mapValues { AbstractValue.argument($0) }
@@ -13729,7 +13784,7 @@ public struct Disassembler: Sendable {
         // inside another expression all name the same `self`.
         // The register each seeded parameter arrived in.
         let entryArgumentRegisters: [String: Int] = switch entry {
-        case .swiftFunction(let map, _, _, _, _)?, .swiftInstance(let map, _, _)?: map
+        case .swiftFunction(let map, _, _, _, _)?, .swiftInstance(let map, _, _, _)?: map
         // A thin clone's formals (`thinRetainedSelfEntry`), as they were
         // under the function convention it had before `self` was placed.
         case .swiftValueInstance(let seeds)? where seeds.values.contains(.selfPointer):

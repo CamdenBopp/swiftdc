@@ -1532,6 +1532,11 @@ $SWIFTC -parse-as-library -O -emit-library -module-name AccessorWitness accessor
 echo "==> unspecialized generic functions' metadata and witnesses (genericwitness.swift, -O)"
 $SWIFTC -parse-as-library -O -emit-library -module-name GenericWitness genericwitness.swift -o libGenericWitness.dylib
 
+echo "==> witness tables a constrained extension's method receives after Self's metadata, and controls (condwitness.swift, -Onone/-O)"
+for opt in Onone O; do
+  $SWIFTC -parse-as-library -$opt -emit-library -module-name CondWitness condwitness.swift -o libCondWitness.$opt.dylib
+done
+
 echo "==> class-method super through metaclasses, with a class and a metaclass superref swapped by hand (objc_super_meta.m, -O2)"
 # +[MetaSub swappedClass] loads the class superref (SUP_REFS_.1) where
 # clang loaded the metaclass's, -[MetaSub swappedInstance] the reverse.

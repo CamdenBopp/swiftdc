@@ -122,6 +122,19 @@ Ranked order from the triage, for the items still listed: s19-1, TASKPRIO, s15-2
 
 ## Found in passing
 
+- **generic-params-dropped-in-where** (found 2026-12-08 during sprint
+  #130, on 8dd656eb; correctness of names): a name whose generic context
+  has two parameters and a where clause loses the parameter list. On
+  condwitness.swift (-Onone, -O), `Pair<T, U>: P where T: Q, U: R`'s
+  witness reads `conformance < where A: CondWitness.Q, B:
+  CondWitness.R> CondWitness.Pair<A, B>` and its extension method
+  `CondWitness.Pair< where A: …, B: …>.p()`; the one-parameter Wrap
+  reads `<A where A: CondWitness.Q>`. `xcrun swift-demangle` prints the
+  same names: the mangling (`…R_rlE`) leaves the parameter count out
+  when the parameters are the extended type's, and the upstream printer
+  then lists none. [checked 2026-12-08: upstream printing, no swiftdc
+  defect; a readability gap only]
+
 - **outlined-copy-other-storage** (remainder of sprint #112, 2026-12-07;
   completeness): an outlined copy renders as its assignment only from a
   field of self into the indirect result. Copies into a frame local,
