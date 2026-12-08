@@ -1690,7 +1690,7 @@ counting two registers, the call not placing it. Suite 2,941 passed
 
 ## 2026-12-08: a register a call wrote is no incoming register in a condition
 
-**FIXED** (this commit; issues.md hidden-accessor-state-x1, found by
+**FIXED** (59fde19d; issues.md hidden-accessor-state-x1, found by
 the sprint #118 agent). The text path's branch conditions walk back to
 a register's definition. At a call it resolved x0 (the result, bound or
 inlined) but returned any other register x1-x17 by its name, and that
