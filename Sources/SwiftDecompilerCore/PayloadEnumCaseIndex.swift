@@ -116,6 +116,21 @@ public struct PayloadEnumCaseIndex: Sendable {
         return matched.count == 1 ? matched[0] : nil
     }
 
+    /// Every case of `typeName` with the value its encoding fixes the byte at
+    /// `offset` to, in declaration order; nil when the enum is unknown or
+    /// ambiguous, or when any case leaves a bit of that byte free (a payload
+    /// byte, or a tag in spare bits). `Tally { count(UInt64); missing }`
+    /// fixes its ninth byte to 0 for `count` and 1 for `missing`.
+    func casesByFixedByte(ofEnum typeName: String, offset: Int) -> [(name: String, byte: UInt8)]? {
+        guard let entry = resolve(typeName), !entry.cases.isEmpty else { return nil }
+        var result: [(name: String, byte: UInt8)] = []
+        for candidate in entry.cases {
+            guard let value = candidate.fixedBytes[offset], (candidate.masks[offset] ?? 0xFF) == 0xFF else { return nil }
+            result.append((candidate.name, value))
+        }
+        return result
+    }
+
     /// The case an indirectly returned (x8) payload enum holds, from the stores
     /// that reach the `ret`: `stores` maps byte offset → (store width, the
     /// stored value when it is an immediate). Nil (decline) when the enum is

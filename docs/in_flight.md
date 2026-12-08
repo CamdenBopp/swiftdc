@@ -37,8 +37,8 @@ touches, what has been verified, and what is left.
   `sw(?, ?)` for `sw(?, arg1 + 100)`. Proposed, uncompiled: `fix.diff`
   (two lines on top of #113: any number of payload cases, each a word
   scalar, nine bytes). Tag-test naming is a second behaviour after
-  #113's case-naming steps. The footprint LANDED 2026-12-06 (see
-  fixed.md); tag naming is left (ABI-SPRINTS.md row 117).
+  #113's case-naming steps. The footprint LANDED 2026-12-06 and the
+  tag naming 2026-12-08 (see fixed.md).
   Material in `agents/sprint117/`.
 - #116 (O05-f), reported 2026-12-06 on 90d98d45: PARTLY. No path that
   never writes the buffer renders `return result` at any level (joins
@@ -70,8 +70,8 @@ touches, what has been verified, and what is left.
   set and a two-register footprint), with four later steps listed
   (name a constant case, render the tag test, name the payload under
   its case, the one-register shapes). Not started. In
-  `agents/sprint113/`. The footprint LANDED 2026-12-06 (see fixed.md);
-  the tag decoding is left (ABI-SPRINTS.md row 113).
+  `agents/sprint113/`. The footprint LANDED 2026-12-06 and the tag
+  naming 2026-12-08 (see fixed.md).
 - #114 (G08-a), reported 2026-12-06 on 9ba98aab: PARTLY. Request values,
   key order, witness tables and the four-key pointer are right in the
   tracer at 45 forwarded call sites. Declined: every call of an

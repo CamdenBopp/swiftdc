@@ -1568,6 +1568,52 @@ the negation ignored, the literal ignored, the mask ignored. A
 low-byte mask guard was dropped: no compiler output reaches it, and the
 existing enum test already reads `(x & 0xFFFF_FFFF)` as the tag. Suite
 2,931 passed (SWIFTDC_REQUIRE_FIXTURES=1).
+
+## 2026-12-08: a word-and-tag enum's tag test names its cases
+
+**FIXED** (this commit; sprints #113 and #117, the tag-naming
+remainders). A payload enum whose payloads are word scalars with no
+spare bits is nine bytes, lowered `{ i64, i8 }`: one payload case
+(`Tally { count(UInt64); missing }`, `Int?`'s shape) or several, each a
+word (`Either { first(UInt64); second(Int); neither }`, the multi-payload
+extra tag byte). The footprints landed in b2eebd5c and d52abb7e, but a
+case test of the tag byte read as a number: `if ((w1 & 0xff) == 1)` at
+-Onone, and at -O the select it feeds was `mix(arg1, ?)`
+(wordtagenum.swift `pickRoute`). The entry now seeds the tag register as
+the value's byte 8, and an equality compare of that byte, masked to
+0xFF, against a constant names the cases whose encoding fixes the byte
+to it (`PayloadEnumCaseIndex.casesByFixedByte`, nil when any case leaves
+a bit free). The shorter list is named: `(arg0 == WordTagEnum.Tally.missing)`,
+`(arg0 != WordTagEnum.Wide.big)` when `Wide.none` and `Wide.other`
+share tag 1; a value no case holds, or more than four names, keeps the
+number. An unmasked compare is declined: the bits above the byte are not
+the enum's.
+
+Blast radius against cbf501dc's binary: 104 structured lines in 14
+files, every one a tag test now named. libWordTagEnum and
+libTwoPayloadEnum at three levels (`route`'s -Onone `subs w8, w8, #1;
+b.eq` after a reload of w1 is `== .second`, checked in the listing);
+libWordEnum `wideThen`, `return ?` to `((arg0 == WordEnum.Wide.unsigned)
+? (arg1 + 4) : (arg1 * 11))`, true to the source; libReconstruction
+-O and -Osize (and stripped) `isPing`, `return ?` to `return (arg0 ==
+Reconstruction.Msg.ping)` (`tag == 1`, and ping is Msg's only empty
+case) and the synthesized `==`'s tests to `== Msg.data`;
+libMangledTypes (and stripped) `Choice { a, b(Int) }`'s `!= 1` to
+`== Choice.b`. Selects that were `return ?` now bind their arms
+(`let r0 = …`). Two tests asserted the old declines and now assert the
+names: `declinesPayloadEnumEqualityNamingIfPresent` (still declines at
+-Onone, where `==` is a call) and `aFormalAfterAOneWordPayloadEnumIsSeededIfPresent`.
+Cost +0.20% instructions over 5,108 renders, footprint -0.29%.
+
+Verified: `aWordAndTagEnumsTagTestNamesItsCasesIfPresent`,
+`aTwoPayloadEnumsTagTestNamesItsCaseIfPresent` (three levels),
+`aTagByteTestNamesTheShorterListOfCases`,
+`aByteACaseLeavesPartlyFreeListsNoCases`. Eleven mutations killed by
+Tools/mutate.py: the rule never applied, the tag register not seeded,
+the negation ignored, the no-payload type filter, always the admitted
+list, always the excluded list, all-or-none not declined, no cap on
+names, the joins swapped, a partly free byte accepted, a missing byte
+skipped. Suite 2,934 passed (SWIFTDC_REQUIRE_FIXTURES=1).
 ## 2026-12-07: a call to another function's closure names its owner
 
 **FIXED** (96cdfba5; sweep item s07-2, the own-name form).

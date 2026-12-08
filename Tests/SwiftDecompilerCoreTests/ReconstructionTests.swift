@@ -376,13 +376,16 @@ private func reconstructionStructured(
     }
 }
 
-/// Adversarial: a PAYLOAD enum's `==` can name no case (its operands pass
-/// indirectly and its tags don't index the case list), so the reconstruction
-/// must not fabricate `.ping` — it declines to the raw call or nothing.
+/// Adversarial: a PAYLOAD enum's `==` names no case from the call to the
+/// synthesized `==` (-Onone), so the reconstruction must not fabricate
+/// `.ping` there. At -O the test is inlined to the tag byte, `(w1 & 0xff)
+/// == 1`, and `ping` is the only case with tag 1: that names it.
 @Test func declinesPayloadEnumEqualityNamingIfPresent() async throws {
-    for fixture in [reconstructionFixture, "Fixtures/Sample/libReconstruction.opt.dylib"] {
-        guard let ping = try await reconstructionPseudo("isPing", in: fixture) else { continue }
-        #expect(!ping.contains(".ping"))
+    if let ping = try await reconstructionPseudo("isPing", in: reconstructionFixture) {
+        #expect(!ping.contains(".ping"), Comment(rawValue: ping))
+    }
+    if let ping = try await reconstructionPseudo("isPing", in: "Fixtures/Sample/libReconstruction.opt.dylib") {
+        #expect(ping.contains("return (arg0 == Reconstruction.Msg.ping)"), Comment(rawValue: ping))
     }
 }
 

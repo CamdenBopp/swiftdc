@@ -12,6 +12,8 @@
 //                                                 eight bytes, one register
 //   twoPayloads(e, k)  = mix(k, 11)               two payload cases: another
 //                                                 strategy, not claimed
+//   pairRoute(e, k)    = mix(k, 13) iff e is .b   two word payloads: tags
+//                                                 a=0, b=1, empty=2 in x1
 
 public enum Tally { case count(UInt64); case missing }
 public enum Wide { case big(Double); case none; case other }
@@ -39,4 +41,9 @@ public enum TwoPayloads { case word(UInt64); case byte(UInt8); case none }
 @inline(never) public func twoPayloads(_ e: TwoPayloads, _ k: Int) -> Int {
     if case .word = e { return mix(k, 11) }
     return mix(k, 12)
+}
+public enum Pair { case a(UInt64); case b(UInt64); case empty }
+@inline(never) public func pairRoute(_ e: Pair, _ k: Int) -> Int {
+    if case .b = e { return mix(k, 13) }
+    return mix(k, 14)
 }

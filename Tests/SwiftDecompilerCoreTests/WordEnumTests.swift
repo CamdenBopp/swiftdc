@@ -72,9 +72,13 @@ private let wordEnumImages = ["Onone", "O"].map { "Fixtures/Sample/libWordEnum.\
         let expr = try body("exprThen")
         #expect(expr.contains("(arg0 >>\u{1D41} 62)"), Comment(rawValue: expr))
         #expect(expr.contains(" == 1) ? arg1 : (arg1 + 7)"), Comment(rawValue: expr))
-        // Two registers, a floating one and a generic enum: nothing is
-        // seeded, so no formal is named from the wrong register.
-        for name in ["wideThen", "loneThen", "treeThen"] {
+        // Two registers: the tag byte names the case and k is x2. k * 11
+        // for .signed, k + 4 for .unsigned.
+        let wide = try body("wideThen")
+        #expect(wide.contains("((arg0 == WordEnum.Wide.unsigned) ? (arg1 + 4) : "), Comment(rawValue: wide))
+        // A floating one and a generic enum: nothing is seeded, so no
+        // formal is named from the wrong register.
+        for name in ["loneThen", "treeThen"] {
             let text = try body(name)
             #expect(!text.contains("arg"), Comment(rawValue: text))
         }

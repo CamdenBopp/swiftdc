@@ -2714,6 +2714,8 @@ public struct Disassembler: Sendable {
             enumCaseIndex: context.enumCaseIndex,
             payloadEnumIndex: context.payloadEnumIndex,
             argumentEnumTypes: Self.swiftEnumArgumentTypes(of: function, enumCaseIndex: context.enumCaseIndex),
+            argumentWordTagEnumTypes: Self.swiftEnumArgumentTypes(
+                of: function, enumCaseIndex: context.enumCaseIndex, matching: { context.enumCaseIndex.isWordAndTagPayloadEnum($0) }),
             boolArguments: Self.swiftBoolArgumentIndices(of: function).union(
                 objcMethod.flatMap { ObjCArgumentABI.parameterTypes(encoding: $0.typeEncoding, argumentCount: $0.argumentCount) }
                     .map { types in Set(types.indices.filter { types[$0] == "B" }) } ?? []),
@@ -9700,6 +9702,9 @@ public struct Disassembler: Sendable {
                     guard split.thrownType == nil,
                           integerIndex + Self.wordAndTagEnumRegisters <= Self.generalArgumentRegisterCount
                     else { return provenPrefix() }
+                    // The tag's register holds the byte at offset 8 of the
+                    // value, which a case test reads: `arg0[0x8]`.
+                    fields["x\(integerIndex + 1)"] = (index, 8)
                     integerIndex += Self.wordAndTagEnumRegisters
                     continue
                 }
@@ -10663,14 +10668,33 @@ public struct Disassembler: Sendable {
         }
     }
 
-    /// Maps each source-parameter index that is a no-payload enum to that enum's
-    /// demangled type name, keyed the same way `.argument(index)` is numbered.
+    /// The cases a test of an enum's tag byte admits, from each case's fixed
+    /// value of that byte: the admitted cases joined by `||`, or the excluded
+    /// ones by `&&` when they are fewer. Nil when the test admits every case
+    /// or none (the value is no case's), or when more than four would be
+    /// named.
+    static func tagByteTest(
+        argument: Int, type: String, cases: [(name: String, byte: UInt8)], value: UInt64, wantEqual: Bool
+    ) -> String? {
+        let admitted = cases.filter { (UInt64($0.byte) == value) == wantEqual }
+        let excluded = cases.filter { (UInt64($0.byte) == value) != wantEqual }
+        guard !admitted.isEmpty, !excluded.isEmpty else { return nil }
+        let (named, eq, join) = admitted.count <= excluded.count
+            ? (admitted, "==", " || ") : (excluded, "!=", " && ")
+        guard named.count <= 4 else { return nil }
+        let terms = named.map { "arg\(argument) \(eq) \(type).\($0.name)" }
+        return terms.count == 1 ? "(\(terms[0]))" : "(\(terms.map { "(\($0))" }.joined(separator: join)))"
+    }
+
+    /// Maps each source-parameter index that is a no-payload enum (or a type
+    /// `matching` accepts) to that enum's demangled type name, keyed the same way `.argument(index)` is numbered.
     /// This is what lets a `c == .case` comparison over an enum parameter name
     /// the compared tag: the parameter list carries the type, the index carries
     /// the register binding. Empty when the function has no enum parameters or no
     /// demangled signature.
     static func swiftEnumArgumentTypes(
-        of function: DisassembledFunction, enumCaseIndex: EnumCaseIndex
+        of function: DisassembledFunction, enumCaseIndex: EnumCaseIndex,
+        matching: ((String) -> Bool)? = nil
     ) -> [Int: String] {
         guard function.objcMethod == nil, let name = function.layoutName,
               Self.isSwiftMangled(function.symbol),
@@ -10686,7 +10710,7 @@ public struct Disassembler: Sendable {
                 type = String(type[colon.upperBound...])
             }
             type = type.trimmingCharacters(in: .whitespaces)
-            if enumCaseIndex.isNoPayloadEnum(type) { types[index] = type }
+            if matching.map({ $0(type) }) ?? enumCaseIndex.isNoPayloadEnum(type) { types[index] = type }
         }
         return types
     }
@@ -12385,6 +12409,7 @@ public struct Disassembler: Sendable {
         enumCaseIndex: EnumCaseIndex = EnumCaseIndex(),
         payloadEnumIndex: PayloadEnumCaseIndex = PayloadEnumCaseIndex(),
         argumentEnumTypes: [Int: String] = [:],
+        argumentWordTagEnumTypes: [Int: String] = [:],
         boolArguments: Set<Int> = [],
         classTypeIndex: ClassTypeIndex = ClassTypeIndex(),
         indirectResultUse: IndirectResultUse = .unknown,
@@ -15816,6 +15841,26 @@ public struct Disassembler: Sendable {
                     }
                 }
                 let effectiveOp = negated ? invertedComparison(op)! : op
+                // A payload enum lowered `{ i64, i8 }` passes its tag byte in
+                // the second register, and a case test compares it:
+                // `Tally { count(UInt64); missing }` tests `(w1 & 0xff) == 1`,
+                // which read as a number. The cases whose encoding fixes
+                // that byte to the compared value are the cases the test
+                // admits, listed as `enumTagSet` lists a no-payload enum's.
+                // Only the masked byte: the bits of the register above it
+                // are not the enum's.
+                if effectiveOp == .equal || effectiveOp == .notEqual {
+                    for (tagSide, litSide) in [(lhs, rhs), (rhs, lhs)] {
+                        guard case .binary(.bitAnd, .argumentField(let argument, 8), .immediate(0xFF)) = tagSide,
+                              case .immediate(let k) = litSide,
+                              let type = argumentWordTagEnumTypes[argument],
+                              let cases = payloadEnumIndex.casesByFixedByte(ofEnum: type, offset: 8),
+                              let text = Self.tagByteTest(
+                                  argument: argument, type: type, cases: cases, value: k, wantEqual: effectiveOp == .equal)
+                        else { continue }
+                        return text
+                    }
+                }
                 // A switch over cases whose tags differ in low bits only
                 // lowers to a masked compare: `case .w8, .w9` of a ten-case
                 // enum is `and w8, w0, #0xfe; cmp w8, #8`, which read

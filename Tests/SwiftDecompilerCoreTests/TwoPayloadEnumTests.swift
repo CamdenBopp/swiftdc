@@ -34,3 +34,19 @@ func aMixedOrNarrowPayloadEnumPlacesNothingIfPresent(path: String) async throws 
           let narrow = try await structured("narrow(", in: path) else { return }
     for text in [mixed, narrow] { #expect(!text.contains("mix(arg1"), Comment(rawValue: text)) }
 }
+
+/// A test of the extra tag byte names its case: payload case i is tag i,
+/// the empty cases share the next. `route`'s tests read `(w1 & 0xff) ==
+/// 0` and `w8 != 1` before; `triple`'s `!= 0` is `!= .x`.
+@Test(arguments: twoPayloadEnumImages)
+func aTwoPayloadEnumsTagTestNamesItsCaseIfPresent(path: String) async throws {
+    let onone = path.hasSuffix("Onone.dylib")
+    guard let route = try await structured("route(", in: path),
+          let triple = try await structured("triple(", in: path) else { return }
+    #expect(route.contains("if (arg0 == TwoPayloadEnum.Either.first)"), Comment(rawValue: route))
+    #expect(route.contains(onone ? "if (arg0 == TwoPayloadEnum.Either.second)" : "if (arg0 != TwoPayloadEnum.Either.second)"),
+            Comment(rawValue: route))
+    #expect(triple.contains(onone ? "if (arg0 != TwoPayloadEnum.Trio.x)"
+                                  : "TwoPayloadEnum.mix(arg1, ((arg0 != TwoPayloadEnum.Trio.x) ? 5 : 4))"),
+            Comment(rawValue: triple))
+}
