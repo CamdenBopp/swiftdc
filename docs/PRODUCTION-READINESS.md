@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-08: an ObjC send's spilled HFA is guarded
 
-**FIXED** (this commit, tests only; sprint #133, L10-b). The
+**FIXED** (b9437ff3, tests only; sprint #133, L10-b). The
 reproduction agent found the rule already right on 8dd656eb, with
 nothing pinning it. objchfaspill.m (-O1, -O2): with v0-v6 taken, `struct
 H { double a, b; }` goes whole to [sp], the double after it to [sp,
