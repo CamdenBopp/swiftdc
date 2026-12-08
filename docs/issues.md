@@ -131,12 +131,6 @@ Ranked order from the triage, for the items still listed: s19-1, TASKPRIO, s15-2
   keep declining. [open, reproduced by the sprint #112 agent on
   9ba98aab]
 
-- **enum-tag-bit-test** (found 2026-12-07 on e6dfa6a9 while fixing
-  s08-1's ordered compares; soundness, misleading): a switch over two
-  adjacent cases lowers to a bit test of the tag, and `topTwo` (`case
-  .w8, .w9` of a ten-case `Wide`) reads `((arg0 & 254) == 8)` at -O and
-  -Osize, a number a reader takes for a value, not tags 8 and 9.
-  Fixture `enumstore.swift` (`topTwo`). Open, reproduced.
 - **merged-spec-keypath-lost** (Ghidra re-score 2026-12-07 at
   f5d702d3; bisected with saved binaries to 9ac22ee2, "Seed a merged
   generic specialization from its first original"). In the corpus's

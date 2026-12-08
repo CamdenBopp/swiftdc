@@ -97,3 +97,23 @@ func anOrderedTagCompareListsItsCasesIfPresent(level: String) async throws {
     try expectContains("EnumStore.lowHalf(EnumStore.Wide) -> Swift.Bool", "(arg0 <ᵁ 5)")
     try expectContains("EnumStore.byteBelowThree(EnumStore.Ship) -> Swift.Bool", "<ᵁ 3)")
 }
+
+/// A switch over cases whose tags differ only in low bits lowers to a
+/// masked compare: `case .w8, .w9` of a ten-case enum is `and w8, w0,
+/// #0xfe; cmp w8, #8`, which read `((arg0 & 254) == 8)`, a number, not
+/// two cases. The same compare of a UInt8 keeps its number.
+@Test(arguments: ["O", "Osize"])
+func aMaskedTagCompareListsItsCasesIfPresent(level: String) async throws {
+    guard let bodies = try await enumStoreBodies(level) else { return }
+    func expectContains(_ name: String, _ text: String) throws {
+        let rendered = try #require(bodies[name], "no \(name)")
+        #expect(rendered.contains(text), Comment(rawValue: rendered))
+    }
+    try expectContains("EnumStore.topTwo(EnumStore.Wide) -> Swift.Bool",
+                       "((arg0 == EnumStore.Wide.w8) || (arg0 == EnumStore.Wide.w9))")
+    try expectContains("EnumStore.notTopTwo(EnumStore.Wide) -> Swift.Bool",
+                       "((arg0 != EnumStore.Wide.w8) && (arg0 != EnumStore.Wide.w9))")
+    try expectContains("EnumStore.midFour(EnumStore.Wide) -> Swift.Bool",
+                       "((arg0 == EnumStore.Wide.w4) || (arg0 == EnumStore.Wide.w5) || (arg0 == EnumStore.Wide.w6) || (arg0 == EnumStore.Wide.w7))")
+    try expectContains("EnumStore.byteTopTwo(Swift.UInt8) -> Swift.Bool", "((arg0 & 240) == 48)")
+}

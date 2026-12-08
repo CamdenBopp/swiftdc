@@ -13,6 +13,7 @@ document, [ABI-SPRINTS.md](ABI-SPRINTS.md)'s status column and `git log`.
 
 | Date | Commit | Closes | Behaviour | Guarded by |
 |---|---|---|---|---|
+| 2026-12-07 | this commit | enum-tag-bit-test (soundness) | A masked equality compare of an enum's tag lists its cases: `((arg0 & 254) == 8)` reads `((arg0 == EnumStore.Wide.w8) \|\| (arg0 == EnumStore.Wide.w9))` | `aMaskedTagCompareListsItsCasesIfPresent` |
 | 2026-12-07 | `431e21ff` | private-type-callee-name-cut (soundness) | A callee ending in a private discriminator keeps it: `type metadata accessor for PrivateTypeName.Cache.(Node in _5AAF…)(0, ?, ?, ?)`, no longer `Cache.(0, ?, ?, ?)` | `aPrivateTypesAccessorValueKeepsItsWholeNameIfPresent`, `aDiscriminatorGroupIsNoParameterList` |
 | 2026-12-07 | `6ac8528a` | #114 (G08-a) | A call to an in-image generic type's metadata accessor takes the request and the key arguments its descriptor counts, bound by address: `args(0, type metadata for B, type metadata for A)`, one pointer past three keys. The structured `sink()` for a metatype formal stays open | `aGenericMetadataAccessorTakesItsDescriptorsKeyArgumentsIfPresent`, `anAccessorClaimedWithTwoKeyCountsHasNoLayout`, `aNestedGenericAccessorValueKeepsItsKeysIfPresent` |
 | 2026-12-07 | `45fec9a5` | sprint #114 (follow-up to 90d98d45) | The string fold keeps a nested metadata accessor's key arguments: `Swift.Optional(255)` reads `Swift.Optional(255, type metadata accessor for …)`, never the request-only shape of a non-generic type | `aNestedMetadataAccessorKeepsItsKeyArguments` |

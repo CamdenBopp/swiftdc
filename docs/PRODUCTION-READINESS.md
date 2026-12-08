@@ -1539,6 +1539,35 @@ Verified: `aPrivateTypesAccessorValueKeepsItsWholeNameIfPresent` (three
 levels, structured and pseudo), `aDiscriminatorGroupIsNoParameterList`;
 the check removed, Tools/mutate.py saw both red. Suite 2,930 passed
 (SWIFTDC_REQUIRE_FIXTURES=1).
+
+## 2026-12-07: a masked compare of an enum's tag lists its cases
+
+**FIXED** (this commit; issues.md enum-tag-bit-test, found while fixing
+s08-1). A switch over cases whose tags differ only in low bits lowers to
+a masked compare: `case .w8, .w9` of a ten-case enum is `and w8, w0,
+#0xfe; cmp w8, #8`, which read `((arg0 & 254) == 8)`, a number a reader
+takes for a value (enumstore.swift `topTwo`, -O and -Osize). A masked
+equality compare of a no-payload enum's tag now lists the cases whose
+tag passes, as the ordered compares do (`enumTagSet`, which
+`enumTagRange` now shares): `((arg0 == EnumStore.Wide.w8) || (arg0 ==
+EnumStore.Wide.w9))`, its negation with `!=` and `&&`, more than four
+terms keeping the number. The same compare of a UInt8 keeps its number.
+
+Blast radius against 29df6309's binary: 22 structured lines in 6
+files. libEnumStore -O and -Osize: `topTwo`, and the new `notTopTwo`
+and `midFour`, as above. ResilientSelf.Onone, libSwiftIfConfig and its
+stripped copy, and libSwiftParserDiagnostics: a `& 1` test of a
+two-case enum read `self != .little` and now reads `self == .big`
+(Endianness, ResilientSelf.Fixed and StaticTokenWarning each have
+exactly two cases, checked with `swiftdc dump`), the same set. Cost
+-0.01% instructions over 5,108 renders.
+
+Verified: `aMaskedTagCompareListsItsCasesIfPresent` (-O, -Osize).
+Four mutations killed by Tools/mutate.py: the listing never applied,
+the negation ignored, the literal ignored, the mask ignored. A
+low-byte mask guard was dropped: no compiler output reaches it, and the
+existing enum test already reads `(x & 0xFFFF_FFFF)` as the tag. Suite
+2,931 passed (SWIFTDC_REQUIRE_FIXTURES=1).
 ## 2026-12-07: a call to another function's closure names its owner
 
 **FIXED** (96cdfba5; sweep item s07-2, the own-name form).

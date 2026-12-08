@@ -15653,13 +15653,7 @@ public struct Disassembler: Sendable {
         /// excluded cases are fewer. Nil when every case or none passes, or
         /// more than four would be listed.
         func enumTagRange(_ op: AbstractBinaryOperator, _ n: UInt64, x: String, enumType: String) -> String? {
-            var names: [String] = []
-            while names.count <= 256, let name = enumCaseIndex.caseName(ofEnum: enumType, tag: names.count) {
-                names.append(name)
-            }
-            guard !names.isEmpty, names.count <= 256 else { return nil }
-            let admitted = names.indices.filter { tag in
-                let t = UInt64(tag)
+            enumTagSet(x: x, enumType: enumType) { t in
                 switch op {
                 case .unsignedLess: return t < n
                 case .unsignedLessEqual: return t <= n
@@ -15668,6 +15662,17 @@ public struct Disassembler: Sendable {
                 default: return false
                 }
             }
+        }
+
+        /// The cases of `enumType` whose tag `admits`, listed as in
+        /// `enumTagRange`.
+        func enumTagSet(x: String, enumType: String, admits: (UInt64) -> Bool) -> String? {
+            var names: [String] = []
+            while names.count <= 256, let name = enumCaseIndex.caseName(ofEnum: enumType, tag: names.count) {
+                names.append(name)
+            }
+            guard !names.isEmpty, names.count <= 256 else { return nil }
+            let admitted = names.indices.filter { admits(UInt64($0)) }
             guard !admitted.isEmpty, admitted.count < names.count else { return nil }
             let excluded = names.indices.filter { !admitted.contains($0) }
             let (tags, eq, join) = admitted.count <= excluded.count
@@ -15811,6 +15816,24 @@ public struct Disassembler: Sendable {
                     }
                 }
                 let effectiveOp = negated ? invertedComparison(op)! : op
+                // A switch over cases whose tags differ in low bits only
+                // lowers to a masked compare: `case .w8, .w9` of a ten-case
+                // enum is `and w8, w0, #0xfe; cmp w8, #8`, which read
+                // `((arg0 & 254) == 8)`, a number, not two cases. Listed as
+                // the cases whose tag passes, read as `enumArgumentType`
+                // reads `(x & 0xFF)`: the operand is the tag.
+                if effectiveOp == .equal || effectiveOp == .notEqual {
+                    for (maskedSide, litSide) in [(lhs, rhs), (rhs, lhs)] {
+                        guard case .binary(.bitAnd, let inner, .immediate(let mask)) = maskedSide,
+                              case .immediate(let k) = litSide,
+                              let type = enumArgumentType(of: inner) else { continue }
+                        let x = comparisonOperand(inner, enumType: nil, depth: depth)
+                        let wantEqual = effectiveOp == .equal
+                        if let listed = enumTagSet(x: x, enumType: type, admits: { (($0 & mask) == k) == wantEqual }) {
+                            return listed
+                        }
+                    }
+                }
                 // Only intervene when there's something to improve: an enum to
                 // name (the immediate side is cased using the arg side's type),
                 // or a pending negation. Same type to both — only the immediate

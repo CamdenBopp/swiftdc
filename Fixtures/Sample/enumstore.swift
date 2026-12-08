@@ -114,5 +114,18 @@ public enum Wide { case w0, w1, w2, w3, w4, w5, w6, w7, w8, w9 }
 @inline(never) public func topTwo(_ w: Wide) -> Bool {
     switch w { case .w8, .w9: return true; default: return false }
 }
+// the negation: `cmp w8, #8; cset ne` over the masked tag. TRUE: w is
+// neither .w8 nor .w9
+@inline(never) public func notTopTwo(_ w: Wide) -> Bool {
+    switch w { case .w8, .w9: return false; default: return true }
+}
+// four cases one mask apart: `and w8, w0, #0xfc; cmp w8, #4` if it
+// lowers to a mask. TRUE: w is .w4, .w5, .w6 or .w7
+@inline(never) public func midFour(_ w: Wide) -> Bool {
+    switch w { case .w4, .w5, .w6, .w7: return true; default: return false }
+}
+// control: the same masked compare of a UInt8, not an enum. TRUE:
+// (b & 0xf0) == 0x30, a number
+@inline(never) public func byteTopTwo(_ b: UInt8) -> Bool { b & 0xf0 == 0x30 }
 // control: a UInt8 field, not an enum. TRUE: s.byte < 3
 @inline(never) public func byteBelowThree(_ s: Ship) -> Bool { s.byte < 3 }
