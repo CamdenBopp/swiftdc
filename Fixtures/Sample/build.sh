@@ -1532,6 +1532,28 @@ $SWIFTC -parse-as-library -O -emit-library -module-name AccessorWitness accessor
 echo "==> unspecialized generic functions' metadata and witnesses (genericwitness.swift, -O)"
 $SWIFTC -parse-as-library -O -emit-library -module-name GenericWitness genericwitness.swift -o libGenericWitness.dylib
 
+echo "==> calls through an inherited protocol's witness table, one and two hops, and controls (inheritedwitness.swift, -Onone/-O/-Osize)"
+for opt in Onone O Osize; do
+  $SWIFTC -parse-as-library -$opt -emit-library -module-name InheritedWitness inheritedwitness.swift -o libInheritedWitness.$opt.dylib
+done
+echo "==> controls: a non-base word on a witness table path, a requirement signature that disagrees with the base words, and a base protocol from another image (inheritedwitness.swift patched, inheritedremote.swift, -O)"
+# callOne with its Base-table load moved to word 2, Child's own() method:
+# a load through a method word is no base table. Both's second
+# requirement-signature entry loses its key-argument flag, so one entry
+# takes a table against two base-protocol words: bothOne and bothOther
+# name nothing.
+$SWIFTC -parse-as-library -O -S -module-name InheritedWitness inheritedwitness.swift -o inheritedwitness_patched.s
+awk '/^_\$s16InheritedWitness7callOneySixAA5ChildRzlF:/ { inside = 1 }
+     inside && !done && /ldr\tx1, \[x2, #8\]/ { sub(/#8\]/, "#16]"); done = 1 }
+     /^_\$s16InheritedWitness4BothMp:/ { both = 1 }
+     both && /^\t\.long\t128 / { keys++; if (keys == 2) { sub(/128/, "0"); flagged = 1; both = 0 } }
+     { print }
+     END { if (!done || !flagged) exit 1 }' inheritedwitness_patched.s > inheritedwitness_patched.tmp.s
+mv inheritedwitness_patched.tmp.s inheritedwitness_patched.s
+xcrun clang -dynamiclib -arch arm64 inheritedwitness_patched.s -o libInheritedWitnessPatched.dylib -L "$(xcrun --show-sdk-path)/usr/lib/swift" -lswiftCore -Wl,-undefined,dynamic_lookup
+$SWIFTC -parse-as-library -O -emit-library -emit-module -module-name InheritedRemoteKit inheritedremotekit.swift -o libInheritedRemoteKit.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name InheritedRemote inheritedremote.swift -I . -L . -lInheritedRemoteKit -o libInheritedRemote.dylib
+
 echo "==> value-witness calls on a demangling cache variable's metadata (codablewitness.swift, -O)"
 $SWIFTC -parse-as-library -O -emit-library -module-name CodableWitness codablewitness.swift -o libCodableWitness.dylib
 

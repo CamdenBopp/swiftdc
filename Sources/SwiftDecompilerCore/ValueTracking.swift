@@ -922,6 +922,17 @@ public struct ValueTracer: Sendable {
     /// metaclass) loaded from one of its `__objc_superrefs` slots.
     var provesObjCSuperSearchClass: (@Sendable (_ searchClass: AbstractValue) -> Bool)?
 
+    /// A generic witness table, or a table reached from one through at
+    /// most three base-protocol words (`.loadedFrom(table, word)`).
+    static func isGenericWitnessTablePath(_ value: AbstractValue, depth: Int = 0) -> Bool {
+        switch value {
+        case .genericWitnessTable: return true
+        case .loadedFrom(let inner, let word):
+            return depth < 3 && word >= 8 && word % 8 == 0 && isGenericWitnessTablePath(inner, depth: depth + 1)
+        default: return false
+        }
+    }
+
     static func objcSuperHeaderOffset(
         bound: Bool, callee: String?, address: AbstractValue
     ) -> Int64? {
@@ -7898,6 +7909,15 @@ public struct ValueTracer: Sendable {
              // through it is the word there. The pass claims nothing for a
              // lap that stores, so the word is the same all lap.
              .local(Self.registerPlaceholderBase...) where effective % 8 == 0:
+            return .throughValue(registers[Location(base)] ?? .unknown, offset: Int(effective))
+        // A word of a generic witness table, and down its base-protocol
+        // words: a base protocol's table (`ldr x1, [x2, #8]`), then a
+        // requirement of it. Unknown as values; only a call through one is
+        // named, when every word is proven a base-protocol word
+        // (`genericWitnessCall`).
+        case .loadedFrom(let table, let word)? where Self.isGenericWitnessTablePath(table)
+                && word >= 8 && word % 8 == 0 && effective >= 8 && effective % 8 == 0
+                && !detail.postIndex && !detail.writeback:
             return .throughValue(registers[Location(base)] ?? .unknown, offset: Int(effective))
         case .selfPointer: return .selfField(Int(effective))
         case .selfField(let field): return .selfField(field + Int(effective))

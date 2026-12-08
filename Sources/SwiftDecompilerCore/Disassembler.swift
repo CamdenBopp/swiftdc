@@ -5624,7 +5624,7 @@ public struct Disassembler: Sendable {
         // A generic function's protocol requirements, read once, only when a
         // call goes through one of its witness tables.
         let genericRequirements = targets.values.contains(where: {
-            if case .loadedFrom(.genericWitnessTable, _) = $0 { true } else { false }
+            if case .loadedFrom(let table, _) = $0 { ValueTracer.isGenericWitnessTablePath(table) } else { false }
         }) ? Self.genericProtocolRequirements(of: function) : nil
         func resolve(_ value: AbstractValue, site: UInt64) -> (address: UInt64?, name: String, isSelfDispatch: Bool)? {
             if case .selfVTableMethod(let offset) = value,
@@ -5753,8 +5753,8 @@ public struct Disassembler: Sendable {
         /// laying out the call, only when the table's protocol and the
         /// slot's requirement are both proven.
         func protocolWitnessCall(_ value: AbstractValue, site: UInt64) -> (name: String, signature: String?)? {
-            if case .loadedFrom(.genericWitnessTable(let index), let offset) = value {
-                return genericWitnessCall(table: index, offset: offset).map { ($0.name, $0.signature) }
+            if case .loadedFrom(let table, let offset) = value, ValueTracer.isGenericWitnessTablePath(table) {
+                return genericWitnessCall(table: table, offset: offset).map { ($0.name, $0.signature) }
             }
             // A table `swift_conformsToProtocol(T, protocol descriptor)`
             // returned (include/swift/Runtime/Metadata.h): word k is the
@@ -5797,17 +5797,37 @@ public struct Disassembler: Sendable {
         /// be a protocol with a descriptor in this image, which only a Swift
         /// protocol that needs a table has (an `@objc` or marker protocol has
         /// none). The table must be for a parameter, not a member type.
-        func genericWitnessCall(table: Int, offset: Int) -> (name: String, signature: String?)? {
-            guard offset >= 8, offset % 8 == 0,
-                  let requirements = genericRequirements?.requirements, table < requirements.count,
-                  let subject = requirements[table].subject
-            else { return nil }
-            var descriptor: UInt64?
-            for index in 0 ... table {
-                guard let address = resolver.protocolDescriptor(named: requirements[index].protocolName) else { return nil }
-                descriptor = address
+        ///
+        /// A table can also be one such a table's base-protocol word points
+        /// to (`baseProtocolDescriptor`): `x.one()` on `T: Child`, where
+        /// `Child: Base`, loads T's Base table from word 1 of its Child table
+        /// (`ldr x1, [x2, #8]; ldr x9, [x1, #8]; blr x9`) and calls Base's
+        /// requirement 0. Each step must be a base-protocol word.
+        func genericWitnessCall(table: AbstractValue, offset: Int) -> (name: String, signature: String?)? {
+            func tableDescriptor(_ value: AbstractValue) -> (descriptor: UInt64, subject: String)? {
+                switch value {
+                case .genericWitnessTable(let table):
+                    guard let requirements = genericRequirements?.requirements, table < requirements.count,
+                          let subject = requirements[table].subject
+                    else { return nil }
+                    var descriptor: UInt64?
+                    for index in 0 ... table {
+                        guard let address = resolver.protocolDescriptor(named: requirements[index].protocolName)
+                        else { return nil }
+                        descriptor = address
+                    }
+                    return descriptor.map { ($0, subject) }
+                case .loadedFrom(let inner, let word):
+                    guard word >= 8, word % 8 == 0, let (descriptor, subject) = tableDescriptor(inner),
+                          let base = resolver.baseProtocolDescriptor(descriptor: descriptor, word: word / 8)
+                    else { return nil }
+                    return (base, subject)
+                default:
+                    return nil
+                }
             }
-            guard let descriptor else { return nil }
+            guard offset >= 8, offset % 8 == 0, let (descriptor, subject) = tableDescriptor(table)
+            else { return nil }
             if let requirement = resolver.protocolRequirement(descriptor: descriptor, word: offset / 8) {
                 return ("\(requirement.name) witness for \(subject)", requirement.signature)
             }
@@ -6318,6 +6338,81 @@ public struct Disassembler: Sendable {
                   let module = Self.cString(at: moduleNameAddress, in: machO, ranges: fileRanges), !module.isEmpty
             else { return nil }
             return ("\(module).\(name)", word - 1, kind + (requirementFlags & 0x10 == 0 ? ", static" : ""))
+        }
+
+        /// The in-image descriptor of the protocol whose witness table word
+        /// `word` of a `descriptor` protocol's table points to: a base
+        /// protocol's (`protocol P: Q`, kind 0). IRGen visits the requirement
+        /// signature in order and gives each `Self: Q` that needs a table a
+        /// base-protocol word (SILWitnessVisitor.h, visitProtocolDecl), and
+        /// emits those requirements, marker protocols left out, with the
+        /// key-argument flag (0x80) when Q needs a table (GenMeta.cpp,
+        /// addGenericRequirements). So the k-th base-protocol requirement is
+        /// the k-th such `Self` entry, whose protocol is a relative pointer
+        /// at +8 (ObjC bit 1, indirect bit 0). The order is the canonical
+        /// one, not source order: `protocol Both: Other, Base` keeps Base
+        /// first. Declined: counts that disagree, an indirect (imported) or
+        /// ObjC protocol, and the declines `protocolRequirementShape` makes
+        /// for the descriptor itself, a target that is no protocol among
+        /// them. A protocol's requirement signature holds no pack.
+        func baseProtocolDescriptor(descriptor: UInt64, word: Int) -> UInt64? {
+            guard machO.cache == nil, word >= 1,
+                  let base = machO.fileOffset(of: descriptor).map(Int.init),
+                  let flags = UnrecordedTypes.read(base, as: UInt32.self, in: machO),
+                  let signatureCount = UnrecordedTypes.read(base + 12, as: UInt32.self, in: machO).map(Int.init),
+                  let requirementCount = UnrecordedTypes.read(base + 16, as: UInt32.self, in: machO).map(Int.init),
+                  flags & 0x1F == 3, (flags >> 18) & 0x3F == 0,
+                  word - 1 < requirementCount, signatureCount < 0x10000, requirementCount < 0x10000
+            else { return nil }
+            let requirements = base + 24 + 12 * signatureCount
+            var ordinal: Int?
+            var baseCount = 0
+            for index in 0 ..< requirementCount {
+                guard let requirementFlags = UnrecordedTypes.read(requirements + 8 * index, as: UInt32.self, in: machO)
+                else { return nil }
+                let isBase = requirementFlags & 0x0F == 0
+                if index == word - 1 {
+                    guard isBase else { return nil }
+                    ordinal = baseCount
+                }
+                if isBase { baseCount += 1 }
+            }
+            guard let ordinal else { return nil }
+            var protocols: [UInt64] = []
+            for index in 0 ..< signatureCount {
+                let entry = requirements - 12 * (signatureCount - index)
+                let entryAddress = descriptor &+ UInt64(24 + 12 * index)
+                guard let entryFlags = UnrecordedTypes.read(entry, as: UInt32.self, in: machO),
+                      let paramOffset = UnrecordedTypes.read(entry + 4, as: Int32.self, in: machO),
+                      let protocolOffset = UnrecordedTypes.read(entry + 8, as: Int32.self, in: machO)
+                else { return nil }
+                // A protocol requirement that takes a table.
+                guard entryFlags & 0x1F == 0, entryFlags & 0x80 != 0 else { continue }
+                // The subject is a mangled name: `x` is Self; anything else
+                // is an associated type's (`4Item` and a symbolic reference
+                // to the protocol, which is no C string).
+                let paramAddress = UInt64(bitPattern: Int64(bitPattern: entryAddress &+ 4) &+ Int64(paramOffset))
+                guard let paramBase = machO.fileOffset(of: paramAddress).map(Int.init),
+                      let param = UnrecordedTypes.read(paramBase, as: UInt16.self, in: machO)
+                else { return nil }
+                guard param == 0x0078 else { continue }
+                guard let target = Self.directProtocol(from: entryAddress &+ 8, offset: protocolOffset)
+                else { return nil }
+                protocols.append(target)
+            }
+            // The caller's `protocolRequirementShape` checks the target is
+            // a protocol descriptor.
+            guard protocols.count == baseCount else { return nil }
+            return protocols[ordinal]
+        }
+
+        /// The protocol a requirement's relative pointer at `field` names,
+        /// when it is a direct pointer to a Swift protocol: bit 0 marks an
+        /// indirect one (through a GOT slot, another image's protocol) and
+        /// bit 1 an Objective-C protocol, and both are declined.
+        static func directProtocol(from field: UInt64, offset: Int32) -> UInt64? {
+            guard offset & 3 == 0 else { return nil }
+            return UInt64(bitPattern: Int64(bitPattern: field) &+ Int64(offset))
         }
 
         /// The descriptor of an in-image protocol named exactly `name` whose

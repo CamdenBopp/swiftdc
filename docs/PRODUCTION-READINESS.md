@@ -1748,6 +1748,45 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-08: a call through an inherited witness table names its requirement
+
+**FIXED** (this commit; sprint #126, G03-b). A requirement of a base
+protocol called on a generic value rendered `/* unresolved call */
+indirect_call`: `x.one()` on `T: Child`, where `Child: Base`, loads T's
+Base table from word 1 of its Child table and calls through that
+(`ldr x1, [x2, #8]; ldr x9, [x1, #8]; blr x9`). The tracer now keeps a
+load from a generic witness table at a non-zero word as
+`.loadedFrom(table, word)`, up to three hops. The resolver maps a
+base-protocol word to its protocol: the k-th base-protocol requirement
+record is the k-th table-taking `Self` entry of the requirement
+signature, whose protocol pointer it follows. The order is canonical,
+not source order: `Both: Other, Base` keeps Base at word 1. The call
+reads `InheritedWitness.Base requirement 0 (method) witness for
+A(self: arg0, …)`. Declined: a word that is no base-protocol record,
+an indirect (imported) or ObjC protocol pointer, a signature whose
+table-taking `Self` entries disagree in number with the base words, and
+an associated type's conformance (it comes from
+swift_getAssociatedConformanceWitness). An associated type's signature
+entry is skipped by comparing its subject's bytes with `x`: its mangled
+name holds a symbolic reference and is no C string.
+
+Blast radius against 4af7218c's binary: 92 structured lines in 4 files,
+all the new fixtures (inheritedwitness.swift at three levels and the
+patched copy). No other fixture changed, and the libSwiftSyntax and
+libSwiftParser whole-image renders are the same. Cost +0.00%
+instructions over 5,184 renders.
+
+Verified: `aCallThroughABaseProtocolsTableNamesItsRequirementIfPresent`
+(callOne, callTwo, callOwn, bothOne, bothOther, grandOne, secondTwo,
+stockedOne, flaggedOne; -Osize outlines four of them),
+`anAssociatedConformanceIsNoBaseTableIfPresent`,
+`aLoadThroughAMethodWordNamesNothingIfPresent`,
+`aSignatureThatDisagreesWithTheBaseWordsNamesNothingIfPresent` (both
+patched), `anImportedBaseProtocolNamesNothingIfPresent`,
+`aWitnessTablePathIsBaseWordsFromAGenericTable`,
+`onlyADirectProtocolPointerIsFollowed`. 12 mutations killed by
+Tools/mutate.py. Suite 2,957 passed (SWIFTDC_REQUIRE_FIXTURES=1).
+
 ## 2026-12-08: `super` is printed only for a proven objc_super pair
 
 **FIXED** (4af7218c; sprint #128, F07-c, a soundness defect).
