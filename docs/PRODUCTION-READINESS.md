@@ -1748,6 +1748,36 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-08: the copy witness's returned pointer is the result buffer
+
+**FIXED** (this commit, soundness half of sprint #134, G04-b). The
+copy witness `initializeWithCopy(dest, src, T)` returns `dest`. When
+the tracer proved the copy filled the caller's indirect result, it kept
+x0 as an opaque call result, so a later call that received the
+returned pointer looked like it received an unrelated value. The
+reproduction agent's hand-written probe `dupAndUse` (copy into x8, then
+`bl sinkPtr` with the witness's x0) rendered `sinkPtr(initializeWithCopy
+value witness for A(&result, arg0))` and then `return result`, which is
+unproven: the sink may write the result. After a proven copy into the
+result, x0 is now `.indirectResultPointer` (ValueTracking.swift). On
+copyresult_escape.s, my own hand-assembled reduction, `handOn` reads
+`initializeWithCopy value witness for A(&result, arg0)`,
+`CopyEscape.sink(&result)`, `return ?`. The control `keep` passes nil
+and still reads `return result`.
+
+Open: at -Onone a spilled x8 destination is lost
+(`initializeWithCopy(?, buffer1)`), and the agent's `copyLocal` ends
+`return ?`; see issues.md sprint-134-spilled-destination.
+
+Blast radius against 17dbfc33's binary: only libCopyResultEscape
+changed (5 structured lines in `handOn`, as above); no other fixture,
+swift-syntax dylib or perf input moved. Cost +0.01% instructions over
+5,208 renders.
+
+Verified: `aCopyWitnessesReturnedResultPointerEscapesIntoACallIfPresent`,
+red under Tools/mutate.py with the new assignment disabled. Suite
+2,962 passed (SWIFTDC_REQUIRE_FIXTURES=1).
+
 ## 2026-12-08: an ObjC send's spilled HFA is guarded
 
 **FIXED** (b9437ff3, tests only; sprint #133, L10-b). The

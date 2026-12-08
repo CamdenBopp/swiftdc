@@ -3008,6 +3008,11 @@ public struct ValueTracer: Sendable {
             if let keptGPResult {
                 registers.registerFacts.installCopy(keptGPResult, at: .x(0), fallback: .unknown)
             }
+            // The copy witness returns its destination, here the caller's
+            // result buffer. Kept as an opaque call result, the pointer
+            // escaped unseen: `sinkPtr(initializeWithCopy(&result, arg0))`
+            // still ended `return result` (sprint #134).
+            if initializesResultByCopy { registers[.x(0)] = .indirectResultPointer }
             if let keptFPResult {
                 registers.registerFacts.installCopy(keptFPResult, at: .v(0), fallback: .unknown)
             }

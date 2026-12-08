@@ -100,3 +100,20 @@ private func copyResultExit(_ words: [UInt32]) throws -> (exit: IndirectResultEx
     #expect(one.contains("initializeWithCopy value witness for A(&result, arg0)"), Comment(rawValue: one))
     #expect(one.contains("return ?") && !one.contains("return result"), Comment(rawValue: one))
 }
+
+/// copyresult_escape.s (sprint #134): the copy witness returns its
+/// destination, the caller's result buffer. handOn passes that pointer to
+/// a call that may write the result, so `return result` is unproven; keep
+/// passes nil and still returns the copy.
+@Test func aCopyWitnessesReturnedResultPointerEscapesIntoACallIfPresent() async throws {
+    let path = "Fixtures/Sample/libCopyResultEscape.dylib"
+    guard FileManager.default.fileExists(atPath: path) else { return }
+    let functions = try await withStableDependencies { try await Disassembler().disassemble(path: path) }
+    let handOn = try #require(functions.first { $0.displayName == "CopyEscape.handOn<A>(A) -> A" })
+        .renderStructured()
+    #expect(handOn.contains("CopyEscape.sink(&result)"), Comment(rawValue: handOn))
+    #expect(handOn.contains("return ?") && !handOn.contains("return result"), Comment(rawValue: handOn))
+    let keep = try #require(functions.first { $0.displayName == "CopyEscape.keep<A>(A) -> A" })
+        .renderStructured()
+    #expect(keep.contains("return result"), Comment(rawValue: keep))
+}

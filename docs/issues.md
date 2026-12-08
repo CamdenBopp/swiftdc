@@ -122,6 +122,19 @@ Ranked order from the triage, for the items still listed: s19-1, TASKPRIO, s15-2
 
 ## Found in passing
 
+- **sprint-134-spilled-destination** (found 2026-12-08 by the sprint
+  #134 agent on 17dbfc33; completeness): at -Onone a generic function
+  that spills x8 before its copy witness loses the destination:
+  `initializeWithCopy(?, buffer1)`, and a copy of a local into the
+  result (`copyLocal`) ends `return ?`. Remainder of sprint #134.
+  [open, agent probe `agents/sprint134/witcopy.swift`]
+
+- **witness-tail-call-unresolved** (same source; completeness): at -O a
+  tail call through a value witness (`br x9` after loading it from the
+  value-witness table) renders as an unresolved indirect branch, and a
+  closure's metadata argument in x2 is not seeded. [open, reported by
+  the agent, not reduced]
+
 - **passthrough-register-arity** (found 2026-12-08 by the sprint #137
   agent on 17dbfc33; completeness): at -O1/-O2 a C wrapper `my_log(fmt,
   ...)` that hands x0 unchanged to `vprintf` gets entry `none`,
