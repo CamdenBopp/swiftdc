@@ -122,6 +122,93 @@ Ranked order from the triage, for the items still listed: s19-1, TASKPRIO, s15-2
 
 ## Found in passing
 
+- **merged-body-type-names** (found 2026-12-08 while building sprint
+  #142, on adea5765; soundness): a `merged` (`Tm`) body is named after
+  the original LLVM kept, and every other original enters it too, yet
+  names derived from its printed parameter types render as proven. In
+  `m.swift` (`useP(any P)`, `useR(any R)`, identical bodies, -O),
+  `useR` is `b useP`, `useP` is `b useP…Tm`, and the Tm body reads
+  `return M.P requirement 0 (method) witness for arg0()`, false when
+  entered from useR (it calls R.r). [in flight, scratchpad
+  `m142/m.swift`, `m142/sh.swift`]
+
+- **thunk-target-type-names** (same source; soundness question for the
+  owner): a function LLVM turned into a one-instruction thunk to a body
+  of another signature (`readB(B)` is `b readA`) renders `return
+  Sh.readA(arg0)`, and readA's own render (`arg0.foo`, `arg0 ==
+  Sh.EA.green`, `arg0.ab`) is true for readA but not for the readB
+  entry. Each line is literally true of its own function; a thunk whose
+  parameter types differ from its target's could say so instead of
+  reading as a typed call. [open, `m142/sh.swift` at -O]
+
+- **catch-cast-target-unnamed** (found 2026-12-08 by the sprint #143
+  agent on adea5765; completeness): a catch's `swift_dynamicCast` target
+  loaded by `adrp/add x3` renders bare `0x4080`, though the symbol table
+  names it (`_$s13catchdispatch1EON`, the metadata for
+  `catchdispatch.E`); a target reached through an accessor is named.
+  [open, fixture `agents/sprint143/catchdispatch.swift`]
+
+- **catch-case-untied** (same source; completeness): the case byte read
+  back from the cast's destination renders as raw `w8` (`if (w8 == 1)`)
+  instead of `E.b`, and -O's branchless typed dispatch (`cinc; csel`)
+  renders one `mark(?)`. A rethrow at -O falls into a `ret` shared with
+  success and shows no `throw`, while -Osize shows `throw ?`. [open]
+
+- **existential-spec-witness-unnamed** (found 2026-12-08 by the sprint
+  #140 agent on adea5765; completeness): at -O and -Osize an
+  `Existential To Protocol Constrained Generic` specialization calls its
+  witness (`mov x3, x2; ldr x8, [x3, #8]; blr x8`) and renders
+  `indirect_call(?, recovered_args: [5, 6, …])`, while the plain generic
+  `runG<T: P>` of the same shape names `wit.P requirement 0 (method)
+  witness for A`. [open, fixture `agents/sprint140/wit.swift`, runQ spec
+  at 0xb94]
+
+- **filter-dependent-icf-render** (same source; determinism of output
+  across filters): in wit-Osize the ICF-folded `sub_9a0` (`mov w0,
+  #0xa; ret`) renders `return // x0 = 10` under `-f runG` and `return
+  10` under `-f 'wit.run('` and unfiltered. Both are true, but the same
+  function's render depends on the filter. [open, same fixture]
+
+- **boxed-existential-project-metadata** (same source; completeness): at
+  -Onone `__swift_project_boxed_opaque_existential_1` renders `args(arg0,
+  ?)` though x1 is `[arg0 + 24]`, the existential's metadata. [open]
+
+- **optional-two-register-return** (found 2026-12-08 by the sprint
+  #139 agent on adea5765; completeness): a function returning `Int?`
+  (payload in x0, tag in w1) renders `return ?` even when both edges are
+  proven: -O `try? provider(x)` sets x0=0, w1=1 on the error edge and
+  x0=result, w1=0 on the other, and `x < 0 ? nil : x` declines the same
+  way. At -O a single-register `AnyObject?` merged from a call result
+  and 0 also reads `exit (nothing known)`. [open, fixture
+  `agents/sprint139/tryopt.swift`]
+
+- **osize-outlined-epilogue-bare-return** (same source; diagnostics):
+  at -Osize, an epilogue tail-called as `b _OUTLINED_FUNCTION_3` (only
+  `ldp; add sp; ret`) renders as `OUTLINED_FUNCTION_3()` and a bare
+  `return` in a function that returns `Int?`, which reads as a Void
+  return where the sibling functions say `return ?`; `--pseudo` shows
+  no return at all. `OUTLINED_FUNCTION_2` (`mov x0, x21; b
+  swift_errorRelease`) is not read as the error release. [open, same
+  fixture, tryPlain and tryFlat]
+
+- **waitall-resume-error-branch** (found 2026-12-08 by the sprint #135
+  agent on adea5765; completeness): in the OS libswift_Concurrency
+  (dyld cache), `awaitAllRemainingTasks`' second resume (`str x20,
+  [x22, #0x40]; cbz x20`) renders only `await hop_to_executor(generic)`,
+  dropping the choice between the error and success continuations.
+  [open, renders in the scratchpad `agents/sprint135/out/sys-*.txt`]
+
+- **async-tail-call-join-no-await** (same source; completeness): at -O
+  with a macOS 14 target, a tail call to `awaitAllRemainingTasks
+  (bodyError:)` reached from two paths that store different resume
+  parents (`throwingDiscard`, `b` at the join) carries no `await=` and
+  renders as a plain call; the single-path site in the same image does
+  get it. [open, fixture `agents/sprint135/gwa.swift`, gwa14-O]
+
+- **lab-no-image-path** (same source; diagnostics): `swiftdc lab` takes
+  no `--image-path`, so a dyld-cache image cannot be inspected per
+  instruction. [open]
+
 - **sprint-134-spilled-destination** (found 2026-12-08 by the sprint
   #134 agent on 17dbfc33; completeness): at -Onone a generic function
   that spills x8 before its copy witness loses the destination:

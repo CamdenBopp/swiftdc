@@ -1748,6 +1748,46 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-08: a resilient super call names its method
+
+**FIXED** (this commit; sprint #136, F04-b). A super call into a class
+built with library evolution cannot use a vtable offset. It calls
+`type metadata accessor for Base`, loads the method's descriptor, asks
+`method lookup function for Base`, and calls what that returns with
+self in x20 (IRGenSIL.cpp, super_method on a resilient class). The
+reproduction agent found every descriptor right and the call itself
+`indirect_call(?, …)` at all three levels. The lookup on Base's own
+metadata with one of Base's descriptors returns the implementation
+Base's vtable holds, which is the declared method: `lookedUpClassMethod`
+(Disassembler.swift) now names the call after the descriptor, and it
+takes self in x20 then the formals, as a witness call does. On
+superclient.swift (-Onone, -O, -Osize) `Derived.f` reads `let r0 =
+SuperKit.Base.f(self: self)`, `return (r0 + 1)`, and `Derived.g` reads
+`SuperKit.Base.g(self: self, arg0)`, as the non-resilient build already
+did. In superneg.s, hand-assembled, Other's metadata, Other's
+descriptor or Other's lookup leaves the call unresolved.
+
+Blast radius against adea5765's binary: 38 structured lines in 7
+files. Five are the new fixtures. libLayoutSound's `Derived.value()`
+now reads `return (LayoutSoundBase.Base.value(self: self) + 7)`, the
+source's `super.value() &+ 7`; LayoutSoundTests pinned the old decline
+and now pins this. libSwiftOperators (and its stripped copy) names a
+resilient `super.visit` as `CompilerSwiftSyntax.SyntaxRewriter.visit(self:
+self, ?)` (`?` in the stripped copy): the descriptor is SyntaxRewriter's
+own, and the struct argument, passed by address, declines where it read
+`local_80`. Cost +0.05% instructions over 5,232 renders.
+
+Verified: `aResilientSuperCallNamesItsDescriptorsMethodIfPresent` (three
+levels), `aMethodLookupOfAnotherClassNamesNothingIfPresent`. Tools/mutate.py
+killed five mutations: the resolution off, the self layout off, the
+metadata owner unchecked (before and after folding the accessor check
+into one comparison), the descriptor owner unchecked. Removing the
+`method lookup function` name check survives: the one other name with
+the same length and owner, the metadata accessor, takes one argument
+and fails the two-argument check. Suite 2,964 run
+(SWIFTDC_REQUIRE_FIXTURES=1): only the LayoutSound expectation failed,
+then updated and its file rerun green.
+
 ## 2026-12-08: the copy witness's returned pointer is the result buffer
 
 **FIXED** (adea5765, soundness half of sprint #134, G04-b). The

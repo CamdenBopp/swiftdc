@@ -215,6 +215,8 @@ public struct Instruction: Sendable {
         /// For a call through a protocol witness table (`<requirement>
         /// witness for A`): the requirement's printed signature, which
         /// gives the call its parameters. The note is the callee's name.
+        /// A class method found by its method lookup function carries its
+        /// own signature here too: both take self in x20, then the formals.
         public var witnessRequirement: String?
         /// The site was a `bl` or `b` to an outlined fragment, and is now
         /// what the fragment does there (`inlined …`). The call graph reads
@@ -5603,6 +5605,10 @@ public struct Disassembler: Sendable {
         return function.replacingInstructionPayload(qualified)
     }
 
+    static let methodLookupFunctionPrefix = "method lookup function for "
+    static let metadataAccessorPrefix = "type metadata accessor for "
+    static let methodDescriptorPrefix = "method descriptor for "
+
     /// Resolve register-indirect calls only when value tracking proves the
     /// register came from a concrete address or pointer slot and that target is
     /// a known function. This covers concrete vtable/witness-table dispatch and
@@ -5648,7 +5654,40 @@ public struct Disassembler: Sendable {
             if let witness = existentialWitnessCall(value, site: site) { return (nil, witness, false) }
             if let witness = valueWitnessCall(value, site: site) { return (nil, witness, false) }
             if let witness = protocolWitnessCall(value, site: site) { return (nil, witness.name, false) }
+            if let method = lookedUpClassMethod(value) { return (nil, method, false) }
             return resolver.indirectCallTarget(for: value).map { ($0.address, $0.name, false) }
+        }
+        /// A call through what a class's method lookup function returned
+        /// for that class's own metadata and one of its method descriptors:
+        /// `bl type metadata accessor for C; ldr x1, <descriptor>; bl method
+        /// lookup function for C; blr x0`. A resilient super call lowers this
+        /// way (IRGenSIL.cpp, super_method on a resilient class): the result
+        /// is the implementation C's vtable holds for that method, so the
+        /// call is the declared method. The descriptor must be one of C's
+        /// own, and the metadata C's: any other class's metadata or a
+        /// descriptor of another class names nothing.
+        func lookedUpClassMethod(_ value: AbstractValue) -> String? {
+            guard case .callResult(let lookupSite) = value,
+                  let lookup = function.instructions.first(where: { $0.address == lookupSite }),
+                  let lookupCallee = DisassembledFunction.calleeName(of: lookup),
+                  lookupCallee.hasPrefix(Self.methodLookupFunctionPrefix),
+                  let arguments = callArguments[lookupSite], arguments.count == 2,
+                  case .callResult(let metadataSite) = arguments[0],
+                  let accessor = function.instructions.first(where: { $0.address == metadataSite }),
+                  let accessorCallee = DisassembledFunction.calleeName(of: accessor)
+            else { return nil }
+            let owner = String(lookupCallee.dropFirst(Self.methodLookupFunctionPrefix.count))
+            guard !owner.isEmpty, accessorCallee == Self.metadataAccessorPrefix + owner else { return nil }
+            let descriptor: String?
+            switch arguments[1] {
+            case .loaded(let slot): descriptor = resolver.loadedName(at: slot)
+            case .address(let address): descriptor = resolver.callTargetName(at: address)
+            default: descriptor = nil
+            }
+            guard let descriptor, descriptor.hasPrefix(Self.methodDescriptorPrefix) else { return nil }
+            let method = String(descriptor.dropFirst(Self.methodDescriptorPrefix.count))
+            guard method.hasPrefix(owner + "."), method.count > owner.count + 1 else { return nil }
+            return method
         }
         /// A class method called on an object held in a stored field of
         /// `self`: `ldr x20, [x20, #k]; ldr x8, [x20]; ldr x8, [x8, #slot];
@@ -6038,6 +6077,11 @@ public struct Disassembler: Sendable {
             let protocolWitness = protocolWitnessCall(value, site: insn.address)
             if let witness = protocolWitness, witness.name == resolved.name, let signature = witness.signature {
                 facts.witnessRequirement = signature
+            }
+            // A class method looked up by its descriptor is entered as its
+            // dispatch thunk is: self in x20, then the formals.
+            if resolved.address == nil, let method = lookedUpClassMethod(value), method == resolved.name {
+                facts.witnessRequirement = method
             }
             facts.isWitnessDispatch = resolved.address == nil
                 && (protocolWitness?.name == resolved.name || valueWitnessCall(value, site: insn.address) == resolved.name)

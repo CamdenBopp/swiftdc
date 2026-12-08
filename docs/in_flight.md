@@ -11,6 +11,48 @@ Each entry says: the id and where it came from, when it started, what was
 reproduced and on which binary, the change so far and the files it
 touches, what has been verified, and what is left.
 
+## Sprints #135 to #143: reproduction agents, dispatched 2026-12-08
+
+- Read-only agents on adea5765 (binary `s134/bin/new` in the
+  scratchpad), outputs in `agents/sprint135/` and `agents/sprint136/`.
+- #135 (A07-h), reported 2026-12-08: NO TARGET in user code (see the
+  ABI row); side findings in issues.md.
+- #139 (E06-a) and #140 (F04-c), reported 2026-12-08: DECLINE ONLY
+  (see the ABI rows); side findings in issues.md.
+- #143 (E06-b), reported 2026-12-08: DECLINE ONLY (see the ABI row).
+- #142 (G05-a), reported 2026-12-08: DECLINE ONLY. No witness call
+  through a composition existential is named at any level; the code
+  loads tables in mangled (canonical) order: `any Zed & Alpha` holds
+  Alpha's table at +0x20 and Zed's at +0x28 (-O `fZA`, `ldr x22, [x0,
+  #0x28]` feeds the `zz` call). An ObjC protocol takes no table, and
+  `AnyObject & P & Q` passes the tables in registers. Fixture
+  `agents/sprint142/comp.swift`. Next: name the call through table k
+  as the k-th Swift protocol of the demangled composition, after #136
+  lands.
+- #136 (F04-b): LANDED 2026-12-08 (see fixed.md).
+- #139 (E06-a) and #140 (F04-c), reported 2026-12-08: DECLINE ONLY
+  (see the ABI rows); side findings in issues.md.
+- #143 (E06-b), reported 2026-12-08: DECLINE ONLY (see the ABI row).
+- #142 (G05-a), reported 2026-12-08: DECLINE ONLY. No witness call
+  through a composition existential is named at any level; the code
+  loads tables in mangled (canonical) order: `any Zed & Alpha` holds
+  Alpha's table at +0x20 and Zed's at +0x28 (-O `fZA`, `ldr x22, [x0,
+  #0x28]` feeds the `zz` call). An ObjC protocol takes no table, and
+  `AnyObject & P & Q` passes the tables in registers. Fixture
+  `agents/sprint142/comp.swift`. Next: name the call through table k
+  as the k-th Swift protocol of the demangled composition, after #136
+  lands.
+- #136 (F04-b), reported 2026-12-08: DECLINE ONLY at all three levels.
+  A resilient super call (`type metadata accessor for Base`, the
+  method's descriptor, `method lookup function for Base`, `blr x0`)
+  rendered `indirect_call(?, …)`; every descriptor was the right one.
+  Change in progress: `lookedUpClassMethod` (Disassembler.swift) names
+  the call by the descriptor's method when the metadata, lookup and
+  descriptor are one class's, entered with self in x20. Fixtures
+  superkit.swift, superclient.swift, superneg.s; tests
+  ResilientSuperTests.swift. Mutations: 5 killed, one near-equivalent
+  survivor (the lookup-name check). Left: suite, blast radius, commit.
+
 ## Sprint #137 (L11-a): reproduction agent, dispatched 2026-12-08
 
 - Read-only agent on 17dbfc33, fixtures and renders in

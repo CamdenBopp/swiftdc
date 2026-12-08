@@ -546,6 +546,13 @@ $SWIFTC -parse-as-library -O -enable-library-evolution -emit-library -emit-modul
 $SWIFTC -parse-as-library -O -emit-library -module-name EnumSlotClient enumslotclient.swift -I . -L . -lEnumSlotKit -o libEnumSlotClient.dylib
 $SWIFTC -parse-as-library -Onone -emit-library -module-name EnumSlotClient enumslotclient.swift -I . -L . -lEnumSlotKit -o libEnumSlotClient.Onone.dylib
 
+echo "==> super calls into a resilient class through its method lookup function and descriptors, with hand-assembled mismatched metadata, descriptor and lookup (superkit.swift -O resilient; superclient.swift -Onone, -O, -Osize; superneg.s)"
+$SWIFTC -parse-as-library -O -enable-library-evolution -emit-library -emit-module -module-name SuperKit superkit.swift -o libSuperKit.dylib
+for opt in Onone O Osize; do
+    $SWIFTC -parse-as-library -$opt -emit-library -module-name SuperClient superclient.swift -I . -L . -lSuperKit -o libSuperClient.$opt.dylib
+done
+$CLANG -arch arm64 -dynamiclib superneg.s -L . -lSuperKit -o libSuperNeg.dylib
+
 echo "==> a context slot across an awaited child that follows its Parent word, a child that does not, and an executor hop (async_child_seed.s)"
 $CLANG -arch arm64 -dynamiclib async_child_seed.s -L "$ASYNC_MERGE_SWIFT_LIB" -lswift_Concurrency -o libAsyncChildSeed.dylib
 
