@@ -31,6 +31,7 @@ Fixtures/Sample/*.swiftsourceinfo
 Fixtures/Sample/*.abi.json
 Fixtures/Sample/*.o
 Fixtures/Sample/inheritedwitness_patched.s
+Fixtures/Sample/objc_super_meta_patched.s
 Fixtures/Sample/*.a2s
 Fixtures/Sample/*.shape
 Fixtures/Sample/abi-source-oracle

@@ -1532,6 +1532,20 @@ $SWIFTC -parse-as-library -O -emit-library -module-name AccessorWitness accessor
 echo "==> unspecialized generic functions' metadata and witnesses (genericwitness.swift, -O)"
 $SWIFTC -parse-as-library -O -emit-library -module-name GenericWitness genericwitness.swift -o libGenericWitness.dylib
 
+echo "==> class-method super through metaclasses, with a class and a metaclass superref swapped by hand (objc_super_meta.m, -O2)"
+# +[MetaSub swappedClass] loads the class superref (SUP_REFS_.1) where
+# clang loaded the metaclass's, -[MetaSub swappedInstance] the reverse.
+xcrun clang -fobjc-arc -O2 -S objc_super_meta.m -o objc_super_meta_patched.s
+awk '/^"\+\[MetaSub swappedClass\]":/ { fn = "class" }
+     /^"-\[MetaSub swappedInstance\]":/ { fn = "instance" }
+     /\.cfi_endproc/ { fn = "" }
+     fn == "class" && /SUP_REFS_\$_@/ { sub(/SUP_REFS_\$_@/, "SUP_REFS_$_.1@"); toClass++ }
+     fn == "instance" && /SUP_REFS_\$_\.1@/ { sub(/SUP_REFS_\$_\.1@/, "SUP_REFS_$_@"); toMeta++ }
+     { print }
+     END { if (toClass != 2 || toMeta != 2) exit 1 }' objc_super_meta_patched.s > objc_super_meta_patched.tmp.s
+mv objc_super_meta_patched.tmp.s objc_super_meta_patched.s
+xcrun clang -fobjc-arc -dynamiclib objc_super_meta_patched.s -framework Foundation -o libObjCSuperMeta.dylib
+
 echo "==> calls through an inherited protocol's witness table, one and two hops, and controls (inheritedwitness.swift, -Onone/-O/-Osize)"
 for opt in Onone O Osize; do
   $SWIFTC -parse-as-library -$opt -emit-library -module-name InheritedWitness inheritedwitness.swift -o libInheritedWitness.$opt.dylib

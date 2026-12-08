@@ -1748,6 +1748,22 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-08: class-method super through metaclasses is guarded
+
+**FIXED** (this commit, tests only; sprint #132, F07-d). The
+behaviour shipped with #128 (4af7218c): a class method's super pair is
+proven only by its owner's metaclass superref, an instance method's only
+by its class superref. Checked on objc_super_meta.m (-O2): `+[MetaSub
+viaSuper]` and `-[MetaSub viaSuper]` read `[super tag] + 1` and `+ 2`,
+and build.sh's patched copies, `+swappedClass` loading the class
+superref and `-swappedInstance` the metaclass's, read
+`objc_msgSendSuper2(local_20, @selector(tag))`. No source change.
+
+Verified: `aClassMethodsSuperSearchesThroughTheMetaclassIfPresent`;
+three mutations killed by Tools/mutate.py (the class object as a class
+method's search class, the metaclass for every method, either superref
+accepted). Suite 2,958 passed (SWIFTDC_REQUIRE_FIXTURES=1).
+
 ## 2026-12-08: a call through an inherited witness table names its requirement
 
 **FIXED** (4e4d58ee; sprint #126, G03-b). A requirement of a base

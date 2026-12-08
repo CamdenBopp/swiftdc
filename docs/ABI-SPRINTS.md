@@ -222,7 +222,7 @@ moves up and the move is recorded here.
 | 129 | [L10-a](research/abi-sprints-2026-11-23/01-lowering-machine.md) | Place one foreign small GP record with structured provenance | completeness | M | checked 2026-12-08 on e0b11b39: a decline, nothing misplaced. Open target: an SDK C prototype's parameters after a small record read `?` (in_flight.md) |
 | 130 | [G03-c](research/abi-sprints-2026-11-23/02-generics-closures.md) | Follow one conditional conformance table identity | completeness | M | open |
 | 131 | [A07-g](research/abi-sprints-2026-11-23/03-async-errors.md) | Distinguish group-next nil, value and error | completeness | M | open |
-| 132 | [F07-d](research/abi-sprints-2026-11-23/04-foreign-ownership.md) | Track class-method super search through metaclasses | completeness | M | open |
+| 132 | [F07-d](research/abi-sprints-2026-11-23/04-foreign-ownership.md) | Track class-method super search through metaclasses | completeness | M | fixed 2026-12-08 by #128 (4af7218c), which proves a class method's pair by the metaclass superref; guarded since this commit by a class/metaclass swap fixture |
 | 133 | [L10-b](research/abi-sprints-2026-11-23/01-lowering-machine.md) | Preserve foreign HFA whole-group exhaustion | completeness | M | open |
 | 134 | [G04-b](research/abi-sprints-2026-11-23/02-generics-closures.md) | Preserve initialized-copy witness destination identity | completeness | M | open |
 | 135 | [A07-h](research/abi-sprints-2026-11-23/03-async-errors.md) | Model group wait-all completion without an invented value | completeness | M | open |

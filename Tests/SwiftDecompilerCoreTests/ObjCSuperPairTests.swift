@@ -123,3 +123,28 @@ func anyOtherSuperPairIsNoSuperSendIfPresent(level: String) async throws {
     let text = functions.map { $0.renderStructured() }.joined(separator: "\n")
     #expect(text.contains("return [super init]"), Comment(rawValue: text))
 }
+
+/// Sprint #132 (F07-d): a class method's super pair holds the owner's
+/// metaclass, an instance method's its class. libObjCSuperMeta's swapped
+/// copies load the other one, so each searches the wrong method list:
+/// no super send.
+@Test func aClassMethodsSuperSearchesThroughTheMetaclassIfPresent() async throws {
+    let path = "Fixtures/Sample/libObjCSuperMeta.dylib"
+    guard FileManager.default.fileExists(atPath: path) else { return }
+    let functions = try await withStableDependencies {
+        try await Disassembler(preset: .simplified).disassemble(path: path, functionFilter: "MetaSub")
+    }
+    func views(_ name: String) throws -> [String] {
+        let function = try #require(functions.first { $0.displayName == name }, "\(name)")
+        return [function.renderStructured(), function.renderPseudo()]
+    }
+    for (name, send) in [("+[MetaSub viaSuper]", "[super tag] + 1"), ("-[MetaSub viaSuper]", "[super tag] + 2")] {
+        for view in try views(name) { #expect(view.contains(send), "\(name):\n\(view)") }
+    }
+    for name in ["+[MetaSub swappedClass]", "-[MetaSub swappedInstance]"] {
+        for view in try views(name) {
+            #expect(!view.contains("[super"), "\(name):\n\(view)")
+            #expect(view.contains("objc_msgSendSuper2("), "\(name):\n\(view)")
+        }
+    }
+}
