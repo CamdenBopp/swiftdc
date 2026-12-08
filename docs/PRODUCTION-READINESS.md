@@ -1571,7 +1571,7 @@ existing enum test already reads `(x & 0xFFFF_FFFF)` as the tag. Suite
 
 ## 2026-12-08: a word-and-tag enum's tag test names its cases
 
-**FIXED** (this commit; sprints #113 and #117, the tag-naming
+**FIXED** (087b501c; sprints #113 and #117, the tag-naming
 remainders). A payload enum whose payloads are word scalars with no
 spare bits is nine bytes, lowered `{ i64, i8 }`: one payload case
 (`Tally { count(UInt64); missing }`, `Int?`'s shape) or several, each a
