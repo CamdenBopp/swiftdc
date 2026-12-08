@@ -11,6 +11,30 @@ Each entry says: the id and where it came from, when it started, what was
 reproduced and on which binary, the change so far and the files it
 touches, what has been verified, and what is left.
 
+## Sprints #118, #119 and #121: reproduction agents, dispatched 2026-12-08
+
+- Read-only agents on 8fa51a43 (binary `agents/swiftdc` in the
+  scratchpad), outputs in `agents/sprint118/`, `sprint119/` and
+  `sprint121/`.
+- #118 (G08-b), reported 2026-12-08: DECLINE ONLY. A completion
+  function's `swift_checkMetadataState(319, ?)` binds only x0; the state
+  in x1 is never a value, argument or pointer. In passing: issues.md
+  hidden-accessor-state-x1.
+- #119 (A07-d), reported 2026-12-08: DECLINE ONLY. In the fixture
+  `agents/sprint119/f.swift` (an unawaited async let of a class with a
+  side-effecting deinit, awaited, thrown out early) the caller does no
+  cancel, release or destroy: all are inside `swift_asyncLet_finish`,
+  which renders after the work before it at three levels, re-rendered
+  for `unawaited` at -O. Its arguments read `?` (no declared signature
+  for get and finish; `positional(3)` drops x3); at -Osize finish hides
+  behind an OUTLINED_FUNCTION without `await`, as #115 noted.
+- #121 (L09-a), reported 2026-12-08: DECLINE ONLY, then started. Every
+  SIMD formal declined and took the formals after it. The change adds
+  `SwiftLowering.oneVector` for `SIMD2<Float>`: one floating-point
+  register, no value seeded, `?` at a call (Disassembler.swift entry
+  layout and `swiftArgumentLayout`). Fixture simdtwo.swift, tests
+  SIMDTwoTests.swift. LANDED 2026-12-08 (see fixed.md).
+
 ## Sprints #138, #141 and #144: reproduction agents, dispatched 2026-12-08
 
 - Read-only agents on 4a67aa26 (binary `agents/swiftdc` in the

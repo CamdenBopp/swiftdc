@@ -9702,6 +9702,16 @@ public struct Disassembler: Sendable {
                 // Declined, k was not seeded and a call from the body read
                 // `sink(?, ?)`. A pair that does not fit the registers left
                 // is not split here.
+                // A whole vector (`SIMD2<Float>`) takes one floating-point
+                // register and seeds nothing: no lane is the parameter, and
+                // a lane read as it would be wrong. The formals after it
+                // are placed: `afterFloat(_ v: SIMD2<Float>, _ x: Float)`
+                // reads x from s1.
+                if SwiftLowering.of(type, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex) == .oneVector {
+                    guard floatIndex < 8 else { return provenPrefix() }
+                    floatIndex += 1
+                    continue
+                }
                 if enumCaseIndex.isWordAndTagPayloadEnum(type) {
                     guard split.thrownType == nil,
                           integerIndex + Self.wordAndTagEnumRegisters <= Self.generalArgumentRegisterCount
@@ -10361,6 +10371,11 @@ public struct Disassembler: Sendable {
                 // Unplaced, it took the Int after it too: `cardE(e, k +
                 // 100)` read `cardE(?, ?)`.
                 (kind, registers) = (.integer, Self.wordAndTagEnumRegisters)
+            } else if SwiftLowering.of(type, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex) == .oneVector {
+                // A whole vector in one floating-point register, rendered
+                // `?` (no lane is the value). Unplaced, it took the formals
+                // after it: `laneAdd(SIMD2(3, 5), k)` read `laneAdd(?, ?)`.
+                (kind, registers) = (.aggregate(integers: 0, floats: 1), 1)
             // A complete storage layout does not prove a newly admitted
             // operator's aggregate ABI. A resilient two-Int value is passed
             // by address, so sizing it as two integer registers reads the
@@ -10371,7 +10386,7 @@ public struct Disassembler: Sendable {
                 of: type, fieldMaps: fieldMaps, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex) {
                 (kind, registers) = (.aggregate(integers: banks.integers, floats: banks.floats), 1)
             } else {
-                // A struct, tuple, SIMD vector or closure takes registers its
+                // A struct, tuple, other SIMD vector or closure takes registers its
                 // name does not give (`Mix { Int, Double, Int }` takes x0, d0,
                 // x1), so neither it nor any later parameter can be placed:
                 // each renders `?`, as a parameter past x7 does, and the ones
@@ -11833,7 +11848,7 @@ public struct Disassembler: Sendable {
             switch SwiftLowering.of(String(type), enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex) {
             case .zeroSized: continue
             case .oneInteger, .oneFloat: registers += 1
-            case .direct, .unknown: return false
+            case .oneVector, .direct, .unknown: return false
             }
         }
         return registers <= directResultRegisterBudget
@@ -13605,7 +13620,7 @@ public struct Disassembler: Sendable {
                 switch SwiftLowering.of(type, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex) {
                 case .oneInteger: count += 1
                 case .oneFloat, .zeroSized: break
-                case .direct, .unknown: return nil
+                case .oneVector, .direct, .unknown: return nil
                 }
             }
             return count
@@ -13619,7 +13634,7 @@ public struct Disassembler: Sendable {
             switch SwiftLowering.of(result, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex) {
             case .zeroSized, .oneFloat: return 0
             case .oneInteger: return 1
-            case .direct, .unknown: return 4
+            case .oneVector, .direct, .unknown: return 4
             }
         }
         /// Whether a by-value `self` is ruled out at the call at `address`.

@@ -21,6 +21,11 @@ enum SwiftLowering: Equatable, Sendable {
     case oneInteger
     /// One floating-point register.
     case oneFloat
+    /// One whole vector register holding several lanes: `SIMD2<Float>` is
+    /// one `<2 x float>` in d0, not two scalar floats (GenType.cpp's vector
+    /// lowering). It takes one floating-point register, but no lane is the
+    /// value: nothing reads it as a scalar.
+    case oneVector
     /// In registers, more than one or of a layout not modelled further: a
     /// String's two words, an Optional scalar's payload and tag, a closure's
     /// function and context, a buffer pointer, a metatype.
@@ -43,6 +48,7 @@ enum SwiftLowering: Equatable, Sendable {
             return .zeroSized
         }
         if floats.contains(type) { return .oneFloat }
+        if vectors.contains(type) { return .oneVector }
         if let payload = Disassembler.optionalPayload(type) {
             // A pointer or reference optional is nil as 0 in one register; any
             // other payload adds a tag or uses an extra inhabitant, which this
@@ -141,6 +147,10 @@ enum SwiftLowering: Equatable, Sendable {
         return 1 + members.filter { !witnesslessMembers.contains(String($0)) }.count
     }
 
+    /// Frozen SIMD types that travel in one vector register at every
+    /// optimization level (measured: `afterFloat(_: SIMD2<Float>, _: Float)`
+    /// reads the vector in v0 and the Float in s1).
+    private static let vectors: Set<String> = ["Swift.SIMD2<Swift.Float>"]
     private static let floats: Set<String> = [
         "Swift.Double", "Swift.Float", "Swift.Float16", "Swift.Float32", "Swift.Float64",
         "Swift.CGFloat", "CoreGraphics.CGFloat",

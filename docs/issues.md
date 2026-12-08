@@ -152,6 +152,18 @@ Ranked order from the triage, for the items still listed: s19-1, TASKPRIO, s15-2
   (`--probe-summary` already counts declines and limits), each with a
   fixture that breaks it. Completeness and diagnostics. Status: not
   started, not reproduced.
+- **hidden-accessor-state-x1** (sprint #118 agent, 2026-12-08, 8fa51a43;
+  soundness candidate): a type metadata completion function calls
+  `type metadata accessor for …` with request 0x13f and tests the
+  returned state, `cmp x1, #0x3f; b.hi`. The accessor call is hidden as
+  generic plumbing (`isGenericPlumbingCallee`, Pseudo.swift), so the
+  test renders `if (x1 >ᵁ 0x3f)` with nothing before it: in `Holder`'s
+  completion function (-O, the agent's fixture) it reads as a test of
+  the incoming x1, and in `Pair`'s the third such test sits in the else
+  of an identical one and reads as dead. Raw, not a guess, but the hidden
+  producer makes it misleading. Fix: keep an accessor whose x1 a branch
+  reads, or name the state (G08-b). Fixture in
+  `agents/sprint118/`. Status: open.
 - **sprint-144-heap-release** (sprint #144 agent, 2026-12-08, 4a67aa26):
   a heap object's release stays hidden as bookkeeping even when it can
   be the last and run a side-effecting deinit: -Onone stackrelease.swift

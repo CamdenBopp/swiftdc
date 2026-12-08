@@ -1655,6 +1655,38 @@ anyway, enrichment treats it as noise, the fact never set, any callee
 taken for a release, any import taken for the entry point, any library
 taken for its provider. A redundant control-flow guard that survived
 was removed. Suite 2,938 passed (SWIFTDC_REQUIRE_FIXTURES=1).
+
+## 2026-12-08: a SIMD2<Float> formal takes one vector register
+
+**FIXED** (this commit; sprint #121, L09-a). A `SIMD2<Float>` is one
+`<2 x float>` and travels whole in d0 (GenType.cpp's vector lowering;
+measured, `afterFloat(_: SIMD2<Float>, _: Float)` multiplies `s1` by
+lane 0 of v0). `SwiftLowering` had no case for it, so it was
+`.unknown`: the entry seeded nothing and a call placed nothing after it.
+simdtwo.swift `afterD(v, d)` read `return ?` for `d * 2.0`, and
+`callScale` read `scale(?, ?)` for `scale(SIMD2(3, 5), k + 1)`. A new
+lowering, `.oneVector`, takes one floating-point register and seeds no
+value: no lane is the vector, so a lane read stays `?`, and the vector
+is never a scalar result. At a call it renders `?`. Only
+`Swift.SIMD2<Swift.Float>` is listed; SIMD4, SIMD3 (#125) and
+SIMD2<Double> still decline, as does a struct holding a vector. Sites
+that only count registers (a tuple result, a by-value self after the
+formals, a result's general registers) decline for it.
+
+Blast radius against 4029ef87's binary: 20 structured lines, all in the
+new libSIMDTwo at three levels, each the formal after the vector now
+placed (`return (arg1 * 2.0)`, `scale(?, (arg0 + 1))`, `afterD(?, (arg0
++ 1.0))`, -O's dead-vector clones called with `arg1`). No other fixture
+or library has a SIMD2<Float> formal. Cost +0.03% instructions over
+5,144 renders.
+
+Verified: `theFormalsAfterASIMD2FloatArePlacedIfPresent`,
+`aSIMD2FloatIsNeverAScalarIfPresent` (three levels),
+`aSIMD2FloatLowersToOneVectorRegister`. Six mutations killed by
+Tools/mutate.py: not classified, classified as a scalar float, the
+entry counting two registers, the entry not placing it, the call
+counting two registers, the call not placing it. Suite 2,941 passed
+(SWIFTDC_REQUIRE_FIXTURES=1).
 ## 2026-12-07: a call to another function's closure names its owner
 
 **FIXED** (96cdfba5; sweep item s07-2, the own-name form).

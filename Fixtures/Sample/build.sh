@@ -2281,3 +2281,8 @@ $CLANG -O1 -dynamiclib stackreleasefake.c -install_name @rpath/libStackReleaseFa
 $CLANG -O1 -dynamiclib stackreleaseclient.c -L"$(xcrun --show-sdk-path)/usr/lib/swift" -lswiftCore -o libStackReleaseCore.dylib
 $CLANG -O1 -dynamiclib stackreleaseclientfake.c -L. -lStackReleaseFake -L"$(xcrun --show-sdk-path)/usr/lib/swift" -lswiftCore \
     -o libStackReleaseFakeClient.dylib
+
+echo "==> a SIMD2<Float> in one vector register, the formals after it placed (simdtwo.swift, -Onone, -O and -Osize)"
+for level in Onone O Osize; do
+    $SWIFTC -parse-as-library -$level -emit-library -module-name SIMDTwo simdtwo.swift -o libSIMDTwo.$level.dylib
+done
