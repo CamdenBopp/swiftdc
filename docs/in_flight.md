@@ -11,6 +11,36 @@ Each entry says: the id and where it came from, when it started, what was
 reproduced and on which binary, the change so far and the files it
 touches, what has been verified, and what is left.
 
+## Sprint #133 (L10-b): reproduction agent, dispatched 2026-12-08
+
+- Read-only agent on 8dd656eb, fixture and renders in
+  `agents/sprint133/` in the scratchpad.
+- #133, reported 2026-12-08: DECLINE ONLY on the ObjC path, NO TARGET
+  for C prototypes. clang (-O1, -O2) puts `h7(7×double, struct H {double,
+  double}, long, double)`'s H whole at [sp], d at [sp, #16], n in x0 (x2
+  in an ObjC send), and never writes d7. `-[HFABox selfH7]` renders
+  `[self a0:1.5 … a6:7.5 h:? n:10 d:11.5]`, right; controls `selfM7`
+  (`{double; long}` in x2/x3, d in d7) and `selfF6` (H in d6/d7) are
+  right too. Other receivers, custom C callees (no prototype) and all
+  callee bodies decline. `cPrototypeLayout` covers SDK entries only and
+  gives up after a spilled HFA (completeness, no SDK entry of the
+  shape found).
+- Left: a guard test pinning `selfH7`, `selfM7` and `selfF6` against
+  splitting the HFA at v7 or placing d in v7 (tests only).
+
+## Sprint #131 (A07-g): reproduction agent, dispatched 2026-12-08
+
+- Read-only agent on 8dd656eb (binary `agents/swiftdc-8dd656eb`),
+  fixture and renders in `agents/sprint131/` in the scratchpad.
+- #131, reported 2026-12-08: DECLINE ONLY. `next() ?? 7` twice renders
+  `GNO.sinkInt(?)` (`ldrb w9, [x22, #0x18]; cmp w9, #1; csel`, no 31 or
+  7 claimed); `while let` and `for await` test the tag with the right
+  polarity at -O and -Onone; the throwing group's `cbz x20` error edge
+  and `mark(2); return -2` are right, and its error funclet declines.
+  Side findings went to issues.md (icf-tail-reads-as-call,
+  funclet-ordinal-mismatch, async-accumulator-stores-hidden,
+  osize-group-await-missing).
+
 ## Sprints #128 and #129: reproduction agents, dispatched 2026-12-08
 
 - Read-only agents on e0b11b39, outputs in `agents/sprint128/` and

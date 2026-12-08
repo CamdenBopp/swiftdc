@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-08: a constrained extension's method names calls through its tables
 
-**FIXED** (this commit; sprint #130, G03-c). A method of a constrained
+**FIXED** (17dbfc33; sprint #130, G03-c). A method of a constrained
 extension of a generic struct received no seeds but `self`, so a call
 through its extension's witness table rendered `/* unresolved call */`.
 On condwitness.swift (-Onone, -O), `extension Wrap: P where T: Q`'s

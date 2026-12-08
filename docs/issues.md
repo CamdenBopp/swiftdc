@@ -122,6 +122,43 @@ Ranked order from the triage, for the items still listed: s19-1, TASKPRIO, s15-2
 
 ## Found in passing
 
+- **objc-struct-argument-declines** (found 2026-12-08 by the sprint
+  #133 agent on 8dd656eb; completeness): a struct argument of an ObjC
+  send always renders `?` (`h:?`, `m:?`), even when both words are
+  known constants (H = {8.5, 9.5} stored at [sp]). [open, reported by
+  the agent]
+
+- **c-return-line-inconsistent** (same source; diagnostics): C `_m7`
+  (-O1) ends `return // d0 = ?`, while `_h7` and `_f6`, which also
+  return 0.0 through `movi v0`, show no return line. Not wrong, but the
+  same exit reads two ways. [open, reported by the agent]
+
+- **icf-tail-reads-as-call** (found 2026-12-08 by the sprint #131 agent
+  on 8dd656eb; diagnostics): a folded async funclet whose body is one
+  `b` to another function's identical funclet renders as `(2) suspend
+  resume partial function for GNO.forAwaitSum()`: `sub_20b0`, shared by
+  `throwingNext` and `whileLetNext` TY1_, reads as a call into an
+  unrelated third function. The target is true; the reading is not.
+  [open, reported by the agent, fixture `agents/sprint131/groupnext.swift`]
+
+- **funclet-ordinal-mismatch** (same source; diagnostics): a funclet's
+  `(n)` ordinal disagrees with its `resume #m` comment: the outer
+  `throwingNext` is headed "(3)" with "resume #2", and its closure's
+  "(3)"@0x16f4 says "resume #4" and "(4)"@0x1754 "resume #3". [open,
+  reported by the agent]
+
+- **async-accumulator-stores-hidden** (same source; completeness): at
+  -O, `forAwaitSum`'s `str x8, [x22, #0x88]` and `whileLetNext`'s `str
+  x8, [x22, #0x38]` (the loop accumulators in the async context) and
+  their `b.vs` traps do not appear in the structured render, so `s +=
+  v` is missing; -Osize shows `mem64[x22 + 0x88] = x8`. Possibly the
+  context-spill hiding. [open, reported by the agent, not reproduced]
+
+- **osize-group-await-missing** (same source; completeness): at -Osize
+  no funclet parent is recovered for the group functions, so the
+  `next(isolation:)` calls render without `await`. [open, reported by
+  the agent]
+
 - **generic-params-dropped-in-where** (found 2026-12-08 during sprint
   #130, on 8dd656eb; correctness of names): a name whose generic context
   has two parameters and a where clause loses the parameter list. On
