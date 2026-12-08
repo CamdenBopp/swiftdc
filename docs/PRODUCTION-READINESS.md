@@ -1748,6 +1748,39 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-08: a coroutine ramp's exit is a yield, not a return
+
+**FIXED** (this commit; sprint #158, M06-a). A `yield_once` accessor
+(`_read`, `_modify`, `read`, `modify`) is split into a ramp and resume
+funclets. The ramp's `ret` hands back x0, the resume funclet, and x1,
+the yielded value: the accessor has not finished. swiftdc read it as a
+return. -O `Pair.pick.read` read `self.hits += 1; return`, which also
+erased its `if flag` (the two arms differ only in x0 and x1); -Onone
+`Holder.v.modify`, whose property is not a stored field, read `return`;
+and in a stripped image, where the resume funclet has no name, the
+exit read `return // x0 = sub_a2c`. Only a `_modify` whose x1 the field
+map names (`yield &self.count`) was right.
+
+A ramp is now recognised from its name: a `.read`, `.modify`, `.read2`
+or `.modify2` accessor that is not a `.resume` funclet, a witness for one
+included. Its `ret` notes no exit and carries a `yield ?` statement when
+nothing better is proven, and the structurer counts a yield as the
+function's exit, so no bare `return` follows it. One explicit `_modify`
+whose yielded field disagrees with its property name, which declined to
+`no statement recovered`, now reads `yield ?`: that test expected no
+yield at all and was updated. At -Osize a ramp that leaves by a tail
+branch to an outlined epilogue still ends on that call (issues.md).
+
+Blast radius against 511c464c's binary: 480 structured lines in 108 files, all in ramps: 272 `yield ?` added, 182 `// no statement recovered` lines, 12 `return // x0 = sub_…` exits in stripped images and 9 bare `return` lines replaced (CoroutineRamp, CoroAccessors, Reconstruction, swift-syntax's `subscript.read` witnesses). Pseudo 470, listing 552 and JSON 593 lines move the same way. Cost +0.15% instructions over 5,316 renders, within budget.
+
+Verified: `aCoroutineRampsExitIsAYieldIfPresent` (three levels, the
+structured and flat views and the listing), `onlyACoroutineAccessorsRampIsARamp`
+and `aStrippedRampsExitIsNoReturnIfPresent`. Tools/mutate.py killed
+eight mutations: no function a ramp, the `.read` suffix dropped, resume
+funclets not excluded, the yield note off, a yield not counted as an
+exit, the valueless ramp return kept, a field yield followed by a second
+note, and a ramp's `ret` keeping its exit.
+
 ## 2026-12-08: a resilient struct is recognised by its value witness flag
 
 **FIXED** (511c464c; sprint #159, G06-b, provider side). A

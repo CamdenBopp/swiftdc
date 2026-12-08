@@ -2364,3 +2364,8 @@ for level in Onone O Osize; do
         -o libPrivateResilient.$level.dylib
 done
 $SWIFTC -parse-as-library -O -emit-library -module-name PrivRes privateresilient.swift -o libPrivateResilientPlain.dylib
+
+echo "==> a coroutine accessor's ramp yields at its ret, beside a field yield and a plain getter (coroutineramp.swift, -Onone, -O and -Osize)"
+for level in Onone O Osize; do
+    $SWIFTC -parse-as-library -$level -emit-library -module-name CoroRamp coroutineramp.swift -o libCoroutineRamp.$level.dylib
+done

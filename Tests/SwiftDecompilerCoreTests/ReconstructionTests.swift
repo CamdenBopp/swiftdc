@@ -661,9 +661,11 @@ private func reconstructionStructured(
     // Adversarial: an explicit `_modify` that yields a differently-named backing
     // field (`exposed.modify` yields `&self._backing`). The property name and the
     // yielded field disagree, so naming the storage would be a guess — decline.
+    // The ramp still yields there, and says so without naming what
+    // (`yield ?`, coroutineramp.swift).
     if let exposed = try await reconstructionPseudo("BackedWrapper.exposed.modify", in: resilient) {
         #expect(exposed.contains("no statement recovered"))
-        #expect(!exposed.contains("yield"))
+        #expect(!exposed.contains("yield &") && exposed.contains("yield ?"), "\(exposed)")
     }
 }
 

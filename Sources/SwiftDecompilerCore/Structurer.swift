@@ -77,7 +77,8 @@ public extension DisassembledFunction {
             returnsValue: callerProvenResult || Self.signatureReturnsValue(
                 displayName: analysisDisplayName, objcSignature: objcMethod?.signature
             ),
-            isAsync: asyncFunclet != nil || Self.splitSignature(analysisDisplayName)?.isAsync == true
+            isAsync: asyncFunclet != nil || Self.splitSignature(analysisDisplayName)?.isAsync == true,
+            isCoroutineRamp: Disassembler.isCoroutineRamp(self)
         )
         let header = "\(displayName) {"
         // The ObjC signature and the async-chain line share one header slot: at
@@ -211,6 +212,9 @@ struct ControlFlowStructure {
     /// The function is async (its signature, or a recovered funclet): a tail
     /// call there passes a continuation, so it is not proven a return.
     let isAsync: Bool
+    /// The function is a `yield_once` accessor's ramp: each of its exits
+    /// yields, and none completes the accessor.
+    let isCoroutineRamp: Bool
 
     let blocks: [BasicBlock]
     let exit: Int
@@ -227,9 +231,10 @@ struct ControlFlowStructure {
     /// have written before the block starts. Empty unless ObjC arguments.
     private let argumentsWrittenBefore: [Set<String>]
 
-    init(blocks: [BasicBlock], objectiveCArguments: Bool = false, maxDepth: Int = ControlFlowStructure.defaultMaxDepth, isThrowing: Bool = false, threadsSwiftError: Bool? = nil, returnsValue: Bool = false, isAsync: Bool = false) {
+    init(blocks: [BasicBlock], objectiveCArguments: Bool = false, maxDepth: Int = ControlFlowStructure.defaultMaxDepth, isThrowing: Bool = false, threadsSwiftError: Bool? = nil, returnsValue: Bool = false, isAsync: Bool = false, isCoroutineRamp: Bool = false) {
         self.returnsValue = returnsValue
         self.isAsync = isAsync
+        self.isCoroutineRamp = isCoroutineRamp
         self.blocks = blocks
         self.exit = blocks.count
         self.objectiveCArguments = objectiveCArguments
@@ -662,7 +667,7 @@ struct ControlFlowStructure {
                     // An exit's statement, or a throw after this one, ends
                     // the path: `pseudoStatement` renders either ahead of
                     // anything else on the instruction.
-                    emittedReturn = emittedReturn || insn.exit != nil || insn.thenThrows
+                    emittedReturn = emittedReturn || insn.exit != nil || insn.thenThrows || insn.yields
                 }
             }
             if isReturn(block) {
@@ -2129,6 +2134,8 @@ struct ControlFlowStructure {
     ///   does not throw keeps the bare form. Its exits are returns; whether
     ///   one carries a value is not proven here.
     private var valuelessReturn: String {
+        // A ramp's exit is a yield of what it did not prove, never the end.
+        if isCoroutineRamp { return "yield ?" }
         if isThrowing { return DisassembledFunction.unresolvedSwiftExitStatement }
         return returnsValue && !usesSwiftError ? "return ?" : "return"
     }

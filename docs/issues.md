@@ -122,17 +122,54 @@ Ranked order from the triage, for the items still listed: s19-1, TASKPRIO, s15-2
 
 ## Found in passing
 
-- **coroutine-ramp-return** (found 2026-12-08 by the sprint #158 agent on
-  3b1f0317; role soundness, reproduced): a `yield_once` ramp's `ret`
-  yields (x0 is the resume funclet, x1 the yielded value) but renders as
-  a bare `return`, which says the accessor completed. -O `Pair.pick.read`
-  reads `self.hits += 1; return`, and the `if flag` choosing `a` or
-  `b &* 7` is erased because both arms differ only in x0 and x1 (lab:
-  `exit x0=((self[32] & 0xff) != 1) ? 0xeb4 : 0xbe4`, the two resume
-  funclets). `Holder.v.modify` (-Onone), whose property is not a stored
-  field, reads `return`; at -O and -Osize it just ends. `yield
-  &self.field` renders only for `.modify` of a stored field. [open, after
-  #159; fixtures `agents/sprint158/coro.swift`, `coro2.swift`]
+- **backdeploy-thunk-positional-arguments** (sprint #166 agent,
+  2026-12-08 on 511c464c; soundness, reproduced by the agent): at -Onone
+  a call to a back-deployment thunk (`…Twb`) renders
+  `back deployment thunk for BD2Lib.tick(arg0, arg1)` though `tick`
+  takes no arguments. The swift-signature layout declines the wrapper
+  name, the call falls to the positional layout, and the body-reads
+  bound is skipped. Fallback thunks also render `return ?`. [open, ahead
+  of the queue; fixtures `agents/sprint166/m08/`]
+- **dynamic-replacement-receiver-dropped** (sprint #170 agent,
+  2026-12-08 on 511c464c; soundness, reproduced with a runtime oracle):
+  `callerHolder(_ h: Holder) -> Int { h.value() }` renders
+  `return Orig.Holder.value()` at -Onone and -Osize. `value` is
+  `dynamic`; its original body ignores self, but an installed
+  replacement reads it (prints 40 90 against 17 17 without it). Lab has
+  `x20=arg0` at the call. The gate in `Disassembler.swift` that keeps a
+  receiver only on a positive entry-x20 read takes the original body's
+  summary across the `swift_getFunctionReplacement` thunk, whose `br x0`
+  forwards x20. Same for dynamic mutating methods (`callerS(&s)` renders
+  `Ign.S.touch()`) and getters. -O inlines the thunk and declines.
+  [open, ahead of the queue; fixtures `agents/sprint170/`]
+- **nested-same-register-different-value** (sprint #172 agent,
+  2026-12-08 on 511c464c; soundness of presentation, confirmed against
+  the listing): -Onone `useCount` in `agents/sprint172/e11c/wrap-Onone.dylib`
+  renders `if (x8 == 0) { if (x8 != 0) { __stack_chk_fail() …`. The
+  outer x8 is the reloaded error slot (`b58 cbz x8`), the inner the
+  canary difference (`b98 subs`, `b9c b.ne`); read literally the inner
+  test contradicts the outer. [open]
+- **addressor-no-entry-convention** (sprint #173 agent, 2026-12-08;
+  completeness): `lab` on an `unsafeMutableAddressor` shows `entry none`,
+  so its body renders `// no statement recovered`, its
+  `swift_beginAccess` argument is `?`, and callers lose x20 after the
+  first addressor call. The lab exit term re-reads `[r@0xcd4 + 0]` at the
+  exit across a store and a call (latent: the render declines). [open]
+- **sprint-169-declines** (sprint #169 and #171 agents, 2026-12-08;
+  completeness, none wrong): no `return` after a tail branch to
+  `swift_retain` (-O `callKeep`); struct-typed call arguments render `?`
+  though lab proves them (`consumeBox(?)`, lab `x0=3`); values after
+  `swift_beginAccess` are lost (`mem64[arg0.c + 0x10] = x8`, `return ?`
+  where lab has the exit); a global store after an addressor and
+  `swift_beginAccess` renders `mem64[x9] = 2`; `typeOfA()` reading
+  `[isa, #0x50]` renders `return ?` even for plain classes; `if (cond !=)`
+  for flags set inside an -Osize outlined helper. [open]
+
+- **coroutine-ramp-return** (found 2026-12-08 by the sprint #158 agent;
+  soundness): fixed in this commit for every ramp that ends in `ret`.
+  Remainder, completeness: at -Osize a ramp that leaves by a tail branch
+  to an outlined epilogue (`Pair.pick.modify`, `scaled.modify`) ends on
+  that call with no yield (`coroutineramp.swift`). [open]
 - **coroutine-resume-call-unresolved** (found 2026-12-08, sprint #158
   agent; completeness): a caller's `blr x8` into the ramp's continuation
   stays `indirect_call(?)`, though each path's continuation is a constant

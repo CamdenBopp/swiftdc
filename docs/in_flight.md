@@ -11,6 +11,28 @@ Each entry says: the id and where it came from, when it started, what was
 reproduced and on which binary, the change so far and the files it
 touches, what has been verified, and what is left.
 
+## #158, #170, #166 and unread-formal-stale-argument, started 2026-12-08
+
+- #158 (M06-a, coroutine-ramp-return): change in Disassembler.swift,
+  Structurer.swift, coroutineramp.swift, CoroutineRampTests.swift; 8
+  mutations killed; suite and blast radius running against 511c464c.
+- #170 (M08-b, dynamic-replacement-receiver-dropped): reproduced on
+  511c464c (`return DynRepl.Holder.value()` for a `dynamic` method whose
+  replacement reads self). The receiver gate no longer trusts a body that
+  calls `swift_getFunctionReplacement` (CalleeRegisterFacts.swift,
+  Disassembler.swift, dynamicreplace.swift, DynamicReplacementTests.swift).
+  Release renders checked; tests and mutations wait on the #158 suite.
+- #166 (M08-a, backdeploy-thunk-positional-arguments): reproduced on
+  511c464c (`back deployment thunk for BackDeployLib.tick(arg0, arg1)`).
+  A back-deployment thunk or fallback is laid out by its entity's
+  signature (Disassembler.swift, backdeploy*.swift,
+  BackDeploymentThunkTests.swift). Release renders checked.
+- unread-formal-stale-argument: re-applied on 646faa8e; every register of
+  a formal the in-image callee never reads is unknown, not only an
+  optional's payload (staleformal.swift, StaleFormalTests.swift). Also
+  reproduced for a middle formal: -Osize `ignoresMiddle(arg0, arg1,
+  arg0)` where x1 is stale.
+
 ## Sprints #135 to #157: reproduction agents, dispatched 2026-12-08
 
 - Read-only agents on adea5765 or 3b1f0317 (binaries `s134/bin/new`,

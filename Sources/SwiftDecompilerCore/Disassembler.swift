@@ -111,6 +111,8 @@ public struct Instruction: Sendable {
     public var thenThrows: Bool { factBox?.facts.thenThrows ?? false }
     /// `facts.statement`.
     public var statement: Statement? { factBox?.facts.statement }
+    /// Whether the instruction's statement is a coroutine's yield.
+    var yields: Bool { if case .yield? = statement { true } else { false } }
     var callBeforeReturn: String? { factBox?.facts.callBeforeReturn }
     /// `facts.awaitBinding`.
     public var awaitBinding: String? { factBox?.facts.awaitBinding }
@@ -12219,6 +12221,15 @@ public struct Disassembler: Sendable {
     /// composed or unqualified.
     /// Parameter `index`'s type as the function's signature prints it, the
     /// numbering the entry convention seeds `.argument(index)` with.
+    /// Whether a function is the ramp of a `yield_once` accessor (`read`,
+    /// `modify`, or their `yielding` forms), not one of its `.resume.N`
+    /// continuations.
+    static func isCoroutineRamp(_ function: DisassembledFunction) -> Bool {
+        guard let name = function.analysisName, !name.contains(".resume") else { return false }
+        let base = name.range(of: " : ").map { String(name[..<$0.lowerBound]) } ?? name
+        return [".read", ".modify", ".read2", ".modify2"].contains { base.hasSuffix($0) }
+    }
+
     /// A body function merging shares between originals (`merged …`, a
     /// symbol ending `Tm`).
     static func isMergedBody(_ function: DisassembledFunction) -> Bool {
@@ -18944,6 +18955,12 @@ public struct Disassembler: Sendable {
             else { return nil }
             return leaf
         }()
+        // Every `ret` of a coroutine accessor's ramp is its yield: x0 is the
+        // continuation and the yielded value follows. Read as an ordinary
+        // return it said the accessor had finished, and `Pair.pick.read`
+        // (-O) read `self.hits += 1; return` with the value it yields
+        // unsaid (coroutineramp.swift).
+        let isCoroutineRamp = Self.isCoroutineRamp(function)
 
         var observedReturnPaths: [UInt64: AbstractValue]?
         let scalarTailReturns = Self.scalarTailReturnSites(
@@ -19094,6 +19111,10 @@ public struct Disassembler: Sendable {
             // instruction carries `Exit.carried(from:)` of them.
             var exits: [Instruction.Exit] = []
             func noteExit(_ exit: Instruction.Exit) {
+                // A coroutine ramp's `ret` yields (below), and its x0 is the
+                // resume funclet: `return // x0 = sub_a2c` in a stripped
+                // image said the accessor had finished.
+                if isCoroutineRamp, insn.controlFlow == .return { return }
                 exits.append(exit)
                 sourceNotes.append(exit.note)
             }
@@ -19487,6 +19508,9 @@ public struct Disassembler: Sendable {
                    field.names == [modifyProperty] {
                     noteStatement(.yield("&\(fieldPath(modifyProperty))"))
                 }
+            }
+            if isCoroutineRamp, insn.controlFlow == .return, !yields {
+                noteStatement(.yield("?"))
             }
 
             // A flags-based conditional branch whose comparison the value tracer
