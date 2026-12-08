@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-08: each table of a protocol composition names its own protocol
 
-**FIXED** (this commit; sprint #142, G05-a). An `any A & B` container
+**FIXED** (67b6116e; sprint #142, G05-a). An `any A & B` container
 holds three buffer words, the metadata at +0x18, and then one witness
 table per protocol at +0x20, +0x28, … in the order the mangling prints
 the members, which is canonical and not the source's: `any Zed & Alpha`
