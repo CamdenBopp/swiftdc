@@ -122,6 +122,19 @@ Ranked order from the triage, for the items still listed: s19-1, TASKPRIO, s15-2
 
 ## Found in passing
 
+- **passthrough-register-arity** (found 2026-12-08 by the sprint #137
+  agent on 17dbfc33; completeness): at -O1/-O2 a C wrapper `my_log(fmt,
+  ...)` that hands x0 unchanged to `vprintf` gets entry `none`,
+  `body-reads(0)`, so its callers render `my_log(…)` and its own call
+  `vprintf(?, sp)`. The register summary does not count a register the
+  body passes on untouched to a callee of known arity. [open, reported
+  by the agent, fixture `agents/sprint137/vtail.m`]
+
+- **entry-v-registers-unseeded** (same source; completeness): a C
+  function's entry seeds no v registers, so a double it forwards into a
+  format tail (`snprintf`, `NSLog` storing d0 at sp+8) renders `?`.
+  [open, reported by the agent]
+
 - **objc-struct-argument-declines** (found 2026-12-08 by the sprint
   #133 agent on 8dd656eb; completeness): a struct argument of an ObjC
   send always renders `?` (`h:?`, `m:?`), even when both words are

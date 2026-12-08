@@ -11,22 +11,19 @@ Each entry says: the id and where it came from, when it started, what was
 reproduced and on which binary, the change so far and the files it
 touches, what has been verified, and what is left.
 
-## Sprint #133 (L10-b): reproduction agent, dispatched 2026-12-08
+## Sprint #137 (L11-a): reproduction agent, dispatched 2026-12-08
 
-- Read-only agent on 8dd656eb, fixture and renders in
-  `agents/sprint133/` in the scratchpad.
-- #133, reported 2026-12-08: DECLINE ONLY on the ObjC path, NO TARGET
-  for C prototypes. clang (-O1, -O2) puts `h7(7×double, struct H {double,
-  double}, long, double)`'s H whole at [sp], d at [sp, #16], n in x0 (x2
-  in an ObjC send), and never writes d7. `-[HFABox selfH7]` renders
-  `[self a0:1.5 … a6:7.5 h:? n:10 d:11.5]`, right; controls `selfM7`
-  (`{double; long}` in x2/x3, d in d7) and `selfF6` (H in d6/d7) are
-  right too. Other receivers, custom C callees (no prototype) and all
-  callee bodies decline. `cPrototypeLayout` covers SDK entries only and
-  gives up after a spilled HFA (completeness, no SDK entry of the
-  shape found).
-- Left: a guard test pinning `selfH7`, `selfM7` and `selfF6` against
-  splitting the HFA at v7 or placing d in v7 (tests only).
+- Read-only agent on 17dbfc33, fixtures and renders in
+  `agents/sprint137/` in the scratchpad.
+- #137, reported 2026-12-08: NO TARGET. The format family has at most
+  five fixed parameters, all in registers, so the tail starts at sp+0,
+  and every rendered value matches: `printf("%d %f %ld\n", arg0, 2.5,
+  arg1)` at sp+0/8/16 (a stale x1 is not used), ten integers at
+  sp+0…72, `NSLog(@"%ld %f %d", arg0, ?, 42)`. The card's case, nine
+  named longs then `fmt, ...`, has no prototype and renders
+  `collect(…)` at every level; va_list forwarding renders `vprintf(arg0,
+  sp)` with the right `ap`. Side findings went to issues.md
+  (passthrough-register-arity, entry-v-registers-unseeded).
 
 ## Sprint #131 (A07-g): reproduction agent, dispatched 2026-12-08
 

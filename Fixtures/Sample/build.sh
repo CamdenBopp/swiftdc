@@ -1048,6 +1048,11 @@ $CLANG -O1 -fobjc-arc -dynamiclib -framework Foundation objcdirectentry.m -o lib
 echo "==> a message that returns two doubles in d0 and d1 (objchfaresult.m, -O0 and -O1)"
 $CLANG -O0 -fobjc-arc -dynamiclib -framework Foundation objchfaresult.m -o libObjCHFAResult.O0.dylib
 $CLANG -O1 -fobjc-arc -dynamiclib -framework Foundation objchfaresult.m -o libObjCHFAResult.O1.dylib
+
+echo "==> an HFA that does not fit the v registers left spills whole, and the double after it too (objchfaspill.m, -O1/-O2)"
+for opt in O1 O2; do
+  $CLANG -$opt -fobjc-arc -dynamiclib -framework Foundation objchfaspill.m -o libObjCHFASpill.$opt.dylib
+done
 echo "==> a message that returns two integer words in x0 and x1 (objcpairresult.m, -O0 and -O1)"
 $CLANG -O0 -fobjc-arc -dynamiclib -framework Foundation objcpairresult.m -o libObjCPairResult.O0.dylib
 $CLANG -O1 -fobjc-arc -dynamiclib -framework Foundation objcpairresult.m -o libObjCPairResult.O1.dylib

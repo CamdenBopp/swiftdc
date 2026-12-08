@@ -1748,6 +1748,22 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-08: an ObjC send's spilled HFA is guarded
+
+**FIXED** (this commit, tests only; sprint #133, L10-b). The
+reproduction agent found the rule already right on 8dd656eb, with
+nothing pinning it. objchfaspill.m (-O1, -O2): with v0-v6 taken, `struct
+H { double a, b; }` goes whole to [sp], the double after it to [sp,
+#16], and the long to x2; clang never writes d7. `-[HFASpill selfH7]`
+reads `[self a0:1.5 … a6:7.5 h:? n:10 d:11.5]`; the controls `selfM7`
+(`{double; long}` in x2/x3, d in d7) and `selfF6` (H in d6/d7, d on
+the stack) read `n:10 d:11.5` too. No source change.
+
+Verified: `anHFAThatDoesNotFitSpillsWholeIfPresent`; four mutations
+killed by Tools/mutate.py (the final double into a freed v register,
+the HFA split at v7, a misplaced stack slot, the GP bank spilled with
+the FP bank). Suite 2,961 passed (SWIFTDC_REQUIRE_FIXTURES=1).
+
 ## 2026-12-08: a constrained extension's method names calls through its tables
 
 **FIXED** (17dbfc33; sprint #130, G03-c). A method of a constrained
