@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-08: a call through an inherited witness table names its requirement
 
-**FIXED** (this commit; sprint #126, G03-b). A requirement of a base
+**FIXED** (4e4d58ee; sprint #126, G03-b). A requirement of a base
 protocol called on a generic value rendered `/* unresolved call */
 indirect_call`: `x.one()` on `T: Child`, where `Child: Base`, loads T's
 Base table from word 1 of its Child table and calls through that
