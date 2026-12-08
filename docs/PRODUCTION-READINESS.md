@@ -1748,6 +1748,51 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-08: `super` is printed only for a proven objc_super pair
+
+**FIXED** (this commit; sprint #128, F07-c, a soundness defect).
+`Pseudo.swift` printed `[super sel]` for every objc_msgSendSuper and
+objc_msgSendSuper2 call, whatever the pair held. On my fixture
+objc_super_pair.m (-O0, -O2, -Os) a legacy `{self, Sub}` pair (which
+runs Sub's own method), a Super2 `{self, Base}` pair (the grand-super's
+method), `{other, Root}` and a plain C function all read `[super mark]`.
+A call now carries a `provesObjCSuperSend` fact, set only when the call
+is objc_msgSendSuper2, the pair's receiver is `self`, and its class word
+is the owner's own superref (the metaclass's in a class method) or the
+result of the owner's own Swift type metadata accessor (how Swift builds
+the pair). Any other pair renders as the call it is:
+`objc_msgSendSuper(local_30, @selector(mark))`.
+
+Still declined, by design: a `swift_getObjectType(self)` pair (a final
+or generic class, where the dynamic type need not be the owner), Swift
+pairs at -Onone the tracer does not see, allocating inits with the init
+inlined (the receiver is the new object, not `self`), a class with a
+custom `@objc(Name)` whose entry cannot be tied to its Swift type, a
+stripped function with no owner name, and a receiver adopted from an
+earlier `[super init…]` result.
+
+Blast radius against fce91b43's binary: 128 structured lines (the same
+in pseudo) in 26 files. The new SuperPair fixtures account for their
+own lines. Every other line is a `[super init]` or `[super dealloc]`
+turned into its raw call in one of the declines above: DestroyingDeinit,
+IsaMask, ObjCThunkReturn, RetainRegister and RuntimeArity
+(getObjectType pairs and inlined allocating inits), InterfaceFacts (an
+inlined allocating init and stripped `sub_1740`), Sample and
+sample.release (an inlined allocating init and `-[SDWidget
+initWithLabel:]`), SwiftErrorProbe (`-[SEValidator init]`),
+ObjCSuperInitializer (`[super description]` after the receiver was
+adopted) and ObjCSuperLocal (`initAliased`). The listing and JSON
+change the same statements. Cost -0.00% instructions over 5,172
+renders, footprint +0.71%.
+
+Verified: `clangsSuperPairIsASuperSendIfPresent`,
+`anyOtherSuperPairIsNoSuperSendIfPresent`, `aSuperSendNeedsItsProof`,
+`aSuperPairNeedsSelfAndTheOwnersSuperrefIfPresent` (the hand-patched
+otherReceiver and otherSlot), `swiftsSuperPairIsASuperSendIfPresent`,
+`aSwiftClassIsOnlyItsOwnAccessorsType` and
+`anObjCEntryOfASwiftClassIsASuperSendIfPresent`. 17 mutations killed by
+Tools/mutate.py. Suite 2,950 passed (SWIFTDC_REQUIRE_FIXTURES=1).
+
 ## 2026-12-07: a call to another function's closure names its owner
 
 **FIXED** (96cdfba5; sweep item s07-2, the own-name form).

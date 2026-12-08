@@ -525,6 +525,12 @@ public struct CallSite: Equatable, Sendable {
     /// The immediate superclass named by a bound Super2 send's proven
     /// objc_super header. Nil if the header or its class reference is unknown.
     var objcSuperReceiverClass: String?
+    /// A bound Super2 send whose objc_super pair is proven `super`: self,
+    /// and the method's own class (its metaclass in a class method) loaded
+    /// from `__objc_superrefs`. Any other pair is no `super` send: a legacy
+    /// objc_msgSendSuper searches from the pair's class itself, and the
+    /// receiver or class can be anything (sprint #128).
+    var provesObjCSuperSend = false
     var savesOriginalObjCSelf = false
     /// The caller also uses the result as its replacement receiver.
     var adoptsObjCSuperResult = false
@@ -912,6 +918,9 @@ public struct ValueTracer: Sendable {
     /// Checks the selector and search-class provenance of an objc_super pair.
     var provesObjCSuperInitializer: (@Sendable (_ selectorSlot: UInt64, _ searchClass: AbstractValue) -> Bool)?
     var provenObjCSuperReceiverClass: (@Sendable (_ searchClass: AbstractValue) -> String?)?
+    /// Whether a Super2 pair's class is the method's own class (or
+    /// metaclass) loaded from one of its `__objc_superrefs` slots.
+    var provesObjCSuperSearchClass: (@Sendable (_ searchClass: AbstractValue) -> Bool)?
 
     static func objcSuperHeaderOffset(
         bound: Bool, callee: String?, address: AbstractValue
@@ -2492,10 +2501,13 @@ public struct ValueTracer: Sendable {
             if let offset = Self.objcSuperHeaderOffset(
                 bound: call.namedABIContract, callee: call.callee,
                 address: registers[.x(0)] ?? .unknown) {
+                let receiver = Self.stackValue(at: offset, bytes: 8, in: registers)
+                let searchClass = Self.stackValue(at: offset + 8, bytes: 8, in: registers)
                 site.objcSuperReceiverClass = Self.objcSuperHeaderClass(
-                    receiver: Self.stackValue(at: offset, bytes: 8, in: registers),
-                    searchClass: Self.stackValue(at: offset + 8, bytes: 8, in: registers),
+                    receiver: receiver, searchClass: searchClass,
                     resolve: { provenObjCSuperReceiverClass?($0) })
+                site.provesObjCSuperSend = receiver == .selfPointer
+                    && provesObjCSuperSearchClass?(searchClass) == true
             }
             if initializerEntry, call.namedABIContract,
                call.callee == "objc_msgSendSuper2",

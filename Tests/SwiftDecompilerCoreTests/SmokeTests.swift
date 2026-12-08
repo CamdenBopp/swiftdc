@@ -115,42 +115,42 @@ func withStableDependencies<R>(
     // (junk at the call site, since the stub sets it), so args start at x2.
     let stub = DisassembledFunction.MessageSend(
         callee: "objc_msgSend$setBool:forKey:",
-        arguments: ["NSUserDefaults", "?", "1", "@\"k\""]
+        arguments: ["NSUserDefaults", "?", "1", "@\"k\""], provesSuper: false
     )
     #expect(stub?.rendered == "[NSUserDefaults setBool:1 forKey:@\"k\"]")
 
     // Classic: selector materialised into x1 at the call site.
     let classic = DisassembledFunction.MessageSend(
         callee: "objc_msgSend",
-        arguments: ["view", "@selector(setTitle:)", "@\"hi\""]
+        arguments: ["view", "@selector(setTitle:)", "@\"hi\""], provesSuper: false
     )
     #expect(classic?.rendered == "[view setTitle:@\"hi\"]")
 
     // Zero-argument selector takes no colon.
     #expect(
-        DisassembledFunction.MessageSend(callee: "objc_msgSend$reload", arguments: ["table"])?
+        DisassembledFunction.MessageSend(callee: "objc_msgSend$reload", arguments: ["table"], provesSuper: false)?
             .rendered == "[table reload]"
     )
-    // A send to super names the receiver `super`, not x0.
+    // A send to super proven `super` names the receiver `super`, not x0.
     #expect(
-        DisassembledFunction.MessageSend(callee: "objc_msgSendSuper2$init", arguments: ["x"])?
+        DisassembledFunction.MessageSend(callee: "objc_msgSendSuper2$init", arguments: ["x"], provesSuper: true)?
             .rendered == "[super init]"
     )
     // Missing arguments stay honest rather than being dropped.
     #expect(
-        DisassembledFunction.MessageSend(callee: "objc_msgSend$a:b:", arguments: [])?
+        DisassembledFunction.MessageSend(callee: "objc_msgSend$a:b:", arguments: [], provesSuper: false)?
             .rendered == "[? a:? b:?]"
     )
     #expect(
         DisassembledFunction.MessageSend(
             callee: "objc_msgSend$stringWithFormat:",
-            arguments: ["NSString", "?", "@\"%ld\"", "self->_count"]
+            arguments: ["NSString", "?", "@\"%ld\"", "self->_count"], provesSuper: false
         )?.rendered == "[NSString stringWithFormat:@\"%ld\", self->_count]"
     )
     // Not a message send.
-    #expect(DisassembledFunction.MessageSend(callee: "swift_allocObject", arguments: ["x"]) == nil)
+    #expect(DisassembledFunction.MessageSend(callee: "swift_allocObject", arguments: ["x"], provesSuper: false) == nil)
     // objc_msgSend with no recoverable selector: don't invent bracket syntax.
-    #expect(DisassembledFunction.MessageSend(callee: "objc_msgSend", arguments: ["x", "?"]) == nil)
+    #expect(DisassembledFunction.MessageSend(callee: "objc_msgSend", arguments: ["x", "?"], provesSuper: false) == nil)
 }
 
 /// Build a function from real machine code. These used to be hand-written

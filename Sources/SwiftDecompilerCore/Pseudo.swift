@@ -238,7 +238,8 @@ public extension DisassembledFunction {
         if hideRuntime, let literal = arrayLiteralPlaceholder(callee: callee) { return literal }
         if hideRuntime, isRuntimeNoise(insn) || isGenericPlumbingCallee(insn) { return nil }
         let arguments = hideRuntime ? strippingGenericPlumbing(rawArguments) : rawArguments
-        if let send = MessageSend(callee: callee, arguments: arguments, takesCommand: !insn.isDirectObjCMethod) {
+        if let send = MessageSend(callee: callee, arguments: arguments, takesCommand: !insn.isDirectObjCMethod,
+                                  provesSuper: insn.facts.provesObjCSuperSend) {
             // The send of an imported-async await (`completionSends`).
             return insn.awaitBinding == nil ? send.rendered : "await \(send.rendered)"
         }
@@ -464,9 +465,15 @@ public extension DisassembledFunction {
         /// own arguments start at `x2`.
         /// A direct method (`takesCommand: false`) has no `_cmd`: its
         /// arguments start at x1.
-        init?(callee: String, arguments: [String], takesCommand: Bool = true) {
+        /// A super send is `[super sel]` only when `provesSuper`: its
+        /// objc_super pair is self and the owner's superref. Otherwise it is
+        /// no message send here, and renders as the runtime call.
+        init?(callee: String, arguments: [String], takesCommand: Bool = true, provesSuper: Bool) {
             let selector: String
+            var isSuper = false
             if callee.hasPrefix("objc_msgSend") {
+                isSuper = callee.hasPrefix("objc_msgSendSuper")
+                guard !isSuper || provesSuper else { return nil }
                 if let marker = callee.firstIndex(of: "$") {
                     selector = String(callee[callee.index(after: marker)...])
                 } else if arguments.count >= 2, let literal = Self.selectorLiteral(arguments[1]) {
@@ -480,7 +487,7 @@ public extension DisassembledFunction {
                 return nil
             }
             guard !selector.isEmpty else { return nil }
-            self.receiver = callee.hasPrefix("objc_msgSendSuper") ? "super" : (arguments.first ?? "?")
+            self.receiver = isSuper ? "super" : (arguments.first ?? "?")
             self.selector = selector
             self.arguments = Array(arguments.dropFirst(takesCommand ? 2 : 1))
         }

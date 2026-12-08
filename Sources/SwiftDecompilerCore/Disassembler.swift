@@ -233,6 +233,10 @@ public struct Instruction: Sendable {
         /// in this function: it can be the object's last release and run its
         /// deinit, so it is no bookkeeping.
         var releasesStackObject: Bool = false
+        /// A super send whose objc_super pair is proven `super`
+        /// (`CallSite.provesObjCSuperSend`). Only then does a renderer print
+        /// `[super sel]`; any other objc_msgSendSuper call stays the call.
+        var provesObjCSuperSend: Bool = false
         /// The exact target has a known ABI without a Swift error result.
         /// This is not a source arity, result-bank or general effect proof.
         var nonThrowingABIContract: Bool = false
@@ -6504,6 +6508,13 @@ public struct Disassembler: Sendable {
 
         /// Super2 starts above the current class, so its search reference
         /// must name that exact class, without using presentation names.
+        /// The metaclass an in-image class object's isa (its first word)
+        /// points to. A class method's `super` pair loads it from
+        /// `__objc_superrefs`.
+        func objCMetaclass(of classObject: UInt64) -> UInt64? {
+            pointerTarget(at: classObject)
+        }
+
         func objCSuperReferenceSlots(to ownerAddress: UInt64) -> Set<UInt64> {
             guard let fileRanges else { return [] }
             var slots = Set<UInt64>()
@@ -8085,6 +8096,32 @@ public struct Disassembler: Sendable {
         return isInitializer
             ? .objectiveCInitializer(argumentCount: argumentCount)
             : .objectiveC(argumentCount: argumentCount)
+    }
+
+    /// Whether `type`, an accessor's qualified type, is the class a Swift
+    /// member `member` (its display name) belongs to, whose self type is
+    /// spelled `selfTypeName`, perhaps bare.
+    static func isOwnClass(_ type: String, selfTypeName: String, member: String) -> Bool {
+        (type == selfTypeName || type.hasSuffix("." + selfTypeName)) && member.hasPrefix(type + ".")
+    }
+
+    /// The qualified Swift name of a Swift class's Objective-C runtime name
+    /// for a top-level class: `_TtC10ObjCBridge7Bridged` is
+    /// `ObjCBridge.Bridged`. Anything else (a nested class, the Swift
+    /// module's `_TtCs`, a generic or private name) is nil.
+    static func swiftClassName(runtimeName: String) -> String? {
+        guard runtimeName.hasPrefix("_TtC") else { return nil }
+        var rest = Substring(runtimeName.dropFirst(4))
+        var parts: [String] = []
+        while !rest.isEmpty {
+            let digits = rest.prefix { $0.isASCII && $0.isNumber }
+            guard !digits.isEmpty, digits.first != "0", let count = Int(digits), count <= rest.count - digits.count
+            else { return nil }
+            rest = rest.dropFirst(digits.count)
+            parts.append(String(rest.prefix(count)))
+            rest = rest.dropFirst(count)
+        }
+        return parts.count == 2 ? parts.joined(separator: ".") : nil
     }
 
     /// A duplicated runtime class name does not establish object identity.
@@ -12736,6 +12773,53 @@ public struct Disassembler: Sendable {
             return Self.reachesClassDeinit(callee: callee, importedSymbol: imported, classTypeIndex: classTypeIndex)
                 ? insn.address : nil
         })
+        // A pair is `super` only when it holds self and the method's own
+        // class: clang's `super` loads it (its metaclass, in a class
+        // method) from `__objc_superrefs`; Swift's `super.init()`, deinit
+        // and an @objc entry of a Swift class get it from the class's own
+        // metadata accessor (`bl type metadata accessor for C; stp x20,
+        // x0, [sp]`). objc_msgSendSuper2 searches from its superclass.
+        if function.instructions.contains(where: {
+            $0.controlFlow == .call && $0.callee?.hasPrefix("objc_msgSendSuper") == true
+        }) {
+            var superrefSlots = Set<UInt64>()
+            if let method = function.objcMethod, let objcIndex,
+               let ownerAddress = Self.uniqueObjCClassObject(named: method.className,
+                                                             in: objcIndex.classObjectNames),
+               let searched = method.isClassMethod ? resolver.objCMetaclass(of: ownerAddress) : ownerAddress {
+                superrefSlots = resolver.objCSuperReferenceSlots(to: searched)
+            }
+            // The class the function is a member of, qualified: an @objc
+            // entry's runtime name, or a Swift member's own name (its self
+            // type can be spelled bare, as the vtable index keys it, so it
+            // must also prefix the function's name: a same-named class of
+            // another module is not self's).
+            let ownClass: (String) -> Bool
+            if let method = function.objcMethod {
+                let swiftName = method.isClassMethod ? nil : Self.swiftClassName(runtimeName: method.className)
+                ownClass = { $0 == swiftName }
+            } else if let selfTypeName {
+                let member = function.analysisDisplayName
+                ownClass = { Self.isOwnClass($0, selfTypeName: selfTypeName, member: member) }
+            } else {
+                ownClass = { _ in false }
+            }
+            let prefix = "type metadata accessor for "
+            let accessorSites = Set(function.instructions.compactMap { insn -> UInt64? in
+                guard insn.controlFlow == .call, insn.branchTarget != nil,
+                      let callee = DisassembledFunction.calleeName(of: insn), callee.hasPrefix(prefix)
+                else { return nil }
+                return ownClass(String(callee.dropFirst(prefix.count))) ? insn.address : nil
+            })
+            let slots = superrefSlots
+            tracer.provesObjCSuperSearchClass = { searchClass in
+                switch searchClass {
+                case .loaded(let slot): slots.contains(slot)
+                case .callResult(let site): accessorSites.contains(site)
+                default: false
+                }
+            }
+        }
         if let method = function.objcMethod,
            let objcIndex,
            let ownerAddress = Self.uniqueObjCClassObject(named: method.className,
@@ -13478,6 +13562,7 @@ public struct Disassembler: Sendable {
         // symbol and takes no `_cmd`: its first keyword is in x1. Rendered as
         // a send that skips x1, `mix:with:` read `[arg0 mix:arg2 with:?]`,
         // each argument one register late (`Self.isDirectObjCMethod`).
+        let provenObjCSuperSends = Set(sites.compactMap { $0.value.provesObjCSuperSend ? $0.key : nil })
         var directObjCSites: Set<UInt64> = []
         if let objcIndex {
             for (address, callee) in calleeByAddress {
@@ -16498,7 +16583,8 @@ public struct Disassembler: Sendable {
                 let arguments = callee.hasPrefix("type metadata accessor for ")
                     ? rawArguments : DisassembledFunction.strippingGenericPlumbing(rawArguments)
                 if let send = DisassembledFunction.MessageSend(
-                    callee: callee, arguments: arguments, takesCommand: !directObjCSites.contains(addr)) {
+                    callee: callee, arguments: arguments, takesCommand: !directObjCSites.contains(addr),
+                    provesSuper: provenObjCSuperSends.contains(addr)) {
                     return send.rendered
                 }
                 let parts = selfValueBySite[addr].map { ["self: \(renderSelf($0, at: addr, depth: depth + 1))"] } ?? []
@@ -16638,7 +16724,8 @@ public struct Disassembler: Sendable {
                 normalizedArguments(callee: callee, values: values, at: site), depth: depth, site: site
             )
             if let send = DisassembledFunction.MessageSend(
-                callee: callee, arguments: arguments, takesCommand: !(site.map(directObjCSites.contains) ?? false)) {
+                callee: callee, arguments: arguments, takesCommand: !(site.map(directObjCSites.contains) ?? false),
+                provesSuper: site.map(provenObjCSuperSends.contains) ?? false) {
                 return send.rendered
             }
             // A value method's `self` words show on every path that renders
@@ -19230,6 +19317,7 @@ public struct Disassembler: Sendable {
             // hidden it took the deinit's effects with it: `log(2)` between
             // `consume(x)` and `log(3)` vanished. It stays a statement.
             if stackObjectReleaseSites.contains(insn.address) { facts.releasesStackObject = true }
+            if provenObjCSuperSends.contains(insn.address) { facts.provesObjCSuperSend = true }
 
             if directObjCSites.contains(insn.address) {
                 facts.isDirectObjCMethod = true
@@ -19327,7 +19415,7 @@ public struct Disassembler: Sendable {
             if analysis.callSites[insn.address]?.adoptsObjCSuperResult == true,
                let callee,
                let values = argumentsByAddress[insn.address] {
-                noteStatement(.selfInitialization(callExpression(callee: callee, values: values)))
+                noteStatement(.selfInitialization(callExpression(callee: callee, values: values, site: insn.address)))
             }
 
             // What x0 is after a call that returns a one-field struct, for

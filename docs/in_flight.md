@@ -15,16 +15,7 @@ touches, what has been verified, and what is left.
 
 - Read-only agents on e0b11b39, outputs in `agents/sprint128/` and
   `sprint129/` in the scratchpad.
-- #128 (F07-c), reported 2026-12-08: WRONG, a soundness defect.
-  `Pseudo.swift` printed `super` for every objc_msgSendSuper(2) call
-  whatever its pair held: a legacy `{self, Sub}` (Sub's own method), a
-  Super2 `{self, Base}` (the grand-super's), `{other, Root}` and a plain
-  C function all rendered `[super mark]`. Reproduced on my fixture
-  `objc_super_pair.m` at -O0/-O2/-Os. Fix in progress: a
-  `provesObjCSuperSend` fact (Super2, self, the owner's superref, the
-  metaclass's in a class method); any other pair renders as the call.
-  Files: ValueTracking.swift, Disassembler.swift, Pseudo.swift,
-  Structurer.swift, SmokeTests, ObjCSuperPairTests, build.sh.
+- #128 (F07-c): fixed, see fixed.md.
 - #129 (L10-a), reported 2026-12-08: DECLINE ONLY. Every value named at
   a small C record crossing matches the instructions (`rec_q` fields,
   `rec_callq`'s packed word, `rec_big`'s copy address); the rest is `?`,

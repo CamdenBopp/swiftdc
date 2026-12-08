@@ -2143,6 +2143,12 @@ for opt in O0 O2 Os; do
   $CLANG -fobjc-arc -$opt -dynamiclib -framework Foundation objc_super_scale.m -o libObjCSuperScale.$opt.dylib
 done
 
+echo "==> super sends whose objc_super pair is or is not super: legacy, wrong class, other receiver, a C function (objc_super_pair.m, -O0/-O2/-Os)"
+for opt in O0 O2 Os; do
+  $CLANG -fobjc-arc -$opt -dynamiclib -framework Foundation objc_super_pair.m -o libObjCSuperPair.$opt.dylib
+done
+$CLANG -arch arm64 -dynamiclib -framework Foundation objc_super_pair_patched.s -o libObjCSuperPairPatched.dylib
+
 echo "==> an awaited typed-throws callee whose error goes through a buffer: five words, and the four-word and Double controls (indirecttypedawait.swift, -Onone, -O and -Osize)"
 for opt in Onone O Osize; do
   $SWIFTC -parse-as-library -$opt -emit-library -module-name IndirectTypedAwait indirecttypedawait.swift -o libIndirectTypedAwait.$opt.dylib

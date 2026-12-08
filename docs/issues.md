@@ -160,6 +160,13 @@ Ranked order from the triage, for the items still listed: s19-1, TASKPRIO, s15-2
   caller cannot prove the release is the last (the callee may retain).
   A missing effect, not a wrong one; any fix needs a rule for when a
   release can run a deinit. Status: open.
+- **raw-super-call-extra-argument** (sprint #128 work, 2026-12-08, on
+  the #128 fix): a super call left as the runtime call lays out its
+  arguments positionally, so a live x2 shows although the selector takes
+  none: `objc_msgSendSuper2(local_20, @selector(mark), arg0)` in
+  libObjCSuperPairPatched `otherReceiver:`. `[super mark]` used to hide
+  it. The selector proves the arity. Only hand-built pairs reach this
+  path. Status: open.
 - **c-tail-call-return** (sprint #129 agent, 2026-12-08, e0b11b39): a
   Swift -O/-Osize tail call to a C function (`b stub`) renders `rec_f(…)`
   with no `return`, where -Onone's `bl; ret` renders `return rec_f(…)`;

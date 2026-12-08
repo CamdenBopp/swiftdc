@@ -53,7 +53,11 @@ func superMessagesOnlyAdoptAProvenReplacementReceiverIfPresent(path: String) asy
     #expect(assignments(opaque).isEmpty)
     for text in [opaque.renderStructured(), opaque.renderPseudo()] {
         #expect(text.contains("[super initDecorative]"), Comment(rawValue: text))
-        #expect(text.contains("[super description]"), Comment(rawValue: text))
+        // The later pair's receiver word is not proven self (above), so
+        // that send is no proven `super` send: it stays the runtime call.
+        #expect(text.contains("objc_msgSendSuper2("), Comment(rawValue: text))
+        #expect(text.contains("@selector(description)"), Comment(rawValue: text))
+        #expect(!text.contains("[super description]"), Comment(rawValue: text))
     }
     let opaqueTrace = ValueTracer().analyze(opaque, entry: .objectiveCInitializer(argumentCount: 1))
     let opaqueSends = opaque.instructions.filter {
