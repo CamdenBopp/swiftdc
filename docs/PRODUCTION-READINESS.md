@@ -1440,7 +1440,7 @@ oracle learned the `result = self.f` note. Suite 2,924 passed
 
 ## 2026-12-07: a nested metadata accessor keeps its key arguments
 
-**FIXED** (this commit; follows 90d98d45, sprint #114). 90d98d45 kept
+**FIXED** (45fec9a5; follows 90d98d45, sprint #114). 90d98d45 kept
 a metadata accessor's key arguments where a call value is rendered, but
 the structured and pseudo string fold (`strippingNestedPlumbing`)
 stripped them again as trailing plumbing. A generic system type's
@@ -1469,7 +1469,7 @@ Tools/mutate.py with the accessor test removed. Suite 2,925 passed
 
 ## 2026-12-07: an in-image generic accessor call takes its key arguments
 
-**FIXED** (this commit; sprint #114, G08-a). A generic type's metadata
+**FIXED** (6ac8528a; sprint #114, G08-a). A generic type's metadata
 accessor takes the request, then its descriptor's key arguments: up to
 three in x1..x3, past three one pointer to them all (IRGen
 `NumDirectGenericTypeMetadataAccessFunctionArgs`). An accessor in the
