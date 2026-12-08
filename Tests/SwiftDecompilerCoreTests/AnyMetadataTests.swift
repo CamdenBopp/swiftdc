@@ -18,6 +18,21 @@ import Testing
     #expect(strip("cast(x, (type metadata for Any + 8), 6)") == "cast(x, (type metadata for Any + 8), 6)")
 }
 
+/// A metadata accessor's arguments are its type's key arguments, not
+/// plumbing after formals. Stripped, `Array<A>`'s accessor read
+/// `type metadata accessor for Swift.Array(0)`, the request alone, which
+/// is the call a non-generic type's accessor makes (libSwiftSyntax,
+/// `SyntaxCollection.insert(contentsOf:at:)`).
+@Test func aNestedMetadataAccessorKeepsItsKeyArguments() {
+    func strip(_ text: String) -> String { DisassembledFunction.strippingNestedPlumbing(text) }
+    #expect(strip("g(type metadata accessor for Swift.Array(0, type metadata for A), x)")
+            == "g(type metadata accessor for Swift.Array(0, type metadata for A), x)")
+    #expect(strip("let r0 = M.T.init(self: type metadata accessor for M.Box(0, type metadata for A), ?)")
+            == "let r0 = M.T.init(self: type metadata accessor for M.Box(0, type metadata for A), ?)")
+    // Any other call still loses its trailing metadata.
+    #expect(strip("g(f(a, type metadata for A), x)") == "g(f(a), x)")
+}
+
 /// anymeta.swift: the cast to a struct of this module stays a runtime
 /// call, and its source type is the operand the instructions build.
 @Test func aCastFromAnyKeepsItsSourceMetadataIfPresent() async throws {

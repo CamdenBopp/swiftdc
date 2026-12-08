@@ -1437,6 +1437,35 @@ take read as a copy, a destroy accepted. ExitFactTests' statement
 oracle learned the `result = self.f` note. Suite 2,924 passed
 (SWIFTDC_REQUIRE_FIXTURES=1).
 
+
+## 2026-12-07: a nested metadata accessor keeps its key arguments
+
+**FIXED** (this commit; follows 90d98d45, sprint #114). 90d98d45 kept
+a metadata accessor's key arguments where a call value is rendered, but
+the structured and pseudo string fold (`strippingNestedPlumbing`)
+stripped them again as trailing plumbing. A generic system type's
+accessor then read with its request alone, the call a non-generic
+type's makes: `type metadata accessor for Swift.Optional(255)` for
+`Optional<LRUCache._Node>` (lib_CompilerSwiftCompilerPluginMessageHandling
+pseudo) and `type metadata accessor for Swift.Array(0)` inside
+`SyntaxCollection.insert(contentsOf:at:)` (lib_CompilerSwiftSyntax,
+whole image). `swiftTypeName(fromMetadata:)` reads that shape as a
+plain type. The fold now keeps an accessor call's arguments.
+
+Blast radius against 765a78cf's binary: 4 pseudo lines in 2 files
+(the swift-syntax plugin library and its stripped copy), each
+`Swift.Optional(255)` becoming `Swift.Optional(255, type metadata
+accessor for …)`, and 4 lines of whole-image libSwiftSyntax
+`--structured`, `Swift.Array(0)` and `Swift.EmptyCollection(0)` gaining
+their key. The accessor test runs only when the strip would drop an
+argument: a substring search on every call group measured +0.06 to
++0.09% instructions on libSwiftSyntax `--structured`, the lazy test
++0.02% (alternating runs). Blast-radius total +0.08% over 5,096
+renders.
+
+Verified: `aNestedMetadataAccessorKeepsItsKeyArguments`, killed by
+Tools/mutate.py with the accessor test removed. Suite 2,925 passed
+(SWIFTDC_REQUIRE_FIXTURES=1).
 ## 2026-12-07: a call to another function's closure names its owner
 
 **FIXED** (96cdfba5; sweep item s07-2, the own-name form).

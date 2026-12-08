@@ -464,7 +464,16 @@ extension DisassembledFunction {
         // expression or a tuple, and what it holds is a value: the source
         // metadata of a cast, `(type metadata for Any + 8)`, rendered `()`
         // in `swift_dynamicCast(local_40, local_30, (), 0x4068, 6)`.
-        let kept = isCallGroup(after: prefix) ? strippingGenericPlumbing(arguments) : arguments
+        // A metadata accessor's arguments are its type's key arguments, not
+        // plumbing after formals: stripped, `Holder<T>`'s accessor read
+        // `type metadata accessor for GenExLib.Holder(0)`, the call a
+        // non-generic type's makes.
+        // Asked only when the strip would drop something: a substring search
+        // on every call group cost 0.4% of a whole-image `--structured`.
+        guard isCallGroup(after: prefix) else { return prefix + arguments.joined(separator: ", ") + suffix }
+        let stripped = strippingGenericPlumbing(arguments)
+        let kept = stripped.count < arguments.count && prefix.contains("type metadata accessor for ")
+            ? arguments : stripped
         return prefix + kept.joined(separator: ", ") + suffix
     }
 
