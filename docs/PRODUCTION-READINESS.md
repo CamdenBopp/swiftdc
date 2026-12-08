@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-08: `super` is printed only for a proven objc_super pair
 
-**FIXED** (this commit; sprint #128, F07-c, a soundness defect).
+**FIXED** (4af7218c; sprint #128, F07-c, a soundness defect).
 `Pseudo.swift` printed `[super sel]` for every objc_msgSendSuper and
 objc_msgSendSuper2 call, whatever the pair held. On my fixture
 objc_super_pair.m (-O0, -O2, -Os) a legacy `{self, Sub}` pair (which
