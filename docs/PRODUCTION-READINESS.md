@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-08: a merged body's witness call names no requirement
 
-**FIXED** (this commit; merged-body-type-names, found while building
+**FIXED** (f60a3a56; merged-body-type-names, found while building
 sprint #142). LLVM's function merging keeps one body for identical
 functions and names it after one original (`merged useP`, a `Tm`
 symbol), but every other original enters it as well. In
