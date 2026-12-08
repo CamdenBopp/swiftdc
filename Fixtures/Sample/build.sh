@@ -2357,3 +2357,10 @@ echo "==> a SIMD2<Float> in one vector register, the formals after it placed (si
 for level in Onone O Osize; do
     $SWIFTC -parse-as-library -$level -emit-library -module-name SIMDTwo simdtwo.swift -o libSIMDTwo.$level.dylib
 done
+
+echo "==> a resilient struct in a module with no other library-evolution symbol, and its plain twin (privateresilient.swift, -Onone, -O and -Osize)"
+for level in Onone O Osize; do
+    $SWIFTC -parse-as-library -$level -emit-library -enable-library-evolution -module-name PrivRes privateresilient.swift \
+        -o libPrivateResilient.$level.dylib
+done
+$SWIFTC -parse-as-library -O -emit-library -module-name PrivRes privateresilient.swift -o libPrivateResilientPlain.dylib

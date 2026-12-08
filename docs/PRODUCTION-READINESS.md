@@ -1748,6 +1748,43 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-08: a resilient struct is recognised by its value witness flag
+
+**FIXED** (this commit; sprint #159, G06-b, provider side). A
+library-evolution module whose public struct keeps every stored property
+private, and that has no public enum, class or protocol, defines none
+of the symbols `LibraryEvolutionEvidence` looked for, so its public
+structs were read from registers by field. Its `Payload` arrives by
+address, and `use(_ p: Payload, _ n: Int) { n &* 5 }` read `return (5 *
+arg0.b)` at -Onone and `return (arg0.b + (arg0.b << 2))` at -O and
+-Osize, where x1 is n. The readiness document recorded the case as
+undetectable. It is not: the value witness table's flags word is
+`0x02000007` in each evolution build and `0x00000007` in the plain one,
+because Swift 6.4 sets the addressable-for-dependencies flag in a
+resilient type's table (8bfe09ea measured this for `@frozen`). A plain
+build sets it too, on a type holding a String: the first version of this
+fix took any flagged table as evidence and turned libThrowForward
+(`Reader { limit: Int, name: String }`, 0x02010007), libInterfaceFacts,
+libAccessorKeys and sample.debug into evolution images, and the suite
+lost three true renders. Only a trivially destroyable type's flagged
+table is evidence now (`.resilientWitnessTable`), from any compiler:
+what else flags such a type (an imported C struct, an InlineArray, the
+attribute) costs declines only. `use` and
+`useSum` read `return ?` at all three levels; the plain build still
+reads `return (arg1 + (arg1 << 2))`. The client side (`Prov.use(?, ?)`,
+the 42 after the pointer) stays decline only.
+
+Blast radius against 67b6116e's binary: 9 structured lines, all in the new fixture. Cost +0.05% instructions over 5,288 renders; emu-oracle takes +7% with unchanged output, the metadata-record walk now done for an image without other evidence, within budget.
+
+Verified: `aResilientStructWithNoOtherEvolutionSymbolIsNotReadFromRegistersIfPresent`
+(three levels and the plain twin),
+`aResilientWitnessFlagIsEvidenceUnderAnyStampIfPresent` (the stamp
+patched to 6.5), and libResilient's evidence set now including the new
+kind. Tools/mutate.py killed five mutations: the evidence off, the flag
+ignored, any trivially destroyable table taken as evidence, the 6.4
+stamp required, and the trivially-destroyable check dropped.
+Suite 2,971 passed (SWIFTDC_REQUIRE_FIXTURES=1).
+
 ## 2026-12-08: each table of a protocol composition names its own protocol
 
 **FIXED** (67b6116e; sprint #142, G05-a). An `any A & B` container
@@ -10458,12 +10495,17 @@ shape it excludes.
   writing x21 would go unseen by its callers' summaries.
 - **A module with no sign of library evolution was built without it.**
   A resilient struct is passed by address, and is recognised only in an
-  image that defines an enum-case descriptor, a dispatch thunk or a
-  stored-property descriptor (`LibraryEvolutionEvidence`). A resilient
-  module whose public types have no public stored property, enum, class
-  or protocol defines none of them, and its public structs would be read
-  from registers by field. No fixture shows it: such a module's symbols
-  and sections equal a plain build's, so there is nothing to detect.
+  image that defines an enum-case descriptor, a dispatch thunk, a
+  stored-property descriptor, or a trivially destroyable type's value
+  witness table with the addressable-for-dependencies flag
+  (`LibraryEvolutionEvidence`). Swift 6.4 sets that flag in every
+  resilient type's table, so such a module is recognised when one of its
+  resilient types is trivially destroyable (privateresilient.swift). A
+  plain build flags a type that holds a String too, so a flagged type
+  that is not trivially destroyable proves nothing, and a module whose
+  resilient types all hold one, or a compiler that never sets the flag,
+  stays undetectable: its public structs would be read from registers by
+  field.
 
 ---
 

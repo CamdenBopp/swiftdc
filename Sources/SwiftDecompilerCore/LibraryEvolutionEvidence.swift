@@ -87,6 +87,7 @@ enum LibraryEvolutionEvidence {
     /// Value witness flags (swift/include/swift/ABI/MetadataValues.h,
     /// `TargetValueWitnessFlags`), and where the flags word is in a table:
     /// after eight witnesses, the size and the stride.
+    static let nonPODFlag: UInt32 = 0x0001_0000
     static let incompleteFlag: UInt32 = 0x0040_0000
     static let addressableForDependenciesFlag: UInt32 = 0x0200_0000
     static let witnessFlagsOffset: UInt64 = 0x50
@@ -190,7 +191,7 @@ enum LibraryEvolutionEvidence {
         return records
     }
 
-    enum Kind: Hashable, Sendable { case enumCase, dispatchThunk, storedPropertyDescriptor }
+    enum Kind: Hashable, Sendable { case enumCase, dispatchThunk, storedPropertyDescriptor, resilientWitnessTable }
 
     static func isPresent(in machO: MachOFile) -> Bool { !kinds(in: machO).isEmpty }
 
@@ -216,6 +217,22 @@ enum LibraryEvolutionEvidence {
                 found.insert(.storedPropertyDescriptor)
                 break
             }
+        }
+        // Swift 6.4 sets the addressable-for-dependencies flag in a
+        // resilient type's own table (`frozenStructs`). It is the only mark
+        // of a module whose public types have no public stored property,
+        // enum, class or protocol (privateresilient.swift). A plain build
+        // sets it too, on a type holding a String (`Reader { limit: Int,
+        // name: String }`: 0x02010007), so only a trivially destroyable
+        // type's flag counts: what else makes one addressable (an
+        // imported C struct, an InlineArray, the attribute) costs
+        // declines, never a wrong read. Any compiler's flag counts; only
+        // the proof of `@frozen` needs the measured one.
+        if metadataRecords(in: machO).contains(where: {
+            guard case .own(let flags) = $0.table else { return false }
+            return flags & addressableForDependenciesFlag != 0 && flags & nonPODFlag == 0
+        }) {
+            found.insert(.resilientWitnessTable)
         }
         return found
     }

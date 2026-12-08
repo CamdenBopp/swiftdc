@@ -48,9 +48,11 @@ import Testing
     let path = "Fixtures/Sample/libResilient.dylib"
     guard FileManager.default.fileExists(atPath: path) else { return }
     let machO = try BinaryLoader.load(path: path)
-    // All three kinds are in this image: `enum case for RS.Color.red`, the
-    // dispatch thunk of `Shape.area()`, and `Point.x`'s stored component.
-    #expect(LibraryEvolutionEvidence.kinds(in: machO) == [.enumCase, .dispatchThunk, .storedPropertyDescriptor])
+    // Every kind is in this image: `enum case for RS.Color.red`, the
+    // dispatch thunk of `Shape.area()`, `Point.x`'s stored component, and
+    // the flag in Point's own value witness table.
+    #expect(LibraryEvolutionEvidence.kinds(in: machO)
+        == [.enumCase, .dispatchThunk, .storedPropertyDescriptor, .resilientWitnessTable])
     let maps = try FieldMapBuilder.build(in: machO)
     let point = try #require(maps["RS.Point"]), vec = try #require(maps["RS.Vec"])
     let mixed = try #require(maps["RS.Mixed"])
@@ -108,4 +110,69 @@ import Testing
     let importing = "Fixtures/Sample/libDroppedArgs.dylib"
     guard FileManager.default.fileExists(atPath: importing) else { return }
     #expect(LibraryEvolutionEvidence.kinds(in: try BinaryLoader.load(path: importing)).isEmpty)
+}
+
+/// A module whose public struct keeps every stored property private, and
+/// that has no public enum, class or protocol, defines none of the
+/// library-evolution symbols. Its resilient `Payload` still arrives by
+/// address, and `use(_ p: Payload, _ n: Int) { n &* 5 }` rendered `return
+/// (5 * arg0.b)`: x1 is n, not a field. Only the value witness table's
+/// addressable-for-dependencies flag tells the build apart
+/// (`privateresilient.swift`, sprint #159).
+@Test func aResilientStructWithNoOtherEvolutionSymbolIsNotReadFromRegistersIfPresent() async throws {
+    for level in ["Onone", "O", "Osize"] {
+        let path = "Fixtures/Sample/libPrivateResilient.\(level).dylib"
+        guard FileManager.default.fileExists(atPath: path) else { return }
+        #expect(LibraryEvolutionEvidence.kinds(in: try BinaryLoader.load(path: path)) == [.resilientWitnessTable], "\(level)")
+        let functions = try await withStableDependencies { try await Disassembler().disassemble(path: path) }
+        for name in ["use", "useSum"] {
+            let text = try #require(functions.first { $0.displayName.hasPrefix("PrivRes.\(name)(") }, "\(name) \(level)")
+                .renderStructured()
+            #expect(text.contains("return ?") && !text.contains("arg0.") && !text.contains("arg1"),
+                    "\(level) \(name): \(text)")
+        }
+    }
+    // The plain build of the same source has no flag, and its Payload is
+    // three words in x0..x2 with n in x3.
+    let plain = "Fixtures/Sample/libPrivateResilientPlain.dylib"
+    guard FileManager.default.fileExists(atPath: plain) else { return }
+    #expect(LibraryEvolutionEvidence.kinds(in: try BinaryLoader.load(path: plain)).isEmpty)
+    let functions = try await withStableDependencies { try await Disassembler().disassemble(path: plain) }
+    let use = try #require(functions.first { $0.displayName.hasPrefix("PrivRes.use(") }).renderStructured()
+    #expect(use.contains("return (arg1 + (arg1 << 2))"), Comment(rawValue: use))
+    // A plain build flags a struct that holds a String (`Reader { limit:
+    // Int, name: String }`, 0x02010007): not trivially destroyable, so it
+    // is no evidence.
+    let strings = "Fixtures/Sample/libThrowForward.dylib"
+    guard FileManager.default.fileExists(atPath: strings) else { return }
+    let machO = try BinaryLoader.load(path: strings)
+    #expect(LibraryEvolutionEvidence.metadataRecords(in: machO).contains {
+        if case .own(let flags) = $0.table { $0.name == "ThrowForward.Reader"
+            && flags & LibraryEvolutionEvidence.addressableForDependenciesFlag != 0 } else { false }
+    })
+    #expect(LibraryEvolutionEvidence.kinds(in: machO).isEmpty)
+}
+
+/// The flag is evidence whatever compiler stamped the image: a compiler
+/// that sets it for another reason costs declines only, and one that
+/// never sets it shows none. Stamped 6.5, the resilient build still
+/// declines `use`.
+@Test func aResilientWitnessFlagIsEvidenceUnderAnyStampIfPresent() async throws {
+    let path = "Fixtures/Sample/libPrivateResilient.O.dylib"
+    guard FileManager.default.fileExists(atPath: path) else { return }
+    let section = try #require(try BinaryLoader.load(path: path).sections.first { $0.sectionName == "__objc_imageinfo" })
+    var bytes = try Data(contentsOf: URL(fileURLWithPath: path))
+    // { version, flags }: the flags word's third byte is the minor version.
+    let minor = Int(section.offset) + 4 + 2
+    #expect(bytes[minor] == 4 && bytes[minor + 1] == 6)
+    bytes[minor] = 5
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("swiftdc-privres-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let patched = directory.appendingPathComponent("libPrivateResilient.O.dylib").path
+    try bytes.write(to: URL(fileURLWithPath: patched))
+    #expect(LibraryEvolutionEvidence.kinds(in: try BinaryLoader.load(path: patched)) == [.resilientWitnessTable])
+    let functions = try await withStableDependencies { try await Disassembler().disassemble(path: patched) }
+    let use = try #require(functions.first { $0.displayName.hasPrefix("PrivRes.use(") }).renderStructured()
+    #expect(use.contains("return ?") && !use.contains("arg0."), Comment(rawValue: use))
 }
