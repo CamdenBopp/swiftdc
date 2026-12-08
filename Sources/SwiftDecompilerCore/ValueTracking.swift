@@ -999,6 +999,10 @@ public struct ValueTracer: Sendable {
     /// The name `.genericMetadata` carries for the metadata of a method's
     /// own generic `Self`.
     static let selfMetadataName = "Self"
+    /// The words of an opaque existential container that hold witness
+    /// tables: +0x20 for one protocol, then one more per protocol of a
+    /// composition, up to eight.
+    static let existentialTableWords = 0x20 ..< 0x60
     /// Self's type parameters by the byte offset of each one's metadata in
     /// Self's metadata (`VTableIndex.valueGenericParameters`), for a load
     /// through a seeded `Self`.
@@ -7891,12 +7895,12 @@ public struct ValueTracer: Sendable {
                  && !detail.postIndex && !detail.writeback,
              // The same through an argument: its isa, then the slot.
              .argument where effective == 0 && !detail.postIndex && !detail.writeback,
-             // An opaque existential argument's metadata and witness table
-             // (words 3 and 4 of its container); named only for a call
-             // that hands both on (`existentialWitnessCall`).
-             .argument where (effective == 0x18 || effective == 0x20) && !detail.postIndex && !detail.writeback,
-             .loadedFrom(.argument, 0x20) where effective >= 8 && effective % 8 == 0
-                 && !detail.postIndex && !detail.writeback,
+             // An opaque existential argument's metadata and witness tables
+             // (word 3 of its container, then one table per protocol of a
+             // composition, up to eight); named only for a call that hands
+             // the metadata and its table on (`existentialWitnessCall`).
+             .argument where (effective == 0x18 || Self.existentialTableWords.contains(Int(effective)))
+                 && effective % 8 == 0 && !detail.postIndex && !detail.writeback,
              // Its metadata's value-witness table (the word before the
              // metadata) and that table's function slots, as for metadata
              // passed as an argument.
@@ -7917,6 +7921,12 @@ public struct ValueTracer: Sendable {
              // through it is the word there. The pass claims nothing for a
              // lap that stores, so the word is the same all lap.
              .local(Self.registerPlaceholderBase...) where effective % 8 == 0:
+            return .throughValue(registers[Location(base)] ?? .unknown, offset: Int(effective))
+        // A requirement word of one of an opaque existential argument's
+        // tables (`ldr x8, [x1, #8]` after `ldr x1, [x0, #0x28]`).
+        case .loadedFrom(.argument, let table)? where Self.existentialTableWords.contains(table)
+                && table % 8 == 0 && effective >= 8 && effective % 8 == 0
+                && !detail.postIndex && !detail.writeback:
             return .throughValue(registers[Location(base)] ?? .unknown, offset: Int(effective))
         // A word of a generic witness table, and down its base-protocol
         // words: a base protocol's table (`ldr x1, [x2, #8]`), then a

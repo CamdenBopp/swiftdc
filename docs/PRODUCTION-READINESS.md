@@ -1748,6 +1748,50 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-08: each table of a protocol composition names its own protocol
+
+**FIXED** (this commit; sprint #142, G05-a). An `any A & B` container
+holds three buffer words, the metadata at +0x18, and then one witness
+table per protocol at +0x20, +0x28, … in the order the mangling prints
+the members, which is canonical and not the source's: `any Zed & Alpha`
+prints `Alpha & Zed`, so Alpha's table is at +0x20 and Zed's at +0x28.
+The reproduction agent found every composition call unresolved at all
+three levels. The resolver now splits a composition's printed type on
+` & ` and takes each member's opaque protocol descriptor
+(`opaqueExistentialTables`); one member that is not an opaque protocol
+of this image (class-bound, `@objc`, imported) leaves the whole list
+unknown. The entry takes such a composition as one register, and the
+tracer follows a table word from +0x20 to +0x5f of an argument and a
+word loaded through it (`existentialTableWords`). The witness call names
+the table's own protocol: -O `za` reads `let r0 = ExistComp.Zed
+requirement 0 (method) witness for arg0()`, `return (ExistComp.Alpha
+requirement 0 (method) witness for arg0() + (r0 + (r0 << 1)))`, which
+the listing confirms (+0x28 feeds zz, times 3). `antP(any AAKit.Ant & P)`
+keeps Ant's table at +0x20; Ant's descriptor is in another image, so
+neither call is named.
+
+Blast radius against f60a3a56's binary: 76 structured lines in 6 files.
+libExistComp (three levels) is the new fixture. libGenExLib (three
+levels) now names `eComp2`'s and `eComp3`'s calls: `Shape4 requirement
+0` (r0), `Shape4 requirement 3` (r3), `Tagged requirement 1` (tag) and
+`Named requirement 1` (named), as genexlib.swift's source says. The
+toolchain's libSwiftSyntax changes 4 lines: in
+`Syntax.startLocation(converter:afterLeadingTrivia:)` x20 is now known
+as `[arg0 + 40]` (`ldr x20, [x21, #0x28]`, the converter's line table),
+so `SourceLineTable.physicalLineAndColumn(for:)(?)` reads `(self: ?, ?)`:
+self was omitted and is now shown as unknown. Cost -0.04% instructions
+over 5,288 renders; libGenExUse.Osize's pseudo view takes +7.8% with an
+unchanged output, within budget.
+
+Verified: `aCompositionsTablesNameTheirOwnProtocolsIfPresent` (-Onone,
+-O), `aClassBoundCompositionNamesNoRequirementIfPresent` and
+`aCompositionWithAnImportedMemberNamesNoRequirementIfPresent` (three
+levels). Tools/mutate.py killed six mutations: the first table always,
+the tables reversed, an unknown member skipped (killed only once antP
+was added), the entry taking one protocol only, the handed table
+unchecked, and the tracer following +0x20 only. Suite 2,969 passed
+(SWIFTDC_REQUIRE_FIXTURES=1).
+
 ## 2026-12-08: a merged body's witness call names no requirement
 
 **FIXED** (f60a3a56; merged-body-type-names, found while building

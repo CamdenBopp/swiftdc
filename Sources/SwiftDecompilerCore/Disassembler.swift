@@ -2526,7 +2526,7 @@ public struct Disassembler: Sendable {
         // registers is one address register as well (`ProviderEvidence`).
         let importedByAddressTypes = ProviderEvidence.byAddressTypes(for: resolver.machO)
         let isOpaqueExistential: (String) -> Bool = {
-            resolver.opaqueExistentialDescriptor(named: $0) != nil || importedByAddressTypes.contains($0)
+            resolver.opaqueExistentialTables(named: $0) != nil || importedByAddressTypes.contains($0)
         }
         let isClassBoundExistential: (String) -> Bool = { resolver.classBoundExistentialDescriptor(named: $0) != nil }
         let ordinaryEntry: MethodEntryConvention? = if isResumeFunclet {
@@ -5708,14 +5708,17 @@ public struct Disassembler: Sendable {
         /// protocol's descriptor.
         func existentialWitnessCall(_ value: AbstractValue, site: UInt64) -> String? {
             if let name = classBoundExistentialWitnessCall(value, site: site) { return name }
-            guard case .loadedFrom(.loadedFrom(.argument(let argument), offset: 0x20), let offset) = value,
+            guard case .loadedFrom(.loadedFrom(.argument(let argument), let tableOffset), let offset) = value,
+                  tableOffset >= 0x20, tableOffset % 8 == 0,
                   offset >= 8, offset % 8 == 0,
                   let type = argumentType(argument),
-                  let descriptor = resolver.opaqueExistentialDescriptor(named: type),
+                  let tables = resolver.opaqueExistentialTables(named: type),
+                  (tableOffset - 0x20) / 8 < tables.count,
                   let arguments = callArguments[site], arguments.count >= 2,
-                  arguments[arguments.count - 1] == .loadedFrom(.argument(argument), offset: 0x20),
+                  arguments[arguments.count - 1] == .loadedFrom(.argument(argument), offset: tableOffset),
                   arguments[arguments.count - 2] == .loadedFrom(.argument(argument), offset: 0x18)
             else { return nil }
+            let descriptor = tables[(tableOffset - 0x20) / 8]
             if let requirement = resolver.protocolRequirement(descriptor: descriptor, word: offset / 8) {
                 return "\(requirement.name) witness for arg\(argument)"
             }
@@ -6479,6 +6482,25 @@ public struct Disassembler: Sendable {
                   flags & 0x1F == 3, (flags >> 16) & 1 == 0, (flags >> 18) & 0x3F == 0
             else { return nil }
             return descriptor
+        }
+
+        /// The witness tables of an opaque existential, in container order:
+        /// one in-image opaque Swift protocol (`any Shape`), or a
+        /// composition of them (`any Zed & Alpha`, printed `M.Alpha & M.Zed`).
+        /// The container holds one table per protocol after its metadata,
+        /// at +0x20, +0x28, …, in the canonical order the mangling prints
+        /// (IRGen's ExistentialLayout), not the order the source wrote. A
+        /// composition with any other member (AnyObject, an `@objc` or
+        /// imported protocol, a marker protocol with no table) is another
+        /// layout, and names nothing.
+        func opaqueExistentialTables(named name: String) -> [UInt64]? {
+            let members = name.components(separatedBy: " & ")
+            var descriptors: [UInt64] = []
+            for member in members {
+                guard let descriptor = opaqueExistentialDescriptor(named: member) else { return nil }
+                descriptors.append(descriptor)
+            }
+            return descriptors.isEmpty ? nil : descriptors
         }
 
         func opaqueExistentialDescriptor(named name: String) -> UInt64? {

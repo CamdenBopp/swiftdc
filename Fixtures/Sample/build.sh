@@ -556,6 +556,13 @@ $CLANG -arch arm64 -dynamiclib superneg.s -L . -lSuperKit -o libSuperNeg.dylib
 echo "==> a witness call in a body function merging shares between an any P and an any R caller, and a body of its own (mergedwitness.swift, -O)"
 $SWIFTC -parse-as-library -O -emit-library -module-name MergedWitness mergedwitness.swift -o libMergedWitness.dylib
 
+echo "==> calls through each table of a protocol-composition existential, written out of canonical order, with class-bound and ObjC mixtures and an imported member (existcomp.swift, existcompkit.swift, -Onone, -O, -Osize)"
+$SWIFTC -parse-as-library -O -emit-library -emit-module -module-name AAKit existcompkit.swift -o libExistCompKit.dylib
+for opt in Onone O Osize; do
+    $SWIFTC -parse-as-library -$opt -emit-library -module-name ExistComp existcomp.swift -I . -L . -lExistCompKit \
+        -Xlinker -rpath -Xlinker @loader_path -o libExistComp.$opt.dylib
+done
+
 echo "==> a context slot across an awaited child that follows its Parent word, a child that does not, and an executor hop (async_child_seed.s)"
 $CLANG -arch arm64 -dynamiclib async_child_seed.s -L "$ASYNC_MERGE_SWIFT_LIB" -lswift_Concurrency -o libAsyncChildSeed.dylib
 

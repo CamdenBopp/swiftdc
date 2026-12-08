@@ -25,14 +25,7 @@ touches, what has been verified, and what is left.
   The ABI rows carry the evidence and issues.md the side findings.
 - #136 (F04-b): LANDED 2026-12-08 (see fixed.md).
 - merged-body-type-names: LANDED 2026-12-08 (see fixed.md).
-- #142 (G05-a), reported 2026-12-08: DECLINE ONLY; change in progress
-  on top of the merged-body fix. An opaque composition's tables are the
-  demangled members in printed (canonical) order at +0x20, +0x28, …
-  (`opaqueExistentialTables`); the entry takes such a composition as one
-  register, and the tracer follows table words +0x20 ..< +0x60. Fixture
-  existcomp.swift, tests ExistentialCompositionTests.swift. Verified on
-  the -O listing: `za`'s +0x28 table feeds `zz`. Left: mutations
-  (`work/si/mut142.json`), suite, blast radius, commit.
+- #142 (G05-a): LANDED 2026-12-08 (see fixed.md).
 
 ## Sprint #137 (L11-a): reproduction agent, dispatched 2026-12-08
 
