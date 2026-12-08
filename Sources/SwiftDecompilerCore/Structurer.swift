@@ -1390,8 +1390,15 @@ struct ControlFlowStructure {
                        instruction.facts.arcIdentityContract, DisassembledFunction.returnsItsArgument(callee) {
                         continue
                     }
+                    return token
                 }
-                return token
+                // Another register a call wrote holds what the callee left
+                // there (a second result word, a metadata accessor's state)
+                // or nothing. Its name reads as the value the function was
+                // handed: `if (x1 >ᵁ 0x3f)` after a hidden `type metadata
+                // accessor` tested the state it returned, and two such
+                // tests of two calls printed alike.
+                return "?"
             }
             // A callee that may throw returns its error in x21 (Swift's
             // swifterror), so no definition before the call is the value tested

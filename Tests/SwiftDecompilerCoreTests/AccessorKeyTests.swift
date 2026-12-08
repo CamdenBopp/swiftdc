@@ -60,3 +60,20 @@ func aGenericMetadataAccessorTakesItsDescriptorsKeyArgumentsIfPresent(level: Str
     let render = try #require(functions.first { $0.displayName.hasPrefix("GenExLib.gHold<") }).renderStructured()
     #expect(render.contains("type metadata accessor for GenExLib.Holder(0, type metadata for A)"), Comment(rawValue: render))
 }
+
+/// A type metadata completion function requests each field's metadata
+/// (request 0x13f) and tests the state the accessor returns in x1, `cmp
+/// x1, #0x3f; b.hi`. The accessor call is hidden as generic plumbing, so
+/// the test read `if (x1 >ᵁ 0x3f)`, as if of the x1 the function was
+/// handed, and S3's three tests of three calls printed alike. A register
+/// a call wrote, other than its result in x0, is `?`.
+@Test(arguments: ["O", "Osize"])
+func aStateACallLeftInX1IsNoIncomingRegisterIfPresent(level: String) async throws {
+    let path = "Fixtures/Sample/libAccessorKeys.\(level).dylib"
+    guard FileManager.default.fileExists(atPath: path) else { return }
+    let functions = try await withStableDependencies { try await Disassembler().disassemble(path: path) }
+    let completion = try #require(functions.first { $0.displayName == "type metadata completion function for AccessorKeys.S3" })
+        .renderStructured()
+    #expect(completion.components(separatedBy: "if (? >ᵁ 0x3f)").count == 4, Comment(rawValue: completion))
+    #expect(!completion.contains("x1 >ᵁ"), Comment(rawValue: completion))
+}

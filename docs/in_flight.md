@@ -19,7 +19,7 @@ touches, what has been verified, and what is left.
 - #118 (G08-b), reported 2026-12-08: DECLINE ONLY. A completion
   function's `swift_checkMetadataState(319, ?)` binds only x0; the state
   in x1 is never a value, argument or pointer. In passing: issues.md
-  hidden-accessor-state-x1.
+  hidden-accessor-state-x1, LANDED 2026-12-08 (see fixed.md).
 - #119 (A07-d), reported 2026-12-08: DECLINE ONLY. In the fixture
   `agents/sprint119/f.swift` (an unawaited async let of a class with a
   side-effecting deinit, awaited, thrown out early) the caller does no

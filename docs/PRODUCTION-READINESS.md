@@ -1687,6 +1687,35 @@ Tools/mutate.py: not classified, classified as a scalar float, the
 entry counting two registers, the entry not placing it, the call
 counting two registers, the call not placing it. Suite 2,941 passed
 (SWIFTDC_REQUIRE_FIXTURES=1).
+
+## 2026-12-08: a register a call wrote is no incoming register in a condition
+
+**FIXED** (this commit; issues.md hidden-accessor-state-x1, found by
+the sprint #118 agent). The text path's branch conditions walk back to
+a register's definition. At a call it resolved x0 (the result, bound or
+inlined) but returned any other register x1-x17 by its name, and that
+name reads as the value the function was handed. A type metadata
+completion function requests each field's metadata and tests the state
+the accessor returns in x1 (`cmp x1, #0x3f; b.hi`); the accessor is
+hidden as generic plumbing, so libAccessorKeys -O `S3`'s completion read
+`if (x1 >ᵁ 0x3f)` three times, three tests of three calls printed alike,
+the later ones in the else of the identical first. Such a register is
+now `?`: `if (? >ᵁ 0x3f)`.
+
+Blast radius against 5f7a97f9's binary: 1,566 structured lines (783
+pairs) in 86 files, structured only (the other views do not use this
+walk). Checked by script: every pair differs only by `x1`-`x17` or
+`w1`-`w17` tokens turned `?`, each a register the walk reached at a
+call. One pair reads differently: libLoopRegs `lr_call`, `} while (x1 !=
+0)` to `} while (? != 1)`, where `subs x1, x1, #1; b.ne` decrements the
+x1 `lr_ext` left: the old line named the decremented value as the
+incoming x1. The whole-image libSwiftSyntax and libSwiftParser
+structured renders differ for the same reason. Cost -0.04%
+instructions over 5,144 renders.
+
+Verified: `aStateACallLeftInX1IsNoIncomingRegisterIfPresent` (-O,
+-Osize); returning the name again, Tools/mutate.py saw it red. Suite
+2,942 passed (SWIFTDC_REQUIRE_FIXTURES=1).
 ## 2026-12-07: a call to another function's closure names its owner
 
 **FIXED** (96cdfba5; sweep item s07-2, the own-name form).
