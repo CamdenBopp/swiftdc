@@ -122,6 +122,96 @@ Ranked order from the triage, for the items still listed: s19-1, TASKPRIO, s15-2
 
 ## Found in passing
 
+- **coroutine-ramp-return** (found 2026-12-08 by the sprint #158 agent on
+  3b1f0317; role soundness, reproduced): a `yield_once` ramp's `ret`
+  yields (x0 is the resume funclet, x1 the yielded value) but renders as
+  a bare `return`, which says the accessor completed. -O `Pair.pick.read`
+  reads `self.hits += 1; return`, and the `if flag` choosing `a` or
+  `b &* 7` is erased because both arms differ only in x0 and x1 (lab:
+  `exit x0=((self[32] & 0xff) != 1) ? 0xeb4 : 0xbe4`, the two resume
+  funclets). `Holder.v.modify` (-Onone), whose property is not a stored
+  field, reads `return`; at -O and -Osize it just ends. `yield
+  &self.field` renders only for `.modify` of a stored field. [open, after
+  #159; fixtures `agents/sprint158/coro.swift`, `coro2.swift`]
+- **coroutine-resume-call-unresolved** (found 2026-12-08, sprint #158
+  agent; completeness): a caller's `blr x8` into the ramp's continuation
+  stays `indirect_call(?)`, though each path's continuation is a constant
+  (the ramp's exit x0). [open]
+- **willthrowtyped-third-argument** (found 2026-12-08, sprint #160 agent
+  on 3b1f0317; completeness): -O and -Osize `TF.typed` render
+  `swift_willThrowTypedImpl(local_30, 0x4080)` though the note and lab
+  carry x2 (the conformance accessor's result) and the signature table
+  says three arguments. [open; `agents/sprint160/typedfwd.swift`]
+- **callee-saved-field-after-runtime-call** (found 2026-12-08, sprint
+  #161 agent; completeness): -O `UU.W.readV` loads `self[16]` into x19
+  before `swift_unownedRetainStrong`, and every later use (beginAccess
+  address, release argument, return) renders `?`. [open;
+  `agents/sprint160/unownedup.swift`]
+- **icf-getter-hidden-retain** (found 2026-12-08, sprint #161 agent;
+  completeness): an unowned(unsafe) getter folded with a method
+  (`sub_bf0`, -O) tail-calls `swift_retain` and renders `// no statement
+  recovered … 1 runtime call hidden`, with no return even as `?`. [open]
+- **opaque-destroy-witness-unresolved** (found 2026-12-08, sprint #163
+  agent; completeness): the destroy witness loaded from metadata that
+  `swift_getOpaqueTypeMetadata2` returned stays an unresolved
+  `indirect_call`; from `__swift_instantiateConcreteTypeFromMangledNameV2`
+  it is named. The opaque metadata name also drops the caller's
+  substitution (`<<opaque return type of Prov.make<A>(A) -> some>>.0` at
+  Int). [open; `agents/sprint162/g06c`]
+- **vtable-call-on-field-receiver** (found 2026-12-08, sprint #165
+  agent; completeness): -O `f12ReadA` (`ldr x8,[x20]; ldr x8,[x8,#0x58];
+  blr x8` on a field-loaded C) stays `indirect_call(?, …)`, while the same
+  slot on arg0 names `F12O.C.v.getter`. [open; `agents/sprint164/f12`]
+- **osize-outlined-field-store-hidden** (found 2026-12-08, sprint #165
+  agent; completeness): -Osize `f12SetA` renders `OUTLINED_FUNCTION_10();
+  OUTLINED_FUNCTION_16(…)`, so `swift_unownedRelease(arg0.a)` and
+  `arg0.a = arg1` are missing; other helpers of the same kind are
+  inlined. [open]
+- **layout-objc-field-types-mangled** (found 2026-12-08, sprint #165
+  agent; completeness, `layout` command): prints `o: So8NSObjectCXo` and
+  `q: So8NSObjectCXu` where `interface` demangles them, and lists each
+  class twice (`C` and `F12O.C`). [open]
+- **unread-formal-stale-argument** (found 2026-12-08 by the sprint #155
+  agent on 3b1f0317; soundness, reproduced): at -Osize `callers` renders
+  `let r5 = emeta.km(r4, arg0)` where the source passes `K.self`. km's
+  body is `add x0, x1, #7; ret` and never reads x0, so the caller leaves
+  anym's result there (lab: `call x0=r@0xa90 x1=arg0`), and the layout
+  from km's signature shows it as the metatype. The stale-register class
+  of PRODUCTION-READINESS's `viaInout` entry: a formal the in-image
+  callee provably never reads should render `?`. [open, next after
+  #142; fixture `agents/sprint155/emeta.swift`]
+
+- **weak-init-returned-destination** (same agent, #157; completeness):
+  `swift_unknownObjectWeakInit(&result, arg0)` returns its destination,
+  so -O `makeWS`'s following `mem64[x0 + 0x8] = arg1` is `result.k =
+  arg1`, the contract adea5765 gave the copy witness. `Box.deinit` also
+  hides `outlined destroy of weak Swift.Optional<Swift.AnyObject>`, so
+  one of three weak destroys is missing from the render. [open,
+  `agents/sprint155/uweak.swift`]
+
+- **weak-slot-declines** (found 2026-12-08 by the sprint #148-#153
+  agent on 3b1f0317; completeness): `W.x.setter` at -O/-Osize reads
+  `swift_weakAssign(&self.x, ?)` though newValue is x0; `S.x.getter`'s
+  tail call `b swift_weakLoadStrong` renders without `return`; an
+  outlined copy of a struct with a weak field takes `(?, …)`; the
+  -Osize value witnesses lose x0/x1 across `OUTLINED_FUNCTION_9`, which
+  keeps them; -Onone `destroy value witness for S` reads
+  `swift_weakDestroy(?)`. [open, fixture `agents/sprint147/weakf.swift`]
+
+- **select-after-catch-declines** (same source; completeness): -O
+  `do { return try provider() } catch { return -1 }` (`cbz x21; …; mov
+  x0, #-1; ret`) renders `return ?`, where -Onone recovers `(error !=
+  nil) ? -1 : r0`. [open, `agents/sprint147/trapf.swift`]
+
+- **simd-lane-declines** (found 2026-12-08 by the sprint #145 agent on
+  3b1f0317; completeness): a callee's `ld1 {v8.d}[1], [x0]` (upper lane
+  only) is not read as preserving d8, so `sinkD(?)` where -2.0 is
+  provable; and the tracer drops the whole register on the caller's own
+  lane insert (`fmov d8, #1.5; mov v8.d[1], x10; fmov d0, d8` reads
+  `sinkD(?)`, ValueTracking.swift's `vectorIndex` clobber). A fix keeps
+  the upper lane unknown and never restores zero upper bits. [open,
+  fixtures `agents/sprint145/lane.s`, `upper.s`]
+
 - **merged-body-type-names** (found 2026-12-08 while building sprint
   #142, on adea5765; soundness): a `merged` (`Tm`) body is named after
   the original LLVM kept, and every other original enters it too, yet
@@ -129,8 +219,8 @@ Ranked order from the triage, for the items still listed: s19-1, TASKPRIO, s15-2
   `m.swift` (`useP(any P)`, `useR(any R)`, identical bodies, -O),
   `useR` is `b useP`, `useP` is `b useP…Tm`, and the Tm body reads
   `return M.P requirement 0 (method) witness for arg0()`, false when
-  entered from useR (it calls R.r). [in flight, scratchpad
-  `m142/m.swift`, `m142/sh.swift`]
+  entered from useR (it calls R.r). [fixed 2026-12-08, see fixed.md;
+  thunk-target-type-names below stays open]
 
 - **thunk-target-type-names** (same source; soundness question for the
   owner): a function LLVM turned into a one-instruction thunk to a body
@@ -141,11 +231,22 @@ Ranked order from the triage, for the items still listed: s19-1, TASKPRIO, s15-2
   parameter types differ from its target's could say so instead of
   reading as a typed call. [open, `m142/sh.swift` at -O]
 
+- **existential-destroy-helper-tails** (found 2026-12-08 by the sprint
+  #146 agent on 3b1f0317; completeness): at -O and -Osize
+  `___swift_destroy_boxed_opaque_existential_1`'s inline branch (`ldr x2,
+  [vwt, #8]; br x2`) renders `indirect_jump(?)` where -Onone names the
+  destroy value witness, and its boxed branch's tail call to
+  `swift_release(box)` reads as a bare `return`. [open, fixture
+  `agents/sprint146/ex.swift`]
+
 - **catch-cast-target-unnamed** (found 2026-12-08 by the sprint #143
   agent on adea5765; completeness): a catch's `swift_dynamicCast` target
   loaded by `adrp/add x3` renders bare `0x4080`, though the symbol table
   names it (`_$s13catchdispatch1EON`, the metadata for
   `catchdispatch.E`); a target reached through an accessor is named.
+  The sprint #146 agent saw the same for project-call arguments
+  (`__swift_project_boxed_opaque_existential_1(local_78, 0x40d8)`, the
+  exported `$s2ex5LargeVN`).
   [open, fixture `agents/sprint143/catchdispatch.swift`]
 
 - **catch-case-untied** (same source; completeness): the case byte read

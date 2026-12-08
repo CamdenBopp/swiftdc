@@ -553,6 +553,9 @@ for opt in Onone O Osize; do
 done
 $CLANG -arch arm64 -dynamiclib superneg.s -L . -lSuperKit -o libSuperNeg.dylib
 
+echo "==> a witness call in a body function merging shares between an any P and an any R caller, and a body of its own (mergedwitness.swift, -O)"
+$SWIFTC -parse-as-library -O -emit-library -module-name MergedWitness mergedwitness.swift -o libMergedWitness.dylib
+
 echo "==> a context slot across an awaited child that follows its Parent word, a child that does not, and an executor hop (async_child_seed.s)"
 $CLANG -arch arm64 -dynamiclib async_child_seed.s -L "$ASYNC_MERGE_SWIFT_LIB" -lswift_Concurrency -o libAsyncChildSeed.dylib
 

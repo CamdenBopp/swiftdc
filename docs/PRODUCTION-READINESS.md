@@ -1748,6 +1748,30 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-08: a merged body's witness call names no requirement
+
+**FIXED** (this commit; merged-body-type-names, found while building
+sprint #142). LLVM's function merging keeps one body for identical
+functions and names it after one original (`merged useP`, a `Tm`
+symbol), but every other original enters it as well. In
+mergedwitness.swift (-O) `useR(any R)` is `b useP` and `useP(any P)` is
+`b merged useP`, so the body calls word 1 of whichever table it is
+handed. Its argument type came from its printed parameters, and it read
+`return MergedWitness.P requirement 0 (method) witness for arg0()`,
+false on the path from useR, which calls `R.r`. A merged body
+(`Disassembler.isMergedBody`) now gives no argument type to
+annotateIndirectControlFlowTargets, and the call reads `indirect_call(?,
+…)`. `useQ`, a body of its own, still names `Q requirement 0`.
+
+Blast radius against 3b1f0317's binary: 3 structured lines, all in the
+new fixture; no other fixture or toolchain dylib changed. Cost -0.13%
+instructions over 5,272 renders.
+
+Verified: `aMergedBodysWitnessCallNamesNoRequirementIfPresent`,
+`onlyAMergedSymbolIsAMergedBody`. Tools/mutate.py killed both
+mutations: the gate off, and every function treated as merged. Suite
+2,966 passed (SWIFTDC_REQUIRE_FIXTURES=1).
+
 ## 2026-12-08: a resilient super call names its method
 
 **FIXED** (3b1f0317; sprint #136, F04-b). A super call into a class

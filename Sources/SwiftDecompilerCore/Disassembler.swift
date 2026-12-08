@@ -12197,6 +12197,12 @@ public struct Disassembler: Sendable {
     /// composed or unqualified.
     /// Parameter `index`'s type as the function's signature prints it, the
     /// numbering the entry convention seeds `.argument(index)` with.
+    /// A body function merging shares between originals (`merged …`, a
+    /// symbol ending `Tm`).
+    static func isMergedBody(_ function: DisassembledFunction) -> Bool {
+        function.displayName.hasPrefix("merged ")
+    }
+
     static func printedParameterType(of function: DisassembledFunction, at index: Int) -> String? {
         guard let name = function.layoutName, let split = DisassembledFunction.splitSignature(name),
               let range = DisassembledFunction.outermostArgumentListRange(of: split.head)
@@ -13269,7 +13275,14 @@ public struct Disassembler: Sendable {
             argumentFieldClass: { argument, offset in
                 Self.declaredClassOfField(at: offset, in: classArgumentFieldMaps[argument])
             },
-            argumentType: { argument in Self.printedParameterType(of: function, at: argument) }
+            // A merged (`Tm`) body is named after the original LLVM kept,
+            // and every other original enters it as well: `useR(any R)`
+            // branches to `useP(any P)`, which branches to `merged useP`.
+            // Its printed parameter types are one entry's, so no protocol
+            // is read from them.
+            argumentType: { argument in
+                Self.isMergedBody(function) ? nil : Self.printedParameterType(of: function, at: argument)
+            }
         )
         let function = resolvedControlFlow.function
         // Resolving an external BR adds its successor address. BLR naming
