@@ -6648,6 +6648,10 @@ public struct Disassembler: Sendable {
         /// on the first lookup and shared by every copy of the resolver.
         let enumAccessors = MetadataSymbolizer.EnumAccessorIndex()
 
+        /// This image's generic metadata accessors' key-argument counts,
+        /// read from its descriptors on the first lookup.
+        let accessorKeyCounts = MetadataSymbolizer.AccessorKeyCountIndex()
+
         /// The linker's function starts, read on the first block lookup and
         /// shared by every copy of the resolver.
         let blockInvokeStarts = BlockInvokeStarts()
@@ -14809,6 +14813,22 @@ public struct Disassembler: Sendable {
                callee != "swift_willThrow", !isNameTwin(address) {
                 argumentsByAddress[address] = (0..<arity).map { $0 < values.count ? sanitizeValue(values[$0]) : .unknown }
                 strategy = "c-arity"
+                continue
+            }
+            // A generic type's metadata accessor in this image takes the
+            // request and its descriptor's key arguments: up to three
+            // directly, past three one pointer to them all
+            // (swift/lib/IRGen/MetadataRequest.cpp,
+            // `NumDirectGenericTypeMetadataAccessFunctionArgs`). Its body
+            // is a thunk that reads none of them (`adrp x4; add x4; b
+            // __swift_instantiateGenericMetadata`), so laid out from the
+            // body the call read `type metadata accessor for S2(…)`.
+            // Bound by the accessor's address, never its spelling.
+            if let target = callTargets[address],
+               let keys = resolver.accessorKeyCounts.keyCount(at: target, in: resolver.machO) {
+                let arity = 1 + (keys <= 3 ? keys : 1)
+                argumentsByAddress[address] = (0..<arity).map { $0 < values.count ? sanitizeValue(values[$0]) : .unknown }
+                strategy = "metadata-accessor-keys"
                 continue
             }
             // A C printf-family call passes its variadic arguments on the stack

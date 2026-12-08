@@ -149,6 +149,61 @@ struct MetadataSymbolizer: Sendable {
         }
     }
 
+    /// The key-argument count (`GenericContextDescriptorHeader.
+    /// NumKeyArguments`) of each generic type whose descriptor points at a
+    /// metadata accessor in this image, by the accessor's address. Its
+    /// accessor takes the request, then the key arguments as one flat
+    /// list (a pack's length and pointer, a value parameter's value and
+    /// a conformance's table each count): up to three directly, past
+    /// three one pointer to them all (IRGen,
+    /// `NumDirectGenericTypeMetadataAccessFunctionArgs`). A non-generic
+    /// type is absent, and so is an address two descriptors claim with
+    /// different counts.
+    static func accessorKeyCounts(in machO: MachOFile) -> [UInt64: Int] {
+        var claims: [(address: UInt64, keys: Int)] = []
+        for type in UnrecordedTypes.all(in: machO) {
+            let target: Int?
+            let generic: TypeGenericContext?
+            switch type {
+            case .struct(let m): target = accessorOffset(of: m.descriptor, in: machO); generic = m.genericContext
+            case .enum(let m): target = accessorOffset(of: m.descriptor, in: machO); generic = m.genericContext
+            case .class(let m): target = accessorOffset(of: m.descriptor, in: machO); generic = m.genericContext
+            }
+            guard let target, let address = machO.imageAddress(ofOffset: target) else { continue }
+            claims.append((address, generic.map { Int($0.header.layout.numKeyArguments) } ?? 0))
+        }
+        return accessorKeyCounts(claims: claims)
+    }
+
+    /// Each accessor address's key count from its descriptors' claims. A
+    /// count of zero (a non-generic type) gives no layout, and an address
+    /// claimed with two counts is declined: either could be its callers'.
+    static func accessorKeyCounts(claims: [(address: UInt64, keys: Int)]) -> [UInt64: Int] {
+        var counts: [UInt64: Int] = [:]
+        var conflicted: Set<UInt64> = []
+        for (address, keys) in claims {
+            if let seen = counts[address], seen != keys { conflicted.insert(address) }
+            counts[address] = keys
+        }
+        for address in conflicted { counts[address] = nil }
+        return counts.filter { $0.value > 0 }
+    }
+
+    /// `accessorKeyCounts`, read once on the first query. Lock-guarded, as
+    /// functions are analysed across the cores.
+    final class AccessorKeyCountIndex: @unchecked Sendable {
+        private let lock = NSLock()
+        private var counts: [UInt64: Int]?
+
+        func keyCount(at address: UInt64, in machO: MachOFile) -> Int? {
+            lock.lock()
+            defer { lock.unlock() }
+            let built = counts ?? MetadataSymbolizer.accessorKeyCounts(in: machO)
+            counts = built
+            return built[address]
+        }
+    }
+
     // MARK: - Value witnesses
 
     /// The value witness table's functions in order

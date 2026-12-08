@@ -1466,6 +1466,51 @@ renders.
 Verified: `aNestedMetadataAccessorKeepsItsKeyArguments`, killed by
 Tools/mutate.py with the accessor test removed. Suite 2,925 passed
 (SWIFTDC_REQUIRE_FIXTURES=1).
+
+## 2026-12-07: an in-image generic accessor call takes its key arguments
+
+**FIXED** (this commit; sprint #114, G08-a). A generic type's metadata
+accessor takes the request, then its descriptor's key arguments: up to
+three in x1..x3, past three one pointer to them all (IRGen
+`NumDirectGenericTypeMetadataAccessFunctionArgs`). An accessor in the
+image has no signature and its body is a thunk that reads none of
+them, so every call was laid out from the body: `type metadata accessor
+for Repro.S2  args(…)`, and at -Onone a one-key accessor `(?, ?, ?, ?)`
+(accessorkeys.swift).
+
+`MetadataSymbolizer.accessorKeyCounts` reads `NumKeyArguments` from each
+descriptor and keys it by the accessor's address; an address two
+descriptors claim with different counts, or a non-generic one claims,
+gets no layout. A call bound to such an address takes 1 + n arguments
+for n <= 3, two past that: `args(0, type metadata for B, type metadata
+for A)` for `S2<U, T>`, `(0, type metadata for A, ?)` for `SP<A: P>`
+(the witness table unknown), `(0, local_30)` for four keys. A pack's
+length and pointer are key arguments like any other (`VQ<A, each T>`
+takes four words).
+
+Blast radius against 45fec9a5's binary: 438 listing lines in 23
+files, each an accessor call gaining its keys, and 34 structured lines
+in 8 files where an accessor call is a value: `GenExLib.Holder(…)` to
+`Holder(0, type metadata for A)`, `CastTargets.Shelf(?, ?, ?, ?)` to
+`Shelf(0, ?)`, `ConfiguredRegionVisitor(…)` and
+`PluginProviderMessageHandler(…)` (a parameter and its conformance) to
+`(0, ?, ?)`, `LRUCache._Node(…)` (two parameters, one conformance) to
+`(0, ?, ?, ?)`. Whole-image libSwiftParser gains
+`EitherTokenSpecSet(0, local_60)` (four keys, by pointer). The
+private-type name these lines already lost is issues.md
+private-type-callee-name-cut. Cost -0.02% instructions over 5,096
+renders.
+
+The structured view still drops a generic accessor value passed for a
+metatype formal (`sink()`): issues.md
+metatype-argument-dropped-from-call.
+
+Verified: `aGenericMetadataAccessorTakesItsDescriptorsKeyArgumentsIfPresent`
+(three levels), `anAccessorClaimedWithTwoKeyCountsHasNoLayout`,
+`aNestedGenericAccessorValueKeepsItsKeysIfPresent`. Five mutations
+killed by Tools/mutate.py: the layout never applied, three keys passed
+by pointer, four keys passed directly, non-generic accessors laid out,
+conflicting counts kept. Suite 2,928 passed (SWIFTDC_REQUIRE_FIXTURES=1).
 ## 2026-12-07: a call to another function's closure names its owner
 
 **FIXED** (96cdfba5; sweep item s07-2, the own-name form).

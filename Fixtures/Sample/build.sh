@@ -1987,6 +1987,11 @@ for opt in Onone O Osize; do
   $SWIFTC -$opt -parse-as-library -emit-library -module-name OutlinedCopy outlinedcopy.swift -o libOutlinedCopy.$opt.dylib
 done
 
+echo "==> a generic metadata accessor's request and key arguments (accessorkeys.swift, -Onone/-O/-Osize)"
+for opt in Onone O Osize; do
+  $SWIFTC -$opt -parse-as-library -emit-library -module-name AccessorKeys accessorkeys.swift -o libAccessorKeys.$opt.dylib
+done
+
 echo "==> a branch decided by another function's closure (foreignclosure.s)"
 $CLANG -arch arm64 -dynamiclib foreignclosure.s -o libForeignClosure.dylib
 

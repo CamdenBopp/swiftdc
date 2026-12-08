@@ -81,7 +81,11 @@ touches, what has been verified, and what is left.
   card is in issues.md (`generic-metatype-cast-loses-arguments`).
   Proposed, uncompiled: `fix.diff` (the soundness item) then
   `fix-2-card.diff` (descriptor key counts by accessor address, unsafe
-  without the first). Not started. In `agents/sprint114/` (REPORT.md).
+  without the first). In `agents/sprint114/` (REPORT.md). The first
+  LANDED 2026-12-06 (90d98d45, fixed.md), its string-fold half
+  2026-12-07 (45fec9a5). The card's layout LANDED 2026-12-07 (see
+  fixed.md). The structured `sink()` is issues.md
+  `metatype-argument-dropped-from-call`.
 - #112 (O05-e), reported 2026-12-06 on 9ba98aab: PARTLY. No wrong
   value, operand or order for an outlined copy at three levels (helper
   sites against rendered statements: -Onone 27 and 27, -O 23 and 23,

@@ -122,6 +122,16 @@ Ranked order from the triage, for the items still listed: s19-1, TASKPRIO, s15-2
 
 ## Found in passing
 
+- **private-type-callee-name-cut** (found 2026-12-07 on 765a78cf in
+  sprint #114's blast radius; soundness, misleading name): a nested
+  call value whose callee ends in a private discriminator loses it.
+  The listing names `type metadata accessor for
+  …LRUCache.(_Node in _CE28…)` (lib_CompilerSwiftCompilerPluginMessageHandling,
+  `LRUCache.init(capacity:)`), but the value reads `type metadata
+  accessor for …LRUCache.(255, ?, ?, ?)`: `displayCallee` takes the
+  trailing `(_Node in …)` for a parameter list. Before sprint #114 the
+  same cut read `LRUCache.(…)`. [open, reproduced 2026-12-07]
+
 - **outlined-copy-other-storage** (remainder of sprint #112, 2026-12-07;
   completeness): an outlined copy renders as its assignment only from a
   field of self into the indirect result. Copies into a frame local,
