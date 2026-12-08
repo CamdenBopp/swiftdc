@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-08: a resilient struct is recognised by its value witness flag
 
-**FIXED** (this commit; sprint #159, G06-b, provider side). A
+**FIXED** (511c464c; sprint #159, G06-b, provider side). A
 library-evolution module whose public struct keeps every stored property
 private, and that has no public enum, class or protocol, defines none
 of the symbols `LibraryEvolutionEvidence` looked for, so its public
