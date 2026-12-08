@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-08: the copy witness's returned pointer is the result buffer
 
-**FIXED** (this commit, soundness half of sprint #134, G04-b). The
+**FIXED** (adea5765, soundness half of sprint #134, G04-b). The
 copy witness `initializeWithCopy(dest, src, T)` returns `dest`. When
 the tracer proved the copy filled the caller's indirect result, it kept
 x0 as an opaque call result, so a later call that received the
