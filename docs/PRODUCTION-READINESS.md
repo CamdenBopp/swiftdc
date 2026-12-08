@@ -1719,7 +1719,7 @@ Verified: `aStateACallLeftInX1IsNoIncomingRegisterIfPresent` (-O,
 
 ## 2026-12-08: every one-register SIMD vector places the formals after it
 
-**FIXED** (this commit; sprint #121's remainder, L09-a, and the
+**FIXED** (fce91b43; sprint #121's remainder, L09-a, and the
 placement half of #125). The `.oneVector` lowering listed only
 `SIMD2<Float>`. Measured in IR, SIMD3<Float> and SIMD4<Float> are
 `<4 x float>`, SIMD2<Double> `<2 x double>` and SIMD4<Int32> `<4 x
