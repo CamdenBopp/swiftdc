@@ -149,8 +149,14 @@ enum SwiftLowering: Equatable, Sendable {
 
     /// Frozen SIMD types that travel in one vector register at every
     /// optimization level (measured: `afterFloat(_: SIMD2<Float>, _: Float)`
-    /// reads the vector in v0 and the Float in s1).
-    private static let vectors: Set<String> = ["Swift.SIMD2<Swift.Float>"]
+    /// reads the vector in v0 and the Float in s1). IRGen's signatures
+    /// give each one 64- or 128-bit vector: SIMD3<Float> is `<4 x float>`,
+    /// its padding lane no source lane. SIMD8<Float> and SIMD3<Double> are
+    /// two (`<4 x float>, <4 x float>`), and are not listed.
+    private static let vectors: Set<String> = [
+        "Swift.SIMD2<Swift.Float>", "Swift.SIMD3<Swift.Float>", "Swift.SIMD4<Swift.Float>",
+        "Swift.SIMD2<Swift.Double>", "Swift.SIMD4<Swift.Int32>",
+    ]
     private static let floats: Set<String> = [
         "Swift.Double", "Swift.Float", "Swift.Float16", "Swift.Float32", "Swift.Float64",
         "Swift.CGFloat", "CoreGraphics.CGFloat",

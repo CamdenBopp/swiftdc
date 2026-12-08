@@ -35,14 +35,31 @@ func theFormalsAfterASIMD2FloatArePlacedIfPresent(path: String) async throws {
     }
 }
 
-/// No lane is the vector, and the vector is never a scalar result; a
-/// SIMD4<Float> is not claimed.
+/// One q register each: SIMD3<Float> (`<4 x float>`, its padding lane no
+/// source lane), SIMD4<Float>, SIMD2<Double> and SIMD4<Int32>. The Double
+/// after it is d1. Unplaced, each read `return ?`.
+@Test(arguments: simdTwoImages)
+func theFormalsAfterAOneRegisterVectorArePlacedIfPresent(path: String) async throws {
+    let osize = path.hasSuffix("Osize.dylib")
+    for (name, constant) in [("triple(", "3.0"), ("wide(", "4.0"), ("pairD(", "5.0"), ("ints(", "6.0")] {
+        guard let text = try await structured(name, in: path) else { return }
+        // -Osize outlines the multiply.
+        let truth = osize ? "OUTLINED_FUNCTION_0(\(constant), arg1)" : "return (arg1 * \(constant))"
+        #expect(text.contains(truth), Comment(rawValue: text))
+    }
+    guard let four = try await structured("four(", in: path) else { return }
+    #expect(four.contains("arg1"), Comment(rawValue: four))
+}
+
+/// No lane is the vector, and the vector is never a scalar result. A
+/// SIMD8<Float> or SIMD3<Double> takes two q registers and is not claimed.
 @Test(arguments: simdTwoImages)
 func aSIMD2FloatIsNeverAScalarIfPresent(path: String) async throws {
     guard let lane = try await structured("lane0(", in: path),
           let made = try await structured("makePair(", in: path),
-          let four = try await structured("four(", in: path) else { return }
-    for text in [lane, made, four] {
+          let eight = try await structured("eight(", in: path),
+          let threeD = try await structured("threeD(", in: path) else { return }
+    for text in [lane, made, eight, threeD] {
         #expect(text.contains("return ?"), Comment(rawValue: text))
         #expect(!text.contains("arg0") && !text.contains("arg1"), Comment(rawValue: text))
     }
@@ -51,6 +68,8 @@ func aSIMD2FloatIsNeverAScalarIfPresent(path: String) async throws {
 /// The classification on its own: one vector register, not a float.
 @Test func aSIMD2FloatLowersToOneVectorRegister() {
     #expect(SwiftLowering.of("Swift.SIMD2<Swift.Float>") == .oneVector)
-    #expect(SwiftLowering.of("Swift.SIMD4<Swift.Float>") == .unknown)
+    #expect(SwiftLowering.of("Swift.SIMD3<Swift.Float>") == .oneVector)
+    #expect(SwiftLowering.of("Swift.SIMD8<Swift.Float>") == .unknown)
+    #expect(SwiftLowering.of("Swift.SIMD3<Swift.Double>") == .unknown)
     #expect(SwiftLowering.of("Swift.Float") == .oneFloat)
 }

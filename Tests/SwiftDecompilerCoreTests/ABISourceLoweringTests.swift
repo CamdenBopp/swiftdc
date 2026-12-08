@@ -461,7 +461,9 @@ struct ABISourceLoweringTests {
     // and d0, so 2.0 is d1; Pt takes d0 and d1, so k is x0.
     #expect(try text("callMix").contains("return StructArgs.fMix(?, 2.0)"))
     #expect(try text("callPt").contains("return StructArgs.fPt(?, arg1)"))
-    #expect(try text("callSIMD").contains("return StructArgs.fSIMD(?, ?)"))
+    // A SIMD4<Float> is one q register, so k after it is x0, untouched
+    // from the caller's own k (`ldr q0, …; b fSIMD`).
+    #expect(try text("callSIMD").contains("return StructArgs.fSIMD(?, arg0)"))
     #expect(try text("callLead").contains("return StructArgs.fLead(arg0, ?)"))
     // A value type's method: its formal is unplaced, and `self`'s two
     // Doubles follow it in d1 and d2: the caller's own `p`, whose fields

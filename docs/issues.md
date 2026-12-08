@@ -63,7 +63,7 @@ Ranked order from the triage, for the items still listed: s19-1, TASKPRIO, s15-2
 - s13-3 (old): mutating call receiver lost when x20 was set before an intervening call (-Onone localBig `twice(3)`). [open, reported by a sweep, not reproduced by the integrator]
 - RESUMEPARENT (s04-2, s03-3, s02-3; top async root cause): the context's ResumeParent slot (+8, seeded ValueTracking ~1538) is cleared by any unknown store or a call given a context pointer (swift_beginAccess on x22+0x10, swift_allocError payload store, swift_dynamicCast), so the async return becomes `indirect_jump(?)` and sibling exits `machine_return()`. Header words +0/+8 are never written after entry. [open, reproduced in the 2026-12-03 sweep]
 - WRITEBACK (s04-3, s03-4): `applyWriteback` (~8139) has no async-context case: -Onone `str x9,[x8,#0x10]!` loses the parent; every -Onone try-await resume loses both exits. [open, reported by a sweep, not reproduced by the integrator]
-- s16-2: whole-image run drops the return of a signatureless C function whose result an in-image caller reads (`_tri` "no statement recovered" while `_lone`, identical, renders its return); Disassembler ~16383 resultEvidence gate. [open, reported by a sweep, not reproduced by the integrator]
+- s16-2: whole-image run drops the return of a signatureless C function whose result an in-image caller reads (`_tri` "no statement recovered" while `_lone`, identical, renders its return); Disassembler ~16383 resultEvidence gate. [open, reported by a sweep; reproduced by the sprint #129 agent 2026-12-08 on e0b11b39: `_t3` renders "no statement recovered" whole-image and `return // x0 = (arg0 - (arg2 * arg1))` with `-f`. Its mechanism: `CalleeRegisterSummary.resultReads` adds x21 at a caller's `ret` that never wrote it, so `callerProvenResults` proves nothing while `resultEvidence` is true and disables `unprovenResultEligible` (~18257). A caller that writes x21 first renders the return. Repros in the agent's `agents/sprint129/` libplain2/3 and `librec_O2` rec_f/rec_big]
 - OSIZEASYNC-hop (s05-2): -Osize hop through an outlined `mov x1,#0; mov x2,#0; b swift_task_switch` helper fails the hop proof. [open, reported by a sweep, not reproduced by the integrator]
 - ASYNCSTORE (s01-4, also regression agent's sumStream): async frame stores other than the narrow update shape are dropped as spills (`for await v in g { s &+= v }`, `last = v`, csel max); `asyncFrameUpdate` ~10114. [open, reported by a sweep, not reproduced by the integrator]
 - s08-4: `self = next` in a mutating enum method drops the getter call (`mem8[self] = w8`). [partly: unchanged]
@@ -88,7 +88,7 @@ Ranked order from the triage, for the items still listed: s19-1, TASKPRIO, s15-2
 - s16-4: store with extended register offset (`str w2, [x0, w1, sxtw #2]`) not rendered. [open, reported by a sweep, not reproduced by the integrator]
 - s16-5/s14-6/s18-6: `?` replaces part of an exit lab proves (render path). [open, reported by a sweep, not reproduced by the integrator]
 - s16-6: function-pointer argument call target `?` though lab has arg0. [open, reported by a sweep, not reproduced by the integrator]
-- s16-7/s19-5: in-image data symbols not used to name memory; writable-global loads unrendered. [open, reported by a sweep, not reproduced by the integrator]
+- s16-7/s19-5: in-image data symbols not used to name memory; writable-global loads unrendered. [open, reported by a sweep; seen by the sprint #129 agent 2026-12-08 on e0b11b39: `mem64[0x4010] = arg0` for `_zsink`, `mem64[0x4000 + 0x8]` for static `_ssink`]
 - s05-5: await of a same-image generic through its AFP record unresolved. [open, reported by a sweep, not reproduced by the integrator]
 - s17-3: stored properties of NSObject-subclass Swift classes never named (`Wvd` field-offset globals not mapped; register-indexed load `[x19, x20]`). [open, reported by a sweep, not reproduced by the integrator]
 - s17-5: ObjC constant literals (__objc_arrayobj/intobj/dictobj/doubleobj) as raw addresses [open, reported by a sweep, not reproduced by the integrator]. A returned `@YES` reads `return ?` (`_flReturnYes` in `libObjCLiteralBoolean.Os.dylib`) [open, seen 2026-12-05]. Boxed BOOL arguments are fixed, see fixed.md.
@@ -112,7 +112,7 @@ Ranked order from the triage, for the items still listed: s19-1, TASKPRIO, s15-2
 ### Needs a decision, not a fix
 
 - s17-side: a C function without a signature numbers argN by integer register (skipping a double), Swift by formal position; `[NSString stringWithFormat:@"%f %d %@", ?, arg0, arg1]` where arg0 is the second source parameter. [open, reported by a sweep, not reproduced by the integrator]
-- s13-1: an unproved stored value renders as the storing register (`mem64[arg0 + 0x10] = x8` twice for two values, Disassembler.swift ~16735 `register ?? "?"`, deliberate). Reads as equal values; `?` would be safer. [open, reported by a sweep, not reproduced by the integrator]
+- s13-1: an unproved stored value renders as the storing register (`mem64[arg0 + 0x10] = x8` twice for two values, Disassembler.swift ~16735 `register ?? "?"`, deliberate). Reads as equal values; `?` would be safer. [open, reported by a sweep; seen by the sprint #129 agent 2026-12-08 on e0b11b39: an unbound `rec_pp(…)` result stored as `mem64[0x4000] = x0`]
 - s18-4: switch lowered to a lookup table in __TEXT,__const (`ldr x0, [x8, x0, lsl #3]`) renders `return ?`; values provable. [open, reported by a sweep, not reproduced by the integrator]
 - s18-5: Optional<Int> formals unseeded. [open, reported by a sweep, not reproduced by the integrator]
 - s18-6: render depth cap drops a subexpression lab has (`? >>ˢ 56`). [open, reported by a sweep, not reproduced by the integrator]
@@ -160,6 +160,29 @@ Ranked order from the triage, for the items still listed: s19-1, TASKPRIO, s15-2
   caller cannot prove the release is the last (the callee may retain).
   A missing effect, not a wrong one; any fix needs a rule for when a
   release can run a deinit. Status: open.
+- **c-tail-call-return** (sprint #129 agent, 2026-12-08, e0b11b39): a
+  Swift -O/-Osize tail call to a C function (`b stub`) renders `rec_f(…)`
+  with no `return`, where -Onone's `bl; ret` renders `return rec_f(…)`;
+  the same for SDK callees. `scalarTailReturnSites` (~8436) wants a Swift
+  callee with a proven result type. An omission. Status: open.
+- **cfstring-optional-entry-seeds** (sprint #129 agent, 2026-12-08,
+  e0b11b39): `r1(_ s: CFString, _ x: Int) -> CFString?` and `swSub` get
+  `entry none`, while `cfp(CFString, Int) -> Int` is seeded. Not root
+  caused. Status: open, not reproduced by the integrator.
+- **unknown-x0-diagnostics** (sprint #129 agent, 2026-12-08): an unknown
+  x0 reads "no statement recovered" in one function and `return // x0 =
+  ?` in another; `rec_m` (returns `long`) claims `d0 = ?`. Status: open.
+- **evolution-setter-witness-value** (sprint #122 agent, 2026-12-08,
+  e0b11b39): in a library-evolution build the named generic witness path
+  drops a setter's new value. `setW` renders `R.w.setter witness for
+  A(self: arg0, …)` although `mov w0, #9` precedes the `blr`; the
+  index fallback shows the 9. Likely cause: the signature `R.w.setter :
+  Swift.Int` has no parameter list. An omission, nothing invented.
+  Reproduced on the agent's fixture only. Status: open.
+- **witness-init-label** (sprint #122 agent, 2026-12-08, e0b11b39):
+  cosmetic. The index fallback labels an init `R requirement 2 (init,
+  static)` (its flags have the instance bit clear) while the named path
+  prints `R.init(seed:)`. Accurate to the flags. Status: open.
 - **coro-null-allocator-sp** (sprint #141 agent, 2026-12-08, 4a67aa26):
   with `-enable-arm64-corocc`, a coroutine ramp entered with x23 = 0
   returns without restoring sp (`cbz x23; …; ldp x29, x30, [x29];

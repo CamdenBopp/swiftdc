@@ -11,6 +11,61 @@ Each entry says: the id and where it came from, when it started, what was
 reproduced and on which binary, the change so far and the files it
 touches, what has been verified, and what is left.
 
+## Sprints #128 and #129: reproduction agents, dispatched 2026-12-08
+
+- Read-only agents on e0b11b39, outputs in `agents/sprint128/` and
+  `sprint129/` in the scratchpad.
+- #128 (F07-c), reported 2026-12-08: WRONG, a soundness defect.
+  `Pseudo.swift` printed `super` for every objc_msgSendSuper(2) call
+  whatever its pair held: a legacy `{self, Sub}` (Sub's own method), a
+  Super2 `{self, Base}` (the grand-super's), `{other, Root}` and a plain
+  C function all rendered `[super mark]`. Reproduced on my fixture
+  `objc_super_pair.m` at -O0/-O2/-Os. Fix in progress: a
+  `provesObjCSuperSend` fact (Super2, self, the owner's superref, the
+  metaclass's in a class method); any other pair renders as the call.
+  Files: ValueTracking.swift, Disassembler.swift, Pseudo.swift,
+  Structurer.swift, SmokeTests, ObjCSuperPairTests, build.sh.
+- #129 (L10-a), reported 2026-12-08: DECLINE ONLY. Every value named at
+  a small C record crossing matches the instructions (`rec_q` fields,
+  `rec_callq`'s packed word, `rec_big`'s copy address); the rest is `?`,
+  `…` or `(…)`. The target is real: 328 SDK C prototypes have a struct
+  (`s`) parameter before others (mostly CFRange), and every parameter
+  after it reads `?`. Fix sketch: the prototype generator codes a
+  non-HFA record of at most 16 bytes by word count, and
+  `cPrototypeLayout` gives it that many x registers (the
+  `ObjCArgumentABI.placements` composite rule). Side findings went to
+  issues.md (s16-2 reproduced, c-tail-call-return,
+  cfstring-optional-entry-seeds, unknown-x0-diagnostics).
+
+## Sprints #122, #123 and #125: reproduction agents, dispatched 2026-12-08
+
+- Read-only agents on e0b11b39 (binary `agents/swiftdc` in the
+  scratchpad), outputs in `agents/sprint122/`, `sprint123/` and
+  `sprint125/`.
+- #122 (G03-a), reported 2026-12-08: NO TARGET. It shipped in 3fcd31d5.
+  Every rendered requirement index equals the loaded word minus one
+  (`callB` `[x3,#0x18]` requirement 2, `setW` `[x2,#0x28]` requirement
+  4, `staticGet` requirement 6) at three levels; inherited slots (#126),
+  superclass, @objc or Hashable tables ahead, associated conformances
+  and -Osize outlined calls decline. Two side findings went to
+  issues.md (evolution-setter-witness-value, witness-init-label).
+- #123 (A07-e), reported 2026-12-08: DECLINE ONLY. Immediate
+  `withChecked/UnsafeContinuation` resumes at three levels: the
+  post-await funclet renders `sink(?)` and `return ?` (the result
+  buffer load is not claimed), the stored-continuation case renders
+  alike, and `swift_continuation_init/resume/await` and the throwing
+  resume and error paths render on the right sides of their branches.
+- #125 (L09-b), reported 2026-12-08: DECLINE ONLY on e0b11b39. A
+  SIMD3<Float> was `.unknown`, so nothing after it was placed; the
+  FieldMap declines past it (`typeDescriptorNotFound("Swift.SIMD3")`),
+  and the raw offsets use the true 16-byte stride (`V.k` at +0x10, `U.b`
+  at +0x20, a class `k` at +0x20). No padding lane is ever named. The
+  one-register SIMD extension (fixed.md) places the formals after it.
+- #127 (A07-f), checked 2026-12-08 from the #123 agent's `storeLater`:
+  DECLINE ONLY. A continuation stored in a global and resumed later
+  renders the same `sink(?)` and `return ?` as the inline case, and
+  the inline case claims no result, so there is no result to join.
+
 ## Sprints #118, #119 and #121: reproduction agents, dispatched 2026-12-08
 
 - Read-only agents on 8fa51a43 (binary `agents/swiftdc` in the

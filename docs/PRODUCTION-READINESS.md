@@ -1716,6 +1716,38 @@ instructions over 5,144 renders.
 Verified: `aStateACallLeftInX1IsNoIncomingRegisterIfPresent` (-O,
 -Osize); returning the name again, Tools/mutate.py saw it red. Suite
 2,942 passed (SWIFTDC_REQUIRE_FIXTURES=1).
+
+## 2026-12-08: every one-register SIMD vector places the formals after it
+
+**FIXED** (this commit; sprint #121's remainder, L09-a, and the
+placement half of #125). The `.oneVector` lowering listed only
+`SIMD2<Float>`. Measured in IR, SIMD3<Float> and SIMD4<Float> are
+`<4 x float>`, SIMD2<Double> `<2 x double>` and SIMD4<Int32> `<4 x
+i32>`: each one q register. SIMD8<Float> and SIMD3<Double> take two.
+The four one-register types are now listed; the two-register ones stay
+`.unknown`. simdtwo.swift `triple`, `wide`, `pairD` and `ints` (`d *
+3.0` … `6.0` after the vector) read `return ?` and now read `return
+(arg1 * 3.0)` and so on, and -Osize's outlined `OUTLINED_FUNCTION_0(3.0,
+?)` reads `(3.0, arg1)`. SIMD3's padding lane is no source lane, and no
+lane is named: the vector itself still seeds nothing.
+
+Blast radius against 59fde19d's binary: 32 structured lines in 4 files.
+Three are libSIMDTwo at three levels (the four new functions and `four`,
+`return (5 * arg1)` at -Onone, `(arg1 + (arg1 << 2))` at -O). The fourth
+is libStructArgs `callSIMD`, `fSIMD(?, ?)` to `fSIMD(?, arg0)`: the
+caller loads the SIMD4 constant into q0 and leaves its own k in x0
+(`ldr q0, …; b fSIMD`), so k is arg0. ABISourceLoweringTests pinned the
+old decline and now pins `arg0`. Cost -0.01% instructions over 5,156
+renders.
+
+Verified: `theFormalsAfterAOneRegisterVectorArePlacedIfPresent` (three
+levels), `aSIMD2FloatIsNeverAScalarIfPresent` (now with the SIMD8<Float>
+and SIMD3<Double> controls `eight` and `threeD`),
+`aSIMD2FloatLowersToOneVectorRegister`. Six mutations killed by
+Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
+added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
+`callSIMD` expectation failed, then updated and its file rerun green.
+
 ## 2026-12-07: a call to another function's closure names its owner
 
 **FIXED** (96cdfba5; sweep item s07-2, the own-name form).
