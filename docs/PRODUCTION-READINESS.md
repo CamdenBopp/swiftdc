@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-08: a coroutine ramp's exit is a yield, not a return
 
-**FIXED** (this commit; sprint #158, M06-a). A `yield_once` accessor
+**FIXED** (73a8eaaf; sprint #158, M06-a). A `yield_once` accessor
 (`_read`, `_modify`, `read`, `modify`) is split into a ramp and resume
 funclets. The ramp's `ret` hands back x0, the resume funclet, and x1,
 the yielded value: the accessor has not finished. swiftdc read it as a

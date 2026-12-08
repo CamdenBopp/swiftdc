@@ -13,9 +13,7 @@ touches, what has been verified, and what is left.
 
 ## #158, #170, #166 and unread-formal-stale-argument, started 2026-12-08
 
-- #158 (M06-a, coroutine-ramp-return): change in Disassembler.swift,
-  Structurer.swift, coroutineramp.swift, CoroutineRampTests.swift; 8
-  mutations killed; suite and blast radius running against 511c464c.
+- #158 (M06-a): LANDED 2026-12-08 (see fixed.md).
 - #170 (M08-b, dynamic-replacement-receiver-dropped): reproduced on
   511c464c (`return DynRepl.Holder.value()` for a `dynamic` method whose
   replacement reads self). The receiver gate no longer trusts a body that

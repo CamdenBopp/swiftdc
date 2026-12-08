@@ -166,7 +166,7 @@ Ranked order from the triage, for the items still listed: s19-1, TASKPRIO, s15-2
   for flags set inside an -Osize outlined helper. [open]
 
 - **coroutine-ramp-return** (found 2026-12-08 by the sprint #158 agent;
-  soundness): fixed in this commit for every ramp that ends in `ret`.
+  soundness): fixed in 73a8eaaf for every ramp that ends in `ret`.
   Remainder, completeness: at -Osize a ramp that leaves by a tail branch
   to an outlined epilogue (`Pair.pick.modify`, `scaled.modify`) ends on
   that call with no yield (`coroutineramp.swift`). [open]
