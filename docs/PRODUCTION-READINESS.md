@@ -1658,7 +1658,7 @@ was removed. Suite 2,938 passed (SWIFTDC_REQUIRE_FIXTURES=1).
 
 ## 2026-12-08: a SIMD2<Float> formal takes one vector register
 
-**FIXED** (this commit; sprint #121, L09-a). A `SIMD2<Float>` is one
+**FIXED** (5f7a97f9; sprint #121, L09-a). A `SIMD2<Float>` is one
 `<2 x float>` and travels whole in d0 (GenType.cpp's vector lowering;
 measured, `afterFloat(_: SIMD2<Float>, _: Float)` multiplies `s1` by
 lane 0 of v0). `SwiftLowering` had no case for it, so it was
