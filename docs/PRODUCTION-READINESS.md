@@ -1614,6 +1614,47 @@ the negation ignored, the no-payload type filter, always the admitted
 list, always the excluded list, all-or-none not declined, no cap on
 names, the joins swapped, a partly free byte accepted, a missing byte
 skipped. Suite 2,934 passed (SWIFTDC_REQUIRE_FIXTURES=1).
+
+## 2026-12-08: a stack-promoted object's release stays a statement
+
+**FIXED** (this commit; sprint #144, O02-b). Pseudocode hides
+retain/release as runtime bookkeeping, but the last release of an object
+runs its deinit, and a deinit can have effects. The compiler promotes an
+object to the stack (`swift_initStackObject`) only when it does not
+escape, so when the deinit is not inlined its effects happen in the
+`swift_release` that ends the object's life. Hidden, they vanished:
+stackrelease.swift `scoped()` at -O read `note(1)`,
+`swift_initStackObject(…)`, `touch()`, `note(3)`, the deinit's `note(2)`
+gone. A `swift_release` whose argument is the result of libswiftCore's
+own `swift_initStackObject` in the same function now stays, in place,
+and binds the object: `let r0 = swift_initStackObject(…)` …
+`swift_release(r0)`. A same-named function from another library proves
+nothing (its binding is checked through the import, since the provider
+table built from C declarations does not list this entry point). A heap
+object's release stays hidden: the caller cannot prove it is the last
+(issues.md sprint-144-heap-release).
+
+Blast radius against 087b501c's binary: 48 structured lines in 9 files,
+each a stack object's release now shown and checked in address order
+against the listing. libStackRelease -O and -Osize and
+libStackReleaseCore (new). libThinSelf -O `drive`: a release of r0
+after `Wrap.eaten`. libCallerFrameAlias -Osize
+`entryPointerReferenceOracle`: the PointerBox release after the call
+that uses it. libImportedReceiver -O and -Osize `spanningFieldOracle`:
+the stack arrays' releases (0x1fd8, 0x2048, 0x2090). libOrderedReceiver
+-O and -Osize `drive`: `swift_release(r8)` after `Linked.held(…, r8,
+…)`. The rest is binding numbers shifted by the new `let r0`. Cost
++0.07% instructions over 5,132 renders.
+
+Verified: `aStackObjectsReleaseStaysAStatementIfPresent` (-O, -Osize),
+`otherReleasesStayHiddenIfPresent` (three levels),
+`onlyLibswiftCoresStackObjectKeepsItsReleasesIfPresent` (a retain and
+two releases of the real entry point's object, a heap control, a fake
+provider). Six mutations killed by Tools/mutate.py: Pseudo hides it
+anyway, enrichment treats it as noise, the fact never set, any callee
+taken for a release, any import taken for the entry point, any library
+taken for its provider. A redundant control-flow guard that survived
+was removed. Suite 2,938 passed (SWIFTDC_REQUIRE_FIXTURES=1).
 ## 2026-12-07: a call to another function's closure names its owner
 
 **FIXED** (96cdfba5; sweep item s07-2, the own-name form).

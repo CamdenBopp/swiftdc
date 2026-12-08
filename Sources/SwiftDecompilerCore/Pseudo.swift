@@ -1489,7 +1489,8 @@ public extension DisassembledFunction {
         // point by its identity contract, anything else by its binding.
         // An in-image `swift_endAccess` that wrote a field was hidden.
         let bound = isARCReferenceHelper(callee) ? insn.facts.arcIdentityContract : insn.facts.namedABIContract
-        return bound && isRuntimeNoise(callee)
+        // A release that can run a deinit is a statement (O02-b).
+        return bound && isRuntimeNoise(callee) && !insn.facts.releasesStackObject
     }
 
     static func isRuntimeNoise(_ callee: String) -> Bool {

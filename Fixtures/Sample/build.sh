@@ -2269,3 +2269,15 @@ for level in Onone O Osize; do
     $SWIFTC -parse-as-library -$level -emit-library -module-name Repro reabstractionname.swift \
         -o libReabstractionName.$level.dylib
 done
+
+echo "==> a stack-promoted object's last release runs its deinit (stackrelease.swift, -Onone, -O and -Osize)"
+for level in Onone O Osize; do
+    $SWIFTC -parse-as-library -$level -emit-library -module-name StackRelease stackrelease.swift \
+        -o libStackRelease.$level.dylib
+done
+
+echo "==> a release of libswiftCore's swift_initStackObject result, beside a library that only shares its name (stackreleaseclient.c, stackreleasefake.c, clang -O1)"
+$CLANG -O1 -dynamiclib stackreleasefake.c -install_name @rpath/libStackReleaseFake.dylib -o libStackReleaseFake.dylib
+$CLANG -O1 -dynamiclib stackreleaseclient.c -L"$(xcrun --show-sdk-path)/usr/lib/swift" -lswiftCore -o libStackReleaseCore.dylib
+$CLANG -O1 -dynamiclib stackreleaseclientfake.c -L. -lStackReleaseFake -L"$(xcrun --show-sdk-path)/usr/lib/swift" -lswiftCore \
+    -o libStackReleaseFakeClient.dylib

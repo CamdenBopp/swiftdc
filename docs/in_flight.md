@@ -11,6 +11,42 @@ Each entry says: the id and where it came from, when it started, what was
 reproduced and on which binary, the change so far and the files it
 touches, what has been verified, and what is left.
 
+## Sprints #138, #141 and #144: reproduction agents, dispatched 2026-12-08
+
+- Read-only agents on 4a67aa26 (binary `agents/swiftdc` in the
+  scratchpad), outputs in `agents/sprint138/`, `sprint141/` and
+  `sprint144/`. The three soundness cards (G04-c, M02-b, O02-b) jump
+  the queue.
+- #138 (G04-c), reported 2026-12-08: NO TARGET. Fixture
+  `agents/sprint138/repro138.swift` (moveInitialize, moveUpdate,
+  reinitialize after a take, `consume` of a generic, a field swap) at
+  three levels: no moved-from source is read as a value. A frame
+  address passed to a witness escapes (`forgetEscapedFrame`,
+  ValueTracking.swift), and `copyWitnessInitializesResult` records only
+  an opaque result. -Onone `consumeGeneric`'s `initializeWithCopy(?,
+  buffer1)` is the lost spilled x8 destination, #134's gap. Checked by
+  re-rendering `consumeGeneric` and `swapFields`.
+- #141 (M02-b), reported 2026-12-08: NO TARGET. Fixtures in
+  `agents/sprint141/` (`yielding borrow`/`mutate`, `_read`/`_modify`, an
+  async caller), three levels, with and without
+  `-enable-arm64-corocc`: 12 images. The coroutine allocator rides in
+  x23 and holds only a global allocator record, null or the incoming
+  x23, as GenCoro.cpp's `emitYieldOnce2CoroutineAllocator` returns;
+  never a frame address, so leaving x23 out of `callInputs`
+  (CalleeRegisterSummary.swift) drops no alias. Every caller renders
+  `return ?`. Found in passing, not reproduced as a wrong render: with
+  corocc a ramp entered with x23 = 0 returns without restoring sp.
+- #144 (O02-b), reported 2026-12-08: REPRODUCED at -O and -Osize. A
+  stack-promoted object's last `swift_release` runs its deinit, and the
+  release was hidden as bookkeeping: `use()` read `log(1)`, `consume`,
+  `log(3)`, the deinit's `log(2)` gone. The change keeps a release of
+  a bound `swift_initStackObject` result as a statement, bound as
+  `swift_release(r0)` (Disassembler.swift `stackObjectReleaseSites`,
+  `releasesStackObject`; Pseudo.swift `isRuntimeNoise`). Fixtures
+  stackrelease.swift and stackreleaseclient.c (with a same-named fake
+  provider). LANDED 2026-12-08 (see fixed.md); the heap release is
+  issues.md sprint-144-heap-release.
+
 ## Sprints #115, #116 and #117: reproduction agents, dispatched 2026-12-06
 
 - Read-only agents on 90d98d45 (binary `agents/swiftdc`), outputs in

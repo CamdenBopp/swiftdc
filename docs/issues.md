@@ -152,6 +152,20 @@ Ranked order from the triage, for the items still listed: s19-1, TASKPRIO, s15-2
   (`--probe-summary` already counts declines and limits), each with a
   fixture that breaks it. Completeness and diagnostics. Status: not
   started, not reproduced.
+- **sprint-144-heap-release** (sprint #144 agent, 2026-12-08, 4a67aa26):
+  a heap object's release stays hidden as bookkeeping even when it can
+  be the last and run a side-effecting deinit: -Onone stackrelease.swift
+  `scoped()` reads `note(1)`, `__allocating_init`, `touch(r0)`,
+  `note(3)`, the deinit's `note(2)` hidden in a `swift_release`. The
+  caller cannot prove the release is the last (the callee may retain).
+  A missing effect, not a wrong one; any fix needs a rule for when a
+  release can run a deinit. Status: open.
+- **coro-null-allocator-sp** (sprint #141 agent, 2026-12-08, 4a67aa26):
+  with `-enable-arm64-corocc`, a coroutine ramp entered with x23 = 0
+  returns without restoring sp (`cbz x23; …; ldp x29, x30, [x29];
+  ret`); swiftdc models sp as unchanged across the call. The callers
+  seen address locals through x29, so no wrong render was found. Not
+  reproduced. Status: open.
 - **sprint-116-onone** (sprint #116 agent, 2026-12-06, 90d98d45; seen
   again on my fixture at d52abb7e): at -Onone `either<T>` (two copy
   sites, one per branch) reads `return ?`; `afterCheck`'s error-edge

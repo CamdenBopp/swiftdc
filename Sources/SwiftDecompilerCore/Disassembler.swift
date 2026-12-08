@@ -229,6 +229,10 @@ public struct Instruction: Sendable {
         /// The exact call target was resolved to an ARC entry point in its
         /// runtime image. A matching symbol spelling alone proves no contract.
         public var arcIdentityContract: Bool = false
+        /// A `swift_release` of the result of a bound `swift_initStackObject`
+        /// in this function: it can be the object's last release and run its
+        /// deinit, so it is no bookkeeping.
+        var releasesStackObject: Bool = false
         /// The exact target has a known ABI without a Swift error result.
         /// This is not a source arity, result-bank or general effect proof.
         var nonThrowingABIContract: Bool = false
@@ -13469,6 +13473,28 @@ public struct Disassembler: Sendable {
             }
         }
 
+        // The bound `swift_initStackObject` calls: the compiler promotes an
+        // object to the stack only when it does not escape, so a release of
+        // one can be its last and run its deinit (O02-b).
+        // Bound means libswiftCore's own: the provider table, built from C
+        // declarations, does not list this runtime entry point.
+        let stackObjectSites = Set(function.instructions.lazy.filter { insn in
+            guard let imported = insn.branchTarget.flatMap({ resolver.importedFunction(at: $0) }) else { return false }
+            return imported.rawSymbol == "_swift_initStackObject"
+                && ["/usr/lib/swift/libswiftCore.dylib", "@rpath/libswiftCore.dylib"].contains(imported.libraryName)
+        }.map(\.address))
+        // The releases of those objects: each stays a statement, and the
+        // object it releases is bound as any shown call's argument is.
+        // (Hiding a release needs its ARC binding, checked where it hides.)
+        var stackObjectReleaseSites: Set<UInt64> = []
+        if !stackObjectSites.isEmpty {
+            for (address, callee) in calleeByAddress where callee == "swift_release" {
+                if case .callResult(let made)? = sites[address]?.arguments.first, stackObjectSites.contains(made) {
+                    stackObjectReleaseSites.insert(address)
+                }
+            }
+        }
+
         // Missing body summaries and demangled names are not external ABI
         // proof. Both receiver consumers use the same exact loader binding.
         var importedStringReceiverSites: Set<UInt64> = []
@@ -14206,6 +14232,7 @@ public struct Disassembler: Sendable {
         }
         func isRuntimeNoise(_ callee: String, at address: UInt64) -> Bool {
             !unprovenARCSites.contains(address) && DisassembledFunction.isRuntimeNoise(callee)
+                && !stackObjectReleaseSites.contains(address)
         }
 
         var argumentsByAddress: [UInt64: [AbstractValue]] = [:]
@@ -19183,6 +19210,11 @@ public struct Disassembler: Sendable {
                 facts.loopEntryDeclarations = declarations
                 sourceNotes.append("loop-entry: \(declarations.joined(separator: " | "))")
             }
+
+            // A release of a stack-promoted object can run its deinit, and
+            // hidden it took the deinit's effects with it: `log(2)` between
+            // `consume(x)` and `log(3)` vanished. It stays a statement.
+            if stackObjectReleaseSites.contains(insn.address) { facts.releasesStackObject = true }
 
             if directObjCSites.contains(insn.address) {
                 facts.isDirectObjCMethod = true
