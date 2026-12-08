@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-08: a resilient super call names its method
 
-**FIXED** (this commit; sprint #136, F04-b). A super call into a class
+**FIXED** (3b1f0317; sprint #136, F04-b). A super call into a class
 built with library evolution cannot use a vtable offset. It calls
 `type metadata accessor for Base`, loads the method's descriptor, asks
 `method lookup function for Base`, and calls what that returns with
