@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-08: class-method super through metaclasses is guarded
 
-**FIXED** (this commit, tests only; sprint #132, F07-d). The
+**FIXED** (500a05bb, tests only; sprint #132, F07-d). The
 behaviour shipped with #128 (4af7218c): a class method's super pair is
 proven only by its owner's metaclass superref, an instance method's only
 by its class superref. Checked on objc_super_meta.m (-O2): `+[MetaSub
