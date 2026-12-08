@@ -1542,7 +1542,7 @@ the check removed, Tools/mutate.py saw both red. Suite 2,930 passed
 
 ## 2026-12-07: a masked compare of an enum's tag lists its cases
 
-**FIXED** (this commit; issues.md enum-tag-bit-test, found while fixing
+**FIXED** (54768992; issues.md enum-tag-bit-test, found while fixing
 s08-1). A switch over cases whose tags differ only in low bits lowers to
 a masked compare: `case .w8, .w9` of a ten-case enum is `and w8, w0,
 #0xfe; cmp w8, #8`, which read `((arg0 & 254) == 8)`, a number a reader
