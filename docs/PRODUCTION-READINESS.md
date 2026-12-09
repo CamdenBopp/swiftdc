@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-09: a store through an `mrs` destination names the system register
 
-**FIXED** (this commit; found by the sprint #174 agent). The tracer does
+**FIXED** (d17b147f; found by the sprint #174 agent). The tracer does
 not model `mrs`, so a register it writes holds an unknown value, and a
 store through it printed the raw register name. Where a condition above
 had bound that name to another value, the render was false: the iOS 12
