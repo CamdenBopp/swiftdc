@@ -130,12 +130,6 @@ Ranked order from the triage, for the items still listed: s19-1, TASKPRIO, s15-2
   (`~/src-deps/MachOSwiftSection-fork`), not pushed: the push needs the
   owner's approval. [open, reproduced 2026-12-09 on 6c526475,
   `agents/sprint184/`]
-- **forwarder-stale-x0** (sprint #187 agent; soundness, WRONG): -Osize
-  `callIt<T: P>(_ t: T) { make(t)() }` renders `partial apply forwarder
-  for closure #1 …(gclos.make(arg0))`: the call is laid out
-  positional(1), but the `() -> Int` forwarder's first act is `ldp x0,
-  x1, [x20, #0x10]`, overwriting x0 unread. [open, reproduced 2026-12-09
-  on 6c526475, `agents/sprint187/`]
 - **async-callee-arguments-unshown** (sprint #182 agent; completeness):
   an async callee's arguments render `?` even in a register: -O `keepOne`
   enters `child` with `mov x0, x20` (x20 = x1), rendered `child(?)`.

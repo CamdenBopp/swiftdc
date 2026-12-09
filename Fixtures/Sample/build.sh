@@ -2402,3 +2402,6 @@ $SWIFTC -O -enable-library-evolution -emit-library -module-name EmptyClass empty
 
 echo "==> value witnesses that return a value keep what x0 holds at a return (witnessreturn.swift, -O)"
 $SWIFTC -O -emit-library -module-name WitnessReturn witnessreturn.swift -o libWitnessReturn.dylib
+
+echo "==> a partial-apply forwarder takes only its closure's formals (forwarderformals.swift, -Osize)"
+$SWIFTC -Osize -emit-library -module-name ForwarderFormals forwarderformals.swift -o libForwarderFormals.Osize.dylib

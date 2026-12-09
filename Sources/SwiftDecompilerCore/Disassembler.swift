@@ -12723,6 +12723,15 @@ public struct Disassembler: Sendable {
         isPartialApplyForwarderName(function.analysisName ?? "")
     }
 
+    /// What a partial-apply forwarder's name forwards to, without the
+    /// `[merged ]partial apply forwarder for ` prefix.
+    static func forwardedFunctionName(_ name: String) -> String {
+        for prefix in ["merged partial apply forwarder for ", "partial apply forwarder for "] where name.hasPrefix(prefix) {
+            return String(name.dropFirst(prefix.count))
+        }
+        return name
+    }
+
     static func isPartialApplyForwarderName(_ name: String) -> Bool {
         let forwarder = "partial apply forwarder for "
         return name.hasPrefix(forwarder) || name.hasPrefix("merged " + forwarder)
@@ -14780,6 +14789,21 @@ public struct Disassembler: Sendable {
                Self.listsNoFormals(layoutName(at: address, callee: callee)) {
                 argumentsByAddress[address] = []
                 strategy = "no-parameters"
+                continue
+            }
+            // A partial-apply forwarder takes its closure's formals and
+            // nothing else: what the closure captured, and the generic
+            // bindings it needs, come from the context in x20. Its name
+            // ends with the enclosing function's signature, which laid it
+            // out: `make<T: P>(t)()` at -Osize read `partial apply
+            // forwarder for closure #1 () -> Swift.Int in make…(make(arg0))`,
+            // x0 left by `make`, which the forwarder overwrites unread
+            // (`ldp x0, x1, [x20, #0x10]`).
+            if let callee = calleeByAddress[address], Self.isPartialApplyForwarderName(callee),
+               case let closure = Self.forwardedFunctionName(callee),
+               DisassembledFunction.isLocalFunctionName(closure), Self.listsNoFormals(closure) {
+                argumentsByAddress[address] = []
+                strategy = "forwarder-no-formals"
                 continue
             }
             // A String's instance getter takes nothing but `self`, its two

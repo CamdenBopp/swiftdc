@@ -1748,6 +1748,33 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-09: a partial-apply forwarder takes only its closure's formals
+
+**FIXED** (this commit; found by the sprint #187 agent). A call to a
+partial-apply forwarder was laid out from its name, which ends with the
+enclosing function's signature. -Osize `callIt<T: P>(_ t: T) { make(t)()
+}` is `bl make; mov x20, x1; bl <forwarder>`, and the forwarder begins
+`ldp x0, x1, [x20, #0x10]`, overwriting x0 unread. It rendered `partial
+apply forwarder for closure #1 in make…(make(arg0))`, `make`'s result
+passed as an argument the closure does not take.
+
+A forwarder takes the closure's formals and nothing else: the captures
+and the generic bindings come from the context in x20. A forwarder
+(merged or not) whose closure's own signature lists no formals now takes
+no argument (`forwardedFunctionName`, strategy `forwarder-no-formals`).
+A closure with formals keeps its layout: `makeAdd(t)(5)` still reads
+`forwarder(5)`.
+
+Blast radius against 1d347d5f's binary: only libForwarderFormals (3
+structured lines: the call and `make(arg0)` on its own line). Cost
++0.09% instructions over 5,360 renders.
+
+Verified: `aForwarderOfAClosureWithNoFormalsTakesNoArgumentIfPresent`,
+`theForwardedNameDropsEitherPrefix`. Four mutations killed by
+Tools/mutate.py: the rule off, the formals unchecked, the `merged`
+prefix ignored, the whole name parsed. Suite 2,989 passed
+(SWIFTDC_REQUIRE_FIXTURES=1).
+
 ## 2026-12-09: a value witness that returns a value shows what x0 holds
 
 **FIXED** (1d347d5f; issues.md s14-1, reproduced by the sprint #181
