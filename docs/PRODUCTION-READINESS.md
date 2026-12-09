@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-09: interface prints a function's value generic parameter as a value
 
-**FIXED** (this commit; found by the sprint #184 agent). A value marker
+**FIXED** (dada0198; found by the sprint #184 agent). A value marker
 in a generic signature's mangling has two children, the parameter and
 its value type, each wrapped in a `type` node. MachOSwiftSection's
 printer read the value type as the parameter node's second child, found
