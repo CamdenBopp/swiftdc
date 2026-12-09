@@ -1748,6 +1748,42 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-09: a value witness that returns a value shows what x0 holds
+
+**FIXED** (this commit; issues.md s14-1, reproduced by the sprint #181
+agent). 36ba8db3's comment on a signatureless return (`return // x0 =
+…`) leaves out every Swift symbol, since a mangling names what it is.
+A value witness's mangling prints no signature, so its return read as
+void: `getEnumTagSinglePayload value witness for PO.Pair` (`add w0, w8,
+#1; ret` and `mov w0, #0; ret`) rendered a bare `return` on every path.
+Stripped, the same witness had the comment.
+
+The seven witnesses whose runtime signature returns a value
+(include/swift/ABI/ValueWitness.def: `initializeBufferWithCopyOfBuffer`,
+the four copy and take witnesses, `getEnumTag`,
+`getEnumTagSinglePayload`, merged or not) now keep it
+(`valueWitnessReturnsAValue`). The four that return nothing keep their
+bare `return`. The comment's other exclusions (x0 still the first
+argument, a call's result) are unchanged, so a copy witness returning
+its destination in x0 says nothing.
+
+Blast radius against 6c526475's binary: 350 files, 7,638 structured
+lines, all a bare `return` in one of the seven witnesses becoming
+`return // x0 = ?` (3,225) or `= 0` (557), plus 43 `// no statement
+recovered` lines that now read `return // d0 = ?` and the labels a
+repeated return now shares. Counted from the full renders, only those
+seven witness kinds changed; every other function's comment count is
+identical. Pseudo 3,213, listing 5,354, JSON 5,445 lines. Cost +0.01%
+instructions over 5,356 renders.
+
+Verified: `aValueWitnessThatReturnsAValueShowsItIfPresent`,
+`onlyTheValueWitnessesThatReturnSomethingQualify`. Four mutations killed
+by Tools/mutate.py: the exclusion kept, a void witness admitted, the
+`merged` prefix ignored, the suffix unchecked. Suite 2,987 run
+(SWIFTDC_REQUIRE_FIXTURES=1): 14 issues, all in
+`aFunctionWithASignatureGetsNoRegisterNoteIfPresent`, on value witnesses of libF4 the fix covers; it now exempts them,
+and its file reran green.
+
 ## 2026-12-09: a vtable call through a fieldless class parameter is named
 
 **FIXED** (6c526475; found by the sprint #179 agent's sync control). A

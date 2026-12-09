@@ -18631,7 +18631,9 @@ public struct Disassembler: Sendable {
         // call alone is no evidence of a result (every function ending in a
         // call leaves it), nor is an untouched first argument.
         let unprovenResultEligible = function.objcMethod == nil && functionReturnRegister == nil
-            && function.asyncFunclet == nil && !Self.isSwiftMangled(function.symbol)
+            && function.asyncFunclet == nil
+            && (!Self.isSwiftMangled(function.symbol)
+                || Self.valueWitnessReturnsAValue(function.analysisDisplayName))
             && !DisassembledFunction.signatureKnown(displayName: function.analysisDisplayName, objcSignature: nil)
             && (registerSummaries[function.startAddress]?.resultEvidence != true
                 || registerSummaries[function.startAddress]?.resultEvidenceLeavesX0Open == true)
@@ -19940,6 +19942,20 @@ public struct Disassembler: Sendable {
     /// The system register an `mrs` in the same block last copied into
     /// `register` before instruction `index` (`TPIDRRO_EL0`), or nil when
     /// anything else last wrote it, or the block starts first.
+    /// Whether `displayName` is a value witness whose runtime signature
+    /// returns a value (include/swift/ABI/ValueWitness.def): the copy and
+    /// take witnesses and `initializeBufferWithCopyOfBuffer` return the
+    /// destination, `getEnumTag` and `getEnumTagSinglePayload` an unsigned
+    /// tag. Its mangling prints no signature, so a return in one read as
+    /// void: `getEnumTagSinglePayload value witness for PO.Pair` (`add w0,
+    /// w8, #1; ret`, `mov w0, #0; ret`) read `return` on every path.
+    static func valueWitnessReturnsAValue(_ displayName: String) -> Bool {
+        let name = displayName.hasPrefix("merged ") ? displayName.dropFirst("merged ".count) : Substring(displayName)
+        let returning = ["initializeBufferWithCopyOfBuffer", "initializeWithCopy", "assignWithCopy",
+                         "initializeWithTake", "assignWithTake", "getEnumTagSinglePayload", "getEnumTag"]
+        return returning.contains { name.hasPrefix($0 + " value witness for ") }
+    }
+
     static func systemRegisterLastWriting(
         _ register: String, before index: Int, in instructions: [Instruction], blockStarts: Set<UInt64>
     ) -> String? {

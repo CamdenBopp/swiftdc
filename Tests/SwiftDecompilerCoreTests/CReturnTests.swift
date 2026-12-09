@@ -93,12 +93,16 @@ func aCFunctionsWrittenResultIsShownIfPresent(image: String) async throws {
 }
 
 /// A Swift function has a signature, which says whether it returns a
-/// value. The note is for functions that have none.
+/// value. The note is for functions that have none. A value witness
+/// prints none, and the ones whose runtime signature returns a value keep
+/// the note (ValueWitnessReturnTests).
 @Test func aFunctionWithASignatureGetsNoRegisterNoteIfPresent() async throws {
     let path = "Fixtures/Sample/libF4.Onone.dylib"
     guard FileManager.default.fileExists(atPath: path) else { return }
     let functions = try await withStableDependencies { try await Disassembler(preset: .default).disassemble(path: path) }
-    let swift = functions.filter { Disassembler.isSwiftMangled($0.symbol) }
+    let swift = functions.filter {
+        Disassembler.isSwiftMangled($0.symbol) && !Disassembler.valueWitnessReturnsAValue($0.displayName)
+    }
     try #require(swift.count > 20)
     for function in swift {
         #expect(function.instructions.allSatisfy { !ControlFlowStructure.namesWrittenRegisters($0) }, "\(function.displayName)")

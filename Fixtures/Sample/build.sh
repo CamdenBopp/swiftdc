@@ -2399,3 +2399,6 @@ for level in Onone O Osize; do
     $SWIFTC -$level -emit-library -module-name EmptyClass emptyclassdispatch.swift -o libEmptyClassDispatch.$level.dylib
 done
 $SWIFTC -O -enable-library-evolution -emit-library -module-name EmptyClass emptyclassdispatch.swift -o libEmptyClassDispatch.resilient.dylib
+
+echo "==> value witnesses that return a value keep what x0 holds at a return (witnessreturn.swift, -O)"
+$SWIFTC -O -emit-library -module-name WitnessReturn witnessreturn.swift -o libWitnessReturn.dylib
