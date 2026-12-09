@@ -1394,6 +1394,9 @@ strip -x libValueMethod.stripped.dylib
 echo "==> a StaticString parameter's three words (statictext.swift, -O)"
 $SWIFTC -parse-as-library -O -emit-library -module-name StaticText statictext.swift -o libStaticText.dylib
 
+echo "==> a store through a register a pre- or post-indexed store moved (writeback.s)"
+$CLANG -arch arm64 -dynamiclib writeback.s -o libWriteback.dylib
+
 echo "==> the mangled-name metadata helper and two look-alikes, stripped (mangledhelper.s)"
 $CLANG -arch arm64 -dynamiclib mangledhelper.s -L"$(xcrun --show-sdk-path)/usr/lib/swift" -lswiftCore -o libMangledHelper.dylib
 cp libMangledHelper.dylib libMangledHelper.stripped.dylib

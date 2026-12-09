@@ -13797,7 +13797,7 @@ public struct Disassembler: Sendable {
             // No facts is still an observed unknown result, not an absent exit.
             // Do not run unrelated enrichment when only this contract is known:
             // the exit, and the stores no other fact describes, are all added.
-            let stores = Self.leafMemoryWrites(function, analysis: analysis)
+            let stores = Self.leafMemoryWrites(function, analysis: analysis, blocks: cfg.basicBlocks(of: function, consumer: "writeback"))
             guard function.hasProvenMachineValueReturn || !stores.isEmpty else {
                 return function.retainingCFG(cfg)
             }
@@ -19109,6 +19109,7 @@ public struct Disassembler: Sendable {
 
         /// value at the store); an indexed address is `base[?]`.
         let readsSystemRegister = function.instructions.contains { $0.text.hasPrefix("mrs") }
+        let writebacks = Self.writebackMovedSites(in: cfg.basicBlocks(of: function, consumer: "writeback"))
         func memoryWriteStatement(_ write: MemoryWrite, storeIndex: Int?) -> String {
             func rendered(_ value: AbstractValue, register: String?, stored: Bool = false) -> String {
                 // A call's result is named by its register here: spelled out,
@@ -19130,6 +19131,10 @@ public struct Disassembler: Sendable {
             /// `swift_getTypeByMangledNameInContext2` result.
             func named(_ register: String?, stored: Bool) -> String {
                 guard let register else { return "?" }
+                if Self.isMovedByWriteback(register, at: storeIndex.map { function.instructions[$0].address },
+                                           sites: writebacks) {
+                    return "?"
+                }
                 // A system register read is shown by its source: after `cbz
                 // x8, …` then `mrs x8, TPIDRRO_EL0`, `mem64[x8 + 0x330]`
                 // read as a store near address 0 under `if (x8 == 0)`.
@@ -20110,13 +20115,75 @@ public struct Disassembler: Sendable {
         return read.key
     }
 
+    /// For each general register that a pre- or post-indexed access moves
+    /// (`str x8, [x21, #0x10]!`), the instructions it may reach in its
+    /// moved state: on some path from such an access, with no other write
+    /// to the register in between. A statement there that names the
+    /// register does not say which of its values it means: `mem64[x21 +
+    /// 0x10] = 1; mem64[x21] = arg0` read as a store at offset 0, though the
+    /// second x21 is 0x10 further on (libCoroAccessors.opt `make`).
+    static func writebackMovedSites(in blocks: [BasicBlock]) -> [String: Set<UInt64>] {
+        func movedBase(_ insn: Instruction) -> String? {
+            guard let detail = insn.detail, detail.writeback else { return nil }
+            for info in detail.operands {
+                if case .memory(let base?, _, _) = info.operand, base.kind == .gpr { return base.key }
+            }
+            return nil
+        }
+        let registers = Set(blocks.flatMap { $0.instructions.compactMap(movedBase) })
+        guard !registers.isEmpty else { return [:] }
+        var sites: [String: Set<UInt64>] = [:]
+        let starts = Set(blocks.map(\.startAddress))
+        for register in registers.sorted() {
+            let calleeSaved = Int(register.dropFirst()).map { (19...28).contains($0) } ?? false
+            var entering = Set<UInt64>()
+            var reached = Set<UInt64>()
+            var work = blocks.map(\.startAddress)
+            let byStart = Dictionary(blocks.map { ($0.startAddress, $0) }, uniquingKeysWith: { a, _ in a })
+            while let start = work.popLast() {
+                guard let block = byStart[start] else { continue }
+                var moved = entering.contains(start)
+                for insn in block.instructions {
+                    if moved { reached.insert(insn.address) }
+                    if movedBase(insn) == register {
+                        moved = true
+                    } else if insn.detail?.operands.contains(where: {
+                        if case .register(let written) = $0.operand { return $0.isWritten && written.key == register }
+                        return false
+                    }) == true || insn.controlFlow == .call && !calleeSaved {
+                        // A call gives a caller-saved register a value of its
+                        // own; x19 to x28 keep the moved one across it.
+                        moved = false
+                    }
+                }
+                guard moved else { continue }
+                for successor in block.successors where starts.contains(successor) && !entering.contains(successor) {
+                    entering.insert(successor)
+                    work.append(successor)
+                }
+            }
+            if !reached.isEmpty { sites[register] = reached }
+        }
+        return sites
+    }
+
+    /// Whether `register`, named at the instruction `address`, may hold a
+    /// value a writeback moved there.
+    static func isMovedByWriteback(_ register: String, at address: UInt64?, sites: [String: Set<UInt64>]) -> Bool {
+        guard let address, let bank = register.first, "xw".contains(bank), let number = Int(register.dropFirst())
+        else { return false }
+        return sites["x\(number)"]?.contains(address) == true
+    }
+
     /// The `memN[...] = value` statements of a function the full enrichment
     /// skips (no calls, no other facts), by store address, with each plain
     /// store's level recorded. With no calls there is no call result to
     /// spell: a value is a constant, an argument, an address or, unproven,
     /// the instruction's register.
-    static func leafMemoryWrites(_ function: DisassembledFunction, analysis: FunctionAnalysis) -> [UInt64: String] {
+    static func leafMemoryWrites(_ function: DisassembledFunction, analysis: FunctionAnalysis,
+                                 blocks: [BasicBlock]) -> [UInt64: String] {
         let readsSystemRegister = function.instructions.contains { $0.text.hasPrefix("mrs") }
+        let writebacks = writebackMovedSites(in: blocks)
         let blockStarts = !readsSystemRegister ? [] : Set(function.instructions.indices.compactMap { index -> UInt64? in
             let insn = function.instructions[index]
             if index == 0 { return insn.address }
@@ -20131,7 +20198,8 @@ public struct Disassembler: Sendable {
             case .address(let address): "0x" + String(address, radix: 16)
             case .indirectResultPointer: "&result"
             default: register.map {
-                !readsSystemRegister ? $0 : systemRegisterLastWriting($0, before: storeIndex, in: function.instructions, blockStarts: blockStarts) ?? $0
+                if isMovedByWriteback($0, at: function.instructions[storeIndex].address, sites: writebacks) { return "?" }
+                return !readsSystemRegister ? $0 : systemRegisterLastWriting($0, before: storeIndex, in: function.instructions, blockStarts: blockStarts) ?? $0
             } ?? "?"
             }
         }

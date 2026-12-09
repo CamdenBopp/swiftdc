@@ -121,7 +121,9 @@ Ranked order from the triage, for the items still listed: s19-1, TASKPRIO, s15-2
 
 ## Found in passing
 
-- **preindex-writeback-raw-register** (soundness, WRONG, reproduced 2026-12-09 on 76670368, found by the sprint #201 agent): a pre-index store moves its base register, but later renders still spell that register by name as if it were unchanged. libCoroAccessors.opt `make` (0xd88 `str x8, [x21, #0x10]!`, 0xda0 `str x19, [x21]`) renders `mem64[x21 + 0x10] = 1; mem64[x21] = arg0`, which reads as arg0 stored at the object's isa; both stores hit r0+0x10. Same shape in the corocc `G.K.first.yielding_mutate` (scratchpad agents/sprint201 libG.cc.O 0xfa8/0xfb4). Jumps the queue after yielding-ramp-returns.
+- **keypath-equality-tail-call-return** (soundness, WRONG, reproduced 2026-12-09 on fb96c2b3, sprint #200 agent): -O/-Osize `key path index equality operator for (Swift.String)` (libKP.O 0x1930) ends one branch in a tail call (`b` 0x194c) whose Bool is the result, rendered `_stringCompareWithSmolCheck(…)(?, ?, 0); return`, a void return beside the other branch's `return // x0 = 1`. `keyPathOperatorReturnsAValue` reaches only the unproven-result path, not the structurer's `returnsValue`. The hash operator's lone tail call (no `return`) is the same omission, accepted in 49648bcf.
+
+- **setter-double-newvalue-dropped** (completeness, sprint #200 agent, not reproduced by the integrator): `Mix.callSet` (agents/sprint200 libMix 0x15c4) renders `R.subscript.setter(local_60)`, dropping the Double new value in d0 with no `…` (layout positional(1)).
 
 - **folded-coroutine-ramp-return** (presentation, from the sprint #201 agent, not reproduced by the integrator): an identical-code fold whose every name is a coroutine ramp renders its `ret` as `return // x0 = <resume>` and omits x1 (libCoroAccessors.opt `sub_bbc`; agents/sprint201 libY.O `sub_94c`). Machine-true, but it reads as an end where every candidate yields.
 
@@ -516,13 +518,6 @@ Ranked order from the triage, for the items still listed: s19-1, TASKPRIO, s15-2
   caller cannot prove the release is the last (the callee may retain).
   A missing effect, not a wrong one; any fix needs a rule for when a
   release can run a deinit. Status: open.
-- **raw-super-call-extra-argument** (sprint #128 work, 2026-12-08, on
-  the #128 fix): a super call left as the runtime call lays out its
-  arguments positionally, so a live x2 shows although the selector takes
-  none: `objc_msgSendSuper2(local_20, @selector(mark), arg0)` in
-  libObjCSuperPairPatched `otherReceiver:`. `[super mark]` used to hide
-  it. The selector proves the arity. Only hand-built pairs reach this
-  path. Status: open.
 - **c-tail-call-return** (sprint #129 agent, 2026-12-08, e0b11b39): a
   Swift -O/-Osize tail call to a C function (`b stub`) renders `rec_f(…)`
   with no `return`, where -Onone's `bl; ret` renders `return rec_f(…)`;
@@ -531,7 +526,11 @@ Ranked order from the triage, for the items still listed: s19-1, TASKPRIO, s15-2
 - **cfstring-optional-entry-seeds** (sprint #129 agent, 2026-12-08,
   e0b11b39): `r1(_ s: CFString, _ x: Int) -> CFString?` and `swSub` get
   `entry none`, while `cfp(CFString, Int) -> Int` is seeded. Not root
-  caused. Status: open, not reproduced by the integrator.
+  caused. Status: open. The sprint #202 agent reproduced it 2026-12-09
+  on fb96c2b3 with a single plain CFStringRef parameter: cConsumeCF,
+  cConsumeCFThenUse and uPassRetained get `entry none` at -Onone and -O,
+  so the retain at libCaller.Onone 0xb3c reads `args(?)` (scratchpad
+  agents/sprint202).
 - **unknown-x0-diagnostics** (sprint #129 agent, 2026-12-08): an unknown
   x0 reads "no statement recovered" in one function and `return // x0 =
   ?` in another; `rec_m` (returns `long`) claims `d0 = ?`. Status: open.

@@ -1748,6 +1748,39 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-09: a register a writeback moved is not named
+
+**FIXED** (this commit; found by the sprint #201 agent). A pre- or
+post-indexed access moves its base register (`str x8, [x21, #0x10]!`),
+but a later statement named the register as if it had not moved:
+libCoroAccessors.opt `make` read `mem64[x21 + 0x10] = 1; mem64[x21] =
+arg0`, which says arg0 went to the object's isa; both stores hit
+r0 + 0x10. The two memory-statement renderers now give `?` for a
+register at any instruction a writeback of it reaches with no other
+write in between (`writebackMovedSites`, over the CFG). A call ends the
+move only for a caller-saved register. A first try that declined such
+a register everywhere in the function moved 5,372 lines and blanked
+stores no writeback reaches; it was replaced before commit.
+
+Blast radius against fb96c2b3's binary: 36 files, 1,866 structured
+lines, every changed line a register name becoming `?` in a memory
+statement (933 pairs, checked mechanically); 1,512 of the lines are the
+Go fixtures. The Swift ones are the same shape as `make`: allocating
+initializers (F6.Watched, FieldStore.Chain), async context stores and
+swift-syntax loops. One test had pinned a wrong render:
+AwaitedMixedTests expected `mem64[x9 + 0x8] = awaited1.y` after `str
+d0, [x9, #0x10]!`, where y is at the old x9 + 0x18. Cost +0.05%
+instructions.
+
+Verified: `aRegisterMovedByWritebackIsNotNamedIfPresent`,
+`theWritebackAccessKeepsItsBaseIfPresent`,
+`aRegisterNoWritebackReachesKeepsItsNameIfPresent` (writeback.s, the
+CoroAccessors and ImportedReceiver fixtures). Six mutations killed:
+either renderer naming the register, a call ending a callee-saved move,
+a redefinition not ending it, every writeback register declined
+everywhere, a writeback reaching itself. Suite 3,001 passed
+(SWIFTDC_REQUIRE_FIXTURES=1).
+
 ## 2026-12-09: a yielding accessor's ramp yields
 
 **FIXED** (fb96c2b3; found by the sprint #201 agent). A `yielding

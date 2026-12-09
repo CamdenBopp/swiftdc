@@ -41,7 +41,9 @@ func anAwaitedIntegerAndDoubleAreItsTwoFieldsIfPresent(image: String) async thro
     #expect(spread.first == "let awaited1 = await AwaitedMixed.point(?)")
     // Unoptimized, this one leaves through the context.
     if image.contains(".opt") { #expect(spread.last == "return (awaited1.y - awaited1.x)") }
-    else { #expect(spread.contains("mem64[x9 + 0x8] = awaited1.y")) }
+    // `str d0, [x9, #0x10]!` moves x9 first, so y goes to x9 + 0x18 of the
+    // x9 before it: `mem64[x9 + 0x8]` read as the slot beside x.
+    else { #expect(spread.contains("mem64[? + 0x8] = awaited1.y")) }
 }
 
 /// A Float, three registers, and a typed-throws callee.
