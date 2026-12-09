@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-09: a partial-apply forwarder takes only its closure's formals
 
-**FIXED** (this commit; found by the sprint #187 agent). A call to a
+**FIXED** (52bd9183; found by the sprint #187 agent). A call to a
 partial-apply forwarder was laid out from its name, which ends with the
 enclosing function's signature. -Osize `callIt<T: P>(_ t: T) { make(t)()
 }` is `bl make; mov x20, x1; bl <forwarder>`, and the forwarder begins
