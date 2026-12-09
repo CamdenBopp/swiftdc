@@ -750,7 +750,7 @@ public struct DisassembledFunction: Sendable {
     /// Double. Nil where the two lists number every parameter alike.
     func specializedLayoutLine() -> String? {
         guard case .proven(let layout) = specializationClause, layout.renumbers else { return nil }
-        return "// arguments are numbered as it takes them: \(layout.signature)"
+        return "// arguments are numbered as it takes them: \(layout.shown ?? layout.signature)"
     }
 
     /// The one comment line under the header: the async chain's, or the

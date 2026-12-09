@@ -50,6 +50,11 @@ struct SpecializedLayout: Equatable, Sendable {
     /// name's list, or nil for a capture, which that list does not have.
     /// Empty where the two lists are the same length and order.
     var printedIndices: [Int?] = []
+    /// `signature` as a reader may see it, where it differs: a capture's
+    /// type is `?`, because the clause prints a capture by address like one
+    /// by value (`run1(Swift.Int)` for the address of a captured `var`), and
+    /// a list `isComplete` denies ends in `…`. Analysis reads `signature`.
+    var shown: String? = nil
 
     /// Whether `signature` numbers a parameter differently from the
     /// printed list: one it lists follows a dropped one, or is a capture.
@@ -321,8 +326,20 @@ extension DisassembledFunction {
             printedIndices.append(parameter.printedIndex)
         }
         guard let rebuilt = replacingFormals(of: substituted, with: placed) else { return nil }
+        var shown: String?
+        if !isComplete || parameters.contains(where: \.isCapture) {
+            func unknown(_ text: String) -> Node {
+                Node.create(kind: .tupleElement,
+                            child: Node.create(kind: .type, child: Node.create(kind: .identifier, text: text)))
+            }
+            var elements = zip(placed, parameters).map { $1.isCapture ? unknown("?") : $0 }
+            if !isComplete { elements.append(unknown("…")) }
+            if let display = replacingFormals(of: substituted, with: elements) {
+                shown = printed(function, isStatic: isStatic, type: display, labels: false)
+            }
+        }
         return SpecializedLayout(signature: printed(function, isStatic: isStatic, type: rebuilt, labels: false),
-                                 isComplete: isComplete, printedIndices: printedIndices)
+                                 isComplete: isComplete, printedIndices: printedIndices, shown: shown)
     }
 
     /// `function` with `type`, printed as a plain function. The label list

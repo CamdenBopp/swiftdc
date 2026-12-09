@@ -2418,3 +2418,6 @@ $SWIFTC -Onone -emit-library -module-name ValueGenerics valuegenerics.swift -o l
 
 echo "==> a lazy witness table accessor returns the table (lazywitness.swift, -Onone)"
 $SWIFTC -Onone -emit-library -module-name LazyWitness lazywitness.swift -o libLazyWitness.dylib
+
+echo "==> a specialization header that is not a full signature says so (specheader.swift, -O)"
+$SWIFTC -O -emit-library -module-name SpecHeader specheader.swift -o libSpecHeader.dylib

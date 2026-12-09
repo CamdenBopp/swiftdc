@@ -1748,6 +1748,31 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-09: a specialization header claims only what its clause proves
+
+**FIXED** (this commit; found by the sprint #199 agent). A closure-
+propagated specialization prints `// arguments are numbered as it
+takes them: …`, which reads as a full signature. It was not one in two
+ways. The list stopped at the first capture the clause cannot place
+(`isComplete` false) and printed as if whole: -O `takeFn` specialized
+for `caps` read `takeFn(Swift.Int, Swift.Int)` but also takes a Double
+in d0 (`fcvtzs x9, d0`). And a capture prints by address like one by
+value: -O `run1` specialized for `capVar` read `run1(Swift.Int)` but
+takes the address of the captured `var` (`ldr x8, [x0]`, `str x9,
+[x0]`). The line now shows a capture's type as `?` and ends a cut list
+in `…`: `takeFn(?, ?, …)`, `run1(?)`. Analysis still reads the
+unmarked signature, so seeding is unchanged.
+
+Blast radius against 33bf90f0's binary: 13 files, 68 lines in each
+text view, every one this header line (checked mechanically); 5 lists
+gain `…` (Repro.use and ClosureContext.invoke among them), the rest
+show captures as `?`. JSON unchanged. Cost +0.06% instructions.
+
+Verified: `aSpecializationHeaderClaimsOnlyWhatTheClauseProvesIfPresent`
+(specheader.swift, -O). Three mutations killed: captures keep their
+type, a cut list not marked, the header printing the analysis
+signature. Suite 2,996 passed (SWIFTDC_REQUIRE_FIXTURES=1).
+
 ## 2026-12-09: a stripped class's vtable init slot is named __allocating_init
 
 **FIXED** (this commit; found by Tools/readiness/measure.py `stripped`).

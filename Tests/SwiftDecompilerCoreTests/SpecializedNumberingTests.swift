@@ -68,3 +68,20 @@ private let line = "// arguments are numbered as it takes them: "
     })
     #expect(propagated.renderStructured().contains(line + "DroppedArgs.apply("), "\(propagated.renderStructured())")
 }
+
+/// The line claims only what the clause proves. A capture's type is `?`:
+/// the clause prints a capture by address like one by value, and -O `run1`
+/// specialized for `capVar` takes the address of a `var` in x0 (`ldr x8,
+/// [x0]`, `str x9, [x0]`), not the Int the line said. A list cut at a
+/// capture the clause cannot place ends in `…`: `takeFn` specialized for
+/// `caps` also takes a Double in d0, and the line read as two Ints and
+/// nothing more (specheader.swift).
+@Test func aSpecializationHeaderClaimsOnlyWhatTheClauseProvesIfPresent() async throws {
+    let path = "Fixtures/Sample/libSpecHeader.dylib"
+    guard FileManager.default.fileExists(atPath: path) else { return }
+    let functions = try await withStableDependencies { try await Disassembler(preset: .default).disassemble(path: path) }
+    let lines = functions.compactMap { $0.specializedLayoutLine() }
+    #expect(lines.contains(line + "SpecHeader.takeFn(?, ?, …) -> Swift.Int"), "\(lines)")
+    #expect(lines.contains(line + "SpecHeader.run1(?) -> Swift.Int"), "\(lines)")
+    #expect(!lines.contains { $0.contains("Swift.Int,") || $0.contains("(Swift.Int)") }, "\(lines)")
+}
