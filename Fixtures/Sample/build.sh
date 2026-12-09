@@ -2390,3 +2390,6 @@ done
 
 echo "==> a return keeps what x0 holds when callers read only x0 and a forwarded x21 (undecidedresult.c, -O1)"
 $CLANG -O1 -dynamiclib -undefined dynamic_lookup undecidedresult.c -o libUndecidedResult.dylib
+
+echo "==> a store through a register an mrs wrote names the system register (sysregstore.s)"
+$CLANG -arch arm64 -dynamiclib sysregstore.s -o libSysRegStore.dylib

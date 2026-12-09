@@ -1748,6 +1748,37 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-09: a store through an `mrs` destination names the system register
+
+**FIXED** (this commit; found by the sprint #174 agent). The tracer does
+not model `mrs`, so a register it writes holds an unknown value, and a
+store through it printed the raw register name. Where a condition above
+had bound that name to another value, the render was false: the iOS 12
+`swift_getOrigOfReplaceable50` shim (`cbz x8` on a GOT slot, then `mrs
+x8, TPIDRRO_EL0; ldr/orr/str [x8, #0x330]`) read `if (x8 == 0) {
+mem64[x8 + 0x330] = x9 }`, a store near address 0. sysregstore.s
+reduces it; its leaf `tlsarg` read `if (x0 == 0) { mem64[x0 + 0x18] =
+0 }`.
+
+A store whose base, index or value register was last written by an
+`mrs` in the same block now names the system register
+(`systemRegisterLastWriting`, in both the full and the leaf store
+renderers): `mem64[TPIDRRO_EL0 + 0x18] = 0`. Capstone marks no access on
+an `mrs` operand, so the destination comes from the instruction text. Any
+other write of the register, or a block start, ends the search with the
+raw name kept. Functions with no `mrs` skip the search.
+
+Blast radius against bebd6d76's binary: only libSysRegStore.dylib, its
+three stores (6 lines in each text view, 12 in JSON). Cost -0.02%
+instructions over 5,336 renders; a first version that searched in every
+function cost +0.56% and was not kept.
+
+Verified: `aStoreThroughAnMrsDestinationNamesTheSystemRegisterIfPresent`,
+`onlyAnMrsInTheSameBlockNamesARegistersSource`. Five mutations killed by
+Tools/mutate.py: full path ignoring the source, leaf path ignoring it,
+block start ignored, a later write ignored, another register's `mrs`
+accepted. Suite 2,982 passed (SWIFTDC_REQUIRE_FIXTURES=1).
+
 ## 2026-12-08: undecided caller evidence keeps what x0 holds at a return
 
 **FIXED** (bebd6d76; found by the sprint #175 agent). 36ba8db3 gave a

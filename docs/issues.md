@@ -122,12 +122,6 @@ Ranked order from the triage, for the items still listed: s19-1, TASKPRIO, s15-2
 
 ## Found in passing
 
-- **hidden-tpidr-register-reuse** (found 2026-12-08 by the sprint #174
-  agent; soundness of presentation, not yet checked by the integrator):
-  iOS 12 -O `_swift_getOrigOfReplaceable50` (the linked-in shim) renders
-  `if (x8 == 0) { mem64[x8 + 0x330] = x9 }`, a store to absolute 0x330,
-  but x8 is redefined by a hidden `mrs x8, TPIDRRO_EL0` at 0x829c.
-  [open; `agents/sprint174/old_12.0_O.dylib`]
 - **register-named-retain-arity** (sprint #174 agent; presentation):
   iOS 18 `Node.deinit` renders `swift_release_x19` as `()` at some calls
   and `(?)` at 0x4494 (positional(1) with x0 from `swift_retain_n`); the

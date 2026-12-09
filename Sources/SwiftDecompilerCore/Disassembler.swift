@@ -19065,6 +19065,7 @@ public struct Disassembler: Sendable {
         }
 
         /// value at the store); an indexed address is `base[?]`.
+        let readsSystemRegister = function.instructions.contains { $0.text.hasPrefix("mrs") }
         func memoryWriteStatement(_ write: MemoryWrite, storeIndex: Int?) -> String {
             func rendered(_ value: AbstractValue, register: String?, stored: Bool = false) -> String {
                 // A call's result is named by its register here: spelled out,
@@ -19086,6 +19087,14 @@ public struct Disassembler: Sendable {
             /// `swift_getTypeByMangledNameInContext2` result.
             func named(_ register: String?, stored: Bool) -> String {
                 guard let register else { return "?" }
+                // A system register read is shown by its source: after `cbz
+                // x8, …` then `mrs x8, TPIDRRO_EL0`, `mem64[x8 + 0x330]`
+                // read as a store near address 0 under `if (x8 == 0)`.
+                if readsSystemRegister, let index = storeIndex,
+                   let source = Self.systemRegisterLastWriting(register, before: index, in: function.instructions,
+                                                               blockStarts: enteredAddresses) {
+                    return source
+                }
                 if stored, let index = storeIndex,
                    let site = Self.callLastWriting(register, before: index, in: function.instructions,
                                                    blockStarts: enteredAddresses),
@@ -19928,6 +19937,42 @@ public struct Disassembler: Sendable {
     /// of its own block. Nil when another instruction writes it first, the
     /// block starts first, or the register survives a call (x19-x28, the
     /// low half of v8-v15).
+    /// The system register an `mrs` in the same block last copied into
+    /// `register` before instruction `index` (`TPIDRRO_EL0`), or nil when
+    /// anything else last wrote it, or the block starts first.
+    static func systemRegisterLastWriting(
+        _ register: String, before index: Int, in instructions: [Instruction], blockStarts: Set<UInt64>
+    ) -> String? {
+        guard let bank = register.first, "xw".contains(bank), let number = Int(register.dropFirst()), number <= 30
+        else { return nil }
+        let key = "x\(number)"
+        var position = index
+        while position > 0, position < instructions.count {
+            if blockStarts.contains(instructions[position].address) { return nil }
+            position -= 1
+            let prior = instructions[position]
+            guard prior.controlFlow == nil || prior.controlFlow == .sequential, let detail = prior.detail
+            else { return nil }
+            // Capstone marks no access on an `mrs` operand, so the text says
+            // what it writes.
+            let text = prior.text.split(separator: ";", maxSplits: 1)[0].trimmingCharacters(in: .whitespaces)
+            let parts = text.split(whereSeparator: { $0 == " " || $0 == "\t" || $0 == "," }).map(String.init)
+            if parts.first == "mrs" {
+                guard parts.count == 3, parts[1] == "x\(number)" else {
+                    if parts.count == 3, parts[1].dropFirst() == "\(number)" { return nil }
+                    continue
+                }
+                guard parts[2].allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" }) else { return nil }
+                return parts[2].uppercased()
+            }
+            if detail.operands.contains(where: {
+                if case .register(let written) = $0.operand { return $0.isWritten && written.key == key }
+                return false
+            }) { return nil }
+        }
+        return nil
+    }
+
     static func callLastWriting(
         _ register: String, before index: Int, in instructions: [Instruction], blockStarts: Set<UInt64>
     ) -> UInt64? {
@@ -19985,17 +20030,28 @@ public struct Disassembler: Sendable {
     /// spell: a value is a constant, an argument, an address or, unproven,
     /// the instruction's register.
     static func leafMemoryWrites(_ function: DisassembledFunction, analysis: FunctionAnalysis) -> [UInt64: String] {
+        let readsSystemRegister = function.instructions.contains { $0.text.hasPrefix("mrs") }
+        let blockStarts = !readsSystemRegister ? [] : Set(function.instructions.indices.compactMap { index -> UInt64? in
+            let insn = function.instructions[index]
+            if index == 0 { return insn.address }
+            let prior = function.instructions[index - 1]
+            return prior.controlFlow != nil && prior.controlFlow != .sequential ? insn.address : nil
+        }).union(function.instructions.compactMap(\.branchTarget))
+        var storeIndex = 0
         func rendered(_ value: AbstractValue, register: String?) -> String {
             switch value {
             case .immediate(let bits): renderImmediate(bits)
             case .argument(let index): "arg\(index)"
             case .address(let address): "0x" + String(address, radix: 16)
             case .indirectResultPointer: "&result"
-            default: register ?? "?"
+            default: register.map {
+                !readsSystemRegister ? $0 : systemRegisterLastWriting($0, before: storeIndex, in: function.instructions, blockStarts: blockStarts) ?? $0
+            } ?? "?"
             }
         }
         var statements: [UInt64: String] = [:]
-        for insn in function.instructions {
+        for (index, insn) in function.instructions.enumerated() {
+            storeIndex = index
             guard let detail = insn.detail, ValueTracer.plainStoreIDs.contains(detail.id.rawValue) else { continue }
             let level: String
             if let write = analysis.memoryWrites[insn.address] {

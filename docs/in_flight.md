@@ -40,7 +40,6 @@ touches, what has been verified, and what is left.
 - Read-only agents on 8065ce3c, fixtures in `agents/sprint174/` to
   `agents/sprint176/` in the scratchpad. All three reported 2026-12-08:
   DECLINE ONLY (ABI-SPRINTS rows; side findings in issues.md).
-- bare-return-undecided-caller-evidence: LANDED 2026-12-08 (see fixed.md).
 
 ## Sprint #137 (L11-a): reproduction agent, dispatched 2026-12-08
 
