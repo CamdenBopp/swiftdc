@@ -122,6 +122,23 @@ Ranked order from the triage, for the items still listed: s19-1, TASKPRIO, s15-2
 
 ## Found in passing
 
+- **async-child-entry-seeds** (sprint #179 agent; completeness): -Onone
+  `Child.fetch` (an async throws override) seeds no `x0=arg0` at entry
+  where -O does; the argument is stored at 0x12d0 and reloaded at
+  0x1328, so `super.fetch` shows `?` for a provable arg0. [open,
+  `agents/sprint179/`]
+- **merged-tm-constant-arguments** (sprint #178 agent; completeness): -O
+  `callers` calls a merged `Tm` body rendered `visitP(?, ?, ?, ?, …)`
+  although w1 = 11 and w3 = 21 are constants at the call. [open,
+  `agents/sprint178/`]
+- **local-metadata-address-raw** (sprint #178 agent; completeness): the
+  -O `zipPQ` specialization renders `swift_getTupleTypeMetadata2(0,
+  0x4060, 0x4080, 0, 0)` where 0x4060/0x4080 are `$s6packsO1AVN` and
+  `…1BVN`, type metadata this image names. [open, `agents/sprint178/`]
+- **unresolved-error-exit-with-known-x21** (sprint #177 agent;
+  completeness): -Onone `throwingModify`'s error exit renders
+  `machine_return() /* unresolved */` although lab has x21 = call-error
+  at 0x12bc. [open, `agents/sprint177/`]
 - **register-named-retain-arity** (sprint #174 agent; presentation):
   iOS 18 `Node.deinit` renders `swift_release_x19` as `()` at some calls
   and `(?)` at 0x4494 (positional(1) with x0 from `swift_retain_n`); the

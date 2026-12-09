@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-09: a vtable call through a fieldless class parameter is named
 
-**FIXED** (this commit; found by the sprint #179 agent's sync control). A
+**FIXED** (6c526475; found by the sprint #179 agent's sync control). A
 call through a vtable slot of a class parameter (`ldr x8, [x0]; ldr x8,
 [x8, #slot]; blr x8`, self in x20) is named by the slot when the
 parameter's declared class is proven, through `classArguments`. That
