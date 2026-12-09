@@ -18679,7 +18679,11 @@ public struct Disassembler: Sendable {
                       // `x0 = x0`, the loop's last x0, says nothing of a result.
                       exit != .local(ValueTracer.loopExitRegisterBase)
                 else { continue }
-                if Self.isLeftoverResult(exit) { continue }
+                // A call's result left in x0 is no proof of a result, except
+                // in a helper whose runtime contract returns one.
+                if Self.isLeftoverResult(exit), !Self.signaturelessSwiftHelperReturnsAValue(function.analysisDisplayName) {
+                    continue
+                }
                 var calls = Set<UInt64>()
                 guard Self.isCallFreeValue(exit, callSites: &calls) else { continue }
                 // A call whose word prints `?` is no name to bind.
@@ -20001,13 +20005,15 @@ public struct Disassembler: Sendable {
         return name.hasPrefix("lazy protocol witness table accessor for ")
     }
 
-    /// A key path's index equality operator returns a Bool, but its
-    /// mangling prints no signature, so its `return` read as void. (The
-    /// hash operator returns an Int too, but it ends in a tail call to
-    /// `hashValue`, which renders as the result.)
+    /// A key path's index equality operator returns a Bool and its hash
+    /// operator an Int, but their mangling prints no signature, so a
+    /// `return` in one read as void. At -O the hash operator ends in a tail
+    /// call to `hashValue`, which renders as the call; at -Onone it calls
+    /// the witness with `bl` and returns its result with `ret`.
     static func keyPathOperatorReturnsAValue(_ displayName: String) -> Bool {
         let name = displayName.hasPrefix("merged ") ? displayName.dropFirst("merged ".count) : Substring(displayName)
         return name.hasPrefix("key path index equality operator for ")
+            || name.hasPrefix("key path index hash operator for ")
     }
 
     static func valueWitnessReturnsAValue(_ displayName: String) -> Bool {

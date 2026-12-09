@@ -1748,6 +1748,32 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-09: a helper returns a call's result left in x0
+
+**FIXED** (this commit; found by the sprint #199 agent). A key path's
+index hash operator returns an Int, but its mangling prints no
+signature. At -Onone it calls the hashValue witness with `bl` and
+returns with `ret` (libKeyPathOps 0x92c), and rendered only the call,
+so it read as void. Two rules hid it: the hash operator was not in
+`keyPathOperatorReturnsAValue` (it ends in a tail call at -O and -Osize
+only), and a call's result left in x0 at a `ret` proved no result
+(`isLeftoverResult`). The second rule now exempts a helper whose
+runtime contract returns a value (`signaturelessSwiftHelperReturnsAValue`).
+That also moves the `getEnumTag` and `getEnumTagSinglePayload` value
+witnesses that `bl` a runtime or value-witness call and return its
+result (the tag, by the value witness ABI).
+
+Blast radius against ce8052d4's binary: 21 files, 147 structured lines,
+all in those three kinds of function (96 getEnumTagSinglePayload, 48
+getEnumTag, 3 hash operator lines; checked mechanically), each a call
+becoming `let rN = …` plus `return // x0 = rN`. Cost +0.03%
+instructions.
+
+Verified: `aKeyPathHashOperatorReturnsItsWitnessResultIfPresent`,
+`onlyTheKeyPathIndexOperatorsQualify`. Two mutations killed (hash
+operator not admitted, leftover rule applied to helpers). Suite 2,997
+passed (SWIFTDC_REQUIRE_FIXTURES=1).
+
 ## 2026-12-09: a specialization header claims only what its clause proves
 
 **FIXED** (ce8052d4; found by the sprint #199 agent). A closure-
