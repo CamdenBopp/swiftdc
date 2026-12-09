@@ -2369,3 +2369,8 @@ echo "==> a coroutine accessor's ramp yields at its ret, beside a field yield an
 for level in Onone O Osize; do
     $SWIFTC -parse-as-library -$level -emit-library -module-name CoroRamp coroutineramp.swift -o libCoroutineRamp.$level.dylib
 done
+
+echo "==> a dynamic member's call keeps its receiver though the original body ignores it (dynamicreplace.swift, -Onone, -O and -Osize)"
+for level in Onone O Osize; do
+    $SWIFTC -parse-as-library -$level -emit-library -module-name DynRepl dynamicreplace.swift -o libDynamicReplace.$level.dylib
+done

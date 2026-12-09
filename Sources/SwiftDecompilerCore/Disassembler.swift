@@ -1305,7 +1305,7 @@ public struct Disassembler: Sendable {
                     return Self.withJumpTables(DisassembledFunction(symbol: "sub_\(String(start, radix: 16))",
                         demangledName: nil, startAddress: start, instructions: instructions, source: .address),
                         machO: machO, ranges: fileRanges)
-                }, calleeArity: arity)
+                }, calleeArity: arity, asksForReplacement: { Self.asksForReplacement($0, resolver: resolver) })
         let context = PerFunctionContext(
             resolver: resolver.withSwiftErrorBodyProofs(finished.facts), swiftTargets: swiftTargets,
             goFunctions: goFunctions(in: machO), objcIndex: objcIndex,
@@ -1812,7 +1812,8 @@ public struct Disassembler: Sendable {
                     guard let callee = resolver.callTargetName(at: target) else { return false }
                     return ValueTracer.hasNonThrowingLanguageContract(callee)
                         || resolver.nonThrowingABIContract(at: target, named: callee)
-                }, body: body, calleeArity: arity, projecting: registerSummaryStarts)
+                }, body: body, calleeArity: arity, asksForReplacement: { Self.asksForReplacement($0, resolver: resolver) },
+                   projecting: registerSummaryStarts)
         let context = PerFunctionContext(
             resolver: resolver.withSwiftErrorBodyProofs(finished.facts), swiftTargets: swiftTargets,
             goFunctions: goFunctions(in: machO), objcIndex: objcIndex,
@@ -2134,7 +2135,8 @@ public struct Disassembler: Sendable {
                     guard let callee = resolver.callTargetName(at: target) else { return false }
                     return ValueTracer.hasNonThrowingLanguageContract(callee)
                         || resolver.nonThrowingABIContract(at: target, named: callee)
-                }, body: { bodies[$0] }, calleeArity: arity, projecting: registerSummaryStarts)
+                }, body: { bodies[$0] }, calleeArity: arity, asksForReplacement: { Self.asksForReplacement($0, resolver: resolver) },
+                   projecting: registerSummaryStarts)
             }()
         let context = PerFunctionContext(
             resolver: resolver.withSwiftErrorBodyProofs(finished.facts), swiftTargets: swiftTargets,
@@ -12236,6 +12238,17 @@ public struct Disassembler: Sendable {
         function.displayName.hasPrefix("merged ")
     }
 
+    /// The runtime calls a `dynamic` member's entry makes to find the
+    /// implementation installed for it. A body that calls one is not the
+    /// body that runs.
+    static let replacementLookups: Set<String> = [
+        "_swift_getFunctionReplacement", "_swift_getFunctionReplacement50",
+    ]
+
+    static func asksForReplacement(_ target: UInt64, resolver: ReferenceResolver) -> Bool {
+        resolver.importedFunction(at: target).map { replacementLookups.contains($0.rawSymbol) } ?? false
+    }
+
     static func printedParameterType(of function: DisassembledFunction, at index: Int) -> String? {
         guard let name = function.layoutName, let split = DisassembledFunction.splitSignature(name),
               let range = DisassembledFunction.outermostArgumentListRange(of: split.head)
@@ -14181,9 +14194,13 @@ public struct Disassembler: Sendable {
             // and `Sub.speak` reads a field of that receiver. One body
             // that does not read x20 decides nothing for such a call. A
             // dispatch through self's own table already reads `self.m(…)`.
+            // So does a `dynamic` member's entry: it asks the runtime for
+            // the installed implementation and branches there with the
+            // caller's registers, and its own body is only the original.
             let throughRegister = insn.text.hasPrefix("blr") && !insn.isSelfDispatch
             if !throughRegister, let target = insn.branchTarget, let summary = registerSummaries[target],
-               summary.provenEntryRegisterReads & (1 << 20) == 0 {
+               summary.provenEntryRegisterReads & (1 << 20) == 0,
+               !summary.asksForReplacement {
                 continue
             }
             if let callee = calleeByAddress[insn.address] {

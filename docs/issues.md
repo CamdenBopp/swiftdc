@@ -141,18 +141,6 @@ Ranked order from the triage, for the items still listed: s19-1, TASKPRIO, s15-2
   name, the call falls to the positional layout, and the body-reads
   bound is skipped. Fallback thunks also render `return ?`. [open, ahead
   of the queue; fixtures `agents/sprint166/m08/`]
-- **dynamic-replacement-receiver-dropped** (sprint #170 agent,
-  2026-12-08 on 511c464c; soundness, reproduced with a runtime oracle):
-  `callerHolder(_ h: Holder) -> Int { h.value() }` renders
-  `return Orig.Holder.value()` at -Onone and -Osize. `value` is
-  `dynamic`; its original body ignores self, but an installed
-  replacement reads it (prints 40 90 against 17 17 without it). Lab has
-  `x20=arg0` at the call. The gate in `Disassembler.swift` that keeps a
-  receiver only on a positive entry-x20 read takes the original body's
-  summary across the `swift_getFunctionReplacement` thunk, whose `br x0`
-  forwards x20. Same for dynamic mutating methods (`callerS(&s)` renders
-  `Ign.S.touch()`) and getters. -O inlines the thunk and declines.
-  [open, ahead of the queue; fixtures `agents/sprint170/`]
 - **nested-same-register-different-value** (sprint #172 agent,
   2026-12-08 on 511c464c; soundness of presentation, confirmed against
   the listing): -Onone `useCount` in `agents/sprint172/e11c/wrap-Onone.dylib`

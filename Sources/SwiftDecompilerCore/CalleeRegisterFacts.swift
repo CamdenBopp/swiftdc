@@ -66,6 +66,12 @@ struct CalleeRegisterFacts: Sendable {
     /// has a second word, and x0 alone is no whole result.
     var callersReadSecondWord = false
 
+    /// The body asks the runtime for the implementation installed for it
+    /// (`swift_getFunctionReplacement`): it is a `dynamic` member's entry,
+    /// which branches to that implementation with the caller's registers.
+    /// What its own body reads is only what the original reads.
+    var asksForReplacement = false
+
     var argumentCount: Int { (argumentReads.max() ?? -1) + 1 }
     var provenArgumentCount: Int { (provenArgumentReads.max() ?? -1) + 1 }
     var provenFloatArgumentCount: Int { (provenFloatArgumentReads.max() ?? -1) + 1 }
@@ -105,6 +111,7 @@ struct CalleeRegisterFacts: Sendable {
         externalPreservesSwiftError: (UInt64) -> Bool = { _ in false },
         body: (UInt64) -> DisassembledFunction? = { _ in nil },
         calleeArity: (UInt64) -> Int? = { _ in nil },
+        asksForReplacement: (UInt64) -> Bool = { _ in false },
         projecting registerSummaryStarts: Set<UInt64>? = nil
     ) -> (facts: [UInt64: CalleeRegisterFacts], registerFacts: [UInt64: CalleeRegisterFacts],
           callerProvenResults: [UInt64: Disassembler.SwiftReturnRegister]) {
@@ -247,6 +254,9 @@ struct CalleeRegisterFacts: Sendable {
         for start in preserving { facts[start]?.bodyPreservesSwiftError = true }
         for start in evidence { facts[start]?.resultEvidence = true }
         for start in secondWords { facts[start]?.callersReadSecondWord = true }
+        for (start, summary) in summaries where summary.callees.contains(where: asksForReplacement) {
+            facts[start]?.asksForReplacement = true
+        }
         summaries.removeAll()
         let registerFacts = registerSummaryStarts.map { starts in facts.filter { starts.contains($0.key) } } ?? facts
         return (facts, registerFacts, callerProven)

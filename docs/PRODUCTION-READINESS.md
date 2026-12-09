@@ -1748,6 +1748,38 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-08: a call to a dynamic member keeps its receiver
+
+**FIXED** (this commit; sprint #170, M08-b). A `dynamic` member's entry
+calls `swift_getFunctionReplacement` and branches to whatever it
+returns (`br x0`) with the caller's registers. When no replacement is
+installed the original body runs, and when that body ignores self the
+receiver gate dropped self at every call: it keeps a receiver only on a
+positive entry read of x20 in the callee's summary. `callerHolder(_ h:
+Holder) -> Int { h.value() }` read `return DynRepl.Holder.value()`, but
+with a replacement that reads `self.x` installed the program prints 40
+and 90 where the original prints 17 17. The same held for a mutating
+method and a getter, at -Onone and -Osize; -O inlines the thunk and
+declines.
+
+`CalleeRegisterFacts` now records whether a callee calls
+`swift_getFunctionReplacement` (or its `50` variant), and the receiver
+gate does not trust such a body's missing x20 read. The control
+`Plain.value()`, not `dynamic`, still drops its unread receiver.
+
+Blast radius against 73a8eaaf's binary: 6 structured lines in 2 files,
+all libDynamicReplace (the new fixture) at -Onone and -Osize, each a
+caller gaining `self: arg0`. Pseudo 12, listing 24 and JSON 36 lines
+move the same way. No other fixture or swift-syntax render moved. Cost
++0.02% instructions over 5,316 renders.
+
+Verified: `aReplaceableMembersCallKeepsItsReceiverIfPresent` (three
+dynamic members at two levels, and the non-dynamic control). Four
+mutations killed by Tools/mutate.py: the gate ignoring the flag, the
+flag never set, no lookup name matching, every callee a lookup (the
+control's `seventeen()` call kills it). Suite 2,975 passed
+(SWIFTDC_REQUIRE_FIXTURES=1).
+
 ## 2026-12-08: a coroutine ramp's exit is a yield, not a return
 
 **FIXED** (73a8eaaf; sprint #158, M06-a). A `yield_once` accessor
