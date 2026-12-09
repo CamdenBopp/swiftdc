@@ -2415,3 +2415,6 @@ $SWIFTC -O -emit-library -module-name KeyPathOps keypathops.swift -o libKeyPathO
 
 echo "==> a function's value generic parameter prints with its let (valuegenerics.swift, -Onone)"
 $SWIFTC -Onone -emit-library -module-name ValueGenerics valuegenerics.swift -o libValueGenerics.dylib
+
+echo "==> a lazy witness table accessor returns the table (lazywitness.swift, -Onone)"
+$SWIFTC -Onone -emit-library -module-name LazyWitness lazywitness.swift -o libLazyWitness.dylib

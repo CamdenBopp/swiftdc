@@ -18664,12 +18664,13 @@ public struct Disassembler: Sendable {
         // call leaves it), nor is an untouched first argument.
         let unprovenResultEligible = function.objcMethod == nil && functionReturnRegister == nil
             && function.asyncFunclet == nil
-            && (!Self.isSwiftMangled(function.symbol)
-                || Self.valueWitnessReturnsAValue(function.analysisDisplayName)
-                || Self.keyPathOperatorReturnsAValue(function.analysisDisplayName))
-            && !DisassembledFunction.signatureKnown(displayName: function.analysisDisplayName, objcSignature: nil)
-            && (registerSummaries[function.startAddress]?.resultEvidence != true
-                || registerSummaries[function.startAddress]?.resultEvidenceLeavesX0Open == true)
+            // A helper whose runtime contract returns a value needs no
+            // caller to say so, and its callers' reads decide nothing.
+            && (Self.signaturelessSwiftHelperReturnsAValue(function.analysisDisplayName)
+                || !Self.isSwiftMangled(function.symbol)
+                    && !DisassembledFunction.signatureKnown(displayName: function.analysisDisplayName, objcSignature: nil)
+                    && (registerSummaries[function.startAddress]?.resultEvidence != true
+                        || registerSummaries[function.startAddress]?.resultEvidenceLeavesX0Open == true))
         var unprovenResults: [UInt64: (value: AbstractValue, calls: Set<UInt64>)] = [:]
         if unprovenResultEligible, returnsDirectly {
             for insn in function.instructions where isReturn(insn) {
@@ -19982,6 +19983,24 @@ public struct Disassembler: Sendable {
     /// tag. Its mangling prints no signature, so a return in one read as
     /// void: `getEnumTagSinglePayload value witness for PO.Pair` (`add w0,
     /// w8, #1; ret`, `mov w0, #0; ret`) read `return` on every path.
+    /// A compiler helper whose mangling prints no signature but whose
+    /// runtime contract returns a value: it keeps the comment on what x0
+    /// holds at its returns, as a signatureless C function does.
+    static func signaturelessSwiftHelperReturnsAValue(_ displayName: String) -> Bool {
+        valueWitnessReturnsAValue(displayName) || keyPathOperatorReturnsAValue(displayName)
+            || isLazyWitnessTableAccessor(displayName)
+    }
+
+    /// A lazy protocol witness table accessor returns the witness table,
+    /// cached or just made, but its mangling prints no signature, and its
+    /// conformance clause (`Swift.Int64 : Swift.BinaryInteger`) reads as
+    /// an accessor's ` : Type`: -Onone `$ss5Int64VABSzsWl` ends `ldr x0,
+    /// [sp, #8]; ret` and read as a void `return`.
+    static func isLazyWitnessTableAccessor(_ displayName: String) -> Bool {
+        let name = displayName.hasPrefix("merged ") ? displayName.dropFirst("merged ".count) : Substring(displayName)
+        return name.hasPrefix("lazy protocol witness table accessor for ")
+    }
+
     /// A key path's index equality operator returns a Bool, but its
     /// mangling prints no signature, so its `return` read as void. (The
     /// hash operator returns an Int too, but it ends in a tail call to

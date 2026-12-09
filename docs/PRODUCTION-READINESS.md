@@ -1748,6 +1748,35 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-09: a lazy witness table accessor shows what it returns
+
+**FIXED** (this commit; found by the sprint #196 agent). A lazy
+protocol witness table accessor returns the witness table, but three
+things kept the signatureless-result comment off it: it is a Swift
+symbol, its conformance clause (`Swift.Int64 : Swift.BinaryInteger`)
+made `signatureKnown` read the name as an accessor's ` : Type`, and
+callers that read x0 vetoed the comment. -Onone `$ss5Int64VABSzsWl`
+(`ldr x0, [sp, #8]; ret`) rendered a bare `return`, which reads as
+void; 222 such returns over the fixtures. A helper whose runtime
+contract returns a value (value witnesses, the key path equality
+operator, now the lazy accessor: `signaturelessSwiftHelperReturnsAValue`)
+skips all three checks and reads `return // x0 = ?`.
+
+Blast radius against dada0198's binary: 199 files, 992 functions, every
+one a lazy accessor (973) or a value witness (19). The value witnesses
+lose the caller veto too: `return ?` and the goto-shared tails become
+`return // x0 = ?`, and libLocalTypes' getEnumTagSinglePayload shows
+`x0 = 0` on its `w1 == 0` path (`mov w8, #-1; add w0, w8, #1`, true).
+One lazy accessor reads `x0 = 0`: the hand-written render_order.s
+(`mov x0, #0; ret`). Cost -0.05% instructions over 5,380 renders.
+
+Verified: `aLazyWitnessTableAccessorShowsItReturnsAValueIfPresent`,
+`theSignaturelessHelpersAreTheValueReturningOnes`. Four mutations
+killed: the accessor not a helper, a helper still needing no
+signature, a helper still vetoed by caller evidence, the merged prefix
+ignored. A fifth (also widening `writesUnprovenResult`) survived and that
+change was removed. Suite 2,995 passed (SWIFTDC_REQUIRE_FIXTURES=1).
+
 ## 2026-12-09: interface prints a function's value generic parameter as a value
 
 **FIXED** (dada0198; found by the sprint #184 agent). A value marker
