@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-09: a specialization header claims only what its clause proves
 
-**FIXED** (this commit; found by the sprint #199 agent). A closure-
+**FIXED** (ce8052d4; found by the sprint #199 agent). A closure-
 propagated specialization prints `// arguments are numbered as it
 takes them: …`, which reads as a full signature. It was not one in two
 ways. The list stopped at the first capture the clause cannot place
@@ -1775,7 +1775,7 @@ signature. Suite 2,996 passed (SWIFTDC_REQUIRE_FIXTURES=1).
 
 ## 2026-12-09: a stripped class's vtable init slot is named __allocating_init
 
-**FIXED** (this commit; found by Tools/readiness/measure.py `stripped`).
+**FIXED** (33bf90f0; found by Tools/readiness/measure.py `stripped`).
 With Swift symbols stripped, MetadataSymbolizer named a class's vtable
 init slot `T.init`, but a vtable holds only the allocating entry point
 (SILVTableVisitor.h: the initializing entry "never need[s] dynamic
