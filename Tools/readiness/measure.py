@@ -198,6 +198,14 @@ def address(value):
 KIND_LABEL = re.compile(r"^(?:static )?(?P<owner>.+?)(?:: [^.]+)?\.(?:method|getter|setter|modify|read|init|override)$")
 
 
+def is_swift_symbol(symbol):
+    """A Swift-mangled symbol or a Swift runtime helper: what the stripped
+    metric is about. A hand-written label (`genuine` in mangledhelper.s)
+    names nothing metadata could know."""
+    bare = symbol.lstrip("_")
+    return bare.startswith("$s") or bare.startswith("swift_")
+
+
 def stripped_outcome(got, want):
     """Grade a name recovered after stripping against the true symbol's.
 
@@ -217,10 +225,19 @@ def stripped_outcome(got, want):
         return "correct"
     if got.endswith(".init") and "__allocating_init" in want:
         return "wrong"
+    if want.startswith("vtable thunk for ") and "dispatching to " + got in want:
+        return "partial"  # named for the method the thunk dispatches to
     if got.startswith("resume #") or "(unknown context at " in got or w.startswith(g):
         return "partial"
     m = KIND_LABEL.match(got)
     if m and m.group("owner").rsplit(".", 1)[-1] + "." in want:
+        return "partial"
+    # A witness named by its conformance and requirement kind:
+    # `Box: Fetcher.method` for `protocol witness for … in conformance
+    # M.Box : M.Fetcher`.
+    m = re.match(r"^(?:static )?(?P<type>[^:]+): (?P<proto>[^.]+)\.(?:method|getter|setter|modify|read|init)$", got)
+    if m and re.search(r"conformance .*\b" + re.escape(m.group("type")) + r"\b.* : \S*\b"
+                       + re.escape(m.group("proto")) + r"\b", want):
         return "partial"
     return "wrong"
 
@@ -281,7 +298,7 @@ def measure_image(swiftdc, path, scratch):
         if after is not None:
             kept = {address(f["address"]): f for f in after}
             for start, f in found.items():
-                if f.get("source") != "symbol":
+                if f.get("source") != "symbol" or not is_swift_symbol(f.get("symbol", "")):
                     continue
                 g = kept.get(start)
                 if g is not None and g.get("source") == "symbol":
