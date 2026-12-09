@@ -390,6 +390,27 @@ issues.md jumping it as phase 1 does. PRODUCTION-READINESS.md stays the
 engineering record of each fix; these three files are the index of what
 is open, moving and done.
 
+## Scoring cadence
+
+The fixture suite only checks what a test pins. The Ghidra comparison
+(`Tools/ghidra-compare/`) scores 2,601 builds against the disassembly,
+and it catches what no test pins: the 2026-12-08 re-score found a WRONG
+render (`Wrap.double`, from 17dbfc33) that 30 commits and a green suite
+had carried.
+
+- **Re-score every 30 code commits** since the last `scores/<date>/`
+  (count with `git log --oneline <rev>.. -- Sources | grep -vc '(docs)'`,
+  where `<rev>` is the `revision` in its RUN.tsv), and before asking the
+  owner to merge dev into master. Check the count when starting a slice.
+- Re-score only the rows whose render changed (RUBRIC.md, the
+  2026-12-08 SUMMARY.md says how), copy Ghidra's columns, total with
+  `tally.py`, and commit the new dated directory as a docs commit.
+- Every row that goes down is checked against the listing by the
+  integrator. A new WRONG is a soundness item: it goes in issues.md the
+  same day and jumps the sprint queue.
+- A lost detail that stays true (a raw register becoming `?`) is noted in
+  the summary, not filed as a regression.
+
 ## Privacy: this repository is public
 
 - Never commit a private app's code, string literals, function bodies or
