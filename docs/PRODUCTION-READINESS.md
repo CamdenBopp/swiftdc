@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-09: readiness percentages are measured, not estimated
 
-`Tools/readiness/measure.py <swiftdc>` scores each capability of the
+`Tools/readiness/measure.py <swiftdc>` (c974ed6f) scores each capability of the
 readiness report from independent oracles over the fixture corpus (the
 linker's tables, Apple's demangler, llvm-objdump, native execution) or
 from the committed per-function grade tables, labelled `graded`. A
@@ -1762,7 +1762,7 @@ judged 83%. It found stripped-allocating-init-named-init (issues.md).
 
 ## 2026-12-09: a lazy witness table accessor shows what it returns
 
-**FIXED** (this commit; found by the sprint #196 agent). A lazy
+**FIXED** (a72d29aa; found by the sprint #196 agent). A lazy
 protocol witness table accessor returns the witness table, but three
 things kept the signatureless-result comment off it: it is a Swift
 symbol, its conformance clause (`Swift.Int64 : Swift.BinaryInteger`)
