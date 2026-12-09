@@ -13,6 +13,7 @@ document, [ABI-SPRINTS.md](ABI-SPRINTS.md)'s status column and `git log`.
 
 | Date | Commit | Closes | Behaviour | Guarded by |
 |---|---|---|---|---|
+| 2026-12-09 | this commit | stripped-allocating-init-named-init (soundness) | A stripped class's vtable init slot is named `T.__allocating_init`, where it read `T.init`, a different function at another address | `metadataNamesAgreeWithTheUnstrippedSymbolsIfPresent` |
 | 2026-12-09 | `a72d29aa` | lazy-witness-bare-return (soundness) | A lazy protocol witness table accessor says what x0 holds at its return: -Onone `return // x0 = ?` where it read a bare `return`, as if void | `aLazyWitnessTableAccessorShowsItReturnsAValueIfPresent`, `theSignaturelessHelpersAreTheValueReturningOnes` |
 | 2026-12-09 | `dada0198` | value-generic-interface (soundness) | `interface` prints a function's value generic parameter as a value: `func vn<let A: Swift.Int>(…)` where it printed `func vn<A>(…)`, a type parameter (MachOSwiftSection fork 0833d029) | `aFunctionsValueGenericParameterPrintsAsAValueIfPresent` |
 | 2026-12-09 | `e79907c1` | keypath-operator-bare-return (soundness) | A key path's index equality operator says what x0 holds at its return: -Onone `return // x0 = ((r0 & 1) != 0)` where it read a bare `return`, -O `return // x0 = ?` where it read "no statement recovered" | `aKeyPathEqualityOperatorShowsItsResultIfPresent`, `onlyTheEqualityOperatorQualifies` |

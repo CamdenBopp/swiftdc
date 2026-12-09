@@ -518,13 +518,18 @@ struct MetadataSymbolizer: Sendable {
     /// instance getter for `static pluginExtension`. An initializer is never
     /// spelled static.
     static func label(_ owner: String, _ kind: String, isInstance: Bool) -> String {
-        isInstance || kind == "init" ? "\(owner).\(kind)" : "static \(owner).\(kind)"
+        isInstance || kind == "__allocating_init" ? "\(owner).\(kind)" : "static \(owner).\(kind)"
     }
 
+    /// A class vtable's init slot holds the allocating entry point
+    /// (`SILDeclRef::Kind::Allocator`), which swift-demangle spells
+    /// `T.__allocating_init(…)`. The plain `T.init(…)` is a different
+    /// function at another address: libAccessTwin 0x8bc is
+    /// `Meter.__allocating_init()`, and `Meter.init()` is 0x8e0.
     private func methodKindLabel(_ kind: MethodDescriptorKind) -> String {
         switch kind {
         case .method: return "method"
-        case .`init`: return "init"
+        case .`init`: return "__allocating_init"
         case .getter: return "getter"
         case .setter: return "setter"
         case .readCoroutine: return "read"

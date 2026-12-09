@@ -1748,6 +1748,29 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-09: a stripped class's vtable init slot is named __allocating_init
+
+**FIXED** (this commit; found by Tools/readiness/measure.py `stripped`).
+With Swift symbols stripped, MetadataSymbolizer named a class's vtable
+init slot `T.init`, but a vtable holds only the allocating entry point
+(SILVTableVisitor.h: the initializing entry "never need[s] dynamic
+dispatch"), and the plain `init` is another function: libAccessTwin
+0x8bc is `Meter.__allocating_init()`, `Meter.init()` is 0x8e0. The slot
+is now `T.__allocating_init`. MetadataNameOracleTests accepted either
+spelling for an `init` label, which hid it; it now requires
+`__allocating_init(`.
+
+Measured with the readiness tool over 1,197 fixture images: wrong
+stripped names 762 to 182 (the rest were the tool's own grading, since
+fixed, and one identical-code fold it documents). Blast radius against
+a72d29aa's binary: 12 stripped files, 296 lines over the four views,
+every one the rename (checked mechanically). Cost +0.04% instructions.
+
+Verified: `metadataNamesAgreeWithTheUnstrippedSymbolsIfPresent`, red
+before the fix; two mutations killed (the slot labelled `init`, an
+allocating init spelled static). Suite 2,995 passed
+(SWIFTDC_REQUIRE_FIXTURES=1).
+
 ## 2026-12-09: readiness percentages are measured, not estimated
 
 `Tools/readiness/measure.py <swiftdc>` (c974ed6f) scores each capability of the

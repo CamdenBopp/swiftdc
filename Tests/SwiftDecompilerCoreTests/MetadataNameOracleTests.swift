@@ -13,7 +13,7 @@ import Demangling
 ///
 /// The required names are the ones a text scrape of SwiftDump output used to
 /// find and a first descriptor-only rewrite lost: an override of a superclass
-/// method (`Dog.speak`, `Dog.init`) and two classes that share a simple name
+/// method (`Dog.speak`, `Dog.__allocating_init`) and two classes that share a simple name
 /// (`BoxA.Holder`, `BoxB.Holder`). The required folds are bodies two vtables
 /// share at -O (`FoldLeft`/`FoldRight`), which must never be credited to one.
 ///
@@ -25,11 +25,12 @@ import Demangling
 /// it matches one of the symbols there.
 private let pairs: [(stripped: String, symbols: String, required: [String], requiredFolds: [String])] = [
     ("Fixtures/Sample/sample.stripped", "Fixtures/Sample/sample.release",
-     ["sample.Dog.method", "sample.Dog.init", "sample.Animal.method", "sample.Widget.getter"], []),
+     ["sample.Dog.method", "sample.Dog.__allocating_init", "sample.Animal.method", "sample.Widget.getter"], []),
     ("Fixtures/Sample/libSample.stripped.dylib", "Fixtures/Sample/libSample.dylib",
-     ["Sample.Dog.method", "Sample.Dog.init"], []),
+     ["Sample.Dog.method", "Sample.Dog.__allocating_init"], []),
     ("Fixtures/Sample/libReconstruction.opt.stripped.dylib", "Fixtures/Sample/libReconstruction.opt.dylib",
-     ["Reconstruction.BoxA.Holder.init", "Reconstruction.BoxB.Holder.init", "Reconstruction.Dog.init"], []),
+     ["Reconstruction.BoxA.Holder.__allocating_init", "Reconstruction.BoxB.Holder.__allocating_init",
+      "Reconstruction.Dog.__allocating_init"], []),
     ("Fixtures/Sample/libCodegen.opt.stripped.dylib", "Fixtures/Sample/libCodegen.opt.dylib",
      [], ["Codegen.FoldLeft.getter", "Codegen.FoldRight.getter",
           "Codegen.FoldLeft.setter", "Codegen.FoldRight.setter"]),
@@ -99,7 +100,9 @@ private func agrees(_ name: String, with symbol: String) -> Bool {
     let member = symbol.dropFirst(type.count + 1)
     switch kind {
     case "getter", "setter", "modify", "read": return member.contains(".\(kind)")
-    case "init": return member.hasPrefix("__allocating_init(") || member.hasPrefix("init(")
+    // A class vtable's init slot holds the allocating entry point; the
+    // plain `init` is a different function at another address.
+    case "__allocating_init": return member.hasPrefix("__allocating_init(")
     case "method": return member.contains("(") && !member.hasPrefix("__allocating_init(")
     case "override": return true
     default: return false
