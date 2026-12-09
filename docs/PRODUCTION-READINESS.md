@@ -1748,9 +1748,33 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-09: a yielding accessor's ramp yields
+
+**FIXED** (this commit; found by the sprint #201 agent). A `yielding
+borrow` / `yielding mutate` accessor (yield_once_2) yields at every
+`ret` of its ramp: x0 is the `.resume.N` continuation and x1 the
+yielded storage. Its names demangle as `….yielding_borrow` /
+`….yielding_mutate`, which `isCoroutineRamp` did not match, so each
+yield read as the accessor's end: `return` after the branch at -Onone
+(libCoroYield.Onone `C.pick.yielding_mutate`), and `if (x23 == 0) {
+return } else { return }` for every ramp built with
+`-enable-arm64-corocc`, which splits a normal from a popless `ret` on
+the allocator. Both suffixes are now ramps.
+
+Blast radius against 49648bcf's binary: 3 files (libCoroAccessors.opt
+and the two new libCoroYield builds), 53 structured lines: 17 `return`
+and 7 "no statement recovered" lines become 29 `yield ?`. Cost -0.20%
+instructions.
+
+Verified: `aYieldingAccessorRampYieldsAtEachReturnIfPresent`
+(coroyield.swift, -Onone and corocc -O) and
+`onlyACoroutineAccessorsRampIsARamp`. Two mutations killed (both
+suffixes removed; `yielding_borrow` alone removed). Suite 2,998 passed
+(SWIFTDC_REQUIRE_FIXTURES=1).
+
 ## 2026-12-09: a helper returns a call's result left in x0
 
-**FIXED** (this commit; found by the sprint #199 agent). A key path's
+**FIXED** (49648bcf; found by the sprint #199 agent). A key path's
 index hash operator returns an Int, but its mangling prints no
 signature. At -Onone it calls the hashValue witness with `bl` and
 returns with `ret` (libKeyPathOps 0x92c), and rendered only the call,

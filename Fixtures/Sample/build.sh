@@ -2365,6 +2365,11 @@ for level in Onone O Osize; do
 done
 $SWIFTC -parse-as-library -O -emit-library -module-name PrivRes privateresilient.swift -o libPrivateResilientPlain.dylib
 
+echo "==> a yielding borrow/mutate ramp yields at each ret, also split on x23 under corocc (coroyield.swift, -Onone; -O with -enable-arm64-corocc)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name CoroYield -enable-experimental-feature CoroutineAccessors \
+    coroyield.swift -o libCoroYield.Onone.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name CoroYield -enable-experimental-feature CoroutineAccessors \
+    -Xfrontend -enable-arm64-corocc coroyield.swift -o libCoroYield.cc.O.dylib
 echo "==> a coroutine accessor's ramp yields at its ret, beside a field yield and a plain getter (coroutineramp.swift, -Onone, -O and -Osize)"
 for level in Onone O Osize; do
     $SWIFTC -parse-as-library -$level -emit-library -module-name CoroRamp coroutineramp.swift -o libCoroutineRamp.$level.dylib

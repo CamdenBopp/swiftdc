@@ -11,10 +11,6 @@ Each entry says: the id and where it came from, when it started, what was
 reproduced and on which binary, the change so far and the files it
 touches, what has been verified, and what is left.
 
-## yielding-ramp-returns, started 2026-12-09
-
-- **yielding-ramp-returns** (sprint #201, WRONG, found by its agent): `yielding borrow`/`yielding mutate` ramps render each yield as `return` (libCoroYield.Onone `C.pick.yielding_mutate`; every ramp of libCoroYield.cc.O as `if (x23 == 0) { return } else { return }`). Fixture coroyield.swift and CoroYieldTests.swift written; the fix is the `isCoroutineRamp` suffixes.
-
 ## #158, #170, #166 and unread-formal-stale-argument, started 2026-12-08
 
 - #158 (M06-a): LANDED 2026-12-08 (see fixed.md).

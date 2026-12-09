@@ -12263,7 +12263,10 @@ public struct Disassembler: Sendable {
     static func isCoroutineRamp(_ function: DisassembledFunction) -> Bool {
         guard let name = function.analysisName, !name.contains(".resume") else { return false }
         let base = name.range(of: " : ").map { String(name[..<$0.lowerBound]) } ?? name
-        return [".read", ".modify", ".read2", ".modify2"].contains { base.hasSuffix($0) }
+        // A `yielding borrow` / `yielding mutate` accessor (yield_once_2)
+        // demangles as `….yielding_borrow` / `….yielding_mutate`.
+        return [".read", ".modify", ".read2", ".modify2", ".yielding_borrow", ".yielding_mutate"]
+            .contains { base.hasSuffix($0) }
     }
 
     /// A body function merging shares between originals (`merged …`, a

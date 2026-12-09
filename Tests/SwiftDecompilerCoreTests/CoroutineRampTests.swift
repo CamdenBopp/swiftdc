@@ -52,11 +52,12 @@ import Testing
         DisassembledFunction(symbol: "_f", demangledName: name, startAddress: 0x1000, instructions: [], source: .symbol)
     }
     for name in ["M.T.v.read : Swift.Int", "M.T.v.modify : Swift.Int", "M.T.v.read2 : Swift.Int",
-                 "M.T.v.modify2 : Swift.Int"] {
+                 "M.T.v.modify2 : Swift.Int", "M.T.v.yielding_mutate : Swift.Int", "M.T.v.yielding_borrow : Swift.Int"] {
         #expect(Disassembler.isCoroutineRamp(function(name)), "\(name)")
     }
     for name in ["M.T.v.getter : Swift.Int", "M.T.v.setter : Swift.Int",
-                 "M.T.v.modify : Swift.Int with unmangled suffix \".resume.0\"", "M.T.read() -> Swift.Int"] {
+                 "M.T.v.modify : Swift.Int with unmangled suffix \".resume.0\"", "M.T.read() -> Swift.Int",
+                 "M.T.v.yielding_mutate : Swift.Int with unmangled suffix \".resume.0\""] {
         #expect(!Disassembler.isCoroutineRamp(function(name)), "\(name)")
     }
 }
