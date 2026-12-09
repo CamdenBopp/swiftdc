@@ -2412,3 +2412,6 @@ $SWIFTC -Onone -emit-library -module-name BlockThunk blockthunk.swift -o libBloc
 echo "==> a key path index equality operator returns a value (keypathops.swift, -Onone and -O)"
 $SWIFTC -Onone -emit-library -module-name KeyPathOps keypathops.swift -o libKeyPathOps.dylib
 $SWIFTC -O -emit-library -module-name KeyPathOps keypathops.swift -o libKeyPathOps.O.dylib
+
+echo "==> a function's value generic parameter prints with its let (valuegenerics.swift, -Onone)"
+$SWIFTC -Onone -emit-library -module-name ValueGenerics valuegenerics.swift -o libValueGenerics.dylib

@@ -69,12 +69,14 @@ let package = Package(
         // link. A field descriptor of undefined kind reads as `.unknown`
         // where upstream force-unwraps it, and a generic requirement, layout
         // or value parameter of undefined kind is declined where upstream
-        // traps. The `@objc` thunk commit the 0.24.0 fork carried is upstream
+        // traps. A function's value generic parameter prints with its
+        // `let` and type, where upstream printed `func vn<A>` for `vn<let A:
+        // Int>`. The `@objc` thunk commit the 0.24.0 fork carried is upstream
         // in 0.26.0. Return to an upstream version pin once these ship there;
         // see docs/PRODUCTION-READINESS.md.
         .package(
             url: "https://github.com/CamdenBopp/MachOSwiftSection",
-            revision: "ee146ff0e4cd86f74f707613896ea5fb82f83822"
+            revision: "0833d0292273a23610232b66cc63439e2ffa9d13"
         ),
         // INTERIM FORK: upstream 3.3.0 plus `MachOSegmentMap`, branch
         // swiftdc-interim/3.3.0-vm-relative. The file-to-memory mapping everything

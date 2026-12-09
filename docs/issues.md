@@ -131,15 +131,6 @@ Ranked order from the triage, for the items still listed: s19-1, TASKPRIO, s15-2
 - **second-block-call-unresolved** (completeness, not reproduced by the integrator): -O0 `block_direct` resolves the first block invoke but leaves the identical second one (0x618) as `indirect_call`. Same fixture. Open, 2026-12-09, 9df0a0c8.
 - **objc-block-helper-tail-calls-hidden** (completeness, not reproduced by the integrator): at -O2 an ObjC block's copy and destroy helpers render only "1 runtime call hidden"; their `b` to the retain and release stubs is their whole effect. blkobj.m. Open, 2026-12-09, 9df0a0c8.
 
-- **value-generic-interface** (sprint #184 agent; soundness, WRONG):
-  `interface` prints a function's value generic parameter as a type
-  parameter: `func vn<A>(_: vg.V<A>)` for `vn<let A: Int>`, `func nt<A,
-  B>` for `nt<let A: Int, B>`. MachOSwiftSection's
-  `printGenericSignature` read the value type as the parameter node's
-  second child; it is the marker's. Fix written in the fork clone
-  (`~/src-deps/MachOSwiftSection-fork`), not pushed: the push needs the
-  owner's approval. [open, reproduced 2026-12-09 on 6c526475,
-  `agents/sprint184/`]
 - **async-callee-arguments-unshown** (sprint #182 agent; completeness):
   an async callee's arguments render `?` even in a register: -O `keepOne`
   enters `child` with `mov x0, x20` (x20 = x1), rendered `child(?)`.

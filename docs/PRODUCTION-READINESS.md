@@ -1748,6 +1748,30 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-09: interface prints a function's value generic parameter as a value
+
+**FIXED** (this commit; found by the sprint #184 agent). A value marker
+in a generic signature's mangling has two children, the parameter and
+its value type, each wrapped in a `type` node. MachOSwiftSection's
+printer read the value type as the parameter node's second child, found
+none, and printed every function's value parameter as a type parameter:
+`interface` showed `func vn<A>(_: V<A>)` for `vn<let N: Int>`. The fork
+(CamdenBopp/MachOSwiftSection 0833d029 on
+`swiftdc-interim/0.26.0-interface`) reads the marker's second child, and
+the pin moves to it: `func vn<let A: Swift.Int>`, and `tn<A, let B:
+Swift.Int>` keeps the `let` Apple's demangler drops for a value
+parameter after a type parameter.
+
+Blast radius against e79907c1's binary: the four decompiler views
+unchanged over 5,376 renders; `interface` over the fixture dylibs
+changes only valuegenerics.swift's three declarations. Cost +0.10%
+instructions.
+
+Verified: `aFunctionsValueGenericParameterPrintsAsAValueIfPresent`, red
+with the fork's value type read from the parameter node (checked with
+`swift package edit` before the push). Suite 2,993 passed
+(SWIFTDC_REQUIRE_FIXTURES=1).
+
 ## 2026-12-09: a key path's index equality operator shows its result
 
 **FIXED** (e79907c1; found by the sprint #191 agent). A key path
