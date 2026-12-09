@@ -24,6 +24,8 @@ import MachOKit
 /// leaves no trusted prefix, and an inherited field is not in the map.
 struct ClassParameterFieldIndex: Sendable {
     private let maps: [String: FieldMap]
+    private let classTypeIndex: ClassTypeIndex
+    private let runtimeLaidOut: Set<String>
 
     init(
         fieldMaps: [String: FieldMap] = [:], classTypeIndex: ClassTypeIndex = ClassTypeIndex(),
@@ -37,6 +39,16 @@ struct ClassParameterFieldIndex: Sendable {
             maps[name] = map
         }
         self.maps = maps
+        self.classTypeIndex = classTypeIndex
+        self.runtimeLaidOut = runtimeLaidOut
+    }
+
+    /// Whether a parameter whose whole type is `typeName` is a class of
+    /// this image, by the same test a field map's entry passes, whether or
+    /// not the class has a field map: a class with no stored property has
+    /// none, and its vtable still names a call through the parameter.
+    func isClassParameter(_ typeName: String) -> Bool {
+        typeName.contains(".") && classTypeIndex.isClass(typeName) && !runtimeLaidOut.contains(typeName)
     }
 
     /// The field map of a parameter whose whole type is `typeName`, as the
@@ -72,15 +84,15 @@ extension Disassembler {
     static func classArgumentFieldMaps(
         of function: DisassembledFunction, scalarArguments: [String: Int], index: ClassParameterFieldIndex
     ) -> [Int: FieldMap] {
-        classArguments(of: function, scalarArguments: scalarArguments, index: index).mapValues(\.map)
+        classArguments(of: function, scalarArguments: scalarArguments, index: index).compactMapValues(\.map)
     }
 
     /// Each class parameter's exact qualified type, as the signature prints
-    /// it, with its field map: the same parameters `classArgumentFieldMaps`
-    /// gives.
+    /// it, with its field map when the class has one: the parameters with a
+    /// map are those `classArgumentFieldMaps` gives.
     static func classArguments(
         of function: DisassembledFunction, scalarArguments: [String: Int], index: ClassParameterFieldIndex
-    ) -> [Int: (type: String, map: FieldMap)] {
+    ) -> [Int: (type: String, map: FieldMap?)] {
         guard let printed = function.analysisName else { return [:] }
         // A function signature specialization that keeps every parameter in
         // place (`<Return = Owned To Guaranteed>`, `<Arg[0] = Owned To
@@ -104,10 +116,14 @@ extension Disassembler {
               head.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" || $0 == "." })
         else { return [:] }
         let parameters = DisassembledFunction.splitTopLevelArguments(signature.head[range])
-        var maps: [Int: (type: String, map: FieldMap)] = [:]
+        var maps: [Int: (type: String, map: FieldMap?)] = [:]
         for argument in scalarArguments.values where parameters.indices.contains(argument) {
             let type = parameterType(parameters[argument])
-            if let map = index.fieldMap(ofParameterType: type) { maps[argument] = (type, map) }
+            if let map = index.fieldMap(ofParameterType: type) {
+                maps[argument] = (type, map)
+            } else if index.isClassParameter(type) {
+                maps[argument] = (type, nil)
+            }
         }
         return maps
     }

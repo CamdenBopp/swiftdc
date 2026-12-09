@@ -2393,3 +2393,9 @@ $CLANG -O1 -dynamiclib -undefined dynamic_lookup undecidedresult.c -o libUndecid
 
 echo "==> a store through a register an mrs wrote names the system register (sysregstore.s)"
 $CLANG -arch arm64 -dynamiclib sysregstore.s -o libSysRegStore.dylib
+
+echo "==> a vtable call through a class parameter whose class has no stored property (emptyclassdispatch.swift, -Onone/-O/-Osize, and library evolution)"
+for level in Onone O Osize; do
+    $SWIFTC -$level -emit-library -module-name EmptyClass emptyclassdispatch.swift -o libEmptyClassDispatch.$level.dylib
+done
+$SWIFTC -O -enable-library-evolution -emit-library -module-name EmptyClass emptyclassdispatch.swift -o libEmptyClassDispatch.resilient.dylib

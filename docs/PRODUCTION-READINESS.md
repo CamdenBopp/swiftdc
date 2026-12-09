@@ -1748,6 +1748,37 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-09: a vtable call through a fieldless class parameter is named
+
+**FIXED** (this commit; found by the sprint #179 agent's sync control). A
+call through a vtable slot of a class parameter (`ldr x8, [x0]; ldr x8,
+[x8, #slot]; blr x8`, self in x20) is named by the slot when the
+parameter's declared class is proven, through `classArguments`. That
+list kept a parameter only when its class had a field map, which a class
+with no stored property lacks. `callEmpty(_ b: Empty, _ x: Int) {
+b.work(x) }` read `indirect_call(?, recovered_args: [arg1, …])` at
+-Onone and -O, while `callStored`, the same shape over a class with a
+field, read `return EmptyClass.Stored.work(self: arg0, arg1)`.
+
+`ClassParameterFieldIndex.isClassParameter` keeps the type by the same
+proof a field map's entry needs (a qualified class name of this image,
+not laid out by the runtime), with no map. Field naming still needs the
+map (`classArgumentFieldMaps`). A library-evolution class still
+declines. Checked against the listing: `callOther` loads slot 0x60,
+Empty's `other`, and `callEmpty` 0x58, `work`.
+
+Blast radius against d17b147f's binary: only libEmptyClassDispatch
+(-Onone and -O, 12 structured lines). Cost +0.01% instructions over
+5,352 renders.
+
+Verified: `aVTableCallThroughAFieldlessClassParameterIsNamedIfPresent`,
+`aRuntimeLaidOutFieldlessClassStillDeclinesIfPresent`,
+`aClassParameterNeedsNoFieldMapButTheSameProof`. Three mutations killed
+by Tools/mutate.py: no type without a map, a runtime-laid-out class
+admitted, an unproven class admitted. A value-type check survived
+(`ClassTypeIndex` already removes value types from its class set) and
+was removed. Suite 2,985 passed (SWIFTDC_REQUIRE_FIXTURES=1).
+
 ## 2026-12-09: a store through an `mrs` destination names the system register
 
 **FIXED** (d17b147f; found by the sprint #174 agent). The tracer does

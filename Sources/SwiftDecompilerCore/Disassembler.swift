@@ -2669,7 +2669,7 @@ public struct Disassembler: Sendable {
             fieldMaps: context.fieldMaps, enumCaseIndex: context.enumCaseIndex,
             classTypeIndex: context.classTypeIndex)
         let chainSlots = context.asyncChainSlots[function.startAddress] ?? [:]
-        let classArguments: [Int: (type: String, map: FieldMap)] = if case .swiftFunction(let scalarArguments, _, _, _, _)? = entry {
+        let classArguments: [Int: (type: String, map: FieldMap?)] = if case .swiftFunction(let scalarArguments, _, _, _, _)? = entry {
             Self.classArguments(of: function, scalarArguments: scalarArguments, index: context.classParameterFields)
         } else if thinSelf != nil, case .swiftFunction(let scalarArguments, _, _, _, _)? = ordinaryEntry {
             // The formals of a thin clone are where they were.
@@ -2677,7 +2677,7 @@ public struct Disassembler: Sendable {
         } else {
             [:]
         }
-        let classArgumentFieldMaps = classArguments.mapValues(\.map)
+        let classArgumentFieldMaps = classArguments.compactMapValues(\.map)
         // The field maps of struct parameters passed as their fields, so a
         // seeded `arg<n>.field` names its field.
         let functionArgumentFieldMaps: [Int: FieldMap] = if case .swiftFunction(_, _, _, _, let fields)? = entry, !fields.isEmpty {
