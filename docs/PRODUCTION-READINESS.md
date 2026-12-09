@@ -1748,9 +1748,39 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-09: a nullary selector's send takes no argument
+
+**FIXED** (this commit; reproduced by the sprint #202 agent in Clang
+output). A send with no signature for its selector was laid out
+positionally, so a stale x2 showed as an argument even when the
+selector has no colon: `[super init]` inside `-[… initWithLimit:]`
+noted `args(local_20, @selector(init), arg0)` at -O2, -Os and -O0
+(libObjCSuperInitializer 0x954, 0x95c, 0x984), and a raw super call
+returned `objc_msgSendSuper2(local_20, @selector(mark), arg0) + 8`.
+issues.md said only hand-built code reached this; ordinary Clang ARC
+output does. A non-variadic selector with no colon now lays out the
+receiver and `_cmd` only, a trailing unknown left off as a positional
+list leaves it.
+
+Blast radius against 6db07b18's binary: structured and pseudo change
+one line (the `mark` return); the listing changes 2,767 lines in 34
+files, each an argument list shortened from its end (checked
+mechanically): stub sends lose a trailing `?` for the x1 the stub
+loads (`[self owner] args(self)`), and nullary sends lose a stale
+argument (`$copy args(arg0)` for `args(arg0, ?, arg0)`, 41 super
+sends). The cost budget flagged libGenExUse.O at +10.8% against a
+cached baseline; three alternating runs of both binaries gave medians
+3.790G and 3.797G instructions (+0.2%), and the same input moved -10%
+on 6db07b18's run: that input is noisy, not slower.
+
+Verified: `aNullarySelectorSendTakesNoArgumentIfPresent`,
+`aNullaryStubSendListsOnlyItsReceiverIfPresent`. Two mutations killed
+(positional layout kept, trailing unknown kept). Suite 3,003 passed
+(SWIFTDC_REQUIRE_FIXTURES=1).
+
 ## 2026-12-09: a register a writeback moved is not named
 
-**FIXED** (this commit; found by the sprint #201 agent). A pre- or
+**FIXED** (6db07b18; found by the sprint #201 agent). A pre- or
 post-indexed access moves its base register (`str x8, [x21, #0x10]!`),
 but a later statement named the register as if it had not moved:
 libCoroAccessors.opt `make` read `mem64[x21 + 0x10] = 1; mem64[x21] =

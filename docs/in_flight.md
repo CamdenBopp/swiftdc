@@ -15,10 +15,6 @@ touches, what has been verified, and what is left.
 
 Soundness, WRONG, from the sprint #200 agent; reproduced on fb96c2b3 with the new keypathhelper.swift (libKeyPathHelper.O setter: `mem64[arg0.y] = x20`, x1 being the base address; every helper ends `return ?`). Change: EntitySignature.swift reads `keyPathGetterThunkHelper`/`keyPathSetterThunkHelper` as an entity with no call signature, so `splitSignature` no longer falls back to the subscript's printed type. Test KeyPathHelperSignatureTests.swift. Waits behind the writeback and nullary-send commits.
 
-## raw-super-call-extra-argument, started 2026-12-09
-
-Soundness, WRONG in the listing; reproduced on fb96c2b3 in the in-tree libObjCSuperInitializer (-O2 0x954, -Os 0x95c, -O0 0x984: `args(local_20, @selector(init), arg0)`). Change: a non-variadic selector with no colon lays out only the receiver and `_cmd` (`objc-nullary`, Disassembler.swift `enrichCallArguments`). Test ObjCNullarySendTests.swift written; build, mutation proof and pipeline wait for the writeback commit.
-
 ## #158, #170, #166 and unread-formal-stale-argument, started 2026-12-08
 
 - #158 (M06-a): LANDED 2026-12-08 (see fixed.md).

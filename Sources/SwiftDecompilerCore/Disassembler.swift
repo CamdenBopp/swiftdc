@@ -15388,6 +15388,21 @@ public struct Disassembler: Sendable {
                     continue
                 }
             }
+            // A selector with no colon takes no argument after the receiver
+            // and `_cmd`, whatever x2 on hold: `[super init]` in `-[Fam
+            // initWithN:]` (Clang -O2, 0x894) listed the method's own arg0
+            // left in x2 as a third argument.
+            if let callee = calleeByAddress[address],
+               let selector = selectorName(callee: callee, arguments: values),
+               !selector.contains(":"), !isVariadicObjCSelector(selector) {
+                // A trailing unknown is left off, as a positional list
+                // leaves it: `objc_msgSend$description` loads x1 itself.
+                var laidOut = (0 ..< 2).map { $0 < values.count ? sanitizeValue(values[$0]) : AbstractValue.unknown }
+                while laidOut.last == .unknown { laidOut.removeLast() }
+                argumentsByAddress[address] = laidOut
+                strategy = "objc-nullary"
+                continue
+            }
             // A message send's explicit arguments follow its declared signature
             // across the x and v banks: a `double` argument is in d0, and the
             // integer after it in x2, not x3. Positionally, `[self
