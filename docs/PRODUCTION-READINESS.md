@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-09: a key path's index equality operator shows its result
 
-**FIXED** (this commit; found by the sprint #191 agent). A key path
+**FIXED** (e79907c1; found by the sprint #191 agent). A key path
 with an index gets an equality operator that returns a Bool, but its
 mangling prints no signature, so the signatureless-result comment left
 it out like any Swift symbol: -Onone `key path index equality operator
