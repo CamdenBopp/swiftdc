@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-09: a body floor that may read more ends in an unknown tail
 
-**FIXED** (this commit; found by the sprint #193 agent). The
+**FIXED** (cec057a0; found by the sprint #193 agent). The
 `body-floor` layout extends a short positional list to the registers a
 Swift callee's body proves it reads, and rendered the result as exact.
 A reabstraction thunk (`mov x20, x2; blr x1`) proves x0 to x2 and
