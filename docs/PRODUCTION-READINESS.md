@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-08: a concrete or class-bound extension's Self takes no metadata register
 
-**FIXED** (this commit; found by the 2026-12-08 Ghidra re-score at
+**FIXED** (53f3cf30; found by the 2026-12-08 Ghidra re-score at
 73a8eaaf). 17dbfc33 let a method of a constrained extension of a generic
 struct take Self's metadata after its formals, as a method of the struct
 itself does. That holds only while Self stays address-only. A same-type
