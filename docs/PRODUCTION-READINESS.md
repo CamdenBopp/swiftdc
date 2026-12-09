@@ -1748,6 +1748,18 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-09: readiness percentages are measured, not estimated
+
+`Tools/readiness/measure.py <swiftdc>` scores each capability of the
+readiness report from independent oracles over the fixture corpus (the
+linker's tables, Apple's demangler, llvm-objdump, native execution) or
+from the committed per-function grade tables, labelled `graded`. A
+capability with no metric prints as unmeasured. Method and caveats:
+[READINESS-MEASUREMENT.md](READINESS-MEASUREMENT.md). First run, at
+a4ab45d7: overall 71.9% over 17 of 21 capabilities, against the
+2026-12-08 report's judged 85%; stripped identification 18.2% against a
+judged 83%. It found stripped-allocating-init-named-init (issues.md).
+
 ## 2026-12-09: a lazy witness table accessor shows what it returns
 
 **FIXED** (this commit; found by the sprint #196 agent). A lazy

@@ -1,0 +1,32 @@
+{
+  "schema": "swiftdc-readiness/1",
+  "note": "Each capability is scored only from the metrics listed for it. A metric is either 'oracle' (a program compares swiftdc against an independent source: the linker's tables, Apple's demangler, llvm-objdump, an emulator, the compiler's IR) or 'graded' (a committed per-function rubric table, scored by a reader against source and disassembly). A capability with no metric that ran is reported as unmeasured, never estimated.",
+  "groups": {
+    "Binary analysis": 0.30,
+    "Practical reverse-engineering utility": 0.35,
+    "Broad Swift decompilation": 0.35
+  },
+  "capabilities": [
+    {"name": "Mach-O parsing", "group": "Binary analysis", "metrics": ["load", "robustness"]},
+    {"name": "Binary structure recovery", "group": "Binary analysis", "metrics": ["boundaries"]},
+    {"name": "Objective-C metadata", "group": "Binary analysis", "metrics": []},
+    {"name": "Swift metadata", "group": "Binary analysis", "metrics": []},
+    {"name": "Symbol recovery", "group": "Binary analysis", "metrics": ["symbols"]},
+    {"name": "Stripped Swift function identification", "group": "Practical reverse-engineering utility", "metrics": ["stripped"]},
+    {"name": "Function boundaries", "group": "Binary analysis", "metrics": ["boundaries"]},
+    {"name": "Cross-reference recovery", "group": "Practical reverse-engineering utility", "metrics": ["xrefs"]},
+    {"name": "ARM64 instruction decoding", "group": "Binary analysis", "metrics": []},
+    {"name": "ARM64 semantic modeling", "group": "Practical reverse-engineering utility", "metrics": ["emulator"]},
+    {"name": "Objective-C behavioral reconstruction", "group": "Practical reverse-engineering utility", "metrics": ["graded:objcrt"]},
+    {"name": "C and mixed-language reconstruction", "group": "Practical reverse-engineering utility", "metrics": ["graded:globals", "graded:linker"]},
+    {"name": "Swift behavioral reconstruction", "group": "Broad Swift decompilation", "metrics": ["graded:collections", "graded:strings", "graded:wrappers"]},
+    {"name": "Control-flow reconstruction", "group": "Practical reverse-engineering utility", "metrics": ["graded:switch"]},
+    {"name": "Value propagation", "group": "Practical reverse-engineering utility", "metrics": ["emulator", "graded:intmath"]},
+    {"name": "Aggregate ABI handling", "group": "Broad Swift decompilation", "metrics": ["graded:frames", "entry-abi"]},
+    {"name": "Witness dispatch", "group": "Broad Swift decompilation", "metrics": []},
+    {"name": "Generic specialization", "group": "Broad Swift decompilation", "metrics": ["graded:packs"]},
+    {"name": "ARC and ownership reconstruction", "group": "Broad Swift decompilation", "metrics": ["graded:noncopyable"]},
+    {"name": "Async/await reconstruction", "group": "Broad Swift decompilation", "metrics": ["graded:actors"]},
+    {"name": "High-fidelity Swift source reconstruction", "group": "Broad Swift decompilation", "metrics": ["graded:all"]}
+  ]
+}
