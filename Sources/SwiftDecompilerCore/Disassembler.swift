@@ -15809,6 +15809,14 @@ public struct Disassembler: Sendable {
                !Self.takesOnlyFormalsBesideContextSelf(layoutName(at: address, callee: callee)) {
                 argumentsByAddress[address] = shown
                     + Array(repeating: AbstractValue.unknown, count: summary.provenArgumentCount - shown.count)
+                // A floor, as `body-reads` bounds it: a register the body
+                // may read through an opaque call is a possible further
+                // argument, so the list ends in `…`. A reabstraction thunk's
+                // forwarder read `TR(?, ?, ?)`; the thunk passes x0 and d0
+                // on through `blr x1`, so the Double was dropped.
+                if summary.argumentCount > summary.provenArgumentCount {
+                    unprovenVariadicSites.insert(address)
+                }
                 strategy = "body-floor"
             } else if let values = sanitize(values) {
                 argumentsByAddress[address] = values

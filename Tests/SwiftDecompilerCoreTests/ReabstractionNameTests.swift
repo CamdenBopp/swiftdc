@@ -32,7 +32,7 @@ import Testing
     })
     let target = "reabstraction thunk helper from @callee_guaranteed (@unowned Swift.Int) -> (@unowned Swift.Int) to @escaping @callee_guaranteed (@in_guaranteed Swift.Int) -> (@out Swift.Int)"
     for body in [forwarder.renderStructured(), forwarder.renderPseudo()] {
-        #expect(body.contains("    \(target)(?, ?, ?)"), "\(body)")
+        #expect(body.contains("    \(target)(?, ?, ?, …)"), "\(body)")
         #expect(!body.contains("    reabstraction thunk helper from @callee_guaranteed (?, ?, ?)"), "\(body)")
     }
 }

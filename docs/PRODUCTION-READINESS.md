@@ -1748,6 +1748,33 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-09: a body floor that may read more ends in an unknown tail
+
+**FIXED** (this commit; found by the sprint #193 agent). The
+`body-floor` layout extends a short positional list to the registers a
+Swift callee's body proves it reads, and rendered the result as exact.
+A reabstraction thunk (`mov x20, x2; blr x1`) proves x0 to x2 and
+passes x0 and d0 on through the opaque call, so its forwarder rendered
+`TR(?, ?, ?)`, three arguments where the thunk takes four (Int, Double,
+function, context). A floor whose callee may read a further register
+through an opaque call (`argumentCount > provenArgumentCount`, as
+`body-reads` already treats it) now ends in `…`.
+
+Blast radius against 52bd9183's binary: 22 files, 47 structured lines,
+each a list gaining `, …` (reabstraction thunk forwarders, LRUCache
+subscript setters, specializations and merged bodies in the toolchain
+dylibs); checked mechanically that no other text changed. Cost -0.01%
+instructions over 5,368 renders. A floating-point or stack argument
+beyond the floor is not yet covered (issues.md body-floor-float-and-stack-tail).
+
+Verified: `aBodyFloorWithAPossibleFurtherReadEndsInAnUnknownTailIfPresent`
+(blockthunk.swift); mutations killed: the rule off (that test) and the
+tail always added (`aCalleeThatReadsItsSelfIsNotShownTakingNothingIfPresent`).
+Suite 2,990 run (SWIFTDC_REQUIRE_FIXTURES=1): 3 issues, the two tests
+that pinned the exact lists (`aReabstractionForwarderNamesItsTargetIfPresent`,
+the evolution `merged ….pick(arg0, ?)`), updated to the tail; their
+files reran green.
+
 ## 2026-12-09: a partial-apply forwarder takes only its closure's formals
 
 **FIXED** (52bd9183; found by the sprint #187 agent). A call to a

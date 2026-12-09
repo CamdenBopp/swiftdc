@@ -2405,3 +2405,6 @@ $SWIFTC -O -emit-library -module-name WitnessReturn witnessreturn.swift -o libWi
 
 echo "==> a partial-apply forwarder takes only its closure's formals (forwarderformals.swift, -Osize)"
 $SWIFTC -Osize -emit-library -module-name ForwarderFormals forwarderformals.swift -o libForwarderFormals.Osize.dylib
+
+echo "==> a body floor that may read more ends in an unknown tail (blockthunk.swift, -Onone)"
+$SWIFTC -Onone -emit-library -module-name BlockThunk blockthunk.swift -o libBlockThunk.dylib
