@@ -121,6 +121,14 @@ Ranked order from the triage, for the items still listed: s19-1, TASKPRIO, s15-2
 
 ## Found in passing
 
+- **outlined-read-arity** (completeness, reproduced by the integrator 2026-12-09 on 9df0a0c8): -Osize `sub_eac` (`b 0xe24`, a folded await-resume funclet) renders `sub_e24()`, but e24 reads x0 through `bl _OUTLINED_FUNCTION_3` (`mov x20, x0`), so the call takes x0 and should show at least `?` or `…`. The same shape at -O renders `sub_e20(?)`. Fixture: scratchpad agents/sprint189/gac.swift.
+- **overflow-trap-dropped-structured** (completeness, reproduced twice by agents: also sw.swift closure #1 in makeBlock -Onone 0x1268, `else { return ? }`): -Onone `callIt` resume #3 (0xe18) `adds; cset vs; tbnz → brk #1` vanishes from `--structured`, and `--pseudo` prints an unconditional `trap()` after `return ?`. Same fixture. Open, 2026-12-09.
+- **folded-funclet-one-owner** (completeness, not reproduced by the integrator): -O folded funclet `sub_e20` names only driver as its owner, though the specialized forwarder at 0xf14 also stores it as its resume. Same fixture. Open, 2026-12-09.
+
+- **filtered-run-lacks-caller-evidence** (completeness, reproduced by the integrator 2026-12-09 on 9df0a0c8): a `-f` run decodes the selected functions and their callees, never their callers, so `callerProvenResults` has nothing to decide. ctl.c `_dup_local` (clang -O2, x0 still `strdup`'s result at `ret`) renders `return r0` unfiltered and a bare `return` with `-f _dup_local`; `_make_adder` likewise loses `return _Block_copy(…)`. The bare return follows the leftover-call-result rule (a call's result alone is no evidence), so it is not a fabrication, but a filtered and an unfiltered run disagree. Fixtures: scratchpad agents/sprint188/blk.c, agents/sprint190/ctl.c.
+- **second-block-call-unresolved** (completeness, not reproduced by the integrator): -O0 `block_direct` resolves the first block invoke but leaves the identical second one (0x618) as `indirect_call`. Same fixture. Open, 2026-12-09, 9df0a0c8.
+- **objc-block-helper-tail-calls-hidden** (completeness, not reproduced by the integrator): at -O2 an ObjC block's copy and destroy helpers render only "1 runtime call hidden"; their `b` to the retain and release stubs is their whole effect. blkobj.m. Open, 2026-12-09, 9df0a0c8.
+
 - **value-generic-interface** (sprint #184 agent; soundness, WRONG):
   `interface` prints a function's value generic parameter as a type
   parameter: `func vn<A>(_: vg.V<A>)` for `vn<let A: Int>`, `func nt<A,
