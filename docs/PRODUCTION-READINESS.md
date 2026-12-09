@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-09: a yielding accessor's ramp yields
 
-**FIXED** (this commit; found by the sprint #201 agent). A `yielding
+**FIXED** (fb96c2b3; found by the sprint #201 agent). A `yielding
 borrow` / `yielding mutate` accessor (yield_once_2) yields at every
 `ret` of its ramp: x0 is the `.resume.N` continuation and x1 the
 yielded storage. Its names demangle as `….yielding_borrow` /
