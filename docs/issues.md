@@ -122,8 +122,8 @@ Ranked order from the triage, for the items still listed: s19-1, TASKPRIO, s15-2
 
 ## Found in passing
 
-- **backdeploy-fallback-return-declined** (remainder of #166, 2026-12-08
-  on this commit; completeness, not reproduced in a fixture): the sprint
+- **backdeploy-fallback-return-declined** (remainder of #166, 5c98a757,
+  2026-12-08; completeness, not reproduced in a fixture): the sprint
   agent saw back-deployment fallback bodies (`…TwB`) render `return ?`.
   Calls to them are laid out since #166; the bodies' own results are
   not. [open]

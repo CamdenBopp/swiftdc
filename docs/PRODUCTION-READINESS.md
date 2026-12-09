@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-08: a back-deployment thunk takes its function's arguments
 
-**FIXED** (this commit; sprint #166, M08-a). A call to a
+**FIXED** (5c98a757; sprint #166, M08-a). A call to a
 `@backDeployed` function from a client built for an older OS goes, at
 -Onone, to a back-deployment thunk (`…Twb`) emitted with the function's
 own type. swiftdc's signature layout declined the wrapper name
