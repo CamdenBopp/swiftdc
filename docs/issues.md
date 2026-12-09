@@ -67,7 +67,6 @@ Ranked order from the triage, for the items still listed: s19-1, TASKPRIO, s15-2
 - OSIZEASYNC-hop (s05-2): -Osize hop through an outlined `mov x1,#0; mov x2,#0; b swift_task_switch` helper fails the hop proof. [open, reported by a sweep, not reproduced by the integrator]
 - ASYNCSTORE (s01-4, also regression agent's sumStream): async frame stores other than the narrow update shape are dropped as spills (`for await v in g { s &+= v }`, `last = v`, csel max); `asyncFrameUpdate` ~10114. [open, reported by a sweep, not reproduced by the integrator]
 - s08-4: `self = next` in a mutating enum method drops the getter call (`mem8[self] = w8`). [partly: unchanged]
-- s14-1: value witness return values dropped as bare `return` (getEnumTagSinglePayload). [open, reported by a sweep, not reproduced by the integrator]
 - ARC-3..12: see plan2/arc report (inout reads, derived refs, Tf4n_g seeds [ARC agent], retain models [ARC agent], deinit self, Unmanaged, dupG witness spill, defer+throw exit). [open, reported by a sweep, not reproduced by the integrator]
 
 ### Declined, with a wide root cause
@@ -98,7 +97,7 @@ Ranked order from the triage, for the items still listed: s19-1, TASKPRIO, s15-2
 - s19-4/5/6/7: setters never seed newValue; static accessors unseeded; writable-global loads never rendered even with no intervening write; read-only constant tables with variable index. [open, reported by a sweep, not reproduced by the integrator]
 - s05/s02-4: `isolated` actor parameter unseeds the entry. [open, reported by a sweep, not reproduced by the integrator]
 - ENTRY family (largest): formals unseeded for String (s09-6), Optional (s10-3, s18-5), enums incl. indirect and Optional<enum> (s08-5), SIMD (s14-2), Int128 (s14-3), Concurrency types Task/Duration/continuations (s01-5), composition existentials and metatypes (s12-3, s15-4), throwing/async methods of final classes (s10-2: `selfTypeComponents`/`stripSignature` fails on `… throws` heads), witness thunks' self (s15-6), protocol-extension Self/wtable (s15-7). One unseeded formal kills every later one. [open, reported by a sweep, not reproduced by the integrator]
-- RESULTS family: multi-register results never rendered (structs s13-5, HFA s14-4, payload enums s08-6, Optional s10-3, struct init in registers s15-8, Task s01-6, value witnesses s14-1). [open, reproduced in the 2026-12-03 sweep]
+- RESULTS family: multi-register results never rendered (structs s13-5, HFA s14-4, payload enums s08-6, Optional s10-3, struct init in registers s15-8, Task s01-6). [open, reproduced in the 2026-12-03 sweep]
 - s15-5: library-evolution vtable calls on a formal receiver unresolved; dispatch thunks `indirect_jump(?)`. [open, reported by a sweep, not reproduced by the integrator]
 - s15-4: inherited vtable slots unresolved on subclass receivers. [open, reported by a sweep, not reproduced by the integrator]
 - s12-4/s10-5: same-module type metadata printed as raw address (`0x4100` is `type metadata for P8.Col`). [open, reported by a sweep, not reproduced by the integrator]
@@ -122,6 +121,29 @@ Ranked order from the triage, for the items still listed: s19-1, TASKPRIO, s15-2
 
 ## Found in passing
 
+- **value-generic-interface** (sprint #184 agent; soundness, WRONG):
+  `interface` prints a function's value generic parameter as a type
+  parameter: `func vn<A>(_: vg.V<A>)` for `vn<let A: Int>`, `func nt<A,
+  B>` for `nt<let A: Int, B>`. MachOSwiftSection's
+  `printGenericSignature` read the value type as the parameter node's
+  second child; it is the marker's. Fix written in the fork clone
+  (`~/src-deps/MachOSwiftSection-fork`), not pushed: the push needs the
+  owner's approval. [open, reproduced 2026-12-09 on 6c526475,
+  `agents/sprint184/`]
+- **forwarder-stale-x0** (sprint #187 agent; soundness, WRONG): -Osize
+  `callIt<T: P>(_ t: T) { make(t)() }` renders `partial apply forwarder
+  for closure #1 …(gclos.make(arg0))`: the call is laid out
+  positional(1), but the `() -> Int` forwarder's first act is `ldp x0,
+  x1, [x20, #0x10]`, overwriting x0 unread. [open, reproduced 2026-12-09
+  on 6c526475, `agents/sprint187/`]
+- **async-callee-arguments-unshown** (sprint #182 agent; completeness):
+  an async callee's arguments render `?` even in a register: -O `keepOne`
+  enters `child` with `mov x0, x20` (x20 = x1), rendered `child(?)`.
+  [open, `agents/sprint182/`]
+- **callee-saved-arg-after-retain** (value-witness fix; completeness): -O
+  `initializeWithCopy value witness for WitnessReturn.Tagged` returns
+  `mov x0, x19` (x19 = arg0, kept across `bl swift_retain`) but renders
+  `return // x0 = ?`. True, weaker than provable. [open]
 - **async-child-entry-seeds** (sprint #179 agent; completeness): -Onone
   `Child.fetch` (an async throws override) seeds no `x0=arg0` at entry
   where -O does; the argument is stored at 0x12d0 and reloaded at

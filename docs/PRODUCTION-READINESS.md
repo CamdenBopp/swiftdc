@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-09: a value witness that returns a value shows what x0 holds
 
-**FIXED** (this commit; issues.md s14-1, reproduced by the sprint #181
+**FIXED** (1d347d5f; issues.md s14-1, reproduced by the sprint #181
 agent). 36ba8db3's comment on a signatureless return (`return // x0 =
 …`) leaves out every Swift symbol, since a mangling names what it is.
 A value witness's mangling prints no signature, so its return read as
