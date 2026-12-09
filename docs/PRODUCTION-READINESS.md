@@ -1748,6 +1748,28 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-09: a key path's index equality operator shows its result
+
+**FIXED** (this commit; found by the sprint #191 agent). A key path
+with an index gets an equality operator that returns a Bool, but its
+mangling prints no signature, so the signatureless-result comment left
+it out like any Swift symbol: -Onone `key path index equality operator
+for (Swift.Int)` rendered `==` and a bare `return`, which reads as void,
+and -O "no statement recovered from 5 instructions" (`ldr; ldr; cmp;
+cset eq; ret`). It now joins the comment beside the value witnesses
+(`keyPathOperatorReturnsAValue`): `return // x0 = ((r0 & 1) != 0)` and
+`return // x0 = ?`. The hash operator ends in a tail call to `hashValue`,
+which already renders as its result; the getters and setters return
+nothing.
+
+Blast radius against cec057a0's binary: only libKeyPathOps (-Onone and
+-O), 6 structured lines. Cost -0.01% instructions over 5,376 renders.
+
+Verified: `aKeyPathEqualityOperatorShowsItsResultIfPresent` (both
+levels), `onlyTheEqualityOperatorQualifies`. Three mutations killed:
+the rule off, the `merged` prefix ignored, every key path helper
+admitted. Suite 2,992 passed (SWIFTDC_REQUIRE_FIXTURES=1).
+
 ## 2026-12-09: a body floor that may read more ends in an unknown tail
 
 **FIXED** (cec057a0; found by the sprint #193 agent). The

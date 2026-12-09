@@ -2408,3 +2408,7 @@ $SWIFTC -Osize -emit-library -module-name ForwarderFormals forwarderformals.swif
 
 echo "==> a body floor that may read more ends in an unknown tail (blockthunk.swift, -Onone)"
 $SWIFTC -Onone -emit-library -module-name BlockThunk blockthunk.swift -o libBlockThunk.dylib
+
+echo "==> a key path index equality operator returns a value (keypathops.swift, -Onone and -O)"
+$SWIFTC -Onone -emit-library -module-name KeyPathOps keypathops.swift -o libKeyPathOps.dylib
+$SWIFTC -O -emit-library -module-name KeyPathOps keypathops.swift -o libKeyPathOps.O.dylib

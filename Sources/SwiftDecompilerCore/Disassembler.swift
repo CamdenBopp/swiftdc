@@ -18665,7 +18665,8 @@ public struct Disassembler: Sendable {
         let unprovenResultEligible = function.objcMethod == nil && functionReturnRegister == nil
             && function.asyncFunclet == nil
             && (!Self.isSwiftMangled(function.symbol)
-                || Self.valueWitnessReturnsAValue(function.analysisDisplayName))
+                || Self.valueWitnessReturnsAValue(function.analysisDisplayName)
+                || Self.keyPathOperatorReturnsAValue(function.analysisDisplayName))
             && !DisassembledFunction.signatureKnown(displayName: function.analysisDisplayName, objcSignature: nil)
             && (registerSummaries[function.startAddress]?.resultEvidence != true
                 || registerSummaries[function.startAddress]?.resultEvidenceLeavesX0Open == true)
@@ -19981,6 +19982,15 @@ public struct Disassembler: Sendable {
     /// tag. Its mangling prints no signature, so a return in one read as
     /// void: `getEnumTagSinglePayload value witness for PO.Pair` (`add w0,
     /// w8, #1; ret`, `mov w0, #0; ret`) read `return` on every path.
+    /// A key path's index equality operator returns a Bool, but its
+    /// mangling prints no signature, so its `return` read as void. (The
+    /// hash operator returns an Int too, but it ends in a tail call to
+    /// `hashValue`, which renders as the result.)
+    static func keyPathOperatorReturnsAValue(_ displayName: String) -> Bool {
+        let name = displayName.hasPrefix("merged ") ? displayName.dropFirst("merged ".count) : Substring(displayName)
+        return name.hasPrefix("key path index equality operator for ")
+    }
+
     static func valueWitnessReturnsAValue(_ displayName: String) -> Bool {
         let name = displayName.hasPrefix("merged ") ? displayName.dropFirst("merged ".count) : Substring(displayName)
         let returning = ["initializeBufferWithCopyOfBuffer", "initializeWithCopy", "assignWithCopy",
