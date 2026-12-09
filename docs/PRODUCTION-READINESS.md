@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-08: undecided caller evidence keeps what x0 holds at a return
 
-**FIXED** (this commit; found by the sprint #175 agent). 36ba8db3 gave a
+**FIXED** (bebd6d76; found by the sprint #175 agent). 36ba8db3 gave a
 signatureless function's return a comment saying what x0 holds
 (`return // x0 = 42`), except where the image has evidence about the
 result, on the ground that `callerProvenResults` decides those. It does
