@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-08: a call to a dynamic member keeps its receiver
 
-**FIXED** (this commit; sprint #170, M08-b). A `dynamic` member's entry
+**FIXED** (9227fd24; sprint #170, M08-b). A `dynamic` member's entry
 calls `swift_getFunctionReplacement` and branches to whatever it
 returns (`br x0`) with the caller's registers. When no replacement is
 installed the original body runs, and when that body ignores self the
