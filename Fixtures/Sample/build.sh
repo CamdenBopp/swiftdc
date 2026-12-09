@@ -2387,3 +2387,6 @@ for level in Onone O Osize; do
     $SWIFTC -parse-as-library -$level -emit-library -module-name BackDeploy -target arm64-apple-macosx15.0 \
         -I . -L . -lBackDeployLib backdeploy.swift -o libBackDeploy.$level.dylib
 done
+
+echo "==> a return keeps what x0 holds when callers read only x0 and a forwarded x21 (undecidedresult.c, -O1)"
+$CLANG -O1 -dynamiclib -undefined dynamic_lookup undecidedresult.c -o libUndecidedResult.dylib

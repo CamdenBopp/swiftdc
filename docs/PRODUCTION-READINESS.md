@@ -1748,6 +1748,49 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-08: undecided caller evidence keeps what x0 holds at a return
+
+**FIXED** (this commit; found by the sprint #175 agent). 36ba8db3 gave a
+signatureless function's return a comment saying what x0 holds
+(`return // x0 = 42`), except where the image has evidence about the
+result, on the ground that `callerProvenResults` decides those. It does
+not decide one common case. A caller that returns right after the call
+with x21 untouched counts as reading x21, a possible forwarded Swift
+error, and that read keeps `callerProvenResults` from proving x0. The
+function then rendered a bare `return`, which reads as void. clang -O1
+`pick2(int *p, int n)`, whose caller is `bl pick2; add w0, w0, #1; ret`
+(reads {x0, x21}), rendered `return` on both paths; the same function
+with no caller rendered `return // x0 = ?`. `csum`, a va_list sum
+called by `ccall` (reads {x21}), did the same.
+
+A function whose callers read x21 and at most x0 besides, and whose own
+body leaves x21 alone (so it cannot throw), now keeps the comment
+(`undecidedLoneResults`, `resultEvidenceLeavesX0Open`). A caller reading
+x1, v0 or v1 still disproves a lone x0 result, and a body that writes
+x21 still declines.
+
+Blast radius against 5c98a757's binary: 3,286 structured lines in 96
+files, nearly all a bare `return` becoming `return // x0 = …` or
+`return // x0 = ?`. 1,336 lines are the Go fixtures (not a target);
+286 are swift-syntax, 280 of them stripped functions and the rest
+`__swift_instantiateConcreteTypeFromMangledName`, whose cached path
+returns the metadata in x0 (true by the listing); 228 are C and ObjC
+fixtures, among them 45 `// no statement recovered` lines that now read
+`return // d0 = ?`. Pseudo 1,625, listing 2,828 and JSON 3,023 lines
+move the same way. CallArityTests pinned `_thrower` and `_fwd`
+(caller_proven.s, neither touches x21) as showing no return at all; each
+now reads `return // x0 = 3` / `// x0 = 4`, a comment, never a returned
+value. Cost +0.04% instructions over 5,332 renders.
+
+Verified: `undecidedCallerEvidenceKeepsTheReturnsX0IfPresent`,
+`onlyReadsOfX0AndAForwardedX21LeaveTheResultOpen`, and the updated
+`aResultItsCallersReadIsReturnedIfPresent`. Six mutations killed by
+Tools/mutate.py: eligibility ignoring the fact, the fact never set, x21
+not required, the subset unchecked, the body's x21 ignored, x0-only
+reads. Suite 2,980 run (SWIFTDC_REQUIRE_FIXTURES=1): only the two
+CallArityTests expectations failed, then updated and the file rerun
+green.
+
 ## 2026-12-08: blanking every formal a callee's may-read mask excludes
 
 **DEAD END** (measured on 9c35e451). For unread-formal-stale-argument

@@ -18633,7 +18633,8 @@ public struct Disassembler: Sendable {
         let unprovenResultEligible = function.objcMethod == nil && functionReturnRegister == nil
             && function.asyncFunclet == nil && !Self.isSwiftMangled(function.symbol)
             && !DisassembledFunction.signatureKnown(displayName: function.analysisDisplayName, objcSignature: nil)
-            && registerSummaries[function.startAddress]?.resultEvidence != true
+            && (registerSummaries[function.startAddress]?.resultEvidence != true
+                || registerSummaries[function.startAddress]?.resultEvidenceLeavesX0Open == true)
         var unprovenResults: [UInt64: (value: AbstractValue, calls: Set<UInt64>)] = [:]
         if unprovenResultEligible, returnsDirectly {
             for insn in function.instructions where isReturn(insn) {

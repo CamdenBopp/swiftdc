@@ -122,17 +122,6 @@ Ranked order from the triage, for the items still listed: s19-1, TASKPRIO, s15-2
 
 ## Found in passing
 
-- **bare-return-undecided-caller-evidence** (found 2026-12-08 by the
-  sprint #175 agent; soundness of presentation, reproduced on 8065ce3c):
-  a C function whose in-image caller reads its result renders a bare
-  `return`, which reads as void. `int pick2(int *p, int n)` (clang -O1)
-  with caller `use2` (`bl pick2; add w0, w0, #1; ret`) renders `return`
-  on both paths; the same function with no caller renders `return // x0
-  = ?`, and `csum` (va_list sum, called by `ccall`) likewise. use2's
-  reads are {x0, x21} (it returns with x21 untouched, a possible
-  forwarded error), so `callerProvenResults` proves nothing, while
-  `resultEvidence` still drops the `unprovenResult` comment (36ba8db3).
-  [in flight]
 - **hidden-tpidr-register-reuse** (found 2026-12-08 by the sprint #174
   agent; soundness of presentation, not yet checked by the integrator):
   iOS 12 -O `_swift_getOrigOfReplaceable50` (the linked-in shim) renders

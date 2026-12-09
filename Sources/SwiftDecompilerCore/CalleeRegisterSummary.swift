@@ -1294,6 +1294,24 @@ struct CalleeRegisterSummary: Sendable, Equatable {
         return results
     }
 
+    /// The functions whose callers read x21 only as a possible forwarded
+    /// error (`resultReads`: a caller that returns right after the call
+    /// with x21 untouched) and at most x0 besides, whose own body leaves
+    /// x21 alone. The x21 read keeps `callerProvenResults` from proving
+    /// x0, but nothing in the image disproves a lone x0 result: clang's
+    /// `bl pick2; add w0, w0, #1; ret` reads {x0, x21}, and `bl csum; ldp
+    /// x29, x30, …; ret` reads {x21}.
+    static func undecidedLoneResults(_ summaries: [UInt64: CalleeRegisterSummary]) -> Set<UInt64> {
+        var seen: [UInt64: ResultRead] = [:]
+        for caller in summaries.keys.sorted() {
+            for (callee, read) in summaries[caller]?.resultReads ?? [:] { seen[callee, default: []].formUnion(read) }
+        }
+        return Set(seen.compactMap { callee, read in
+            read.contains(.x21) && read.isSubset(of: [.x0, .x21])
+                && summaries[callee]?.clobberedCalleeSaved.contains("x21") == false ? callee : nil
+        })
+    }
+
     /// The functions the image says anything about the result of: a caller
     /// reads a register after calling it, or the body leaves x21 changed.
     static func resultEvidence(_ summaries: [UInt64: CalleeRegisterSummary]) -> Set<UInt64> {

@@ -113,7 +113,9 @@ private func pseudo(_ filter: String, in fixture: String) async throws -> String
 /// `caller_proven.s`: `leaf` returns 7; `pair`'s caller reads x0 and x1,
 /// `thrower`'s tests x21, `fwd`'s returns right after the call,
 /// `setsError` writes x21 itself, and `dleaf`'s result is a float, so none
-/// of those shows a value. Stripped,
+/// of those shows a value. `thrower` and `fwd` leave x21 alone, so neither
+/// can throw and nothing disproves x0: each keeps what x0 holds as a
+/// comment, never a returned value. Stripped,
 /// the `sample.stripped` specialization of `Direction.init(rawValue:)`
 /// returns its machine value as the unstripped twin's callers read it.
 @Test func aResultItsCallersReadIsReturnedIfPresent() async throws {
@@ -124,9 +126,11 @@ private func pseudo(_ filter: String, in fixture: String) async throws -> String
         try #require(functions.first { $0.displayName == name }).renderStructured()
     }
     #expect(try render("_leaf").contains("return 7\n"))
-    for name in ["_pair", "_thrower", "_fwd", "_setsError"] {
+    for name in ["_pair", "_setsError"] {
         #expect(!(try render(name)).contains("return"), "\(name)")
     }
+    #expect(try render("_thrower").contains("return // x0 = 3\n"))
+    #expect(try render("_fwd").contains("return // x0 = 4\n"))
     // No caller proves a float result. The function wrote d0, which is
     // noted and not shown as a value.
     #expect(try render("_dleaf").contains("return // d0 = ?\n"))

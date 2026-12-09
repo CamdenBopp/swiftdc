@@ -66,6 +66,15 @@ struct CalleeRegisterFacts: Sendable {
     /// has a second word, and x0 alone is no whole result.
     var callersReadSecondWord = false
 
+    /// Whether the image's evidence about this function's result leaves a
+    /// lone x0 result open without proving it: callers read x21 as they
+    /// return (a possible forwarded error) and at most x0 besides, and its
+    /// own body leaves x21 alone. `callerProvenResults`
+    /// declines it for the x21 read, but nothing disproves x0, so the
+    /// return keeps what x0 holds as a comment
+    /// (`CalleeRegisterSummary.undecidedLoneResults`).
+    var resultEvidenceLeavesX0Open = false
+
     /// The body asks the runtime for the implementation installed for it
     /// (`swift_getFunctionReplacement`): it is a `dynamic` member's entry,
     /// which branches to that implementation with the caller's registers.
@@ -117,10 +126,10 @@ struct CalleeRegisterFacts: Sendable {
           callerProvenResults: [UInt64: Disassembler.SwiftReturnRegister]) {
         // Bodies decoded only to qualify Swift's error register do not
         // introduce argument/result contracts at an indirect call boundary.
-        let (callerProven, evidence, secondWords) = {
+        let (callerProven, evidence, secondWords, undecided) = {
             let inputs = registerSummaryStarts.map { starts in summaries.filter { starts.contains($0.key) } } ?? summaries
             return (CalleeRegisterSummary.callerProvenResults(inputs), CalleeRegisterSummary.resultEvidence(inputs),
-                    CalleeRegisterSummary.secondWordResults(inputs))
+                    CalleeRegisterSummary.secondWordResults(inputs), CalleeRegisterSummary.undecidedLoneResults(inputs))
         }()
         // A closed cycle with no error-register write preserves x21 on any
         // path that returns. Remove every candidate that reaches an unproved
@@ -254,6 +263,7 @@ struct CalleeRegisterFacts: Sendable {
         for start in preserving { facts[start]?.bodyPreservesSwiftError = true }
         for start in evidence { facts[start]?.resultEvidence = true }
         for start in secondWords { facts[start]?.callersReadSecondWord = true }
+        for start in undecided { facts[start]?.resultEvidenceLeavesX0Open = true }
         for (start, summary) in summaries where summary.callees.contains(where: asksForReplacement) {
             facts[start]?.asksForReplacement = true
         }
