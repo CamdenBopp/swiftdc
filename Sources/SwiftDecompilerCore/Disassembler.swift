@@ -13213,6 +13213,7 @@ public struct Disassembler: Sendable {
             if let thunk = witnessLayoutNames[address] { return thunk }
             if let setter = Self.setterLayoutName(callee, classTypeIndex: classTypeIndex) { return setter }
             if let specialized = specializedLayoutBySite[address] { return specialized }
+            if let entity = Self.backDeployedEntity(callee) { return entity }
             return callTargets[address].flatMap { resolver.specializedSignature(at: $0, printedName: callee) } ?? callee
         }
         /// A call through a protocol witness table, laid out as the
@@ -20022,6 +20023,19 @@ public struct Disassembler: Sendable {
     }
 
     /// Whether a printed signature has an empty parameter list.
+    /// The function a back-deployment thunk or fallback stands for: `tick()
+    /// -> Swift.Int` of `back deployment thunk for BD2Lib.tick() ->
+    /// Swift.Int`. Both are emitted with the function's own type, so they
+    /// take its arguments. Laid out by position, a call to the thunk took
+    /// whatever its caller's registers held: `useTick(_ a:, _ b:)` read
+    /// `back deployment thunk for BD2Lib.tick(arg0, arg1)`.
+    static func backDeployedEntity(_ name: String) -> String? {
+        for prefix in ["back deployment thunk for ", "back deployment fallback for "] where name.hasPrefix(prefix) {
+            return String(name.dropFirst(prefix.count))
+        }
+        return nil
+    }
+
     static func listsNoFormals(_ name: String) -> Bool {
         guard let signature = DisassembledFunction.splitSignature(name),
               let range = DisassembledFunction.outermostArgumentListRange(of: signature.head)

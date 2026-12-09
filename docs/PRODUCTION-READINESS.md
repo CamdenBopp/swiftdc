@@ -1748,6 +1748,35 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-08: a back-deployment thunk takes its function's arguments
+
+**FIXED** (this commit; sprint #166, M08-a). A call to a
+`@backDeployed` function from a client built for an older OS goes, at
+-Onone, to a back-deployment thunk (`…Twb`) emitted with the function's
+own type. swiftdc's signature layout declined the wrapper name
+(`back deployment thunk for M.f(…)`), the call fell to the positional
+layout, and the caller's live registers became arguments:
+backdeploy.swift's `useTick(a, b)` read `back deployment thunk for
+BackDeployLib.tick(arg0, arg1)` though `tick()` takes nothing, and
+`useBump(p, x)` read `bump(arg0, arg1)` for `bump(_:)`'s one pointer.
+-O and -Osize inline the thunk into an OS-version test.
+
+The argument layout now reads a back-deployment thunk's or fallback's
+entity signature (`backDeployedEntity` strips the two prefixes). A
+fallback body's own `return ?` is left open (issues.md).
+
+Blast radius against 53f3cf30's binary: 4 structured lines in 1 file,
+libBackDeploy.Onone (the new fixture), the two calls above. Pseudo 4,
+listing 8 and JSON 19 lines move the same way. No other fixture or
+swift-syntax render moved. Cost +0.19% instructions over 5,328 renders,
+within budget.
+
+Verified: `aBackDeploymentThunkTakesItsFunctionsArgumentsIfPresent`.
+Four mutations killed by Tools/mutate.py: the entity unused for layout,
+the thunk prefix dropped, the fallback prefix dropped (the test's
+`backDeployedEntity` check), any name read as an entity. Suite 2,978
+passed (SWIFTDC_REQUIRE_FIXTURES=1).
+
 ## 2026-12-08: a concrete or class-bound extension's Self takes no metadata register
 
 **FIXED** (53f3cf30; found by the 2026-12-08 Ghidra re-score at

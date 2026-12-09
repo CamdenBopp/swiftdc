@@ -2379,3 +2379,11 @@ echo "==> a same-type extension's method takes no Self metadata (sametypeext.swi
 for level in Onone O Osize; do
     $SWIFTC -parse-as-library -$level -emit-library -module-name SameTypeExt sametypeext.swift -o libSameTypeExt.$level.dylib
 done
+
+echo "==> a back-deployment thunk takes its function's arguments, not its caller's registers (backdeploylib.swift, backdeploy.swift, macOS 15 target, -Onone, -O and -Osize)"
+$SWIFTC -parse-as-library -O -enable-library-evolution -emit-library -emit-module -module-name BackDeployLib \
+    -target arm64-apple-macosx15.0 backdeploylib.swift -o libBackDeployLib.dylib
+for level in Onone O Osize; do
+    $SWIFTC -parse-as-library -$level -emit-library -module-name BackDeploy -target arm64-apple-macosx15.0 \
+        -I . -L . -lBackDeployLib backdeploy.swift -o libBackDeploy.$level.dylib
+done

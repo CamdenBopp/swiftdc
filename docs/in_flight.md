@@ -16,11 +16,7 @@ touches, what has been verified, and what is left.
 - #158 (M06-a): LANDED 2026-12-08 (see fixed.md).
 - #170 (M08-b): LANDED 2026-12-08 (see fixed.md).
 - same-type-extension-self-metadata: LANDED 2026-12-08 (see fixed.md).
-- #166 (M08-a, backdeploy-thunk-positional-arguments): reproduced on
-  511c464c (`back deployment thunk for BackDeployLib.tick(arg0, arg1)`).
-  A back-deployment thunk or fallback is laid out by its entity's
-  signature (Disassembler.swift, backdeploy*.swift,
-  BackDeploymentThunkTests.swift). Release renders checked.
+- #166 (M08-a): LANDED 2026-12-08 (see fixed.md).
 - unread-formal-stale-argument: re-applied on 646faa8e; every register of
   a formal the in-image callee never reads is unknown, not only an
   optional's payload (staleformal.swift, StaleFormalTests.swift). Also

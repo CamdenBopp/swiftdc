@@ -122,14 +122,11 @@ Ranked order from the triage, for the items still listed: s19-1, TASKPRIO, s15-2
 
 ## Found in passing
 
-- **backdeploy-thunk-positional-arguments** (sprint #166 agent,
-  2026-12-08 on 511c464c; soundness, reproduced by the agent): at -Onone
-  a call to a back-deployment thunk (`…Twb`) renders
-  `back deployment thunk for BD2Lib.tick(arg0, arg1)` though `tick`
-  takes no arguments. The swift-signature layout declines the wrapper
-  name, the call falls to the positional layout, and the body-reads
-  bound is skipped. Fallback thunks also render `return ?`. [open, ahead
-  of the queue; fixtures `agents/sprint166/m08/`]
+- **backdeploy-fallback-return-declined** (remainder of #166, 2026-12-08
+  on this commit; completeness, not reproduced in a fixture): the sprint
+  agent saw back-deployment fallback bodies (`…TwB`) render `return ?`.
+  Calls to them are laid out since #166; the bodies' own results are
+  not. [open]
 - **nested-same-register-different-value** (sprint #172 agent,
   2026-12-08 on 511c464c; soundness of presentation, confirmed against
   the listing): -Onone `useCount` in `agents/sprint172/e11c/wrap-Onone.dylib`
