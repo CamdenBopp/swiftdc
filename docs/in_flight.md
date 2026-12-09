@@ -17,11 +17,7 @@ touches, what has been verified, and what is left.
 - #170 (M08-b): LANDED 2026-12-08 (see fixed.md).
 - same-type-extension-self-metadata: LANDED 2026-12-08 (see fixed.md).
 - #166 (M08-a): LANDED 2026-12-08 (see fixed.md).
-- unread-formal-stale-argument: re-applied on 646faa8e; every register of
-  a formal the in-image callee never reads is unknown, not only an
-  optional's payload (staleformal.swift, StaleFormalTests.swift). Also
-  reproduced for a middle formal: -Osize `ignoresMiddle(arg0, arg1,
-  arg0)` where x1 is stale.
+- unread-formal-stale-argument: back to issues.md 2026-12-08 (dead end recorded there).
 
 ## Sprints #135 to #157: reproduction agents, dispatched 2026-12-08
 

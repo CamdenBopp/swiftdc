@@ -200,8 +200,17 @@ Ranked order from the triage, for the items still listed: s19-1, TASKPRIO, s15-2
   anym's result there (lab: `call x0=r@0xa90 x1=arg0`), and the layout
   from km's signature shows it as the metatype. The stale-register class
   of PRODUCTION-READINESS's `viaInout` entry: a formal the in-image
-  callee provably never reads should render `?`. [open, next after
-  #142; fixture `agents/sprint155/emeta.swift`]
+  callee provably never reads should render `?`. Also -Osize
+  `ignoresMiddle(arg0, arg1, arg0)` where x1 is stale. DEAD END
+  2026-12-08 on 9c35e451: blanking every word whose register km's
+  `mayReadRegisters` excludes broke 153 test expectations and turned 377
+  true structured lines into `?` in 50 fixtures. `mayReadRegisters`
+  leaves out a register the callee hands back unread: `observe` is
+  `ret`, so `observe(7)` returns 7 yet "never reads" x0. The fix needs a
+  must-write fact (the callee writes the register on every path before
+  any exit, call or read), which the summary does not have. The patch,
+  fixture and test are parked in the session scratchpad. [open; fixture
+  `agents/sprint155/emeta.swift`]
 
 - **weak-init-returned-destination** (same agent, #157; completeness):
   `swift_unknownObjectWeakInit(&result, arg0)` returns its destination,

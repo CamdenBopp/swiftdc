@@ -1748,6 +1748,21 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-08: blanking every formal a callee's may-read mask excludes
+
+**DEAD END** (measured on 9c35e451). For unread-formal-stale-argument
+(-Osize `km(r0, arg0)` where km's body `add x0, x1, #7; ret` never reads
+the metatype's x0), every word of a formal whose register the in-image
+callee's `mayReadRegisters` excludes was made unknown, not only an
+optional's payload. The enforcing suite failed with 153 issues in 18
+tests, and the blast radius moved 377 structured lines in 50 fixtures,
+nearly all true arguments turned to `?`: libAsyncCallEffects'
+`observe(7)` became `observe(?)`, though `observe` is a bare `ret` that
+hands x0 back as its result. The mask counts reads, not uses: a register
+returned or forwarded unread is used. A sound version needs a must-write
+fact (the callee writes the register on every path before any read,
+call or exit). Reverted; issues.md keeps the item open.
+
 ## 2026-12-08: a back-deployment thunk takes its function's arguments
 
 **FIXED** (5c98a757; sprint #166, M08-a). A call to a
