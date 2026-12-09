@@ -122,6 +122,38 @@ Ranked order from the triage, for the items still listed: s19-1, TASKPRIO, s15-2
 
 ## Found in passing
 
+- **bare-return-undecided-caller-evidence** (found 2026-12-08 by the
+  sprint #175 agent; soundness of presentation, reproduced on 8065ce3c):
+  a C function whose in-image caller reads its result renders a bare
+  `return`, which reads as void. `int pick2(int *p, int n)` (clang -O1)
+  with caller `use2` (`bl pick2; add w0, w0, #1; ret`) renders `return`
+  on both paths; the same function with no caller renders `return // x0
+  = ?`, and `csum` (va_list sum, called by `ccall`) likewise. use2's
+  reads are {x0, x21} (it returns with x21 untouched, a possible
+  forwarded error), so `callerProvenResults` proves nothing, while
+  `resultEvidence` still drops the `unprovenResult` comment (36ba8db3).
+  [in flight]
+- **hidden-tpidr-register-reuse** (found 2026-12-08 by the sprint #174
+  agent; soundness of presentation, not yet checked by the integrator):
+  iOS 12 -O `_swift_getOrigOfReplaceable50` (the linked-in shim) renders
+  `if (x8 == 0) { mem64[x8 + 0x330] = x9 }`, a store to absolute 0x330,
+  but x8 is redefined by a hidden `mrs x8, TPIDRRO_EL0` at 0x829c.
+  [open; `agents/sprint174/old_12.0_O.dylib`]
+- **register-named-retain-arity** (sprint #174 agent; presentation):
+  iOS 18 `Node.deinit` renders `swift_release_x19` as `()` at some calls
+  and `(?)` at 0x4494 (positional(1) with x0 from `swift_retain_n`); the
+  callee reads x19, not x0. [open]
+- **tail-branch-name-splicing** (sprint #176 agent; presentation): a tail
+  branch's arguments go into the first `()` of the demangled target, so
+  -O `resume partial function for WO.A.f(awaited1)` reads like a call to
+  A.f, and -Osize B's merged witness funclet prints `protocol witness for
+  WOsize.P.f(awaited1)` without `in conformance WOsize.A`. [open,
+  `agents/sprint176/`]
+- **closed-async-suspension-lost** (sprint #176 agent; completeness):
+  -O `closedA` sets the resume at context+8 then `mov w0, #5; b helper`
+  but renders no suspension and `helper(?)`; -Osize use/useAny/closedA/
+  closedB lose the suspension through OUTLINED_FUNCTION calls. [open]
+
 - **backdeploy-fallback-return-declined** (remainder of #166, 5c98a757,
   2026-12-08; completeness, not reproduced in a fixture): the sprint
   agent saw back-deployment fallback bodies (`…TwB`) render `return ?`.

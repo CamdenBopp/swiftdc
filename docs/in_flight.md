@@ -35,6 +35,14 @@ touches, what has been verified, and what is left.
 - merged-body-type-names: LANDED 2026-12-08 (see fixed.md).
 - #142 (G05-a): LANDED 2026-12-08 (see fixed.md).
 
+## Sprints #174, #175 and #176: reproduction agents, dispatched 2026-12-08
+
+- Read-only agents on 8065ce3c, fixtures in `agents/sprint174/` to
+  `agents/sprint176/` in the scratchpad. All three reported 2026-12-08:
+  DECLINE ONLY (ABI-SPRINTS rows; side findings in issues.md).
+- bare-return-undecided-caller-evidence (from #175): reproduced on
+  8065ce3c (`pick2` bare `return`); fix in progress.
+
 ## Sprint #137 (L11-a): reproduction agent, dispatched 2026-12-08
 
 - Read-only agent on 17dbfc33, fixtures and renders in
