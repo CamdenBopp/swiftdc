@@ -2374,3 +2374,8 @@ echo "==> a dynamic member's call keeps its receiver though the original body ig
 for level in Onone O Osize; do
     $SWIFTC -parse-as-library -$level -emit-library -module-name DynRepl dynamicreplace.swift -o libDynamicReplace.$level.dylib
 done
+
+echo "==> a same-type extension's method takes no Self metadata (sametypeext.swift, -Onone, -O and -Osize)"
+for level in Onone O Osize; do
+    $SWIFTC -parse-as-library -$level -emit-library -module-name SameTypeExt sametypeext.swift -o libSameTypeExt.$level.dylib
+done

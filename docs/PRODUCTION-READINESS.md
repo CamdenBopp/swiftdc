@@ -1748,6 +1748,44 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-08: a concrete or class-bound extension's Self takes no metadata register
+
+**FIXED** (this commit; found by the 2026-12-08 Ghidra re-score at
+73a8eaaf). 17dbfc33 let a method of a constrained extension of a generic
+struct take Self's metadata after its formals, as a method of the struct
+itself does. That holds only while Self stays address-only. A same-type
+requirement (`extension Wrap where T == Int`) makes Self the concrete,
+loadable Wrap<Int>, passed directly with no metadata, and a class-bound
+one (`T: AnyObject`, a class-only protocol, a superclass) makes Wrap<T>
+one pointer, passed directly with its metadata after it. packs g2 -O
+`double()` read `return (type metadata for Self << 1)` for `self.v << 1`
+(`cmn x0, x8; b.mi; lsl x0, x0, #1` at 0xc44), which the re-score scored
+WRONG/WRONG.
+
+Self's metadata is now seeded only when every requirement of the
+extension is a conformance to a protocol proven not class-bound: an
+in-image descriptor with the `Any` class constraint, or a standard
+library protocol (`plainStructMethodProtocols` replaces
+`isPlainMethodOfStruct`). A same-type, layout or superclass requirement
+declines.
+
+Blast radius against 99af3934's binary: 22 structured lines in 3 files,
+all libSameTypeExt (the new fixture): `double`, `plus` and the
+class-bound `same` methods read `?` where they read `type metadata for
+Self` at three levels, and at -O and -Osize the folded class-bound body's
+caller reads `sub_a6c(arg0, ?)` where it dropped self.v. Pseudo 22,
+listing 34 and JSON 78 lines move the same way. No other fixture or
+swift-syntax render moved. Cost -0.09% instructions over 5,328 renders.
+packs g2 -O `double()` now ends `return ?`.
+
+Verified: `aConcreteOrClassBoundExtensionsSelfIsNoMetadataIfPresent`
+(three levels, with the in-image `Q` and stdlib `Equatable` controls),
+`onlyAConformanceRequirementLeavesAStructMethodPlain`, and the updated
+GenericSelfTests. Seven mutations killed by Tools/mutate.py: protocols
+unchecked, stdlib not opaque, in-image never opaque, same-type allowed,
+layout allowed, a superclass read as a protocol, the extension signature
+ignored. Suite 2,977 passed (SWIFTDC_REQUIRE_FIXTURES=1).
+
 ## 2026-12-08: a call to a dynamic member keeps its receiver
 
 **FIXED** (9227fd24; sprint #170, M08-b). A `dynamic` member's entry

@@ -132,13 +132,14 @@ func aGenericStructsMethodReceivesItsMetadataAfterItsFormalsIfPresent(image: Str
 
     // The symbol: a member of the struct or an extension of it, with no
     // generic signature of its own, that does not throw.
-    #expect(Disassembler.isPlainMethodOfStruct(symbol: "_$s11GenericSelf6HolderV7replaceyyxF"))
-    #expect(Disassembler.isPlainMethodOfStruct(symbol: "_$s11GenericSelf6HolderV12viaExtensionxyF"))
-    #expect(!Disassembler.isPlainMethodOfStruct(symbol: "_$s11GenericSelf6HolderV6mappedySiqd__lF"))
-    #expect(!Disassembler.isPlainMethodOfStruct(symbol: "_$s11GenericSelf6HolderV10tryReplaceyyxKF"))
-    #expect(Disassembler.isPlainMethodOfStruct(symbol: "_$s11GenericSelf6HolderVAASQRzlE4sameySbxF"))
-    #expect(!Disassembler.isPlainMethodOfStruct(symbol: "_$s11GenericSelf4CellC3getxyF"))
-    #expect(!Disassembler.isPlainMethodOfStruct(symbol: "_main"))
+    #expect(Disassembler.plainStructMethodProtocols(symbol: "_$s11GenericSelf6HolderV7replaceyyxF") == [])
+    #expect(Disassembler.plainStructMethodProtocols(symbol: "_$s11GenericSelf6HolderV12viaExtensionxyF") == [])
+    #expect(Disassembler.plainStructMethodProtocols(symbol: "_$s11GenericSelf6HolderV6mappedySiqd__lF") == nil)
+    #expect(Disassembler.plainStructMethodProtocols(symbol: "_$s11GenericSelf6HolderV10tryReplaceyyxKF") == nil)
+    #expect(Disassembler.plainStructMethodProtocols(symbol: "_$s11GenericSelf6HolderVAASQRzlE4sameySbxF")
+        == ["Swift.Equatable"])
+    #expect(Disassembler.plainStructMethodProtocols(symbol: "_$s11GenericSelf4CellC3getxyF") == nil)
+    #expect(Disassembler.plainStructMethodProtocols(symbol: "_main") == nil)
 
     // A struct's generic arguments start two words into its metadata.
     #expect(index.valueGenericParameters(type: "Holder") == [16: "A"])

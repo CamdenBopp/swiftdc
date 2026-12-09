@@ -2557,7 +2557,8 @@ public struct Disassembler: Sendable {
                 let selfMetadata = Self.selfMetadataRegister(
                     of: function, selfType: classSelfTypeName, vtableIndex: context.vtableIndex,
                     enumCaseIndex: context.enumCaseIndex, classTypeIndex: context.classTypeIndex,
-                    fieldMaps: context.fieldMaps)
+                    fieldMaps: context.fieldMaps,
+                    isOpaqueProtocol: { $0.hasPrefix("Swift.") || resolver.opaqueExistentialDescriptor(named: $0) != nil })
                 return .swiftInstance(scalarArguments: arguments?.scalars ?? [:],
                                       existentialTables: arguments?.existentialTables ?? [:],
                                       genericMetadata: selfMetadata,
@@ -9264,15 +9265,21 @@ public struct Disassembler: Sendable {
     /// that struct with no generic signature of its own that neither
     /// throws nor is async, and each formal is a value of a type parameter
     /// (its address), an integer scalar or a float, with a general
-    /// register left over.
+    /// register left over. A method of a constrained extension counts only
+    /// when every requirement is a conformance to a protocol
+    /// `isOpaqueProtocol` proves is not class-bound: a class-bound
+    /// parameter makes Self loadable, passed directly with its metadata
+    /// after it.
     static func selfMetadataRegister(
         of function: DisassembledFunction, selfType: String?, vtableIndex: VTableIndex,
-        enumCaseIndex: EnumCaseIndex, classTypeIndex: ClassTypeIndex, fieldMaps: [String: FieldMap]
+        enumCaseIndex: EnumCaseIndex, classTypeIndex: ClassTypeIndex, fieldMaps: [String: FieldMap],
+        isOpaqueProtocol: (String) -> Bool = { _ in false }
     ) -> [String: String] {
         guard let selfType, let parameters = vtableIndex.valueGenericParameters(type: selfType),
               let map = selfFieldMap(of: function, simpleName: selfType, fieldMaps: fieldMaps),
               map.fieldTypeNames.values.contains(where: { parameters.values.contains($0) }),
-              isPlainMethodOfStruct(symbol: function.symbol),
+              let protocols = plainStructMethodProtocols(symbol: function.symbol),
+              protocols.allSatisfy(isOpaqueProtocol),
               let name = function.analysisName, let signature = DisassembledFunction.splitSignature(name),
               let list = DisassembledFunction.outermostArgumentListRange(of: signature.head)
         else { return [:] }
@@ -9291,11 +9298,18 @@ public struct Disassembler: Sendable {
         return ["x\(integers)": ValueTracer.selfMetadataName]
     }
 
-    /// Whether a symbol is a function declared in a struct, or in an
-    /// extension of one (its signature's extra conformances are passed after
-    /// Self's metadata, `extensionWitnessTableRegisters`), with no generic
-    /// signature of its own, that is neither async nor throwing.
-    static func isPlainMethodOfStruct(symbol: String) -> Bool {
+    /// The protocols an extension's requirements conform the struct's
+    /// parameters to, printed `Module.Name` in signature order, when a
+    /// symbol is a function declared in a struct, or in an extension of
+    /// one (its signature's extra conformances are passed after Self's
+    /// metadata, `extensionWitnessTableRegisters`), with no generic
+    /// signature of its own, that is neither async nor throwing. Empty for
+    /// a method of the struct itself or of an unconstrained extension.
+    /// Nil for anything else, and for an extension with any other
+    /// requirement: a same-type one (`where T == Int`) can make Self
+    /// concrete, passed directly with no metadata, and a layout or
+    /// superclass one makes the parameter class-bound and Self loadable.
+    static func plainStructMethodProtocols(symbol: String) -> [String]? {
         var mangled = Substring(symbol)
         if mangled.hasPrefix("_$s") { mangled = mangled.dropFirst() }
         guard mangled.hasPrefix("$s"), let global = try? demangleAsNode(String(mangled)), global.kind == .global,
@@ -9305,9 +9319,29 @@ public struct Disassembler: Sendable {
                 || (context.kind == .extension && context.children.count >= 2
                     && context.children[1].kind == .structure),
               let typeNode = declaration.children.last, typeNode.kind == .type, typeNode.children.count == 1,
-              let type = typeNode.children.first, type.kind == .functionType
-        else { return false }
-        return type.children.allSatisfy { [.argumentTuple, .returnType].contains($0.kind) }
+              let type = typeNode.children.first, type.kind == .functionType,
+              type.children.allSatisfy({ [.argumentTuple, .returnType].contains($0.kind) })
+        else { return nil }
+        guard context.kind == .extension, context.children.count >= 3 else { return [] }
+        let signature = context.children[2]
+        guard signature.kind == .dependentGenericSignature else { return nil }
+        var protocols: [String] = []
+        for requirement in signature.children {
+            switch requirement.kind {
+            case .dependentGenericParamCount: continue
+            case .dependentGenericConformanceRequirement:
+                // [subject, Type(Protocol(Module, Identifier))]; a class
+                // node here is a superclass requirement.
+                guard requirement.children.count == 2, let target = requirement.children[1].children.first,
+                      target.kind == .protocol, target.children.count == 2,
+                      target.children[0].kind == .module, let module = target.children[0].text,
+                      target.children[1].kind == .identifier, let name = target.children[1].text
+                else { return nil }
+                protocols.append("\(module).\(name)")
+            default: return nil
+            }
+        }
+        return protocols
     }
 
     /// The registers an unspecialized generic free function receives its

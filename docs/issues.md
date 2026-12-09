@@ -122,17 +122,6 @@ Ranked order from the triage, for the items still listed: s19-1, TASKPRIO, s15-2
 
 ## Found in passing
 
-- **same-type-extension-self-metadata** (found 2026-12-08 by the Ghidra
-  re-score at 73a8eaaf; soundness, reproduced): `extension Wrap where T ==
-  Int { func double() -> Int { v * 2 } }` at packs g2 -O renders `return
-  (type metadata for Self << 1)`. The method is concrete and takes no
-  metadata: x0 is self.v (`cmn x0, x8; b.mi; lsl x0, x0, #1; ret` at
-  0xc44). `lab` seeds `x0=generic-metadata(parameter: Self)`. 17dbfc33
-  let `isPlainMethodOfStruct` accept an extension of a struct, and a
-  same-type constraint that makes every parameter concrete removes Self's
-  metadata argument. [open, ahead of the queue; corpus
-  `Tools/ghidra-compare/corpus/packs/g2.swift`]
-
 - **backdeploy-thunk-positional-arguments** (sprint #166 agent,
   2026-12-08 on 511c464c; soundness, reproduced by the agent): at -Onone
   a call to a back-deployment thunk (`…Twb`) renders

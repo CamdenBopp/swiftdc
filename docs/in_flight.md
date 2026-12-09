@@ -15,6 +15,7 @@ touches, what has been verified, and what is left.
 
 - #158 (M06-a): LANDED 2026-12-08 (see fixed.md).
 - #170 (M08-b): LANDED 2026-12-08 (see fixed.md).
+- same-type-extension-self-metadata: LANDED 2026-12-08 (see fixed.md).
 - #166 (M08-a, backdeploy-thunk-positional-arguments): reproduced on
   511c464c (`back deployment thunk for BackDeployLib.tick(arg0, arg1)`).
   A back-deployment thunk or fallback is laid out by its entity's
