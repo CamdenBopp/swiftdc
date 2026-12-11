@@ -1394,6 +1394,11 @@ strip -x libValueMethod.stripped.dylib
 echo "==> a StaticString parameter's three words (statictext.swift, -O)"
 $SWIFTC -parse-as-library -O -emit-library -module-name StaticText statictext.swift -o libStaticText.dylib
 
+echo "==> a key path's subscript getter and setter helpers, whose names print the subscript's type (keypathhelper.swift, -Onone and -O)"
+for level in Onone O; do
+    $SWIFTC -parse-as-library -$level -emit-library -module-name KPH keypathhelper.swift -o libKeyPathHelper.$level.dylib
+done
+
 echo "==> a store through a register a pre- or post-indexed store moved (writeback.s)"
 $CLANG -arch arm64 -dynamiclib writeback.s -o libWriteback.dylib
 

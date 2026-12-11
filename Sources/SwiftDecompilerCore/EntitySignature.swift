@@ -265,6 +265,14 @@ extension SwiftEntitySignature {
             }
         case .initializer:
             builder.kind = .variableInitializer
+        case .keyPathGetterThunkHelper, .keyPathSetterThunkHelper:
+            // `key path setter for X.subscript(I) -> E : Root` prints the
+            // subscript's type, not its own: it takes the value or new
+            // value's address, the base's address, the index packet and
+            // its size, and returns nothing. Read as the subscript, a
+            // setter took `self: arg0.y` for the base and ended `return ?`
+            // (sprint #200 agent, kp2.swift).
+            builder.kind = .other
         case .getter, .setter, .modifyAccessor, .readAccessor, .yieldingMutateAccessor,
              .yieldingBorrowAccessor, .willSet, .didSet, .initAccessor, .unsafeAddressor,
              .unsafeMutableAddressor, .owningAddressor, .nativeOwningAddressor, .borrowAccessor,

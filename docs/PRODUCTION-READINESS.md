@@ -1748,9 +1748,46 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-11: a key path thunk helper is not laid out as its subscript
+
+**FIXED** (this commit; reported by the sprint #200 agent, reproduced on
+fb96c2b3 with `Fixtures/Sample/keypathhelper.swift`). `key path setter
+for KeyPathHelper.G.subscript(KeyPathHelper.Pair) -> A : KeyPathHelper.G<A>`
+prints the subscript's type, not the helper's own. The entity reader
+gave the helper no kind of its own, so `splitSignature` fell back to
+the text and read the subscript's `(Pair) -> A`: the -O setter rendered
+`mem64[arg0.y] = x20`, taking the base address in x1 for a typed `self`
+whose field `y` it named, and every helper ended `return ?` though a
+helper returns nothing (it writes through the address in x0).
+
+`SwiftEntitySignature.read(entity:)` now reads
+`keyPathGetterThunkHelper` and `keyPathSetterThunkHelper` as an entity
+that declares no call signature. The setter renders `mem64[x19] = x20`
+and both helpers end in a bare `return`. The helper's real arguments
+(the value's or new value's address, the base's address, the index
+packet and its size) are not seeded: that stays open in ABI-SPRINTS row
+203.
+
+Blast radius against bfddc50e (`Tools/blast-radius.sh --real --perf`,
+5,404 renders): structured 12 lines in 5 files, pseudo 9, listing 16,
+JSON 18. Every changed line is in a key path getter or setter helper:
+libKeyPathHelper (-Onone and -O, the new fixture), libKeyPathOps (-Onone
+and -O: `key path getter for Root.subscript(Int)` loses `return ?`) and
+one helper in libSwiftCompilerPluginMessageHandling
+(`LRUCache.subscript.setter(buffer0, buffer1)` loses `return ?`). Cost
+-0.31% instructions, +1.03% footprint in total, within budget.
+
+Verified: `aKeyPathSubscriptHelperIsNotReadAsTheSubscriptIfPresent`
+(-Onone and -O). Two mutations killed by Tools/mutate.py: each helper
+kind dropped from the case. Suite 3,004 run
+(SWIFTDC_REQUIRE_FIXTURES=1): only `treeAndTextAuditIfPresent` failed,
+on the new class `tree-nil:other` (the tree declines where the text
+still splits). The audit now admits that class and asserts every name
+in it is a key path getter or setter helper; its file rerun green.
+
 ## 2026-12-09: a nullary selector's send takes no argument
 
-**FIXED** (this commit; reproduced by the sprint #202 agent in Clang
+**FIXED** (bfddc50e; reproduced by the sprint #202 agent in Clang
 output). A send with no signature for its selector was laid out
 positionally, so a stale x2 showed as an argument even when the
 selector has no colon: `[super init]` inside `-[… initWithLimit:]`

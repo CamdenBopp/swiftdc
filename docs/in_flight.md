@@ -11,10 +11,6 @@ Each entry says: the id and where it came from, when it started, what was
 reproduced and on which binary, the change so far and the files it
 touches, what has been verified, and what is left.
 
-## keypath-helper-subscript-signature, started 2026-12-09
-
-Soundness, WRONG, from the sprint #200 agent; reproduced on fb96c2b3 with the new keypathhelper.swift (libKeyPathHelper.O setter: `mem64[arg0.y] = x20`, x1 being the base address; every helper ends `return ?`). Change: EntitySignature.swift reads `keyPathGetterThunkHelper`/`keyPathSetterThunkHelper` as an entity with no call signature, so `splitSignature` no longer falls back to the subscript's printed type. Test KeyPathHelperSignatureTests.swift. Waits behind the writeback and nullary-send commits.
-
 ## #158, #170, #166 and unread-formal-stale-argument, started 2026-12-08
 
 - #158 (M06-a): LANDED 2026-12-08 (see fixed.md).

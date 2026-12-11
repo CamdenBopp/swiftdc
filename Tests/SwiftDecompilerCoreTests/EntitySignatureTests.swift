@@ -413,10 +413,18 @@ struct EntitySignatureTests {
         // type `Local #1 in M.f() -> Swift.AnyObject`, is cut at its ` in `.
         // The tree reads no entity from names that are data, thunks
         // between conventions and default argument generators (`tree-none`).
+        // A key path thunk helper's name carries the accessor it serves,
+        // whose printed type the text splits as the helper's own
+        // signature; the tree declares none (`tree-nil:other`), and no
+        // other kind of name may land in that class.
         if environment["SWIFTDC_SIGNATURE_AUDIT_PATHS"] == nil {
             let disagreements = Set(byClass.keys.filter { !$0.hasPrefix("tree-none:") })
-            let known: Set = ["tree-nil:deallocator", "tree-nil:destructor", "result:allocator", "result:constructor"]
+            let known: Set = ["tree-nil:deallocator", "tree-nil:destructor", "tree-nil:other", "result:allocator", "result:constructor"]
             #expect(disagreements.isSubset(of: known), "\(disagreements.sorted())")
+            let notHelpers = (byClass["tree-nil:other"] ?? []).filter {
+                !$0.contains("\tkey path getter for ") && !$0.contains("\tkey path setter for ")
+            }
+            #expect(notHelpers.isEmpty, "\(notHelpers.prefix(5))")
         }
         if let output = environment["SWIFTDC_SIGNATURE_AUDIT"] {
             var report = "symbols \(seen.count), signatures read \(read)\n"
