@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-11: sprint 209, a `_read` ramp names a two-word yield
 
-**FIXED in part** (this commit). `Holder.pair.read : (Swift.Int,
+**FIXED in part** (c439b9ef). `Holder.pair.read : (Swift.Int,
 Swift.Int)` (Fixtures/Sample/multiyield.swift) rendered `yield ?`. Each
 piece of a yield follows the continuation in order:
 
