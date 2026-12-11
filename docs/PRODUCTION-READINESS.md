@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-11: nothing follows a call to a body that never returns
 
-**FIXED** (this commit; the remainder of the entry below).
+**FIXED** (948e1c3f; the remainder of the entry below).
 `noreturn_cold` (Fixtures/Sample/cnoreturn.c, clang -O2) rendered
 
     noreturn_cold.cold.2()
