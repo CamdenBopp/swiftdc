@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-11: a key path equality operator's tail-call arm returns a value
 
-**FIXED** (this commit; issues.md keypath-equality-tail-call-return,
+**FIXED** (1d7ac222; issues.md keypath-equality-tail-call-return,
 reproduced on 948e1c3f). `key path index equality operator for
 (Swift.String)` (Fixtures/Sample/keypathstringindex.swift, -O and
 -Osize) compares the two strings' words and ends its unequal arm in `b
