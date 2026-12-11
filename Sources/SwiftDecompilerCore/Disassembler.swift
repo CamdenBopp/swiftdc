@@ -19100,20 +19100,33 @@ public struct Disassembler: Sendable {
         /// continuation; and x1 is a value loaded from a field of self.
         /// Anything else (an entry register passed through, a call's
         /// result, a wider or indirect yield) stays `?`.
-        let readYieldType: String? = {
+        /// A tuple of two whole integer words yields two direct pieces,
+        /// in order, in x1 and x2: `yield (self.a, self.c)` when both are
+        /// self-field loads, and `?` for the whole yield when either is
+        /// not, so no piece is ever shown beside a guess for the other.
+        let readYieldPieces: Int? = {
             guard let name = function.analysisName, !name.contains(".resume"),
                   let separator = name.range(of: " : "), name[..<separator.lowerBound].hasSuffix(".read")
             else { return nil }
             let type = String(name[separator.upperBound...])
-            return Self.wordSizedIntegers.contains(type) ? type : nil
+            if Self.wordSizedIntegers.contains(type) { return 1 }
+            guard type.hasPrefix("("), type.hasSuffix(")"),
+                  case let elements = type.dropFirst().dropLast().components(separatedBy: ", "),
+                  elements.count == 2, elements.allSatisfy(Self.wordSizedIntegers.contains)
+            else { return nil }
+            return 2
         }()
         func scalarReadYield(at address: UInt64) -> String? {
-            guard readYieldType != nil,
+            guard let readYieldPieces,
                   case .address? = analysis.exitValues[address].map(sanitizeValue),
                   let value = analysis.exitYieldValues[address].map(sanitizeValue),
                   case .selfFieldValue = value
             else { return nil }
-            return renderValue(value, depth: 0)
+            guard readYieldPieces == 2 else { return renderValue(value, depth: 0) }
+            guard let second = analysis.exitSecondYieldValues[address].map(sanitizeValue),
+                  case .selfFieldValue = second
+            else { return nil }
+            return "(\(renderValue(value, depth: 0)), \(renderValue(second, depth: 0)))"
         }
         // Every `ret` of a coroutine accessor's ramp is its yield: x0 is the
         // continuation and the yielded value follows. Read as an ordinary

@@ -740,6 +740,10 @@ public struct FunctionAnalysis: Sendable {
     /// stored-property `_modify` that value is `&self.field`, so the enrichment
     /// pass reads this to render the yield.
     public var exitYieldValues: [UInt64: AbstractValue] = [:]
+    /// x2 immediately before a return: the second direct piece of a
+    /// `yield_once` ramp's yield, after x1 (IRGen expands each yield in
+    /// order behind the continuation). Read only for such a ramp.
+    public var exitSecondYieldValues: [UInt64: AbstractValue] = [:]
     /// Instruction address → the access it makes into `self`.
     public var selfFieldAccesses: [UInt64: SelfFieldAccess] = [:]
     /// Offset of `self` → the widths of the stores that left their source
@@ -1967,6 +1971,10 @@ public struct ValueTracer: Sendable {
                 if insn.controlFlow == .return,
                    let value = registers[.x(1)], value != .unknown {
                     result.exitYieldValues[insn.address] = value
+                }
+                if insn.controlFlow == .return,
+                   let value = registers[.x(2)], value != .unknown {
+                    result.exitSecondYieldValues[insn.address] = value
                 }
                 if insn.controlFlow == .return {
                     let exit = Self.indirectResultExit(registers)

@@ -2453,6 +2453,10 @@ $SWIFTC -Onone -emit-library -module-name ReadYield readyield.swift readyieldfak
 $SWIFTC -O -emit-library -module-name ReadYield readyield.swift readyieldfake.o -o libReadYield.O.dylib
 rm -f readyieldfake.o
 
+echo "==> a _read ramp yielding two integer words, and yields of three words, a computed piece, mixed banks and an address (multiyield.swift, -Onone and -O)"
+$SWIFTC -Onone -emit-library -module-name MultiYield multiyield.swift -o libMultiYield.dylib
+$SWIFTC -O -emit-library -module-name MultiYield multiyield.swift -o libMultiYield.O.dylib
+
 echo "==> a key path index equality operator that ends one arm in a tail call (keypathstringindex.swift, -O and -Osize)"
 $SWIFTC -O -emit-library -module-name KeyPathStringIndex keypathstringindex.swift -o libKeyPathStringIndex.O.dylib
 $SWIFTC -Osize -emit-library -module-name KeyPathStringIndex keypathstringindex.swift -o libKeyPathStringIndex.Osize.dylib

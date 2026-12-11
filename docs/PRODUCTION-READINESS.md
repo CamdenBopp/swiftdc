@@ -1748,6 +1748,42 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-11: sprint 209, a `_read` ramp names a two-word yield
+
+**FIXED in part** (this commit). `Holder.pair.read : (Swift.Int,
+Swift.Int)` (Fixtures/Sample/multiyield.swift) rendered `yield ?`. Each
+piece of a yield follows the continuation in order:
+
+    ldr x2, [x20, #0x20]      ; self.c
+    adrp x0, …; add x0, x0, …
+    mov x1, x19               ; self.a, loaded earlier
+    ret
+
+The tracer records x2 at a return (`exitSecondYieldValues`) and
+`scalarReadYield` renders `yield (self.a, self.c)` when the type is a
+tuple of two whole integer words and both registers hold self-field
+loads. One unproved piece declines the whole yield, so no piece is
+shown beside a guess for the other.
+
+Stays `yield ?`, each pinned: three words (`triple`), a call's result
+as the second piece (`halfComputed`) or the first (`firstComputed`), a
+pointer in x2 (`intAndPointer`), a Double in d0 (`intAndReal`), a
+struct of Int, Double, Int (`mixed`) and a five-word struct by address
+(`wide`).
+
+Blast radius against 347d0ab6 (5,464 renders): 4 lines in 2 files in
+each of structured, pseudo and listing, 8 in JSON: the two `yield ?`
+to `yield (self.a, self.c)` lines of the new fixture. Cost -0.04%
+instructions, +0.43% footprint.
+
+**OPEN**: issues.md `multi-piece-yield-remainder`.
+
+Verified: MultiYieldTests (2 tests, 16 cases). Seven mutations killed
+by Tools/mutate.py in one round: x2 not captured, a tuple never
+qualifying, three elements qualifying, any element types, the second
+piece unchecked, the pieces swapped, a tuple yielding its first piece
+alone. Suite 3,024 passed (SWIFTDC_REQUIRE_FIXTURES=1).
+
 ## 2026-12-11: sprint 208, a `_read` ramp names its scalar yield
 
 **FIXED in part** (347d0ab6). `Counter.borrowed.read : Swift.Int`
