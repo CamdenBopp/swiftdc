@@ -85,6 +85,12 @@ scoring corpus; it is not wired in yet.
 
 ## Results
 
+[2026-12-11](readiness/2026-12-11/readiness.txt), swiftdc at a3e63abf
+(the report is labelled 58cd0dac, a docs commit over the same sources),
+1,203 fixture images: 17 of 21 capabilities measured, overall 72.0%;
+stripped names 20.0% (5,828 correct, 2,135 partial, 1 wrong, 26,435
+declined of 34,399). What follows describes the first report.
+
 [2026-12-09](readiness/2026-12-09/readiness.txt), swiftdc at a4ab45d7,
 1,197 fixture images: 17 of 21 capabilities measured, overall 71.9%.
 The oracle metrics agree almost everywhere (boundaries 65,501 of

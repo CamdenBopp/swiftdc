@@ -179,7 +179,7 @@ libSwiftSyntax (39,033 functions, 137,722 blocks) at a3e63abf:
 
 ### C-1: names in stripped Swift binaries
 
-The readiness metric says 18.2% (19.0% after 33bf90f0). A replay of its
+The readiness metric says 20.0% (5,828 correct, 2,135 partial, 1 wrong, 26,435 declined of 34,399; `docs/readiness/2026-12-11`, re-measured for this register. The 2026-12-09 report said 18.2% with 762 wrong, from before two fixes). A replay of its
 classifier on 150 of the fixture images (4,279 functions, 80% declined,
 0 wrong) splits the declines by the kind of the true name:
 
@@ -191,7 +191,7 @@ classifier on 150 of the fixture images (4,279 functions, 80% declined,
 | Compiler helpers, specializations, closures, outlined copies, thunks | about 10% | No, except by fixed signature for outlined helpers |
 | Value witnesses, deinits, metadata accessors, one-time initializers | about 11% | Yes, from their records. 117 of 117 deinits are declined today |
 
-So roughly half of the 27,670 declines are a ceiling set by the ABI:
+So roughly half of the declines (26,435 at the 2026-12-11 measurement) are a ceiling set by the ABI:
 `TargetMethodDescriptor` and `TargetProtocolRequirement` carry flags and
 an implementation pointer and no name (`include/swift/ABI/Metadata.h`,
 with the compiler's own `// TODO: name, type`). The reachable half is
@@ -288,7 +288,7 @@ reverse on 97, both on 134.
 | What | State |
 |---|---|
 | `tally.py` counts a totals-table header line (`tool \| axis \| CORRECT \| …`) as a scored row: 8 phantom rows, each adding one decline to the swiftdc body column. Real totals are 2,593 rows and 256 declined. `measure.py` imports the same function | filed as `tally-phantom-rows` |
-| `readiness.txt` shows 762 wrong stripped names, from before 33bf90f0 and 3e52bb40 | filed as `readiness-report-stale` |
+| `readiness.txt` shows 762 wrong stripped names, from before 33bf90f0 and 3e52bb40 | regenerated 2026-12-11 (`docs/readiness/2026-12-11`): stripped 20.0% with 1 wrong, overall 72.0% over 17 of 21 capabilities. The graded tables it reads are still the 73a8eaaf scores |
 | The sprint agents' fixtures were in a session scratchpad that is gone. Most sweep and sprint items cite them | filed as `sprint-fixtures-lost` |
 | Six entries under issues.md "Wrong output (soundness)" were rechecked on 2026-12-06 and 2026-12-07 as "wrong render not reproduced" and still lead the section | noted here; the section needs re-ranking |
 | issues.md entries contradicted by fixed.md: `s17-5`, `entry-snapshot-other-fields`, `s15-1`, half of `s11-6`; six closed records still listed | noted here |
