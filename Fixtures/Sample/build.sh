@@ -2443,6 +2443,10 @@ echo "==> a throwing Swift method exported to Objective-C: the thunk's error-out
 $SWIFTC -Onone -emit-library -module-name ExportedThrows exportedthrows.swift -o libExportedThrows.dylib
 $SWIFTC -O -emit-library -module-name ExportedThrows exportedthrows.swift -o libExportedThrows.O.dylib
 
+echo "==> a distributed actor method's local implementation and its thunk, called from inside and outside the actor (distributedlocal.swift, -Onone and -O)"
+$SWIFTC -Onone -emit-library -module-name DistributedLocal distributedlocal.swift -o libDistributedLocal.dylib
+$SWIFTC -O -emit-library -module-name DistributedLocal distributedlocal.swift -o libDistributedLocal.O.dylib
+
 echo "==> a key path index equality operator that ends one arm in a tail call (keypathstringindex.swift, -O and -Osize)"
 $SWIFTC -O -emit-library -module-name KeyPathStringIndex keypathstringindex.swift -o libKeyPathStringIndex.O.dylib
 $SWIFTC -Osize -emit-library -module-name KeyPathStringIndex keypathstringindex.swift -o libKeyPathStringIndex.Osize.dylib

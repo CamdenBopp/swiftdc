@@ -1748,6 +1748,24 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-11: sprint 207, a distributed method's implementation and thunk
+
+**Checked, holds**, on 6ebc715e, no code change
+(Fixtures/Sample/distributedlocal.swift, -Onone and -O). The local
+implementation `Greeter.greet(Int) -> Int` and `distributed thunk
+Greeter.greet(Int) async throws -> Int` are separate functions. A
+caller isolated to the actor renders `let r0 = Greeter.greet(self:
+self, arg0)`; a caller outside renders `await distributed thunk
+Greeter.greet(?)`; the thunk renders `if (bit 0 of
+swift_distributed_actor_is_remote(?) clear) { await hop_to_executor(?)
+… }`, the implementation call on that path and `RemoteCallTarget.init(
+"$s…TE")` with `await …remoteCall<…>` on the other. Nothing collapses
+the thunk into the method or claims network behaviour. Arguments are
+declined: issues.md `distributed-thunk-arguments`.
+
+Verified: DistributedLocalTests (one test, two images), pins on a
+render that already held.
+
 ## 2026-12-11: sprint 206, an exported throwing method's error translation
 
 **Checked, holds at -O; OPEN (completeness) at -Onone**, on 1bb9f31d,
