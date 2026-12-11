@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-11: sprint 211, a caller's normal completion of a coroutine access
 
-**FIXED in part** (this commit). `bump(_:)` (Fixtures/Sample/cororesume.swift,
+**FIXED in part** (73c73fc4). `bump(_:)` (Fixtures/Sample/cororesume.swift,
 `cell.value &+= 5` through an `@inline(never) _modify`) rendered its
 second half as `/* unresolved call */ indirect_call(?, recovered_args:
 [local_40, 0, …])`. IRGen ends a `yield_once` access by calling the
