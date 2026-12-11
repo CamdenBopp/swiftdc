@@ -1748,6 +1748,35 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-11: sprint 206, an exported throwing method's error translation
+
+**Checked, holds at -O; OPEN (completeness) at -Onone**, on 1bb9f31d,
+no code change. The @objc thunk of a throwing Swift method
+(Fixtures/Sample/exportedthrows.swift) renders at -O:
+
+    if (arg0 != 0) {
+        let r0 = swift_allocError(…)
+        swift_willThrow(r0)
+        if (x20 == 0) {
+            swift_errorRelease(r0)
+        } else {
+            let r1 = Foundation._convertErrorToNSError(r0)
+            swift_errorRelease(r0)
+            mem64[arg1] = r1
+        }
+    }
+    return !arg0
+
+The store through the error parameter is the bridged error, on the
+failure edge only, under the pointer's null test, and the BOOL result
+is YES unless it failed (`eor w0, w19, #1`). The object-returning thunk
+ends `return ?`. At -Onone the store is a call
+(`AutoreleasingUnsafeMutablePointer.pointee.setter(?)`) and nothing is
+claimed. Remainder in issues.md `exported-throws-onone-setter`.
+
+Verified: ExportedThrowsThunkTests (two tests, four cases), pins on a
+render that already held.
+
 ## 2026-12-11: sprint 204, an imported NSError convention stays declined
 
 **OPEN (completeness), checked sound** on 1d7ac222. An Objective-C

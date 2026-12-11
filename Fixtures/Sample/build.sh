@@ -2439,6 +2439,10 @@ $SWIFTC -Onone -emit-library -module-name ForeignError -import-objc-header forei
 $SWIFTC -O -emit-library -module-name ForeignError -import-objc-header foreignerror.h foreignerror.swift foreignerror.o -o libForeignError.O.dylib
 rm -f foreignerror.o
 
+echo "==> a throwing Swift method exported to Objective-C: the thunk's error-out store and failure sentinel (exportedthrows.swift, -Onone and -O)"
+$SWIFTC -Onone -emit-library -module-name ExportedThrows exportedthrows.swift -o libExportedThrows.dylib
+$SWIFTC -O -emit-library -module-name ExportedThrows exportedthrows.swift -o libExportedThrows.O.dylib
+
 echo "==> a key path index equality operator that ends one arm in a tail call (keypathstringindex.swift, -O and -Osize)"
 $SWIFTC -O -emit-library -module-name KeyPathStringIndex keypathstringindex.swift -o libKeyPathStringIndex.O.dylib
 $SWIFTC -Osize -emit-library -module-name KeyPathStringIndex keypathstringindex.swift -o libKeyPathStringIndex.Osize.dylib
