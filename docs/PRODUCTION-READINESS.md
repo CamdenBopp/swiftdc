@@ -1748,9 +1748,24 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-11: the open gaps are indexed in one place
+
+[GAPS.md](GAPS.md) reads issues.md, ABI-SPRINTS.md, this file's OPEN and
+DEAD END entries, the 2026-12-08 graded scores and the readiness report
+together, ranks what most limits production use, and maps each family
+to the research in
+[research/literature-2026-12.md](research/literature-2026-12.md). Two
+wrong renders were reproduced while compiling it (the key path equality
+tail call and the C no-return fall-through of the 2026-11-29 entry
+below, now filed as `c-noreturn-falls-through`), and two measurement
+defects were found: `tally.py` counts 8 table-header lines as scored
+rows, and the committed readiness report predates two stripped-name
+fixes. Six OPEN headings in this file are superseded by later entries;
+GAPS.md lists them.
+
 ## 2026-12-11: a key path thunk helper is not laid out as its subscript
 
-**FIXED** (this commit; reported by the sprint #200 agent, reproduced on
+**FIXED** (a3e63abf; reported by the sprint #200 agent, reproduced on
 fb96c2b3 with `Fixtures/Sample/keypathhelper.swift`). `key path setter
 for KeyPathHelper.G.subscript(KeyPathHelper.Pair) -> A : KeyPathHelper.G<A>`
 prints the subscript's type, not the helper's own. The entity reader
