@@ -74,9 +74,13 @@ public extension DisassembledFunction {
             // cannot throw, but it still threads x21 under the convention of
             // the throwing function it specializes.
             threadsSwiftError: Self.splitSignature(analysisDisplayName)?.isThrowing ?? false,
+            // A key path index operator's mangling prints no signature,
+            // but it returns a Bool or an Int: an exit the enrichment did
+            // not classify (a tail call whose result is the result)
+            // returns what was not recovered, never nothing.
             returnsValue: callerProvenResult || Self.signatureReturnsValue(
                 displayName: analysisDisplayName, objcSignature: objcMethod?.signature
-            ),
+            ) || Disassembler.keyPathOperatorReturnsAValue(analysisDisplayName),
             isAsync: asyncFunclet != nil || Self.splitSignature(analysisDisplayName)?.isAsync == true,
             isCoroutineRamp: Disassembler.isCoroutineRamp(self)
         )

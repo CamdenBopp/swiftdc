@@ -39,3 +39,22 @@ func aKeyPathEqualityOperatorShowsItsResultIfPresent(image: String, expected: St
     #expect(!Disassembler.keyPathOperatorReturnsAValue("key path getter for M.Root.n : M.Root"))
     #expect(!Disassembler.keyPathOperatorReturnsAValue("key path setter for M.Root.n : M.Root"))
 }
+
+/// keypath-equality-tail-call-return. With a String index the operator
+/// ends its unequal arm in a tail call to `_stringCompareWithSmolCheck`,
+/// whose Bool is the result (keypathstringindex.swift). The structurer
+/// did not know the operator returns a value, so that arm read
+/// `…(?, ?, 0)` then a void `return`, beside `return // x0 = 1`.
+@Test(arguments: ["libKeyPathStringIndex.O.dylib", "libKeyPathStringIndex.Osize.dylib"])
+func aKeyPathEqualityTailCallArmReturnsAValueIfPresent(image: String) async throws {
+    let path = "Fixtures/Sample/\(image)"
+    guard FileManager.default.fileExists(atPath: path) else { return }
+    let functions = try await withStableDependencies { try await Disassembler().disassemble(path: path) }
+    let equality = try #require(functions.first { $0.displayName.hasPrefix("key path index equality operator for ") })
+    let lines = equality.renderStructured().components(separatedBy: "\n")
+        .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+    let call = try #require(lines.firstIndex { $0.hasPrefix("Swift._stringCompareWithSmolCheck") }, "\(lines)")
+    #expect(lines[call + 1] == "return ?", "\(lines)")
+    #expect(lines.contains("return // x0 = 1"), "\(lines)")
+    #expect(!lines.contains("return"), "\(lines)")
+}

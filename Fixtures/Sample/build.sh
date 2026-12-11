@@ -2433,6 +2433,10 @@ echo "==> a key path index equality operator returns a value (keypathops.swift, 
 $SWIFTC -Onone -emit-library -module-name KeyPathOps keypathops.swift -o libKeyPathOps.dylib
 $SWIFTC -O -emit-library -module-name KeyPathOps keypathops.swift -o libKeyPathOps.O.dylib
 
+echo "==> a key path index equality operator that ends one arm in a tail call (keypathstringindex.swift, -O and -Osize)"
+$SWIFTC -O -emit-library -module-name KeyPathStringIndex keypathstringindex.swift -o libKeyPathStringIndex.O.dylib
+$SWIFTC -Osize -emit-library -module-name KeyPathStringIndex keypathstringindex.swift -o libKeyPathStringIndex.Osize.dylib
+
 echo "==> a function's value generic parameter prints with its let (valuegenerics.swift, -Onone)"
 $SWIFTC -Onone -emit-library -module-name ValueGenerics valuegenerics.swift -o libValueGenerics.dylib
 

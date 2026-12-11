@@ -87,7 +87,7 @@ often the gap fires.
 
 | Id | What the render says that is false | Evidence | Status |
 |---|---|---|---|
-| S-1a | A tail call's Bool result is discarded: `_stringCompareWithSmolCheck(…)(?, ?, 0)` then a bare `return`, beside the other arm's `return // x0 = 1` | issues.md `keypath-equality-tail-call-return`. `swiftc -O` on `struct G { subscript(k: String) -> Int }` with `\G.[s]`; `disasm --structured -f "equality operator"` | reproduced 2026-12-11 |
+| S-1a | A tail call's Bool result is discarded: `_stringCompareWithSmolCheck(…)(?, ?, 0)` then a bare `return`, beside the other arm's `return // x0 = 1` | issues.md `keypath-equality-tail-call-return`. `swiftc -O` on `struct G { subscript(k: String) -> Int }` with `\G.[s]`; `disasm --structured -f "equality operator"` | fixed 2026-12-11 (fixed.md): the arm reads `return ?` |
 | S-1b | A Swift -O or -Osize tail call to a C function renders with no `return` | issues.md `c-tail-call-return`, `osize-outlined-tail-no-return`; 32 graded rows (switch 12, globals 7, linker 4) | per record; fixture lost for the first |
 | S-1c | A value-returning C function ends in a bare `return` | 38 graded rows, all in frames. bebd6d76 landed after the score and keeps `return // x0 = ?` here, which would move them to partial | not re-rendered: needs the re-score |
 | S-1d | An FP result reported as an x0 comment | 8 graded rows in frames | per record |

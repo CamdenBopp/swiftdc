@@ -1748,6 +1748,38 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-11: a key path equality operator's tail-call arm returns a value
+
+**FIXED** (this commit; issues.md keypath-equality-tail-call-return,
+reproduced on 948e1c3f). `key path index equality operator for
+(Swift.String)` (Fixtures/Sample/keypathstringindex.swift, -O and
+-Osize) compares the two strings' words and ends its unequal arm in `b
+_stringCompareWithSmolCheck`, whose Bool is the operator's result. It
+rendered
+
+    Swift._stringCompareWithSmolCheck(_:_:expecting:)(?, ?, 0)
+    return
+
+a void return beside the equal arm's `return // x0 = 1`.
+`keyPathOperatorReturnsAValue` (49648bcf) reached the enrichment's exit
+values but not the structurer's `returnsValue`, which decides how an
+unclassified exit reads. The structurer now takes it too, and the arm
+reads `return ?`.
+
+Left out on purpose: the other signatureless helpers (value witnesses,
+lazy witness table accessors). With them included the mutation "only
+key path operators" survived: no fixture has one ending an arm in a
+tail call. Filed as `signatureless-helper-tail-call-return`.
+
+Blast radius against 948e1c3f (5,424 renders): structured 4 lines in 2
+files, the two `return` to `return ?` lines in the new fixture; pseudo,
+listing and JSON unchanged. Cost 0.00%.
+
+Verified: `aKeyPathEqualityTailCallArmReturnsAValueIfPresent` (-O and
+-Osize), seen red with the clause removed and with key path operators
+left out of the set (Tools/mutate.py). Suite 3,015 passed
+(SWIFTDC_REQUIRE_FIXTURES=1).
+
 ## 2026-12-11: nothing follows a call to a body that never returns
 
 **FIXED** (948e1c3f; the remainder of the entry below).
