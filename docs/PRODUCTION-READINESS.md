@@ -1748,6 +1748,32 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-11: sprint 204, an imported NSError convention stays declined
+
+**OPEN (completeness), checked sound** on 1d7ac222. An Objective-C
+method imported as throwing (Fixtures/Sample/foreignerror.swift:
+`perform:error:` by BOOL, `produce:error:` by nil result) is called
+with the address of a zeroed stack slot as its error parameter; the
+caller tests the method's own result and on failure loads the slot,
+bridges it and throws. Rendered, -O:
+
+    [arg0 perform:arg1 error:local_30]
+    if (w8 == 0) {
+        let r0 = Foundation._convertNSErrorToError(?)
+        swift_willThrow(r0)
+    }
+    … machine_return() /* unresolved Swift success/error exit */
+
+Every line is true: the send names its error slot, the bridged value
+is `?` because nothing proves what the callee stored through the
+pointer, and no path returns a value. -Onone ends the failure edge in
+`throw r1`. `inspect:` (`NS_SWIFT_NOTHROW`, an `NSError **` that is
+data) has no bridge and returns the send's result. No code changed;
+what is left is in issues.md `foreign-error-slot-value`.
+
+Verified: ForeignErrorImportTests (two tests, six cases across -Onone
+and -O), pins on a render that already held.
+
 ## 2026-12-11: a key path equality operator's tail-call arm returns a value
 
 **FIXED** (1d7ac222; issues.md keypath-equality-tail-call-return,

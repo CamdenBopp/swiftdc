@@ -2433,6 +2433,12 @@ echo "==> a key path index equality operator returns a value (keypathops.swift, 
 $SWIFTC -Onone -emit-library -module-name KeyPathOps keypathops.swift -o libKeyPathOps.dylib
 $SWIFTC -O -emit-library -module-name KeyPathOps keypathops.swift -o libKeyPathOps.O.dylib
 
+echo "==> an Objective-C method imported as throwing, by BOOL and by nil result, and an NSError** that is data (foreignerror.h/.m/.swift, -Onone and -O)"
+$CLANG -O1 -fobjc-arc -mmacosx-version-min=15.0 -c foreignerror.m -o foreignerror.o
+$SWIFTC -Onone -emit-library -module-name ForeignError -import-objc-header foreignerror.h foreignerror.swift foreignerror.o -o libForeignError.dylib
+$SWIFTC -O -emit-library -module-name ForeignError -import-objc-header foreignerror.h foreignerror.swift foreignerror.o -o libForeignError.O.dylib
+rm -f foreignerror.o
+
 echo "==> a key path index equality operator that ends one arm in a tail call (keypathstringindex.swift, -O and -Osize)"
 $SWIFTC -O -emit-library -module-name KeyPathStringIndex keypathstringindex.swift -o libKeyPathStringIndex.O.dylib
 $SWIFTC -Osize -emit-library -module-name KeyPathStringIndex keypathstringindex.swift -o libKeyPathStringIndex.Osize.dylib
