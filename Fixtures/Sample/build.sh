@@ -2453,6 +2453,12 @@ $SWIFTC -Onone -emit-library -module-name ReadYield readyield.swift readyieldfak
 $SWIFTC -O -emit-library -module-name ReadYield readyield.swift readyieldfake.o -o libReadYield.O.dylib
 rm -f readyieldfake.o
 
+echo "==> a caller resuming a _modify accessor: normal, abort and two nested accesses, beside hand-written calls that are no resume (cororesume.swift, cororesumefake.s, -Onone and -O)"
+$CLANG -arch arm64 -mmacosx-version-min=15.0 -c cororesumefake.s -o cororesumefake.o
+$SWIFTC -parse-as-library -Onone -emit-library -module-name CoroResume cororesume.swift cororesumefake.o -o libCoroResume.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name CoroResume cororesume.swift cororesumefake.o -o libCoroResume.O.dylib
+rm -f cororesumefake.o
+
 echo "==> a _read ramp yielding two integer words, and yields of three words, a computed piece, mixed banks and an address (multiyield.swift, -Onone and -O)"
 $SWIFTC -Onone -emit-library -module-name MultiYield multiyield.swift -o libMultiYield.dylib
 $SWIFTC -O -emit-library -module-name MultiYield multiyield.swift -o libMultiYield.O.dylib

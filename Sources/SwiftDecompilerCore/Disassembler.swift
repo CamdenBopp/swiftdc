@@ -122,6 +122,8 @@ public struct Instruction: Sendable {
     public var functionValueTarget: String? { factBox?.facts.functionValueTarget }
     /// `facts.blockInvokeTarget`.
     public var blockInvokeTarget: String? { factBox?.facts.blockInvokeTarget }
+    /// `facts.coroutineResume`.
+    public var coroutineResume: String? { factBox?.facts.coroutineResume }
     /// `facts.condition`.
     public var condition: String? { factBox?.facts.condition }
     /// `facts.loopUpdates`.
@@ -180,6 +182,12 @@ public struct Instruction: Sendable {
         /// x0 at the call is the same block, its implicit first argument,
         /// which stays first in `callArguments`.
         public var blockInvokeTarget: String?
+        /// For a `blr` to the continuation a legacy coroutine accessor's
+        /// ramp returned (`resume=…`): that ramp's name. Set only when
+        /// the register called is that call's x0, x0 at the `blr` is the
+        /// frame buffer the ramp took, and x1 is the constant 0, the
+        /// abort flag of a normal completion.
+        public var coroutineResume: String?
         /// For a conditional branch whose comparison the tracer rebuilt with
         /// real operands: that comparison, rendered (`cond: …`).
         public var condition: String?
@@ -12285,6 +12293,16 @@ public struct Disassembler: Sendable {
     /// composed or unqualified.
     /// Parameter `index`'s type as the function's signature prints it, the
     /// numbering the entry convention seeds `.argument(index)` with.
+    /// Whether a demangled callee name is a legacy `yield_once` accessor
+    /// (`_read` or `_modify`), whose continuation takes the caller's
+    /// frame buffer and an abort flag. The `yielding` forms allocate
+    /// their own frame and take no flag.
+    static func isLegacyCoroutineAccessorName(_ name: String) -> Bool {
+        guard !name.contains(".resume") else { return false }
+        let base = name.range(of: " : ").map { String(name[..<$0.lowerBound]) } ?? name
+        return base.hasSuffix(".read") || base.hasSuffix(".modify")
+    }
+
     /// Whether a function is the ramp of a `yield_once` accessor (`read`,
     /// `modify`, or their `yielding` forms), not one of its `.resume.N`
     /// continuations.
@@ -17523,6 +17541,27 @@ public struct Disassembler: Sendable {
             return .aggregate([.callResult(producer), .callResultHigh(producer)])
         }
 
+        /// The legacy coroutine activation a `blr` completes. IRGen ends a
+        /// `yield_once` access by calling the continuation its ramp
+        /// returned in x0, with the caller-allocated frame buffer in x0
+        /// and the abort flag in x1 (false on the normal path). Named
+        /// only when the register called is the x0 of a call to a
+        /// `.read` or `.modify` ramp, x0 here is the value that call took
+        /// as its buffer, and x1 is the constant 0. A continuation with
+        /// another call's buffer, an unknown flag or an authenticated
+        /// `blraa` names nothing.
+        func coroutineResume(at insn: Instruction) -> String? {
+            guard insn.controlFlow == .call, insn.branchTarget == nil, calleeByAddress[insn.address] == nil,
+                  insn.text.hasPrefix("blr\t") || insn.text.hasPrefix("blr "),
+                  case .callResult(let producer)? = analysis.indirectControlFlowTargets[insn.address],
+                  let callee = calleeByAddress[producer], Self.isLegacyCoroutineAccessorName(callee),
+                  let frame = sites[producer]?.arguments.first, frame != .unknown,
+                  let arguments = sites[insn.address]?.arguments, arguments.count >= 2,
+                  arguments[0] == frame, arguments[1] == .immediate(0)
+            else { return nil }
+            return callee
+        }
+
         /// The block a `blr` invokes: the register called is the word at
         /// +0x10 (`Block_layout.invoke`) of what a `_Block_copy` bound to
         /// its library returned, and x0 at the call is that same result,
@@ -19668,6 +19707,11 @@ public struct Disassembler: Sendable {
                 let text = renderValue(target, depth: 0)
                 facts.functionValueTarget = text
                 sourceNotes.append(DisassembledFunction.functionValueNote + text)
+            }
+
+            if let ramp = coroutineResume(at: insn) {
+                facts.coroutineResume = ramp
+                sourceNotes.append(DisassembledFunction.coroutineResumeNote + ramp)
             }
 
             // The block is x0 of this call already, so no further use is

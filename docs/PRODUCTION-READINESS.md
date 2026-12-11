@@ -1748,6 +1748,52 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-11: sprint 211, a caller's normal completion of a coroutine access
+
+**FIXED in part** (this commit). `bump(_:)` (Fixtures/Sample/cororesume.swift,
+`cell.value &+= 5` through an `@inline(never) _modify`) rendered its
+second half as `/* unresolved call */ indirect_call(?, recovered_args:
+[local_40, 0, …])`. IRGen ends a `yield_once` access by calling the
+continuation the ramp returned, with the caller's frame buffer and the
+abort flag:
+
+    add x0, sp, #0x18 ; bl Cell.value.modify   ; x0 out: continuation
+    …
+    add x0, sp, #0x18 ; mov w1, #0 ; blr x8
+
+`coroutineResume(at:)` sets `facts.coroutineResume` (note `resume=`)
+when the register called is the x0 of a call to a `.read` or `.modify`
+ramp, x0 at the `blr` equals the buffer that call took, and x1 is the
+constant 0. It renders `resume CoroResume.Cell.value.modify(abort:
+false)`. Two accesses held at once (`bumpTwo`) each match their own
+call site and buffer, innermost first.
+
+Stays unresolved, each pinned (cororesumefake.s, hand-written):
+another buffer, a flag from the caller's argument, a getter's result, a
+`.resume.0` funclet's result, `blraaz`, a buffer nothing proves, and
+the abort arm of `bumpThrowing` (sprint 212).
+
+Blast radius against c439b9ef (5,472 renders): 98 lines in 17 files in
+each of structured, pseudo and listing, 196 in JSON: 49 unresolved
+indirect calls became resume lines and nothing else moved. 20 are in
+the new fixture; the rest are the same shape in CoroutineRamp,
+ReadYield, MultiYield, DistributedLocal, Reconstruction, StrippedFold,
+RuntimeIvars, KeyPathHelper and the toolchain's SwiftIfConfig and
+SwiftParserDiagnostics (`Swift.Slice.subscript.read`, the
+`Collection.subscript.read` dispatch thunk, `Array.subscript.modify`).
+Cost +0.12% instructions, +1.14% footprint.
+
+**OPEN**: issues.md `coroutine-yield-scope`.
+
+Verified: CoroResumeTests (4 tests, 17 cases). Eight mutations killed
+by Tools/mutate.py: never naming it, any buffer, any flag, any
+producer name, an authenticated call, an unknown buffer, a `.resume`
+producer, and the note read as a callee name (killed by
+`calleeFactsMatchTheirAnnotationsOnTheFixturesIfPresent`, which failed
+the first full suite when that line was removed). Two survived the
+first round and got `_unknown_frame` and `_funclet_result`. Suite 3,028
+passed (SWIFTDC_REQUIRE_FIXTURES=1).
+
 ## 2026-12-11: sprint 209, a `_read` ramp names a two-word yield
 
 **FIXED in part** (c439b9ef). `Holder.pair.read : (Swift.Int,
