@@ -2447,6 +2447,12 @@ echo "==> a distributed actor method's local implementation and its thunk, calle
 $SWIFTC -Onone -emit-library -module-name DistributedLocal distributedlocal.swift -o libDistributedLocal.dylib
 $SWIFTC -O -emit-library -module-name DistributedLocal distributedlocal.swift -o libDistributedLocal.O.dylib
 
+echo "==> a _read accessor's scalar yield, and yields that are not one integer word loaded from self (readyield.swift, readyieldfake.s hand-written, -Onone and -O)"
+$CLANG -arch arm64 -mmacosx-version-min=15.0 -c readyieldfake.s -o readyieldfake.o
+$SWIFTC -Onone -emit-library -module-name ReadYield readyield.swift readyieldfake.o -o libReadYield.dylib
+$SWIFTC -O -emit-library -module-name ReadYield readyield.swift readyieldfake.o -o libReadYield.O.dylib
+rm -f readyieldfake.o
+
 echo "==> a key path index equality operator that ends one arm in a tail call (keypathstringindex.swift, -O and -Osize)"
 $SWIFTC -O -emit-library -module-name KeyPathStringIndex keypathstringindex.swift -o libKeyPathStringIndex.O.dylib
 $SWIFTC -Osize -emit-library -module-name KeyPathStringIndex keypathstringindex.swift -o libKeyPathStringIndex.Osize.dylib

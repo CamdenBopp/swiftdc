@@ -1748,6 +1748,44 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-11: sprint 208, a `_read` ramp names its scalar yield
+
+**FIXED in part** (this commit). `Counter.borrowed.read : Swift.Int`
+(Fixtures/Sample/readyield.swift, `_read { yield count }` on a class)
+rendered `yield ?`. The ramp returns its continuation in x0 and the
+yield after it, direct in x1 for one integer word:
+
+    ldr x1, [x20, #0x10]     ; self.count
+    adrp x0, …; add x0, x0, …
+    ret
+
+`scalarReadYield` names the yield when the accessor is a `.read` whose
+type is one whole integer word (`wordSizedIntegers`), x0 at the `ret`
+is a code address, and x1 is a value loaded from a field of self. It
+now reads `yield self.count` at -Onone and -O.
+
+Stays `yield ?`, each pinned: a call's result (`scaled`), a Double in
+d0 (`ratio`), a Bool (`flag`), a String (`label`), a struct's field
+that arrives in an argument register (`Pair.borrowed`), an Int read
+through a pointer and the modify ramp whose x1 is that pointer
+(`slot`), and a hand-written function with a read accessor's name that
+returns 5 in x0 (readyieldfake.s).
+
+Blast radius against 1d7ac222 (5,456 renders): 4 lines in 2 files in
+each of structured, pseudo and listing, 8 in JSON: the two `yield ?`
+to `yield self.count` lines in the new fixture. No other fixture or
+toolchain library has the shape. Cost +0.14% instructions, -0.41%
+footprint.
+
+**OPEN**: the struct ramp, issues.md `read-yield-struct-self`.
+
+Verified: ReadYieldTests (2 tests, 18 cases). Six mutations killed by
+Tools/mutate.py: the ramp never naming its yield, any yield type, x0
+not required to be the continuation, any proven x1, x0 taken as the
+yield, any accessor suffix. Two survived the first round and got the
+String, pointer-read and pointer-modify cases. Suite 3,022 passed
+(SWIFTDC_REQUIRE_FIXTURES=1).
+
 ## 2026-12-11: sprint 207, a distributed method's implementation and thunk
 
 **Checked, holds**, on 6ebc715e, no code change

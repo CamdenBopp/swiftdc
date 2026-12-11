@@ -19094,6 +19094,27 @@ public struct Disassembler: Sendable {
             else { return nil }
             return leaf
         }()
+        /// What a `_read` accessor's ramp yields at this `ret`, when it is
+        /// proved: the accessor's type is one whole integer word, so the
+        /// yield is direct in x1; x0 there is a code address, the
+        /// continuation; and x1 is a value loaded from a field of self.
+        /// Anything else (an entry register passed through, a call's
+        /// result, a wider or indirect yield) stays `?`.
+        let readYieldType: String? = {
+            guard let name = function.analysisName, !name.contains(".resume"),
+                  let separator = name.range(of: " : "), name[..<separator.lowerBound].hasSuffix(".read")
+            else { return nil }
+            let type = String(name[separator.upperBound...])
+            return Self.wordSizedIntegers.contains(type) ? type : nil
+        }()
+        func scalarReadYield(at address: UInt64) -> String? {
+            guard readYieldType != nil,
+                  case .address? = analysis.exitValues[address].map(sanitizeValue),
+                  let value = analysis.exitYieldValues[address].map(sanitizeValue),
+                  case .selfFieldValue = value
+            else { return nil }
+            return renderValue(value, depth: 0)
+        }
         // Every `ret` of a coroutine accessor's ramp is its yield: x0 is the
         // continuation and the yielded value follows. Read as an ordinary
         // return it said the accessor had finished, and `Pair.pick.read`
@@ -19663,7 +19684,7 @@ public struct Disassembler: Sendable {
                 }
             }
             if isCoroutineRamp, insn.controlFlow == .return, !yields {
-                noteStatement(.yield("?"))
+                noteStatement(.yield(scalarReadYield(at: insn.address) ?? "?"))
             }
 
             // A flags-based conditional branch whose comparison the value tracer
