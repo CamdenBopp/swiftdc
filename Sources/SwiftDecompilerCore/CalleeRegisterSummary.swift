@@ -86,6 +86,13 @@ struct CalleeRegisterSummary: Sendable, Equatable {
     /// allocation there whose size it holds only as an unknown: a size read
     /// from a class's generic-argument metadata in an unnamed body.
     var provenAllocationSites: [UInt64] = []
+    /// Nil when the body may return to its caller. Otherwise every way
+    /// control leaves the body other than a trap: the targets of its
+    /// branches out of itself and of the call it ends on. The body never
+    /// returns when each of those never returns
+    /// (`CalleeRegisterFacts.finish`), and an empty list is a body that
+    /// only traps or loops.
+    var terminalTargets: [UInt64]? = nil
 
     struct ResultRead: OptionSet, Sendable, Hashable {
         let rawValue: UInt8
@@ -932,6 +939,7 @@ struct CalleeRegisterSummary: Sendable, Equatable {
                 return !callees.contains(target)
             })
         summary.provenAllocationSites = allocationSites
+        summary.terminalTargets = Self.terminalTargets(of: instructions)
         summary.readsIncomingStack = Self.readsIncomingStack(instructions)
         summary.hasOpaqueInputTransfer = readFacts?.hasOpaqueInputTransfer ?? instructions.contains { insn in
             if insn.controlFlow == .branch {
@@ -1139,6 +1147,47 @@ struct CalleeRegisterSummary: Sendable, Equatable {
             .keepingReadRegisters(mayReadRegisters, readsIncomingStack: readsIncomingStack,
                                   handsContextToImport: handsContextToImport)
             .keepingCallerFrameReach(callerFrameReach, calls: frameReachCalls, points: frameReachPoints)
+            .keepingTerminalTargets(terminalTargets)
+    }
+
+    private func keepingTerminalTargets(_ targets: [UInt64]?) -> CalleeRegisterSummary {
+        var summary = self
+        summary.terminalTargets = targets
+        return summary
+    }
+
+    private static func savesOrRestoresLinkRegisterInFrame(_ insn: Instruction) -> Bool {
+        let mnemonic = insn.text.prefix { $0 != " " && $0 != "\t" }
+        return ["stp", "str", "ldp", "ldr"].contains(String(mnemonic)) && insn.text.contains("[sp")
+    }
+
+    /// How control leaves a body that has no return in it, or nil when it
+    /// may return: it has a `ret`, an indirect branch, or an end that is
+    /// neither a trap, a call nor an unconditional branch (it runs into
+    /// what follows), or it uses its return address as a value. A call in the middle is taken to come back; whether
+    /// it does is the callee's own answer, not this body's.
+    static func terminalTargets(of instructions: [Instruction]) -> [UInt64]? {
+        guard let first = instructions.first, let last = instructions.last else { return nil }
+        let body = first.address ... last.address
+        var targets: [UInt64] = []
+        for insn in instructions {
+            // A body that uses its return address as a value can hand it
+            // to whatever resumes the caller (Go's `runtime.morestack`
+            // stores x30 in the goroutine and never executes a `ret`).
+            // Only the frame's own save and restore are not that.
+            if insn.text.contains("x30"), !Self.savesOrRestoresLinkRegisterInFrame(insn) { return nil }
+            switch insn.controlFlow {
+            case .return: return nil
+            case .branch, .conditionalBranch:
+                guard let target = insn.branchTarget else { return nil }
+                if !body.contains(target) { targets.append(target) }
+            default: break
+            }
+        }
+        if last.isTrap || last.controlFlow == .branch { return targets }
+        guard last.controlFlow == .call, let target = last.branchTarget else { return nil }
+        targets.append(target)
+        return targets
     }
 
     private func keepingCallerFrameReach(
@@ -1510,6 +1559,7 @@ struct CalleeRegisterSummary: Sendable, Equatable {
         summary.mayWriteResult = mayWriteResult
         summary.resultReads = resultReads
         summary.provenAllocationSites = provenAllocationSites
+        summary.terminalTargets = terminalTargets
         summary.mayReadRegisters = mayReadRegisters
         summary.callerFrameReach = callerFrameReach
         summary.frameReachCalls = frameReachCalls
@@ -1696,6 +1746,7 @@ struct CalleeRegisterSummary: Sendable, Equatable {
             // the fixpoint's comparison: a change to them alone updates in
             // place.
             new.provenAllocationSites = old.provenAllocationSites
+            new.terminalTargets = old.terminalTargets
             new.mayReadRegisters = old.mayReadRegisters
             new.readsIncomingStack = old.readsIncomingStack
             new.callerFrameReach = old.callerFrameReach

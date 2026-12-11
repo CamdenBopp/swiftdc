@@ -1748,9 +1748,79 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-11: nothing follows a call to a body that never returns
+
+**FIXED** (this commit; the remainder of the entry below).
+`noreturn_cold` (Fixtures/Sample/cnoreturn.c, clang -O2) rendered
+
+    noreturn_cold.cold.2()
+    loc_5b8:
+    noreturn_cold.cold.1()
+
+clang outlines each `puts(…); abort()` arm into a `.cold.N` function and
+lays the two `bl`s side by side with no trap between them.
+
+`CalleeRegisterSummary.terminalTargets` reads how a body leaves: nil
+when it has a `ret`, an indirect branch, an end that runs into what
+follows, or a use of its return address as a value; otherwise the
+targets of its branches out of itself and of the call it ends on (empty
+for a body that only traps or loops). `CalleeRegisterFacts.finish`
+closes that to a least fixpoint: a body never returns when every target
+is the system's own no-return function (`systemFunctionNeverReturns`,
+the same proof as ded70b70) or a body already proved. A cycle of bodies
+that only reach each other proves nothing. A direct `bl` to a proved
+body sets `facts.neverReturns`, except where the compiler's own trap
+follows it: that block already ends at the trap (5a6510a3's rule).
+
+**DEAD END, recorded**: without the return-address rule the first
+measurement changed 311,750 structured lines, nearly all in the Go
+fixtures. `runtime.morestack` has no `ret` and ends on `bl
+runtime.newstack; udf`, yet its caller resumes: it stores x30 in the
+goroutine (`str x30, [x28, #0x40]`) and the scheduler branches there.
+"No return instruction" does not prove "does not resume the caller"
+for a body that hands its return address away. Only `stp/str/ldp/ldr`
+of x30 against `[sp` is taken as the frame's own save.
+
+Blast radius against ded70b70 (5,416 renders): structured 725 lines in
+15 files, pseudo 121, listing 10, JSON 309. As multisets of lines:
+
+- new `// no fall-through` lines after a call to a proved body: the
+  `.cold` outlines of the oracle programs' `main` (sprint-native 22,
+  receiver-native 18, emu-oracle 11, the x8-entry programs 2 to 3),
+  libCNoReturn 4, and 11 in each Go program after `runtime.abort`,
+  `notok`, `runtime.switchToCrashStack0` and cgo's `.cold` outlines,
+  with the arms they end reordered and tests inverted;
+- `-[SDWidget init]` (sample.debug): `return sample.Widget.init()`
+  became `sample.Widget.init()`, `// no fall-through`, and the
+  unreachable `return ?` under a label. `Widget.init()` ends in
+  `_assertionFailure(…)` and `brk` and has no return;
+- two `superDecoder` witnesses in
+  libSwiftCompilerPluginMessageHandling (and 2 lines in its stripped
+  copy): the same, their callee is `fatalError`.
+
+Cost +0.84% instructions in total, +0.04% footprint, within budget.
+`CalleeRegisterSummary` grew 8 bytes to 176 (one optional array per
+function).
+
+Open still: `objc_exception_throw`, `__cxa_throw`, `_Unwind_Resume`
+(the landing-pad edge), and the unreachable code a cut leaves is
+printed under a label (`noreturn-arm-structuring`).
+
+Verified: CNoReturnTests (10 tests). 19 mutations killed by
+Tools/mutate.py: the call site ignoring the proof, the trap exemption,
+the fixpoint trusting any terminal body, running one round, ignoring
+the external proof, trusting a spelling, each of the three prepasses
+dropping the external proof, a return, an indirect branch, a branch
+out and a running-on end each not counting, the three summary rebuilds
+losing the targets, and the return-address rule (ignored, the frame
+save counted, any store counted as the frame's). Six survived the
+first round and got tests (a chain whose caller comes first, the
+`analyzeEachFunction` prepass, a mid-body return, the rebuilds). Suite
+3,014 passed (SWIFTDC_REQUIRE_FIXTURES=1).
+
 ## 2026-12-11: nothing follows a system C call that never returns
 
-**FIXED in part** (this commit; the 2026-11-29 "OPEN (soundness),
+**FIXED in part** (ded70b70; the 2026-11-29 "OPEN (soundness),
 measured" entry below, reproduced on a3e63abf). clang puts no trap
 after a call to a function declared never to return, so the block laid
 out next is another arm's. `noreturn_three` (Fixtures/Sample/cnoreturn.c,

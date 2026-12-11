@@ -26,6 +26,10 @@ struct CalleeRegisterFacts: Sendable {
     /// Actual body preservation, closed over every outgoing transfer. The
     /// ordinary opaque ABI's callee-saved default is not this proof.
     var bodyPreservesSwiftError = false
+    /// The body never returns to its caller: it has no return, and every
+    /// way out of it (`CalleeRegisterSummary.terminalTargets`) is a
+    /// function proved never to return.
+    var bodyNeverReturns = false
     let storesOnlyToStack: Bool
     /// `CalleeRegisterSummary.leavesOnlyThroughReturn`.
     let leavesOnlyThroughReturn: Bool
@@ -118,6 +122,7 @@ struct CalleeRegisterFacts: Sendable {
     static func finish(
         _ summaries: inout [UInt64: CalleeRegisterSummary],
         externalPreservesSwiftError: (UInt64) -> Bool = { _ in false },
+        externalNeverReturns: (UInt64) -> Bool = { _ in false },
         body: (UInt64) -> DisassembledFunction? = { _ in nil },
         calleeArity: (UInt64) -> Int? = { _ in nil },
         asksForReplacement: (UInt64) -> Bool = { _ in false },
@@ -260,7 +265,22 @@ struct CalleeRegisterFacts: Sendable {
             rejected.append(contentsOf: callers[start] ?? [])
         }
         var facts = summaries.mapValues(Self.init)
+        // The least fixpoint: a cycle of bodies that only call each other
+        // proves nothing and stays out.
+        var neverReturning: Set<UInt64> = []
+        let terminals = summaries.compactMapValues(\.terminalTargets)
+        var grew = true
+        while grew {
+            grew = false
+            for start in terminals.keys.sorted() where !neverReturning.contains(start) {
+                guard terminals[start]?.allSatisfy({ neverReturning.contains($0) || externalNeverReturns($0) }) == true
+                else { continue }
+                neverReturning.insert(start)
+                grew = true
+            }
+        }
         for start in preserving { facts[start]?.bodyPreservesSwiftError = true }
+        for start in neverReturning { facts[start]?.bodyNeverReturns = true }
         for start in evidence { facts[start]?.resultEvidence = true }
         for start in secondWords { facts[start]?.callersReadSecondWord = true }
         for start in undecided { facts[start]?.resultEvidenceLeavesX0Open = true }

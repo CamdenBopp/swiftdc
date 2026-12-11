@@ -1299,7 +1299,7 @@ public struct Disassembler: Sendable {
                     guard let callee = resolver.callTargetName(at: target) else { return false }
                     return ValueTracer.hasNonThrowingLanguageContract(callee)
                         || resolver.nonThrowingABIContract(at: target, named: callee)
-                }, body: { start in
+                }, externalNeverReturns: { resolver.systemFunctionNeverReturns(at: $0) }, body: { start in
                     let instructions = decodeAt(start)
                     guard instructions.first?.address == start else { return nil }
                     return Self.withJumpTables(DisassembledFunction(symbol: "sub_\(String(start, radix: 16))",
@@ -1812,7 +1812,7 @@ public struct Disassembler: Sendable {
                     guard let callee = resolver.callTargetName(at: target) else { return false }
                     return ValueTracer.hasNonThrowingLanguageContract(callee)
                         || resolver.nonThrowingABIContract(at: target, named: callee)
-                }, body: body, calleeArity: arity, asksForReplacement: { Self.asksForReplacement($0, resolver: resolver) },
+                }, externalNeverReturns: { resolver.systemFunctionNeverReturns(at: $0) }, body: body, calleeArity: arity, asksForReplacement: { Self.asksForReplacement($0, resolver: resolver) },
                    projecting: registerSummaryStarts)
         let context = PerFunctionContext(
             resolver: resolver.withSwiftErrorBodyProofs(finished.facts), swiftTargets: swiftTargets,
@@ -2135,7 +2135,7 @@ public struct Disassembler: Sendable {
                     guard let callee = resolver.callTargetName(at: target) else { return false }
                     return ValueTracer.hasNonThrowingLanguageContract(callee)
                         || resolver.nonThrowingABIContract(at: target, named: callee)
-                }, body: { bodies[$0] }, calleeArity: arity, asksForReplacement: { Self.asksForReplacement($0, resolver: resolver) },
+                }, externalNeverReturns: { resolver.systemFunctionNeverReturns(at: $0) }, body: { bodies[$0] }, calleeArity: arity, asksForReplacement: { Self.asksForReplacement($0, resolver: resolver) },
                    projecting: registerSummaryStarts)
             }()
         let context = PerFunctionContext(
@@ -5581,7 +5581,8 @@ public struct Disassembler: Sendable {
                 callee: .kept(parsed == name ? name : parsed)
             )
         }
-        let qualified = instructions.map { insn -> Instruction in
+        let qualified = instructions.indices.map { index -> Instruction in
+            let insn = instructions[index]
             guard let flow = insn.controlFlow, branchFlows.contains(flow),
                   let callee = DisassembledFunction.calleeName(of: insn) else { return insn }
             var facts = insn.facts
@@ -5596,6 +5597,14 @@ public struct Disassembler: Sendable {
             facts.nonThrowingABIContract = ValueTracer.hasKnownNonThrowingABIName(callee) && facts.namedABIContract
             facts.neverReturns = facts.namedABIContract
                 && (SwiftRuntimeSignatures.neverReturns.contains(callee) || SDKCNeverReturns.names.contains(callee))
+            // A function of the image whose body never returns. Where the
+            // compiler's own trap follows the call (swiftc after a call
+            // that returns Never) the block already ends at the trap.
+            if !facts.neverReturns, flow == .call, let target = insn.branchTarget,
+               resolver.bodyNeverReturns(at: target),
+               !(index + 1 < instructions.count && instructions[index + 1].isTrap) {
+                facts.neverReturns = true
+            }
             return Instruction(address: insn.address, text: insn.text, annotation: insn.annotation,
                                controlFlow: insn.controlFlow, branchTarget: insn.branchTarget,
                                callArguments: insn.callArguments, callSelf: insn.callSelf,
@@ -6207,6 +6216,9 @@ public struct Disassembler: Sendable {
         /// Exact entry addresses whose complete projection body was checked.
         var boxedExistentialProjectionBodies: Set<UInt64> = []
         private var swiftErrorPreservingBodies: Set<UInt64> = []
+        /// Entry addresses whose body never returns to its caller
+        /// (`CalleeRegisterFacts.bodyNeverReturns`).
+        private var neverReturningBodies: Set<UInt64> = []
         /// What the image's own symbols say of each address a symbol
         /// names, shared by every copy of this resolver.
         let asyncRecordSymbols = AsyncRecordSymbols()
@@ -6214,6 +6226,7 @@ public struct Disassembler: Sendable {
         func withSwiftErrorBodyProofs(_ facts: [UInt64: CalleeRegisterFacts]) -> Self {
             var resolver = self
             resolver.swiftErrorPreservingBodies = Set(facts.compactMap { $0.value.bodyPreservesSwiftError ? $0.key : nil })
+            resolver.neverReturningBodies = Set(facts.compactMap { $0.value.bodyNeverReturns ? $0.key : nil })
             return resolver
         }
 
@@ -6223,6 +6236,18 @@ public struct Disassembler: Sendable {
 
         func bodyProjectsBoxedExistential(for value: AbstractValue) -> Bool {
             fixedFunctionTarget(for: value).map(bodyProjectsBoxedExistential(at:)) ?? false
+        }
+
+        func bodyNeverReturns(at target: UInt64) -> Bool {
+            neverReturningBodies.contains(target)
+        }
+
+        /// The call target is the system's own function of a name declared
+        /// never to return: a Swift runtime entry or an SDK C function,
+        /// bound to its provider.
+        func systemFunctionNeverReturns(at target: UInt64) -> Bool {
+            guard let callee = callTargetName(at: target), namedABIContract(at: target, named: callee) else { return false }
+            return SwiftRuntimeSignatures.neverReturns.contains(callee) || SDKCNeverReturns.names.contains(callee)
         }
 
         func bodyPreservesSwiftError(at target: UInt64) -> Bool {
