@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-11: sprint 208, a `_read` ramp names its scalar yield
 
-**FIXED in part** (this commit). `Counter.borrowed.read : Swift.Int`
+**FIXED in part** (347d0ab6). `Counter.borrowed.read : Swift.Int`
 (Fixtures/Sample/readyield.swift, `_read { yield count }` on a class)
 rendered `yield ?`. The ramp returns its continuation in x0 and the
 yield after it, direct in x1 for one integer word:
