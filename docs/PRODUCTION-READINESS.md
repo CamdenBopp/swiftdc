@@ -1748,6 +1748,70 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-11: nothing follows a system C call that never returns
+
+**FIXED in part** (this commit; the 2026-11-29 "OPEN (soundness),
+measured" entry below, reproduced on a3e63abf). clang puts no trap
+after a call to a function declared never to return, so the block laid
+out next is another arm's. `noreturn_three` (Fixtures/Sample/cnoreturn.c,
+-O2: 3 aborts, 4 exits with 2, 5 calls `_exit(3)`) rendered
+
+    _exit(3)
+    loc_5ec:
+    noreturn_three.cold.1()
+    loc_5f0:
+    abort()
+
+three exits read as one path. 5a6510a3 cut that edge for the Swift
+runtime's no-return entries only.
+
+`SDKCNeverReturns.names` lists what the macOS SDK 27.0 headers declare
+`__dead2` (stdlib.h, unistd.h, assert.h, setjmp.h, err.h, pthread.h,
+dispatch/dispatch.h, read by preprocessing and keeping each declaration
+with the attribute: `_Exit`, `__assert_rtn`, `_exit`, `_longjmp`,
+`abort`, `dispatch_main`, `err`, `errc`, `errx`, `exit`, `longjmp`,
+`pthread_exit`, `quick_exit`, `siglongjmp`, `verr`, `verrc`, `verrx`)
+plus `__stack_chk_fail`, which has no header. Both sites that set
+`facts.neverReturns` consult it under the same `namedABIContract`
+proof as the runtime names: a `bl` to the import and a `blr` through
+its slot. The same object linked against a library whose `abort`,
+`exit` and `_exit` return (libCNoReturnShadow) keeps every edge.
+
+Blast radius against a3e63abf (5,416 renders): structured 885 lines in
+29 files, pseudo 99, listing 4, JSON 214. Compared as multisets of
+lines, with labels normalised, the structured diff holds only:
+
+- 95 new `// no fall-through` lines, each after `__stack_chk_fail()`,
+  `__assert_rtn(…)`, `abort()` or `exit(…)`, with the rest of the
+  function moved into the `else` arm and the test inverted (`if (x8 !=
+  0) { __stack_chk_fail() } return ?` became `if … { __stack_chk_fail()
+  // no fall-through } else { return ? }`);
+- `merged ….take_S1(?, ?, ?, …)` twice became `take_S1(arg0.a, arg1,
+  sub_1d94, 0x4010)` and `(arg0.k, arg1, sub_1d94, 0x4818)`
+  (libStructLowering): the tail call's registers no longer join the
+  failed stack check's state. The listing agrees.
+- 4 `trap()` lines after `__stack_chk_fail()` in libSwiftOperators
+  (and its stripped copy) are replaced by `// no fall-through`: the
+  `brk` there is never reached.
+- 6 `break` and 2 loop `goto`s in the -O0 oracle programs' `main`
+  became `goto loc_…`, and their `__assert_rtn` arms moved to labelled
+  blocks at the end. True, and harder to read: filed as
+  `noreturn-arm-structuring`.
+
+Cost +0.02% instructions, +0.06% footprint.
+
+**OPEN**: an in-image function that never returns. `noreturn_cold`
+still renders `noreturn_cold.cold.2()` running into `loc_…:
+noreturn_cold.cold.1()`: each `.cold` outline ends in `abort()` and
+nothing carries that to its callers. Also open: `objc_exception_throw`,
+`__cxa_throw` and `_Unwind_Resume`, left out until the landing-pad edge
+is modelled.
+
+Verified: CNoReturnTests (4 tests). Six mutations killed by
+Tools/mutate.py: each site's SDK set dropped, each site trusting the
+spelling without the proof, `_exit` removed from the set, an unwinding
+entry added. Suite 3,008 passed (SWIFTDC_REQUIRE_FIXTURES=1).
+
 ## 2026-12-11: the open gaps are indexed in one place
 
 [GAPS.md](GAPS.md) reads issues.md, ABI-SPRINTS.md, this file's OPEN and

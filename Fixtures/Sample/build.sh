@@ -609,6 +609,13 @@ $CLANG -O2 -mmacosx-version-min=15.0 -dynamiclib terminalcallkit.c -Wl,-install_
 $CLANG -arch arm64 -mmacosx-version-min=15.0 -dynamiclib terminalcall.s -L"$(xcrun --show-sdk-path)/usr/lib/swift" -lswiftCore -o libTerminalCall.dylib
 $CLANG -arch arm64 -mmacosx-version-min=15.0 -dynamiclib terminalcall.s -L. -lTerminalCallKit -o libTerminalCallShadow.dylib
 
+echo "==> a C call the SDK declares never to return, direct and through a .cold outline, and the same names bound to a library whose functions return (cnoreturn.c, cnoreturnkit.c, -O2; cnoreturnslot.s hand-written)"
+$CLANG -O2 -fno-builtin -w -mmacosx-version-min=15.0 -dynamiclib cnoreturnkit.c -Wl,-install_name,@rpath/libCNoReturnKit.dylib -o libCNoReturnKit.dylib
+$CLANG -O2 -mmacosx-version-min=15.0 -c cnoreturn.c -o cnoreturn.o
+$CLANG -arch arm64 -mmacosx-version-min=15.0 -dynamiclib cnoreturn.o cnoreturnslot.s -undefined dynamic_lookup -o libCNoReturn.dylib
+$CLANG -arch arm64 -mmacosx-version-min=15.0 -dynamiclib cnoreturn.o cnoreturnslot.s -L. -lCNoReturnKit -o libCNoReturnShadow.dylib
+rm -f cnoreturn.o
+
 echo "==> a struct receiver passed by its ordered registers (orderedreceiver.swift, -Onone, -O and -Osize)"
 $SWIFTC -parse-as-library -Onone -emit-library -module-name OrderedReceiver orderedreceiver.swift -o libOrderedReceiver.dylib
 $SWIFTC -parse-as-library -O -emit-library -module-name OrderedReceiver orderedreceiver.swift -o libOrderedReceiver.opt.dylib

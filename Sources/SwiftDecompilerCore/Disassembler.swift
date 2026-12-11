@@ -5594,7 +5594,8 @@ public struct Disassembler: Sendable {
                 resolver.namedABIContract(at: $0, named: callee)
             } ?? false
             facts.nonThrowingABIContract = ValueTracer.hasKnownNonThrowingABIName(callee) && facts.namedABIContract
-            facts.neverReturns = facts.namedABIContract && SwiftRuntimeSignatures.neverReturns.contains(callee)
+            facts.neverReturns = facts.namedABIContract
+                && (SwiftRuntimeSignatures.neverReturns.contains(callee) || SDKCNeverReturns.names.contains(callee))
             return Instruction(address: insn.address, text: insn.text, annotation: insn.annotation,
                                controlFlow: insn.controlFlow, branchTarget: insn.branchTarget,
                                callArguments: insn.callArguments, callSelf: insn.callSelf,
@@ -6076,7 +6077,9 @@ public struct Disassembler: Sendable {
             facts.arcIdentityContract = resolver.arcIdentityContract(for: value, named: resolved.name)
             facts.namedABIContract = resolver.namedABIContract(for: value, named: resolved.name)
             facts.nonThrowingABIContract = ValueTracer.hasKnownNonThrowingABIName(resolved.name) && facts.namedABIContract
-            facts.neverReturns = facts.namedABIContract && SwiftRuntimeSignatures.neverReturns.contains(resolved.name)
+            facts.neverReturns = facts.namedABIContract
+                && (SwiftRuntimeSignatures.neverReturns.contains(resolved.name)
+                    || SDKCNeverReturns.names.contains(resolved.name))
             // A call that never returns ends its block: the edge to what
             // follows it goes.
             if facts.neverReturns { changesCFG = true }

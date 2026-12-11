@@ -11,6 +11,13 @@ Each entry says: the id and where it came from, when it started, what was
 reproduced and on which binary, the change so far and the files it
 touches, what has been verified, and what is left.
 
+## c-noreturn-falls-through, started 2026-12-11
+
+Soundness, WRONG, from the gap inventory (GAPS.md S-3; first recorded in PRODUCTION-READINESS.md 2026-11-29). Reproduced on a3e63abf: `noreturn_three` (new Fixtures/Sample/cnoreturn.c, clang -O2) renders `_exit(3)` running into `loc_…: noreturn_three.cold.1()` and `abort()`. Two parts, two commits.
+
+- Part 1, SDK imports: new `SDKCNeverReturns.names` (18 names read from the SDK headers' `__dead2`, plus `__stack_chk_fail`), consulted beside `SwiftRuntimeSignatures.neverReturns` at both sites in Disassembler.swift that set `facts.neverReturns`, under the same `namedABIContract` proof. Fixture cnoreturn.c, cnoreturnkit.c (a library whose abort returns), cnoreturnslot.s (hand-written `blr` through the GOT slot). Tests CNoReturnTests.swift, 4 green; 6 mutations killed (work table in the session scratchpad: each site's set dropped, each site trusting the spelling, `_exit` removed, an unwinding entry added). LANDED 2026-12-11 (see fixed.md): suite 3,008 passed, blast 885 structured lines in 29 files, all explained in the readiness entry.
+- Part 2, an in-image function that never returns (clang's `.cold` outlines: `noreturn_cold.cold.2()` still runs into `noreturn_cold.cold.1()`): not started. Plan: a body with no `ret`, no indirect branch, whose last instruction and every branch out of it reach a never-returning target, closed to a fixpoint; a call followed by the compiler's own trap keeps ending at the trap (5a6510a3's rule).
+
 ## #158, #170, #166 and unread-formal-stale-argument, started 2026-12-08
 
 - #158 (M06-a): LANDED 2026-12-08 (see fixed.md).
