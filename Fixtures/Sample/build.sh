@@ -2471,6 +2471,11 @@ $SWIFTC -parse-as-library -Onone -emit-library -module-name CoroDesc -enable-exp
 $SWIFTC -parse-as-library -O -emit-library -module-name CoroDesc -enable-experimental-feature CoroutineAccessors corodesc.swift corodescfake.o -o libCoroDesc.O.dylib
 rm -f corodescfake.o
 
+echo "==> the count of a native Array parameter read from its storage, beside arrays and words that are no such read (arraycount.swift, -O, -Osize, -Onone)"
+xcrun swiftc -O -parse-as-library -emit-library arraycount.swift -module-name ArrayCount -o libArrayCount.dylib
+xcrun swiftc -Osize -parse-as-library -emit-library arraycount.swift -module-name ArrayCount -o libArrayCount.Osize.dylib
+xcrun swiftc -Onone -parse-as-library -emit-library arraycount.swift -module-name ArrayCount -o libArrayCount.Onone.dylib
+
 echo "==> a C string referred to by address, as a call argument, by a byte read, through a data slot and through a constant string object, with look-alikes that are other strings (strxrefs.c, strxrefsobjc.m, strxrefsraw.s, -O1)"
 $CLANG -arch arm64 -mmacosx-version-min=15.0 -O1 -dynamiclib strxrefs.c strxrefsobjc.m strxrefsraw.s -framework CoreFoundation -o libStrXrefs.dylib
 

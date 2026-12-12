@@ -1748,6 +1748,37 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-12: sprint 219, the count of a native Array parameter
+
+**FIXED in part** (this commit). Completeness. `countPlus(_ a: [Int]) ->
+Int { a.count &+ 1 }` at -O is `ldr x8, [x0, #0x10]; add x0, x8, #1` and
+rendered `return ?`.
+
+An `Array` whose element is never a class or Objective-C existential
+always has native storage (`_ArrayBuffer._isNative`,
+stdlib/public/core/ArrayBuffer.swift), so the parameter's one word is the
+storage object: a heap header, then `_SwiftArrayBodyStorage { count;
+_capacityAndFlags }` (SwiftShims/GlobalObjects.h). A free function's
+parameter of type `Swift.Array<E>`, for `E` in a fixed list of standard
+value types, now has a field map with `count` at 16, through the path
+class parameters already use. Nothing else is a field: the next word is
+the capacity shifted with a flag.
+
+Blast radius against fd6b63c3, all explained: the new fixture at -O and
+-Osize (4 functions each); libStructArgs `fArr(_ xs: [Int], _ k: Int)`,
+`return ?` to `return (arg0.count + arg1)` (source `xs.count &+ k`);
+libSwiftParserDiagnostics `formatDescriptions(Swift.Array<Swift.String>)`,
+`if (x8 == 2)` to `if (arg0.count == 2)`. 20 structured lines in 4 files.
+Cost -0.04% instructions, +0.54% footprint over 5,532 renders.
+-Onone calls the getter and is unchanged.
+
+Open (issues.md `array-count-remainder`).
+
+Verified: ArrayCountTests, 4 tests. Six mutations killed (mut30): no
+array map, the capacity word as the count, both words as the count, any
+element native, any generic type an array, a cut-off type an array.
+Suite 3,079 passed.
+
 ## 2026-12-12: sprint 217, who refers to a string literal
 
 **FIXED in part** (d65f1a18). Completeness. No `xrefs` mode answered

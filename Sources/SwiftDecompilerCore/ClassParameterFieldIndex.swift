@@ -55,7 +55,39 @@ struct ClassParameterFieldIndex: Sendable {
     /// signature prints it. Anything but a bare class name (`inout F.Holder`,
     /// `Swift.Optional<F.Holder>`, `F.Holder.Type`, `F.Box<Swift.Int>`) is a
     /// different value and has no entry.
-    func fieldMap(ofParameterType typeName: String) -> FieldMap? { maps[typeName] }
+    func fieldMap(ofParameterType typeName: String) -> FieldMap? {
+        maps[typeName] ?? Self.nativeArrayStorageMap(ofParameterType: typeName)
+    }
+
+    /// Element types that are never a class or an Objective-C existential,
+    /// by name: an `Array` of one always has native storage
+    /// (`_ArrayBuffer._isNative`, stdlib/public/core/ArrayBuffer.swift),
+    /// so its one word is the storage object and no bridged `NSArray`.
+    static let nativeArrayElements: Set<String> = [
+        "Swift.Int", "Swift.Int8", "Swift.Int16", "Swift.Int32", "Swift.Int64",
+        "Swift.UInt", "Swift.UInt8", "Swift.UInt16", "Swift.UInt32", "Swift.UInt64",
+        "Swift.Double", "Swift.Float", "Swift.Bool", "Swift.String", "Swift.Character",
+    ]
+    /// Native array storage is a heap object header and then
+    /// `_SwiftArrayBodyStorage { count; _capacityAndFlags }`
+    /// (SwiftShims/GlobalObjects.h, frozen ABI). Only the count is a
+    /// field: the next word is the capacity shifted with a flag, and no
+    /// property of the array.
+    static let arrayStorageCountOffset = 16, arrayStorageWordBytes = 8
+
+    /// The storage layout of a parameter whose whole type is
+    /// `Swift.Array<E>` for an `E` of `nativeArrayElements`: its `count`.
+    /// Any other array (a class, existential, generic or image-defined
+    /// element) has no entry.
+    static func nativeArrayStorageMap(ofParameterType typeName: String) -> FieldMap? {
+        let prefix = "Swift.Array<"
+        guard typeName.hasPrefix(prefix), typeName.hasSuffix(">"),
+              nativeArrayElements.contains(String(typeName.dropFirst(prefix.count).dropLast()))
+        else { return nil }
+        return FieldMap(
+            typeName: typeName, instanceSize: arrayStorageCountOffset + arrayStorageWordBytes,
+            fields: [(offset: arrayStorageCountOffset, bytes: arrayStorageWordBytes, name: "count", typeEncoding: "q")])
+    }
 
     static func build(
         in machO: MachOFile, fieldMaps: [String: FieldMap], classTypeIndex: ClassTypeIndex,
