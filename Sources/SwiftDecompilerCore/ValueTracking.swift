@@ -744,6 +744,10 @@ public struct FunctionAnalysis: Sendable {
     /// `yield_once` ramp's yield, after x1 (IRGen expands each yield in
     /// order behind the continuation). Read only for such a ramp.
     public var exitSecondYieldValues: [UInt64: AbstractValue] = [:]
+    /// Call address → the address x23 holds there, when it is one: the
+    /// allocator a callee-allocated (`yield_once_2`) coroutine's ramp and
+    /// continuation both take. Absent for any other x23.
+    public var coroutineAllocators: [UInt64: UInt64] = [:]
     /// Instruction address → the access it makes into `self`.
     public var selfFieldAccesses: [UInt64: SelfFieldAccess] = [:]
     /// Offset of `self` → the widths of the stores that left their source
@@ -1930,6 +1934,9 @@ public struct ValueTracer: Sendable {
                        case .callResult = Self.stackValue(at: slot, bytes: 8, in: registers) {
                         result.objcFrameLoadsOfCallResult.insert(insn.address)
                     }
+                }
+                if insn.controlFlow == .call, case .address(let allocator)? = registers[.x(23)] {
+                    result.coroutineAllocators[insn.address] = allocator
                 }
                 if insn.branchTarget == nil,
                    insn.controlFlow == .call || insn.controlFlow == .branch,

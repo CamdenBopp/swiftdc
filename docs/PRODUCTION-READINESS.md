@@ -1748,6 +1748,45 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-11: sprint 213, a caller's completion of a yielding accessor
+
+**FIXED** (this commit). `bumpThrowing(_:)` (Fixtures/Sample/corofinish.swift,
+`try mayThrow(&cell.value)` through a `yielding mutate`) rendered both
+ends of its access as `indirect_call(?, recovered_args: [buffer0, …])`.
+A `yield_once_2` continuation takes the frame its ramp took and the
+allocator in x23, and no abort flag, so the caller completes it whether
+the consumer returned or threw:
+
+    adrp x23, …; add x23, x23, …        ; the allocator
+    mov x0, x22 ; bl Cell.value.yielding_mutate
+    …
+    cbz x21, 1f ; blr x20 ; b 2f ; 1: blr x20
+
+The tracer records x23 at a call when it is an address
+(`coroutineAllocators`). `coroutineCompletion(at:)` sets
+`facts.coroutineCompletion` (note `complete=`) when the register called
+is the x0 of a call to a `.yielding_borrow` or `.yielding_mutate` ramp,
+x0 is the frame that call took, and x23 holds the same address at both.
+It renders `resume CoroFinish.Cell.value.yielding_mutate()`.
+
+Stays unresolved, each pinned (corofinishfake.s, hand-written): another
+frame, x23 never set, x23 changed before the continuation, a legacy
+ramp completed with no flag, and a yielding ramp completed the legacy
+way with x1 = 0.
+
+Blast radius against fd42f012 (5,480 renders): 26 lines in 4 files in
+each of structured, pseudo and listing, 52 in JSON: 13 unresolved
+indirect calls became resume lines, 9 in the new fixture and 4 in
+CoroYield (`C.pick.yielding_borrow`, `C.pick.yielding_mutate`,
+`G.value.yielding_mutate`). Cost +0.12% instructions, -0.26% footprint.
+
+Verified: CoroFinishTests (3 tests, 14 cases). Nine mutations killed by
+Tools/mutate.py: never naming it, x23 not recorded, any frame, the
+allocator not compared, the allocator not required, any producer name,
+the note read as a callee name, the type kept in the name, the legacy
+rule taking a yielding ramp. The last survived the first round and got
+`_yielding_with_flag`. Suite 3,031 passed (SWIFTDC_REQUIRE_FIXTURES=1).
+
 ## 2026-12-11: sprint 212, a caller's abort of a coroutine access
 
 **FIXED** (fd42f012). `bumpThrowing(_:)` (Fixtures/Sample/cororesume.swift,

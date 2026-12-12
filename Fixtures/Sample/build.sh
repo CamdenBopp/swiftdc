@@ -2459,6 +2459,12 @@ $SWIFTC -parse-as-library -Onone -emit-library -module-name CoroResume cororesum
 $SWIFTC -parse-as-library -O -emit-library -module-name CoroResume cororesume.swift cororesumefake.o -o libCoroResume.O.dylib
 rm -f cororesumefake.o
 
+echo "==> a caller completing a yielding mutate access on its normal and throwing arms, beside hand-written calls that are no completion (corofinish.swift, corofinishfake.s, -Onone and -O)"
+$CLANG -arch arm64 -mmacosx-version-min=15.0 -c corofinishfake.s -o corofinishfake.o
+$SWIFTC -parse-as-library -Onone -emit-library -module-name CoroFinish -enable-experimental-feature CoroutineAccessors corofinish.swift corofinishfake.o -o libCoroFinish.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name CoroFinish -enable-experimental-feature CoroutineAccessors corofinish.swift corofinishfake.o -o libCoroFinish.O.dylib
+rm -f corofinishfake.o
+
 echo "==> a _read ramp yielding two integer words, and yields of three words, a computed piece, mixed banks and an address (multiyield.swift, -Onone and -O)"
 $SWIFTC -Onone -emit-library -module-name MultiYield multiyield.swift -o libMultiYield.dylib
 $SWIFTC -O -emit-library -module-name MultiYield multiyield.swift -o libMultiYield.O.dylib

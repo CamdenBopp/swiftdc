@@ -230,6 +230,11 @@ public extension DisassembledFunction {
             // The continuation of a coroutine accessor: the frame buffer
             // and the abort flag are the whole call, so nothing else is
             // listed.
+            if let ramp = insn.coroutineCompletion {
+                // A `yielding` accessor's name keeps its ` : Type`.
+                let name = ramp.range(of: " : ").map { String(ramp[..<$0.lowerBound]) } ?? ramp
+                return "resume \(name)()"
+            }
             if let ramp = insn.coroutineResume {
                 return "resume \(strippedCallee(ramp, closureOwner: nil))(abort: \(insn.coroutineResumeAborts))"
             }
@@ -280,6 +285,9 @@ public extension DisassembledFunction {
     /// The same on the caller's unwind path, where the abort flag is
     /// true (`Instruction.coroutineResumeAborts`).
     static let coroutineAbortNote = "resume-abort="
+    /// The note on a `blr` that completes a `yielding` accessor's
+    /// activation, followed by its ramp (`Instruction.coroutineCompletion`).
+    static let coroutineCompletionNote = "complete="
     /// `error-edge=0x…`: the successor a test reaches only by throwing.
     static let errorEdgeNote = "error-edge="
 
@@ -697,7 +705,7 @@ public extension DisassembledFunction {
         guard let annotation else { return nil }
         let base = stripNotes(annotation)
         if base.isEmpty || base.hasPrefix("args(") || base.hasPrefix("self=") || base.hasPrefix("→")
-            || base.hasPrefix("await=") || base.hasPrefix(indirectJumpNote) || base.hasPrefix(functionValueNote) || base.hasPrefix(blockInvokeNote) || base.hasPrefix(coroutineResumeNote) || base.hasPrefix(coroutineAbortNote) || base.hasPrefix(errorEdgeNote) || base.hasPrefix("swift-exit=")
+            || base.hasPrefix("await=") || base.hasPrefix(indirectJumpNote) || base.hasPrefix(functionValueNote) || base.hasPrefix(blockInvokeNote) || base.hasPrefix(coroutineResumeNote) || base.hasPrefix(coroutineAbortNote) || base.hasPrefix(coroutineCompletionNote) || base.hasPrefix(errorEdgeNote) || base.hasPrefix("swift-exit=")
             || base.hasPrefix(thenThrowPrefix) || base == directObjCMethodNote
             // A loop's counters declared on the `b` that enters it.
             || base.hasPrefix("loop-entry: ") {

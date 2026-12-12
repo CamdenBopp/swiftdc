@@ -124,6 +124,8 @@ public struct Instruction: Sendable {
     public var blockInvokeTarget: String? { factBox?.facts.blockInvokeTarget }
     /// `facts.coroutineResume`.
     public var coroutineResume: String? { factBox?.facts.coroutineResume }
+    /// `facts.coroutineCompletion`.
+    public var coroutineCompletion: String? { factBox?.facts.coroutineCompletion }
     /// `facts.coroutineResumeAborts`.
     public var coroutineResumeAborts: Bool { factBox?.facts.coroutineResumeAborts ?? false }
     /// `facts.condition`.
@@ -193,6 +195,11 @@ public struct Instruction: Sendable {
         /// With `coroutineResume`: x1 is the constant 1, the abort flag of
         /// the caller's unwind path (`resume-abort=…`), not 0.
         public var coroutineResumeAborts = false
+        /// For a `blr` to the continuation a `yielding` accessor's ramp
+        /// returned (`complete=…`): that ramp's name. Such a
+        /// continuation takes its frame and the allocator in x23 and no
+        /// abort flag, so a throwing caller completes it on both arms.
+        public var coroutineCompletion: String?
         /// For a conditional branch whose comparison the tracer rebuilt with
         /// real operands: that comparison, rendered (`cond: …`).
         public var condition: String?
@@ -12308,6 +12315,15 @@ public struct Disassembler: Sendable {
         return base.hasSuffix(".read") || base.hasSuffix(".modify")
     }
 
+    /// Whether a demangled callee name is a `yielding borrow` or
+    /// `yielding mutate` accessor (`yield_once_2`), whose continuation
+    /// takes its frame and the allocator and no abort flag.
+    static func isYieldingAccessorName(_ name: String) -> Bool {
+        guard !name.contains(".resume") else { return false }
+        let base = name.range(of: " : ").map { String(name[..<$0.lowerBound]) } ?? name
+        return base.hasSuffix(".yielding_borrow") || base.hasSuffix(".yielding_mutate")
+    }
+
     /// Whether a function is the ramp of a `yield_once` accessor (`read`,
     /// `modify`, or their `yielding` forms), not one of its `.resume.N`
     /// continuations.
@@ -17568,6 +17584,28 @@ public struct Disassembler: Sendable {
             return (callee, flag == 1)
         }
 
+        /// The `yielding` accessor activation a `blr` completes. A
+        /// `yield_once_2` continuation takes the frame its ramp took in x0
+        /// and the allocator in x23, and no abort flag: a caller that
+        /// throws still runs the accessor's second half. Named only when
+        /// the register called is the x0 of a call to a `.yielding_borrow`
+        /// or `.yielding_mutate` ramp, x0 here is the frame that call
+        /// took, and x23 holds the same address at both. A legacy ramp,
+        /// another frame, and an allocator that is unknown or changed
+        /// name nothing.
+        func coroutineCompletion(at insn: Instruction) -> String? {
+            guard insn.controlFlow == .call, insn.branchTarget == nil, calleeByAddress[insn.address] == nil,
+                  insn.text.hasPrefix("blr\t") || insn.text.hasPrefix("blr "),
+                  case .callResult(let producer)? = analysis.indirectControlFlowTargets[insn.address],
+                  let callee = calleeByAddress[producer], Self.isYieldingAccessorName(callee),
+                  let frame = sites[producer]?.arguments.first, frame != .unknown,
+                  sites[insn.address]?.arguments.first == frame,
+                  let allocator = analysis.coroutineAllocators[producer],
+                  analysis.coroutineAllocators[insn.address] == allocator
+            else { return nil }
+            return callee
+        }
+
         /// The block a `blr` invokes: the register called is the word at
         /// +0x10 (`Block_layout.invoke`) of what a `_Block_copy` bound to
         /// its library returned, and x0 at the call is that same result,
@@ -19720,6 +19758,11 @@ public struct Disassembler: Sendable {
                 facts.coroutineResumeAborts = resume.aborts
                 sourceNotes.append((resume.aborts ? DisassembledFunction.coroutineAbortNote
                                     : DisassembledFunction.coroutineResumeNote) + resume.ramp)
+            }
+
+            if let ramp = coroutineCompletion(at: insn) {
+                facts.coroutineCompletion = ramp
+                sourceNotes.append(DisassembledFunction.coroutineCompletionNote + ramp)
             }
 
             // The block is x0 of this call already, so no further use is
