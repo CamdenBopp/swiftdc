@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-12: super sends in xrefs --selector
 
-**FIXED** (this commit). Completeness, from issues.md
+**FIXED** (45f35a74). Completeness, from issues.md
 `selector-xrefs-remainder`. `[super ping:a]` is a call to
 `objc_msgSendSuper2` with the selref in x1, and sprint 216 listed it as a
 selref load only. It is now a send marked `(super)`. Terminal.app,
