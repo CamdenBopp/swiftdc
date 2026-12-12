@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-12: sprint 217, who refers to a string literal
 
-**FIXED in part** (this commit). Completeness. No `xrefs` mode answered
+**FIXED in part** (d65f1a18). Completeness. No `xrefs` mode answered
 who refers to a string. `xrefs --string <exact text>` reads the image's
 C string sections for the strings that are exactly the text (the same
 text at two addresses is two strings), the fixups for the data slots
