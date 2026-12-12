@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-12: sprint 221, the count of a native Set parameter
 
-**FIXED in part** (this commit). Completeness. `setCountPlus(_ s:
+**FIXED in part** (f783b3aa). Completeness. `setCountPlus(_ s:
 Set<Int>) -> Int { s.count &+ 1 }` at -O is `ldr x8, [x0, #0x10]; add
 x0, x8, #1` and rendered `return ?`.
 
