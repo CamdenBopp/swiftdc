@@ -1748,6 +1748,43 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-12: a call's leftover x0 commented where the function returns in d0
+
+**FIXED** (this commit). Soundness, found by the 2026-12-12 Ghidra
+re-score. `big_fp` (frames corpus, f2_O0 and f2_pat0: `double big_fp(double
+a, double b) { char buf[70000]; sink(buf, 1); return a + b + buf[5]; }`)
+read `return // d0 = ?` at 73a8eaaf and `return // x0 = local_11198` at
+44baa409. `sink` is in the image and provably leaves x0 alone, so x0 at
+the `ret` still holds the buffer the function passed, and the comment for
+a spelled x0 outranks the one for written registers. The statement about
+x0 is true, but it stands where the result is and hides that the function
+wrote d0. The change landed between 73a8eaaf and 2c043353 and was not
+bisected further.
+
+`unprovenResults` now skips a return where `resultRegistersWritten` says
+the function wrote d0 after its last call and did not write x0, so the
+written-register comment shows. Where no d0 was written the leftover x0
+is still shown (`vr_alloc`'s `return // x0 = buffer0`,
+`terminal_mark(2); return // x0 = 2`), and where both were written the
+known x0 is kept.
+
+A first attempt commented x0 only where the function wrote it after its
+last call. DEAD END: it failed five tests that pin the leftover x0 as
+intended (StackBufferReturnTests, TerminalCallTests,
+KeyPathOperatorReturnTests) and moved 671 structured lines in 66 files.
+
+Blast radius against 44baa409: 4 structured and 4 pseudo lines in the
+two new fixture images; the listing and JSON also change in
+libObjCDirectEntry.O0, where `-[DEBox half:]` (returns a double:
+`scvtf d0, x0; fdiv`) read `return // x0 = ((arg0 != 0) ? r0 : arg0)`
+and now reads `return // d0 = ?`. Cost +0.03% instructions, -0.49%
+footprint over 5,508 renders.
+
+Verified: StaleResultRegisterTests (4 tests, -O0 and -O1), three
+mutations killed (the guard removed; the guard without its d0 condition,
+which also turns the five pinned tests red; the guard without its x0
+condition). Suite 3,061 passed.
+
 ## 2026-12-12: a bare page base named as the variable that starts the page
 
 **FIXED** (44baa409). Soundness, introduced by sprint 215 (b59afa95) and

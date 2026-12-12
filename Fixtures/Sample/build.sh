@@ -2471,6 +2471,10 @@ $SWIFTC -parse-as-library -Onone -emit-library -module-name CoroDesc -enable-exp
 $SWIFTC -parse-as-library -O -emit-library -module-name CoroDesc -enable-experimental-feature CoroutineAccessors corodesc.swift corodescfake.o -o libCoroDesc.O.dylib
 rm -f corodescfake.o
 
+echo "==> x0 left by a call's first argument at a return, beside results written after the call (staleresultregister.c, -O0 and -O1)"
+$CLANG -arch arm64 -mmacosx-version-min=15.0 -O0 -fno-stack-protector -dynamiclib staleresultregister.c -o libStaleResultRegister.O0.dylib
+$CLANG -arch arm64 -mmacosx-version-min=15.0 -O1 -fno-stack-protector -dynamiclib staleresultregister.c -o libStaleResultRegister.dylib
+
 echo "==> stores to and addresses of defined global variables, with an interior store, a const, an aliased word and a stripped copy (globaldata.c, globaldataalias.s, -O1; globaldataswift.swift, -O)"
 $CLANG -arch arm64 -mmacosx-version-min=15.0 -O1 -dynamiclib globaldata.c globaldataalias.s -o libGlobalData.dylib
 cp libGlobalData.dylib libGlobalData.stripped.dylib && strip -x libGlobalData.stripped.dylib 2>/dev/null

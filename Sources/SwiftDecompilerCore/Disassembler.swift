@@ -18929,8 +18929,18 @@ public struct Disassembler: Sendable {
                     && (registerSummaries[function.startAddress]?.resultEvidence != true
                         || registerSummaries[function.startAddress]?.resultEvidenceLeavesX0Open == true))
         var unprovenResults: [UInt64: (value: AbstractValue, calls: Set<UInt64>)] = [:]
+        // Per `ret`: whether the function itself wrote x0, or d0, after
+        // its last call on every path there.
+        let resultsWritten = unprovenResultEligible && returnsDirectly
+            ? Self.resultRegistersWritten(in: cfg.basicBlocks(of: function, consumer: "written-result")) : [:]
         if unprovenResultEligible, returnsDirectly {
             for insn in function.instructions where isReturn(insn) {
+                // Where the function wrote d0 after its last call and left
+                // x0 as the call left it, d0 is the evidence of a result:
+                // `sink(buf, 1); return a + b` (a double, -O0) read
+                // `return // x0 = local_60`, the buffer passed to sink,
+                // in place of `d0 = ?`.
+                if let written = resultsWritten[insn.address], written.floating, !written.general { continue }
                 guard let raw = analysis.exitValues[insn.address],
                       case let exit = sanitizeValue(raw), exit != .unknown, exit != .argument(0),
                       // `x0 = x0`, the loop's last x0, says nothing of a result.
@@ -18953,8 +18963,7 @@ public struct Disassembler: Sendable {
         // still returns what the function wrote there after its last call.
         var unprovenRegisters: [UInt64: String] = [:]
         if unprovenResultEligible, returnsDirectly {
-            let blocks = cfg.basicBlocks(of: function, consumer: "written-result")
-            for (address, written) in Self.resultRegistersWritten(in: blocks) {
+            for (address, written) in resultsWritten {
                 let registers = (written.general ? ["x0 = ?"] : []) + (written.floating ? ["d0 = ?"] : [])
                 if !registers.isEmpty { unprovenRegisters[address] = registers.joined(separator: ", ") }
             }
