@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-11: sprint 215, a global variable's address named by its symbol
 
-**FIXED in part** (this commit). `_writeCounter` (Fixtures/Sample/globaldata.c,
+**FIXED in part** (b59afa95). `_writeCounter` (Fixtures/Sample/globaldata.c,
 `gCounter = v`, -O1) rendered `mem64[0x4000] = arg0`, and
 `_addressOfCounter` returned `0x4000`: `ReferenceResolver.name(at:)`
 knows functions, strings and ObjC data, and no defined data symbol.
