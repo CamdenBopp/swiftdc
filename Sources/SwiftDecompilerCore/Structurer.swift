@@ -1562,7 +1562,7 @@ struct ControlFlowStructure {
         // A Swift receiver arrives in x20, not the argument registers, so show it
         // explicitly the way the statement form does rather than dropping it.
         let parts = insn.callSelf.map { ["self: \($0)"] + arguments } ?? arguments
-        return "\(DisassembledFunction.strippedCallee(callee, closureOwner: insn.facts.closureOwner))(\(parts.joined(separator: ", ")))"
+        return "\(insn.facts.calleeRole ?? "")\(DisassembledFunction.strippedCallee(callee, closureOwner: insn.facts.closureOwner))(\(parts.joined(separator: ", ")))"
     }
 
     /// Whether a rendered value is a bound call result's name (`r0`): a call

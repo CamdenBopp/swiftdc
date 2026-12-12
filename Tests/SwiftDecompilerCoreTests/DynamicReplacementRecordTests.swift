@@ -253,3 +253,89 @@ func aReplacementsThunkJumpsToThePreviousImplementationIfPresent(image: String) 
     #expect(DynamicReplacementRecords.declarations(of: records, by: { $0.chainEntry }) { names[$0.key] }
         == [0x8000: "M.a()", 0x8010: "M.b()"])
 }
+
+/// A `dynamic` function's entry asks the runtime for its replacement,
+/// `swift_getFunctionReplacement(<its own link entry>, <its own code>)`,
+/// and jumps to a non-null answer with its arguments. The answer is
+/// whatever replacement it has now, never the function itself. At -O the
+/// entry is inlined into a caller, where the same call is a `blr`.
+private let replacementCalls: [String: [String: Int]] = [
+    "libDynReplBase.O.dylib": ["DynReplBase.value": 2],       // its entry, and inlined into caller
+    "libDynReplBase.Onone.dylib": ["DynReplBase.value": 1],
+    "libDynReplSame.O.dylib": ["DynReplSame.same": 2, "DynReplSame.twice": 1],   // and dynreplraw.s
+    "libDynReplSame.Onone.dylib": ["DynReplSame.same": 2, "DynReplSame.twice": 1],   // and dynreplraw.s
+    "libDynReplProvider.O.dylib": [:],
+    "libDynReplProvider.Onone.dylib": [:],
+]
+
+@Test(arguments: replacementCalls.keys.sorted())
+func aDynamicFunctionsEntryJumpsToItsReplacementIfPresent(image: String) async throws {
+    let path = "Fixtures/Sample/\(image)"
+    guard FileManager.default.fileExists(atPath: path) else { return }
+    let expected = try #require(replacementCalls[image])
+    let machO = try BinaryLoader.load(path: path)
+    let whole = try await withStableDependencies { try await Disassembler().disassemble(path: path) }
+    let stream = await withStableDependencies {
+        await Disassembler().disassembleStreaming(machO: machO, transform: { $0 })
+    }
+    for (label, functions) in [("whole", whole), ("stream", stream)] {
+        var seen: [String: Int] = [:]
+        for function in functions {
+            for insn in function.instructions where insn.facts.currentReplacement {
+                let name = try #require(DisassembledFunction.calleeName(of: insn))
+                let declaration = String(name.prefix { $0 != "(" })
+                seen[declaration, default: 0] += 1
+                #expect(!insn.facts.previousImplementation)
+                let call = "replacement of \(declaration)(arg0)"
+                for view in [function.renderStructured(), function.renderPseudo()] {
+                    #expect(view.contains(call), "\(label) \(function.displayName):\n\(view)")
+                    // Every mention of the call carries the role: an exit
+                    // or a binding that names it bare reads as recursion.
+                    #expect(!view.replacingOccurrences(of: call, with: "").contains("\(declaration)(arg0)"),
+                            "\(label) \(function.displayName):\n\(view)")
+                }
+                // The jump's own line: the `add` that forms the function's
+                // address names it bare, and rightly.
+                let site = String(insn.address, radix: 16) + ":"
+                let line = try #require(function.render().components(separatedBy: "\n").first {
+                    $0.trimmingCharacters(in: .whitespaces).hasPrefix(site)
+                })
+                #expect(line.contains("→ replacement of \(name)") && !line.contains("→ \(name)"), "\(label): \(line)")
+                let json = [function].jsonString()
+                #expect(json.contains("\"→ replacement of \(name)") && !json.contains("\"→ \(name)  "), "\(label):\n\(json)")
+            }
+            if function.instructions.allSatisfy({ !$0.facts.currentReplacement }) {
+                #expect(!function.renderStructured().contains("replacement of "), "\(label) \(function.displayName)")
+            }
+        }
+        #expect(seen == expected, "\(label)")
+        guard image.hasPrefix("libDynReplSame") else { continue }
+        // A method's entry (its receiver in x20) and a throwing function's
+        // keep the lookup's result as it is.
+        for name in ["DynReplSame.Holder.get() -> Swift.Int", "DynReplSame.risky(Swift.Int) throws -> Swift.Int"] {
+            let function = try #require(functions.first { $0.displayName == name })
+            #expect(function.renderStructured().contains("swift_getFunctionReplacement("), "\(label) \(name)")
+        }
+        // dynreplraw.s: one function's link entry with another's code, and
+        // a matching pair handed to a function that is no lookup.
+        let mismatched = try #require(functions.first { $0.displayName == "_mismatchedEntry" })
+        #expect(mismatched.renderStructured().contains("indirect_jump(swift_getFunctionReplacement("),
+                "\(label):\n\(mismatched.renderStructured())")
+        let other = try #require(functions.first { $0.displayName == "_askAnother" })
+        #expect(other.renderStructured().contains("indirect_jump(strcmp("), "\(label):\n\(other.renderStructured())")
+        // A branch that consumes the replacement's result names it too.
+        let branch = try #require(functions.first { $0.displayName == "_branchOnReplacement" })
+        #expect(branch.renderStructured().contains("if (!replacement of DynReplSame.same(arg0)) {"),
+                "\(label):\n\(branch.renderStructured())")
+    }
+}
+
+@Test func aCalleeThatIsNotItsDeclarationsEntrySaysWhatItIs() {
+    var facts = Instruction.Facts()
+    #expect(facts.calleeRole == nil)
+    facts.currentReplacement = true
+    #expect(facts.calleeRole == "replacement of ")
+    facts = Instruction.Facts()
+    facts.previousImplementation = true
+    #expect(facts.calleeRole == "previous implementation of ")
+}

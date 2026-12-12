@@ -25,7 +25,8 @@ func aDynamicFunctionsLookupNamesItsLinkEntryIfPresent(image: String) async thro
     #expect(value.contains("let r0 = swift_getFunctionReplacement(&dynamically replaceable variable for "
                            + "DynReplBase.value(Swift.Int) -> Swift.Int, DynReplBase.value(Swift.Int) -> Swift.Int)"), "\(value)")
     // The original body is still only the arm with no replacement.
-    #expect(value.contains("return (arg0 + 1)") && value.contains("indirect_jump(r0)"), "\(value)")
+    // The other arm is the replacement (DynamicReplacementRecordTests).
+    #expect(value.contains("return (arg0 + 1)") && value.contains("return replacement of DynReplBase.value(arg0)"), "\(value)")
 }
 
 /// A replacement reaches the implementation it replaced through its own

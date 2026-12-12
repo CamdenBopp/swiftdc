@@ -263,7 +263,7 @@ public extension DisassembledFunction {
             return binding.isEmpty ? "await \(call)" : "let \(binding) = await \(call)"
         }
         let parts = insn.callSelf.map { ["self: \($0)"] + arguments } ?? arguments
-        let role = insn.facts.previousImplementation ? Self.previousImplementationPrefix : ""
+        let role = insn.facts.calleeRole ?? ""
         let call = "\(role)\(strippedCallee(insn.calleeDisplayName ?? callee, closureOwner: insn.facts.closureOwner))(\(parts.joined(separator: ", ")))"
         // A suspension point: the tail call is an `await`, and its result is
         // bound to the name the resume funclet reads it under, when proven.

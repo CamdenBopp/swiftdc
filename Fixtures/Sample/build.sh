@@ -2492,7 +2492,7 @@ for level in O Onone; do
     $SWIFTC -parse-as-library -$level -emit-library -module-name DynReplProvider dynreplprovider.swift -I . -L . -lDynReplBase.$level -o libDynReplProvider.$level.dylib
     rm -f DynReplBase.swiftmodule DynReplBase.swiftdoc DynReplBase.swiftsourceinfo DynReplBase.abi.json
 done
-echo "==> dynamic functions replaced in their own image, the records naming each key directly, with a thunk-shaped body that asks another function (dynreplsame.swift, dynreplraw.s, -O and -Onone)"
+echo "==> dynamic functions replaced in their own image, the records naming each key directly, with thunk-shaped and entry-shaped bodies that are neither (dynreplsame.swift, dynreplraw.s, -O and -Onone)"
 for level in O Onone; do
     $CLANG -arch arm64 -mmacosx-version-min=15.0 -c dynreplraw.s -o dynreplraw.o
     $SWIFTC -parse-as-library -$level -emit-library -module-name DynReplSame dynreplsame.swift dynreplraw.o -o libDynReplSame.$level.dylib

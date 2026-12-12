@@ -1748,6 +1748,44 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-12: sprint 224, a dynamic function's jump is its replacement
+
+**FIXED** (this commit). Completeness. A `dynamic` function's entry is
+`adrp/add x0, <its link entry>; adrp/add x1, <its own code>; bl
+swift_getFunctionReplacement; cbz x0, <body>; … br x1`. The jump
+rendered `indirect_jump(r0)`. At -O the entry is inlined into a caller
+(`DynReplBase.caller`), where it rendered `/* unresolved call @ 0x5c0
+*/ indirect_call(?, recovered_args: [arg0, …])` and the result was `?`.
+
+The non-null result is the replacement F has now, entered with F's
+arguments. The call is resolved to F for its argument layout, with
+`Facts.currentReplacement`, when the entry is the one named for the
+function the second argument is and F is a plain free function.
+`Facts.calleeRole` gives the printed prefix for this and the previous
+implementation; the statement, the exits and bindings, a call inlined
+into a branch condition, the listing and the JSON annotation all carry
+it. Bare, the call reads as F calling itself.
+
+Blast radius against ca0ba466: libDynReplBase and libDynReplSame at -O
+and -Onone, 22 structured lines. Each `indirect_jump(r0)` becomes
+`return replacement of F(arg0)`; `caller` at -O binds `let r1 =
+replacement of DynReplBase.value(arg0)` and returns `(((r0 == 0) ?
+(arg0 + 1) : r1) << 1)`; the hand-written `_branchOnReplacement` reads
+`if (!replacement of DynReplSame.same(arg0))`. Cost +0.11%
+instructions, +0.38% footprint over 5,588 renders.
+
+Declined, each pinned in libDynReplSame: a method's entry, a throwing
+function's, another function's link entry with this one's code
+(`_mismatchedEntry`), the pair handed to `strcmp` (`_askAnother`).
+
+Verified: DynamicReplacementRecordTests (12 tests) and
+DynamicReplacementLinkEntryTests. 9 mutations killed (mut42, mut43):
+the jump not resolved, the fact not set, any function as the lookup,
+the entry not required to be the function's own, a method resolved, no
+role for a replacement, the role dropped from an exit or binding, from
+a call in a condition, from the statement. The condition one survived
+first and got `_branchOnReplacement`. Suite 3,109 passed.
+
 ## 2026-12-12: sprint 225, a replacement thunk's jump is the previous implementation
 
 **FIXED** (ca0ba466). Completeness. A replacement calls the

@@ -256,6 +256,17 @@ public struct Instruction: Sendable {
         /// It takes the declaration's arguments and is not its entry,
         /// which would run the replacement again.
         public var previousImplementation: Bool = false
+        /// The call is to whatever replacement the named `dynamic`
+        /// declaration has now: the non-null result of
+        /// `swift_getFunctionReplacement` on that declaration's own link
+        /// entry. It takes the declaration's arguments; which code it is
+        /// is decided when images load.
+        public var currentReplacement: Bool = false
+        /// What a callee named for a declaration is of it, when it is
+        /// not that declaration's entry; nil for an ordinary callee.
+        public var calleeRole: String? {
+            previousImplementation ? "previous implementation of " : currentReplacement ? "replacement of " : nil
+        }
         /// The exact call target was resolved to an ARC entry point in its
         /// runtime image. A matching symbol spelling alone proves no contract.
         public var arcIdentityContract: Bool = false
@@ -789,17 +800,15 @@ public struct DisassembledFunction: Sendable {
 
     /// The one comment line under the header: the async chain's, or the
     /// specialized argument list's.
-    static let previousImplementationPrefix = "previous implementation of "
-
-    /// `annotation` with the callee of a jump to a previous implementation
-    /// (`Facts.previousImplementation`) named as that: the note carries
-    /// the declaration's name for its signature, and shown bare it reads
-    /// as a call to the declaration's entry.
-    static func namingPreviousImplementation(in annotation: String?, of insn: Instruction) -> String? {
-        guard var shown = annotation, let semantic = calleeName(of: insn),
+    /// `annotation` with a callee that is not its declaration's entry
+    /// (`Facts.calleeRole`) named as what it is: the note carries the
+    /// declaration's name for its signature, and shown bare it reads as
+    /// a call to the declaration's entry.
+    static func namingCalleeRole(in annotation: String?, of insn: Instruction) -> String? {
+        guard var shown = annotation, let role = insn.facts.calleeRole, let semantic = calleeName(of: insn),
               let range = shown.range(of: "→ " + semantic)
         else { return annotation }
-        shown.replaceSubrange(range, with: "→ " + previousImplementationPrefix + semantic)
+        shown.replaceSubrange(range, with: "→ " + role + semantic)
         return shown
     }
 
@@ -862,7 +871,7 @@ public struct DisassembledFunction: Sendable {
                let range = annotation?.range(of: semantic) {
                 annotation?.replaceSubrange(range, with: display)
             }
-            if insn.facts.previousImplementation { annotation = Self.namingPreviousImplementation(in: annotation, of: insn) }
+            if insn.facts.calleeRole != nil { annotation = Self.namingCalleeRole(in: annotation, of: insn) }
             if let annotation, !insn.text.contains(annotation) {
                 line += "  ; \(annotation)"
             }
@@ -5708,6 +5717,7 @@ public struct Disassembler: Sendable {
 
     static let methodLookupFunctionPrefix = "method lookup function for "
     static let originalOfReplaceableName = "swift_getOrigOfReplaceable"
+    static let functionReplacementName = "swift_getFunctionReplacement"
     static let metadataAccessorPrefix = "type metadata accessor for "
     static let methodDescriptorPrefix = "method descriptor for "
 
@@ -5765,6 +5775,7 @@ public struct Disassembler: Sendable {
             if let witness = protocolWitnessCall(value, site: site) { return (nil, witness.name, false) }
             if let method = lookedUpClassMethod(value) { return (nil, method, false) }
             if let previous = previousImplementation(value) { return (nil, previous, false) }
+            if let replaced = currentReplacement(value) { return (nil, replaced, false) }
             return resolver.indirectCallTarget(for: value).map { ($0.address, $0.name, false) }
         }
         /// A call through what `swift_getOrigOfReplaceable` returned for a
@@ -5783,6 +5794,26 @@ public struct Disassembler: Sendable {
                   let arguments = callArguments[lookupSite], arguments.count == 1,
                   case .address(let entry) = arguments[0],
                   let declaration = resolver.replacedDeclaration(linkEntry: entry),
+                  DynamicReplacementIndex.isPlainFreeFunction(declaration)
+            else { return nil }
+            return declaration
+        }
+        /// A call through what `swift_getFunctionReplacement` returned for
+        /// a `dynamic` function's own link entry and its own code: `adrp/add
+        /// x0, <entry of F>; adrp/add x1, F; bl swift_getFunctionReplacement;
+        /// cbz x0, <F's body>; … br x1` (IRGen's
+        /// emitDynamicReplacementFunctionPrologue). Non-null, the result is
+        /// the replacement F has now, entered with F's arguments. The entry
+        /// must be the one named for the function the second argument is,
+        /// and F a plain free function, whose arguments are its formals.
+        func currentReplacement(_ value: AbstractValue) -> String? {
+            guard case .callResult(let lookupSite) = value,
+                  let lookup = function.instructions.first(where: { $0.address == lookupSite }),
+                  DisassembledFunction.calleeName(of: lookup) == Self.functionReplacementName,
+                  let arguments = callArguments[lookupSite], arguments.count == 2,
+                  case .address(let entry) = arguments[0], case .address(let code) = arguments[1],
+                  let declaration = resolver.callTargetName(at: code),
+                  resolver.dataSymbolName(at: entry) == DataSymbolNames.replaceableVariablePrefix + declaration,
                   DynamicReplacementIndex.isPlainFreeFunction(declaration)
             else { return nil }
             return declaration
@@ -6241,6 +6272,8 @@ public struct Disassembler: Sendable {
                 facts.witnessRequirement = method
             }
             facts.previousImplementation = resolved.address == nil && previousImplementation(value) == resolved.name
+            facts.currentReplacement = resolved.address == nil && !facts.previousImplementation
+                && currentReplacement(value) == resolved.name
             facts.isWitnessDispatch = resolved.address == nil
                 && (protocolWitness?.name == resolved.name || valueWitnessCall(value, site: insn.address) == resolved.name)
             return Instruction(
@@ -13840,13 +13873,18 @@ public struct Disassembler: Sendable {
         }
         let selfDispatchSites = Dictionary(uniqueKeysWithValues: function.instructions.filter(\.isSelfDispatch)
             .map { ($0.address, $0.facts.selfDispatchTakesTypeOfSelf) })
+        let calleeRoles = Dictionary(function.instructions.compactMap { insn in
+            insn.facts.calleeRole.map { (insn.address, $0) }
+        }, uniquingKeysWith: { first, _ in first })
         /// A call through self's own vtable slot is `self.member(…)`: the named
         /// implementation is only the one that runs when self is exactly its class.
         func displayCallee(_ callee: String, at site: UInt64) -> String {
             let display = demangleCache.presentation(of: callee)
-            return selfDispatchSites[site].map { DisassembledFunction.selfDispatchCall(display, typeOfSelf: $0) }
+            // A callee that is not its declaration's entry says what it is
+            // on every path that renders the call (`Facts.calleeRole`).
+            return (calleeRoles[site] ?? "") + (selfDispatchSites[site].map { DisassembledFunction.selfDispatchCall(display, typeOfSelf: $0) }
                 ?? DisassembledFunction.strippedCallee(display, closureOwner: DisassembledFunction.foreignClosureOwner(
-                    of: display, caller: function.displayName))
+                    of: display, caller: function.displayName)))
         }
         // An async function returns by branching through its own context's
         // ResumeParent slot. Proven only when the tracer followed the pointer

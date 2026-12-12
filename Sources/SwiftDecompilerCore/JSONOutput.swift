@@ -137,8 +137,8 @@ private extension DisassembledFunction {
                 InstructionDTO(
                     address: hex($0.address),
                     text: $0.text,
-                    annotation: $0.facts.previousImplementation
-                        ? DisassembledFunction.namingPreviousImplementation(in: $0.annotation, of: $0) : $0.annotation,
+                    annotation: $0.facts.calleeRole != nil
+                        ? DisassembledFunction.namingCalleeRole(in: $0.annotation, of: $0) : $0.annotation,
                     controlFlow: ($0.controlFlow == nil || $0.controlFlow == .sequential)
                         ? nil : $0.controlFlow?.rawValue,
                     branchTarget: $0.branchTarget.map(hex),
