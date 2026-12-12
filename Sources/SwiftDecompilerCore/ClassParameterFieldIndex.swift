@@ -57,6 +57,7 @@ struct ClassParameterFieldIndex: Sendable {
     /// different value and has no entry.
     func fieldMap(ofParameterType typeName: String) -> FieldMap? {
         maps[typeName] ?? Self.nativeArrayStorageMap(ofParameterType: typeName)
+            ?? Self.nativeDictionaryStorageMap(ofParameterType: typeName)
     }
 
     /// Element types that are never a class or an Objective-C existential,
@@ -87,6 +88,30 @@ struct ClassParameterFieldIndex: Sendable {
         return FieldMap(
             typeName: typeName, instanceSize: arrayStorageCountOffset + arrayStorageWordBytes,
             fields: [(offset: arrayStorageCountOffset, bytes: arrayStorageWordBytes, name: "count", typeEncoding: "q")])
+    }
+
+    /// Native dictionary storage is `__RawDictionaryStorage`: a heap object
+    /// header, then `_count`, `_capacity`, `_scale`…
+    /// (stdlib/public/core/DictionaryStorage.swift, laid out for the
+    /// runtime's static empty singleton). Its own rule, not the array's:
+    /// only the count is a field here.
+    static let dictionaryStorageCountOffset = 16, dictionaryStorageWordBytes = 8
+
+    /// The storage layout of a parameter whose whole type is
+    /// `Swift.Dictionary<K, V>` when `K` or `V` is of
+    /// `nativeArrayElements`: a dictionary whose key or value can never be
+    /// a class is always native (`Dictionary._Variant.guaranteedNative`,
+    /// DictionaryVariant.swift), so its one word is the storage object and
+    /// no bridged `NSDictionary`. Any other dictionary has no entry.
+    static func nativeDictionaryStorageMap(ofParameterType typeName: String) -> FieldMap? {
+        let prefix = "Swift.Dictionary<"
+        guard typeName.hasPrefix(prefix), typeName.hasSuffix(">") else { return nil }
+        let arguments = DisassembledFunction.splitTopLevelArguments(typeName.dropFirst(prefix.count).dropLast())
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+        guard arguments.count == 2, arguments.contains(where: nativeArrayElements.contains) else { return nil }
+        return FieldMap(
+            typeName: typeName, instanceSize: dictionaryStorageCountOffset + dictionaryStorageWordBytes,
+            fields: [(offset: dictionaryStorageCountOffset, bytes: dictionaryStorageWordBytes, name: "count", typeEncoding: "q")])
     }
 
     static func build(

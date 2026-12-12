@@ -1748,6 +1748,38 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-12: sprint 220, the count of a native Dictionary parameter
+
+**FIXED in part** (this commit). Completeness. `dictCountPlus(_ d: [Int:
+Int]) -> Int { d.count &+ 1 }` at -O is `ldr x8, [x0, #0x10]; add x0,
+x8, #1` and rendered `return ?`.
+
+A dictionary whose key or value can never be a class is always native
+(`Dictionary._Variant.guaranteedNative`, DictionaryVariant.swift), so the
+parameter's one word is `__RawDictionaryStorage`: a heap header, then
+`_count`, `_capacity`, `_scale` (DictionaryStorage.swift). A free
+function's parameter of type `Swift.Dictionary<K, V>` with `K` or `V` in
+the list of standard value types has a field map with `count` at 16.
+This is the dictionary's own rule with its own constants; the array rule
+does not apply to it.
+
+Blast radius against 73859de2, 22 structured lines in 4 files, all
+explained: the new fixture at -O and -Osize (4 functions each);
+libStructArgs `fDict(_ d: [String: Int], _ k: Int)`, `return ?` to
+`return (arg0.count - arg1)` (source `d.count &- k`);
+libClosureCollections `takeDictionary` and `takeNested`, `return ?` to
+`return (arg0.count * arg1)` and `return (arg0.count ^ arg1)`, as their
+sources read. Cost 0.00% instructions, -0.06% footprint over 5,544
+renders. -Onone calls the getter and is unchanged.
+
+Open (issues.md `dictionary-count-remainder`).
+
+Verified: DictionaryCountTests, 4 tests. Nine mutations killed (mut31):
+no dictionary map, the capacity word as the count, both words as the
+count, any dictionary native, any argument count, only the key or only
+the value proving it, any generic type a dictionary, a member of a
+dictionary type a dictionary. Suite 3,083 passed.
+
 ## 2026-12-12: sprint 219, the count of a native Array parameter
 
 **FIXED in part** (73859de2). Completeness. `countPlus(_ a: [Int]) ->
