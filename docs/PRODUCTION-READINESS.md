@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-12: the replaced declaration in JSON output
 
-**FIXED** (this commit). Completeness. 8ed6fe95 printed `// replaces F`
+**FIXED** (d536f8c9). Completeness. 8ed6fe95 printed `// replaces F`
 in the three text views and left `--json` without it. A function's JSON
 record now has `replaces`, absent for any function that is no
 replacement.
