@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-12: sprint 216 (X02), who sends a selector
 
-**FIXED in part** (this commit). Completeness. `xrefs -f 'objc_msgSend$ping:'`
+**FIXED in part** (f87e56f6). Completeness. `xrefs -f 'objc_msgSend$ping:'`
 lists the callers of a selector's stub and nothing else: a send that loads
 the selref and calls `objc_msgSend` is not found, and nothing says who
 only refers to a selector. `xrefs --selector <name>` takes one exact
