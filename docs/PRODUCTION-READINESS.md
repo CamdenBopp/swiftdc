@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-12: sprint 225, a replacement thunk's jump is the previous implementation
 
-**FIXED** (this commit). Completeness. A replacement calls the
+**FIXED** (ca0ba466). Completeness. A replacement calls the
 declaration it replaced through a thunk: `adrp/add x0, <its link entry>;
 bl swift_getOrigOfReplaceable; mov x1, x0; … br x1`. It rendered
 `indirect_jump(swift_getOrigOfReplaceable(&dynamically replaceable
