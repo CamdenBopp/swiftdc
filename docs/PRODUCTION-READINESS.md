@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-11: sprint 218, `xrefs --data` for a global's readers and writers
 
-**FIXED in part** (this commit). `xrefs -f _gCounter` answered "No function
+**FIXED in part** (5d9fedb3). `xrefs -f _gCounter` answered "No function
 matched" for a global that exists (item 1 of the cross-reference list
 below, its data-symbol part). `swiftdc xrefs <binary> --data gCounter`
 now prints
