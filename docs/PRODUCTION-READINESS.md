@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-12: sprint 219, the count of a native Array parameter
 
-**FIXED in part** (this commit). Completeness. `countPlus(_ a: [Int]) ->
+**FIXED in part** (73859de2). Completeness. `countPlus(_ a: [Int]) ->
 Int { a.count &+ 1 }` at -O is `ldr x8, [x0, #0x10]; add x0, x8, #1` and
 rendered `return ?`.
 
