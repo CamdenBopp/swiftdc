@@ -35,8 +35,19 @@ func aReplacementsThunkNamesItsOwnLinkEntryIfPresent(image: String) async throws
     guard let bodies = try await linkEntryBodies(image) else { return }
     let thunk = try #require(
         bodies["dynamically replaceable thunk for DynReplProvider.replacedValue(Swift.Int) -> Swift.Int"], "\(bodies.keys.sorted())")
+    // The record for that entry names what it replaces, so the lookup and
+    // the jump read as one call (DynamicReplacementRecordTests).
+    #expect(thunk.contains("previous implementation of DynReplBase.value(arg0)"), "\(thunk)")
+}
+
+/// A thunk the records do not resolve (a method's) still names the entry.
+@Test(arguments: ["libDynReplSame.O.dylib", "libDynReplSame.Onone.dylib"])
+func anUnresolvedThunkNamesItsOwnLinkEntryIfPresent(image: String) async throws {
+    guard let bodies = try await linkEntryBodies(image) else { return }
+    let thunk = try #require(
+        bodies["dynamically replaceable thunk for DynReplSame.Holder.getReplaced() -> Swift.Int"], "\(bodies.keys.sorted())")
     #expect(thunk.contains("indirect_jump(swift_getOrigOfReplaceable(&dynamically replaceable variable for "
-                           + "DynReplProvider.replacedValue(Swift.Int) -> Swift.Int))"), "\(thunk)")
+                           + "DynReplSame.Holder.getReplaced() -> Swift.Int))"), "\(thunk)")
 }
 
 /// Only a `…TX` symbol that demangles as a link entry is named this way.

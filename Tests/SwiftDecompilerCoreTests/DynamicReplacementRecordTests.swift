@@ -19,10 +19,14 @@ private let replacements: [String: [String: String]] = [
     "libDynReplSame.O.dylib": [
         "DynReplSame.sameReplaced(Swift.Int) -> Swift.Int": "DynReplSame.same(Swift.Int) -> Swift.Int",
         "DynReplSame.twiceReplaced(Swift.Int) -> Swift.Int": "DynReplSame.twice(Swift.Int) -> Swift.Int",
+        "DynReplSame.Holder.getReplaced() -> Swift.Int": "DynReplSame.Holder.get() -> Swift.Int",
+        "DynReplSame.riskyReplaced(Swift.Int) throws -> Swift.Int": "DynReplSame.risky(Swift.Int) throws -> Swift.Int",
     ],
     "libDynReplSame.Onone.dylib": [
         "DynReplSame.sameReplaced(Swift.Int) -> Swift.Int": "DynReplSame.same(Swift.Int) -> Swift.Int",
         "DynReplSame.twiceReplaced(Swift.Int) -> Swift.Int": "DynReplSame.twice(Swift.Int) -> Swift.Int",
+        "DynReplSame.Holder.getReplaced() -> Swift.Int": "DynReplSame.Holder.get() -> Swift.Int",
+        "DynReplSame.riskyReplaced(Swift.Int) throws -> Swift.Int": "DynReplSame.risky(Swift.Int) throws -> Swift.Int",
     ],
     // The replaced image holds no record: nothing is said of any function.
     "libDynReplBase.O.dylib": [:],
@@ -156,4 +160,96 @@ private let sameWords: [UInt64: UInt32] = [
     #expect(function.retainingCFG(function.controlFlowGraph).replacedDeclaration == "M.f() -> ()")
     #expect(function.attachingSwitchTargets([:]).replacedDeclaration == "M.f() -> ()")
     #expect(function.renderStructured().contains("// replaces M.f() -> ()  [dynamic replacement record]"))
+}
+
+/// A replacement calls the declaration it replaced through a thunk that
+/// asks the runtime for the implementation it had before:
+/// `swift_getOrigOfReplaceable(<the replacement's link entry>)`, then a
+/// jump to the result with the arguments forwarded. The records name the
+/// declaration; the jump is to its previous implementation, never to its
+/// entry, which would run the replacement again.
+private let thunkPrefix = "dynamically replaceable thunk for "
+private let previousCalls: [String: [String: String]] = [
+    "libDynReplProvider.O.dylib": ["DynReplProvider.replacedValue": "DynReplBase.value"],
+    "libDynReplProvider.Onone.dylib": ["DynReplProvider.replacedValue": "DynReplBase.value"],
+    "libDynReplSame.O.dylib": ["DynReplSame.sameReplaced": "DynReplSame.same", "DynReplSame.twiceReplaced": "DynReplSame.twice"],
+    "libDynReplSame.Onone.dylib": ["DynReplSame.sameReplaced": "DynReplSame.same", "DynReplSame.twiceReplaced": "DynReplSame.twice"],
+    "libDynReplBase.O.dylib": [:],
+    "libDynReplBase.Onone.dylib": [:],
+]
+
+@Test(arguments: previousCalls.keys.sorted())
+func aReplacementsThunkJumpsToThePreviousImplementationIfPresent(image: String) async throws {
+    let path = "Fixtures/Sample/\(image)"
+    guard FileManager.default.fileExists(atPath: path) else { return }
+    let expected = try #require(previousCalls[image])
+    let machO = try BinaryLoader.load(path: path)
+    let whole = try await withStableDependencies { try await Disassembler().disassemble(path: path) }
+    let stream = await withStableDependencies {
+        await Disassembler().disassembleStreaming(machO: machO, transform: { $0 })
+    }
+    for (label, functions) in [("whole", whole), ("stream", stream)] {
+        var marked: [String] = []
+        for function in functions {
+            let flagged = function.instructions.filter(\.facts.previousImplementation)
+            guard function.displayName.hasPrefix(thunkPrefix),
+                  let replaced = expected.first(where: { function.displayName.hasPrefix(thunkPrefix + $0.key + "(") })?.value
+            else {
+                // A method's thunk (its receiver in x20) and a throwing
+                // one keep the lookup as it is, and no other function has one.
+                #expect(flagged.isEmpty, "\(label) \(function.displayName)")
+                #expect(!function.renderStructured().contains("previous implementation"), "\(label) \(function.displayName)")
+                continue
+            }
+            marked.append(function.displayName)
+            #expect(flagged.count == 1, "\(label) \(function.displayName)")
+            let call = "previous implementation of \(replaced)(arg0)"
+            for view in [function.renderStructured(), function.renderPseudo()] {
+                let lines = view.components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+                #expect(lines.contains(call), "\(label) \(function.displayName):\n\(view)")
+                // Never the declaration's own name alone: that is its entry.
+                #expect(!lines.contains { $0.hasSuffix("\(replaced)(arg0)") && !$0.contains("previous implementation of") },
+                        "\(label) \(function.displayName):\n\(view)")
+            }
+            #expect(function.render().contains("→ previous implementation of \(replaced)(Swift.Int) -> Swift.Int"),
+                    "\(label) \(function.displayName):\n\(function.render())")
+            #expect(!function.render().contains("→ \(replaced)(Swift.Int)"), "\(label) \(function.displayName)")
+            #expect([function].jsonString().contains(call), "\(label) \(function.displayName)")
+            // Its annotation too: bare, it reads as a call to the entry.
+            let json = [function].jsonString()
+            #expect(json.contains("→ previous implementation of \(replaced)(Swift.Int) -> Swift.Int"), "\(label):\n\(json)")
+            #expect(!json.contains("→ \(replaced)(Swift.Int)"), "\(label):\n\(json)")
+        }
+        #expect(marked.count == expected.count, "\(label) \(marked)")
+        // dynreplraw.s hands a link entry to a function that is no
+        // lookup: its jump stays what it is.
+        if image.hasPrefix("libDynReplSame") {
+            let other = try #require(functions.first { $0.displayName == "_throughAnotherFunction" })
+            #expect(other.renderStructured().contains("indirect_jump(getenv("), "\(label):\n\(other.renderStructured())")
+        }
+    }
+}
+
+@Test func onlyAPlainFreeFunctionsThunkIsResolved() {
+    #expect(DynamicReplacementIndex.isPlainFreeFunction("M.f(Swift.Int) -> Swift.Int"))
+    #expect(DynamicReplacementIndex.isPlainFreeFunction("M.f() -> ()"))
+    // A method takes its receiver in a register its formals do not name.
+    #expect(!DynamicReplacementIndex.isPlainFreeFunction("M.T.f() -> Swift.Int"))
+    #expect(!DynamicReplacementIndex.isPlainFreeFunction("static M.T.f() -> Swift.Int"))
+    #expect(!DynamicReplacementIndex.isPlainFreeFunction("f() -> Swift.Int"))
+    #expect(!DynamicReplacementIndex.isPlainFreeFunction("M.f(Swift.Int) throws -> Swift.Int"))
+    #expect(!DynamicReplacementIndex.isPlainFreeFunction("M.f(Swift.Int) async -> Swift.Int"))
+    #expect(!DynamicReplacementIndex.isPlainFreeFunction("M.f"))
+    // Any other symbol kind the demangler prints with a leading word.
+    #expect(!DynamicReplacementIndex.isPlainFreeFunction("merged M.f(Swift.Int) -> Swift.Int"))
+}
+
+@Test func aLinkEntryNamesItsReplacedDeclarationUnderTheSameRules() {
+    func record(_ key: UInt64, _ entry: UInt64) -> DynamicReplacementRecord {
+        DynamicReplacementRecord(key: key, keyIsIndirect: false, function: 0x10, chainEntry: entry, flags: 0)
+    }
+    let names: [UInt64: String] = [1: "M.a()", 2: "M.b()"]
+    let records = [record(1, 0x8000), record(2, 0x8010), record(1, 0x8020), record(2, 0x8020), record(9, 0x8030)]
+    #expect(DynamicReplacementRecords.declarations(of: records, by: { $0.chainEntry }) { names[$0.key] }
+        == [0x8000: "M.a()", 0x8010: "M.b()"])
 }

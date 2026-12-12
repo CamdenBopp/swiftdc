@@ -1748,6 +1748,44 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-12: sprint 225, a replacement thunk's jump is the previous implementation
+
+**FIXED** (this commit). Completeness. A replacement calls the
+declaration it replaced through a thunk: `adrp/add x0, <its link entry>;
+bl swift_getOrigOfReplaceable; mov x1, x0; … br x1`. It rendered
+`indirect_jump(swift_getOrigOfReplaceable(&dynamically replaceable
+variable for DynReplProvider.replacedValue(Swift.Int) -> Swift.Int))`.
+
+The image's record for that link entry names the replaced declaration
+F, and the runtime's result is the implementation F had when the
+replacement was enabled (`DynamicReplacementDescriptor::enableReplacement`
+copies the root's implementation into the entry). The jump is resolved
+to F for its argument layout, with `Facts.previousImplementation` set;
+the pseudocode, the listing and the JSON statement and annotation print
+`previous implementation of F`. Bare, it would read as a call to F's
+entry, which runs the replacement again. Only where F is a plain free
+function (`Module.name(…)`, not async, not throwing): a method takes a
+receiver its formals do not name.
+
+Blast radius against d536f8c9: the six thunks of plain functions in
+libDynReplProvider and libDynReplSame, at -O and -Onone (12 lines in
+each text view, 42 in JSON). Cost +0.09% instructions, -0.57%
+footprint over 5,588 renders. `xrefs` on the replaced function is
+unchanged.
+
+One expectation in DynamicReplacementLinkEntryTests pinned the old
+render and is updated; the link entry stays pinned on the method's
+thunk, which is not resolved.
+
+Verified: DynamicReplacementRecordTests (10 tests) and
+DynamicReplacementLinkEntryTests. 16 mutations killed (mut39 to mut41):
+the jump not resolved, the fact not set, any function as the lookup, a
+method resolved, the role dropped from the pseudocode, the listing and
+the JSON annotation, the two tables swapped (twice), and the six parts
+of the plain-function test. Two survived the first pass and got a
+test: dynreplraw.s hands a link entry to `getenv`, and a `merged` name.
+Suite 3,107 passed.
+
 ## 2026-12-12: the replaced declaration in JSON output
 
 **FIXED** (d536f8c9). Completeness. 8ed6fe95 printed `// replaces F`

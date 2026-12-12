@@ -75,21 +75,24 @@ enum DynamicReplacementRecords {
         return String(demangled.dropFirst(keyPrefix.count))
     }
 
-    /// Replacement code address → the declaration it replaces. An address
-    /// two records claim for different declarations, or with a key that
-    /// has no name, has none.
+    /// Replacement code address (or, by `address`, link entry) → the
+    /// declaration it replaces. An address two records claim for
+    /// different declarations, or with a key that has no name, has none.
     static func declarations(
-        of records: [DynamicReplacementRecord], keyDeclaration: (DynamicReplacementRecord) -> String?
+        of records: [DynamicReplacementRecord],
+        by address: (DynamicReplacementRecord) -> UInt64 = { $0.function },
+        keyDeclaration: (DynamicReplacementRecord) -> String?
     ) -> [UInt64: String] {
         var named: [UInt64: String] = [:]
         var declined: Set<UInt64> = []
         for record in records {
+            let site = address(record)
             guard let declaration = keyDeclaration(record) else {
-                declined.insert(record.function)
+                declined.insert(site)
                 continue
             }
-            if let earlier = named[record.function], earlier != declaration { declined.insert(record.function) }
-            named[record.function] = declaration
+            if let earlier = named[site], earlier != declaration { declined.insert(site) }
+            named[site] = declaration
         }
         for function in declined { named[function] = nil }
         return named
@@ -129,14 +132,25 @@ enum DynamicReplacementRecords {
 /// by every copy of the resolver.
 final class DynamicReplacementIndex: @unchecked Sendable {
     private let lock = NSLock()
-    private var declarations: [UInt64: String]?
+    typealias Tables = (byFunction: [UInt64: String], byLinkEntry: [UInt64: String])
+    private var tables: Tables?
 
-    func replacedDeclaration(
-        by function: UInt64, in machO: MachOFile, build: () -> [UInt64: String]
-    ) -> String? {
+    /// The declaration the replacement whose code is at `function`, or
+    /// whose link entry is at `linkEntry`, replaces.
+    func replacedDeclaration(by function: UInt64? = nil, linkEntry: UInt64? = nil, build: () -> Tables) -> String? {
         lock.lock()
         defer { lock.unlock() }
-        if declarations == nil { declarations = build() }
-        return declarations?[function]
+        if tables == nil { tables = build() }
+        return function.flatMap { tables?.byFunction[$0] } ?? linkEntry.flatMap { tables?.byLinkEntry[$0] }
+    }
+
+    /// Whether `declaration` is a module's own function with nothing but
+    /// its formals to take: `Module.name(…) -> …`, not a method (a
+    /// receiver in x20), and neither async nor throwing.
+    static func isPlainFreeFunction(_ declaration: String) -> Bool {
+        guard let open = declaration.firstIndex(of: "(") else { return false }
+        let base = declaration[..<open]
+        return base.filter({ $0 == "." }).count == 1 && !base.contains(" ")
+            && !declaration.contains(" async") && !declaration.contains(" throws")
     }
 }

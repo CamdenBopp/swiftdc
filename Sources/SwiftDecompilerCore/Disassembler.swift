@@ -250,6 +250,12 @@ public struct Instruction: Sendable {
         /// conforming type's witness, in this image or another, so the call
         /// graph counts it unresolved, not as an import.
         public var isWitnessDispatch: Bool = false
+        /// The call is to the implementation the named declaration had
+        /// before this image's replacement of it: the result of
+        /// `swift_getOrigOfReplaceable` on that replacement's link entry.
+        /// It takes the declaration's arguments and is not its entry,
+        /// which would run the replacement again.
+        public var previousImplementation: Bool = false
         /// The exact call target was resolved to an ARC entry point in its
         /// runtime image. A matching symbol spelling alone proves no contract.
         public var arcIdentityContract: Bool = false
@@ -783,6 +789,20 @@ public struct DisassembledFunction: Sendable {
 
     /// The one comment line under the header: the async chain's, or the
     /// specialized argument list's.
+    static let previousImplementationPrefix = "previous implementation of "
+
+    /// `annotation` with the callee of a jump to a previous implementation
+    /// (`Facts.previousImplementation`) named as that: the note carries
+    /// the declaration's name for its signature, and shown bare it reads
+    /// as a call to the declaration's entry.
+    static func namingPreviousImplementation(in annotation: String?, of insn: Instruction) -> String? {
+        guard var shown = annotation, let semantic = calleeName(of: insn),
+              let range = shown.range(of: "→ " + semantic)
+        else { return annotation }
+        shown.replaceSubrange(range, with: "→ " + previousImplementationPrefix + semantic)
+        return shown
+    }
+
     func headerNoteLine() -> String? { asyncHeaderLine() ?? replacementLine() ?? specializedLayoutLine() }
 
     /// For a dynamic replacement: the declaration it replaces.
@@ -842,6 +862,7 @@ public struct DisassembledFunction: Sendable {
                let range = annotation?.range(of: semantic) {
                 annotation?.replaceSubrange(range, with: display)
             }
+            if insn.facts.previousImplementation { annotation = Self.namingPreviousImplementation(in: annotation, of: insn) }
             if let annotation, !insn.text.contains(annotation) {
                 line += "  ; \(annotation)"
             }
@@ -5686,6 +5707,7 @@ public struct Disassembler: Sendable {
     }
 
     static let methodLookupFunctionPrefix = "method lookup function for "
+    static let originalOfReplaceableName = "swift_getOrigOfReplaceable"
     static let metadataAccessorPrefix = "type metadata accessor for "
     static let methodDescriptorPrefix = "method descriptor for "
 
@@ -5742,7 +5764,28 @@ public struct Disassembler: Sendable {
             if let witness = valueWitnessCall(value, site: site) { return (nil, witness, false) }
             if let witness = protocolWitnessCall(value, site: site) { return (nil, witness.name, false) }
             if let method = lookedUpClassMethod(value) { return (nil, method, false) }
+            if let previous = previousImplementation(value) { return (nil, previous, false) }
             return resolver.indirectCallTarget(for: value).map { ($0.address, $0.name, false) }
+        }
+        /// A call through what `swift_getOrigOfReplaceable` returned for a
+        /// replacement's link entry: `adrp/add x0, <entry>; bl
+        /// swift_getOrigOfReplaceable; … br x1`, the thunk a replacement
+        /// calls the replaced declaration through (IRGen's
+        /// emitDynamicReplacementOriginalFunctionThunk). The image's
+        /// replacement record for that entry names the declaration, and
+        /// the result is the implementation it had before: its arguments,
+        /// not its entry. Only a plain free function, whose arguments are
+        /// its formals.
+        func previousImplementation(_ value: AbstractValue) -> String? {
+            guard case .callResult(let lookupSite) = value,
+                  let lookup = function.instructions.first(where: { $0.address == lookupSite }),
+                  DisassembledFunction.calleeName(of: lookup) == Self.originalOfReplaceableName,
+                  let arguments = callArguments[lookupSite], arguments.count == 1,
+                  case .address(let entry) = arguments[0],
+                  let declaration = resolver.replacedDeclaration(linkEntry: entry),
+                  DynamicReplacementIndex.isPlainFreeFunction(declaration)
+            else { return nil }
+            return declaration
         }
         /// A call through what a class's method lookup function returned
         /// for that class's own metadata and one of its method descriptors:
@@ -6197,6 +6240,7 @@ public struct Disassembler: Sendable {
             if resolved.address == nil, let method = lookedUpClassMethod(value), method == resolved.name {
                 facts.witnessRequirement = method
             }
+            facts.previousImplementation = resolved.address == nil && previousImplementation(value) == resolved.name
             facts.isWitnessDispatch = resolved.address == nil
                 && (protocolWitness?.name == resolved.name || valueWitnessCall(value, site: insn.address) == resolved.name)
             return Instruction(
@@ -6406,16 +6450,16 @@ public struct Disassembler: Sendable {
         /// The declaration the function at `address` replaces, where the
         /// image's replacement records name one. A key is named by the
         /// symbol at its address, or by the import its pointer slot binds.
-        func replacedDeclaration(by address: UInt64) -> String? {
-            dynamicReplacements.replacedDeclaration(by: address, in: machO) {
+        func replacedDeclaration(by address: UInt64? = nil, linkEntry: UInt64? = nil) -> String? {
+            dynamicReplacements.replacedDeclaration(by: address, linkEntry: linkEntry) {
                 guard let section = machO.sections.first(where: {
                     $0.sectionName == DynamicReplacementRecords.sectionName && $0.size > 0
                 }), let records = DynamicReplacementRecords.records(
                     sectionStart: UInt64(section.address), sectionSize: UInt64(section.size),
                     word: { textWord(at: $0) })
-                else { return [:] }
+                else { return ([:], [:]) }
                 let local = DynamicReplacementRecords.keySymbols(in: machO)
-                return DynamicReplacementRecords.declarations(of: records) { record in
+                func declaration(_ record: DynamicReplacementRecord) -> String? {
                     let symbol: String?
                     if record.keyIsIndirect {
                         symbol = boundSymbol(at: record.key) ?? pointerTarget(at: record.key).flatMap { local[$0] }
@@ -6426,6 +6470,8 @@ public struct Disassembler: Sendable {
                         DynamicReplacementRecords.declaration(ofKeySymbol: $0) { self.demangleSymbol($0) }
                     }
                 }
+                return (DynamicReplacementRecords.declarations(of: records, keyDeclaration: declaration),
+                        DynamicReplacementRecords.declarations(of: records, by: { $0.chainEntry }, keyDeclaration: declaration))
             }
         }
 

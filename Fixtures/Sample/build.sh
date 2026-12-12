@@ -2492,9 +2492,11 @@ for level in O Onone; do
     $SWIFTC -parse-as-library -$level -emit-library -module-name DynReplProvider dynreplprovider.swift -I . -L . -lDynReplBase.$level -o libDynReplProvider.$level.dylib
     rm -f DynReplBase.swiftmodule DynReplBase.swiftdoc DynReplBase.swiftsourceinfo DynReplBase.abi.json
 done
-echo "==> a dynamic function replaced in its own image, the record naming the key directly (dynreplsame.swift, -O and -Onone)"
+echo "==> dynamic functions replaced in their own image, the records naming each key directly, with a thunk-shaped body that asks another function (dynreplsame.swift, dynreplraw.s, -O and -Onone)"
 for level in O Onone; do
-    $SWIFTC -parse-as-library -$level -emit-library -module-name DynReplSame dynreplsame.swift -o libDynReplSame.$level.dylib
+    $CLANG -arch arm64 -mmacosx-version-min=15.0 -c dynreplraw.s -o dynreplraw.o
+    $SWIFTC -parse-as-library -$level -emit-library -module-name DynReplSame dynreplsame.swift dynreplraw.o -o libDynReplSame.$level.dylib
+    rm -f dynreplraw.o
 done
 
 echo "==> the count of a collection whose element is a struct or enum of the image, beside elements that prove nothing (valueelementcount.swift, -O and -Osize)"
