@@ -46,6 +46,8 @@ func aWordThatIsNoNativeCountIsNotNamedIfPresent(image: String) async throws {
         #expect(!body.contains { $0.range(of: #"arg\d+\.count\b"#, options: .regularExpression) != nil }, "\(name): \(body)")
     }
     #expect(try #require(bodies["ArrayCount.capacityOf(Swift.Array<Swift.Int>) -> Swift.Int"]).contains("return ?"))
+    // An array's second word is the capacity shifted with a flag: no field.
+    #expect(!(try #require(bodies["ArrayCount.capacityOf(Swift.Array<Swift.Int>) -> Swift.Int"])).contains { $0.range(of: #"arg\d+\.capacity\b"#, options: .regularExpression) != nil })
 }
 
 /// -Onone calls the getter, and stays as it was.

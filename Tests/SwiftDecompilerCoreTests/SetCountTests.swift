@@ -27,13 +27,12 @@ func aNativeSetParametersCountIsNamedIfPresent(image: String) async throws {
     #expect(try body("SetCount.setSecond(Swift.Int, Swift.Set<Swift.Double>) -> Swift.Int").contains("return (arg1.count * arg0)"))
 }
 
-/// What is no count: the capacity word, a set that may be bridged, and
+/// What is no count: a set that may be bridged, and
 /// generic, Optional and inout sets.
 @Test(arguments: ["libSetCount.dylib", "libSetCount.Osize.dylib"])
 func aWordThatIsNoNativeSetCountIsNotNamedIfPresent(image: String) async throws {
     guard let bodies = try await setCountBodies(image) else { return }
     for name in [
-        "SetCount.setCapacity(Swift.Set<Swift.Int>) -> Swift.Int",
         "SetCount.setObjects(Swift.Set<SetCount.SCKey>) -> Swift.Int",
         "SetCount.setGeneric<A where A: Swift.Hashable>(Swift.Set<A>) -> Swift.Int",
         "SetCount.setOptional(Swift.Optional<Swift.Set<Swift.Int>>) -> Swift.Int",
@@ -42,7 +41,9 @@ func aWordThatIsNoNativeSetCountIsNotNamedIfPresent(image: String) async throws 
         let body = try #require(bodies[name], "\(bodies.keys.sorted())")
         #expect(!body.contains { $0.range(of: #"arg\d+\.count\b"#, options: .regularExpression) != nil }, "\(name): \(body)")
     }
-    #expect(try #require(bodies["SetCount.setCapacity(Swift.Set<Swift.Int>) -> Swift.Int"]).contains("return ?"))
+    // The capacity is its own word, and is named as the capacity.
+    let capacity = try #require(bodies["SetCount.setCapacity(Swift.Set<Swift.Int>) -> Swift.Int"])
+    #expect(capacity.contains("return (arg0.capacity + 2)"), "\(capacity)")
 }
 
 /// -Onone calls the getter, and stays as it was.
@@ -56,7 +57,7 @@ func aWordThatIsNoNativeSetCountIsNotNamedIfPresent(image: String) async throws 
 @Test func onlyASetOfAValueTypeHasAStorageMap() throws {
     func map(_ type: String) -> FieldMap? { ClassParameterFieldIndex.nativeSetStorageMap(ofParameterType: type) }
     let ints = try #require(map("Swift.Set<Swift.Int>"))
-    #expect(ints.fields.map { "\($0.name) \($0.offset) \($0.bytes)" } == ["count 16 8"])
+    #expect(ints.fields.map { "\($0.name) \($0.offset) \($0.bytes)" } == ["count 16 8", "capacity 24 8"])
     #expect(map("Swift.Set<Swift.String>") != nil)
     for type in ["Swift.Set<A.K>", "Swift.Set<A>", "Swift.Set<Swift.AnyHashable>", "Swift.Set<Swift.Set<Swift.Int>>",
                  "Swift.Optional<Swift.Set<Swift.Int>>", "inout Swift.Set<Swift.Int>", "Swift.Set<Swift.Int>.Index",

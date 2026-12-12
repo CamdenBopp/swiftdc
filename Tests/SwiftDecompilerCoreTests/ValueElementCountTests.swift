@@ -62,6 +62,7 @@ func aCollectionOfAClassOrExistentialIsNotNamedIfPresent(image: String) async th
     #expect(!index.isValueElement("M.Both"))
     #expect(!index.isValueElement("M.Unknown"))
     #expect(index.fieldMap(ofParameterType: "Swift.Array<M.Point>")?.fields.map(\.name) == ["count"])
+    #expect(index.fieldMap(ofParameterType: "Swift.Set<M.Point>")?.fields.map(\.name) == ["count", "capacity"])
     #expect(index.fieldMap(ofParameterType: "Swift.Set<M.Point>") != nil)
     #expect(index.fieldMap(ofParameterType: "Swift.Dictionary<M.Node, M.Point>") != nil)
     #expect(index.fieldMap(ofParameterType: "Swift.Array<M.Node>") == nil)

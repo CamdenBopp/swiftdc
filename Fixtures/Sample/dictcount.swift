@@ -5,8 +5,8 @@
 //   dictCountPlus: ldr x8, [x0, #0x10]; add x0, x8, #1   -> d.count + 1
 //   dictIsEmpty:   ldr x8, [x0, #0x10]; cmp; cset        -> d.count == 0
 //   dictValueClass: the key is a String, so native whatever the value.
-// The word at 0x18 is the capacity: dictCapacity reads it and is no
-// count. With a class key and a class value the dictionary may be a
+// The word at 0x18 is the capacity, which dictCapacity reads: d.capacity
+// + 2. With a class key and a class value the dictionary may be a
 // bridged NSDictionary: dictClassBoth tests the bridge bits first and
 // is not claimed. A generic, Optional or inout dictionary has no
 // storage layout here.

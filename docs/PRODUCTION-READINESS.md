@@ -1748,6 +1748,26 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-12: the capacity of a native Dictionary or Set parameter
+
+**FIXED** (this commit). Completeness, from the dictionary and set count
+remainders. `dictCapacity(_ d: [Int: Int]) -> Int { d.capacity &+ 2 }` at
+-O is `ldr x8, [x0, #0x18]; add x0, x8, #2` and rendered `return ?`.
+
+`Dictionary.capacity` and `Set.capacity` return `_storage._capacity` as it
+is (`_NativeDictionary.capacity`, `_NativeSet.capacity`), the word after
+the count. The two storage maps now have `capacity` at 24. The array map
+does not: its second word is the capacity shifted left with a flag.
+
+Blast radius against bdfaa67b: `dictCapacity` and `setCapacity` at -O and
+-Osize, `return ?` to `return (arg0.capacity + 2)` (8 structured lines in
+4 files). Cost -0.03% instructions, -0.15% footprint over 5,580 renders.
+
+Verified: DictionaryCountTests, SetCountTests, ArrayCountTests and
+ValueElementCountTests, 15 tests. Six mutations killed (mut35): the
+capacity not named, at the scale word, and called the count, for each of
+the two. Suite 3,093 passed.
+
 ## 2026-12-12: collection counts for struct and enum elements of the image
 
 **FIXED** (bdfaa67b). Completeness, from the three count remainders.

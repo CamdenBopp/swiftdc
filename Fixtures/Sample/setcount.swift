@@ -5,8 +5,8 @@
 //   setCountPlus: ldr x8, [x0, #0x10]; add x0, x8, #1   -> s.count + 1
 //   setIsEmpty:   ldr x8, [x0, #0x10]; cmp; cset        -> s.count == 0
 //   setSecond:    ldr x8, [x1, #0x10]; mul              -> s.count * x
-// The word at 0x18 is the capacity: setCapacity reads it and is no
-// count. A Set of a class may be a bridged NSSet: setObjects tests the
+// The word at 0x18 is the capacity, which setCapacity reads: s.capacity
+// + 2. A Set of a class may be a bridged NSSet: setObjects tests the
 // bridge bits first and is not claimed. A generic, Optional or inout
 // set has no storage layout here.
 public final class SCKey: Hashable {

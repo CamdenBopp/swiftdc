@@ -106,8 +106,10 @@ struct ClassParameterFieldIndex: Sendable {
     /// header, then `_count`, `_capacity`, `_scale`…
     /// (stdlib/public/core/DictionaryStorage.swift, laid out for the
     /// runtime's static empty singleton). Its own rule, not the array's:
-    /// only the count is a field here.
+    /// the count, and the capacity `Dictionary.capacity` returns as it is
+    /// (`_NativeDictionary.capacity`), unlike an array's shifted word.
     static let dictionaryStorageCountOffset = 16, dictionaryStorageWordBytes = 8
+    static let dictionaryStorageCapacityOffset = 24
 
     /// The storage layout of a parameter whose whole type is
     /// `Swift.Dictionary<K, V>` when `K` or `V` is of
@@ -124,14 +126,19 @@ struct ClassParameterFieldIndex: Sendable {
             .map { $0.trimmingCharacters(in: .whitespaces) }
         guard arguments.count == 2, arguments.contains(where: isValueElement) else { return nil }
         return FieldMap(
-            typeName: typeName, instanceSize: dictionaryStorageCountOffset + dictionaryStorageWordBytes,
-            fields: [(offset: dictionaryStorageCountOffset, bytes: dictionaryStorageWordBytes, name: "count", typeEncoding: "q")])
+            typeName: typeName, instanceSize: dictionaryStorageCapacityOffset + dictionaryStorageWordBytes,
+            fields: [
+                (offset: dictionaryStorageCountOffset, bytes: dictionaryStorageWordBytes, name: "count", typeEncoding: "q"),
+                (offset: dictionaryStorageCapacityOffset, bytes: dictionaryStorageWordBytes, name: "capacity", typeEncoding: "q"),
+            ])
     }
 
     /// Native set storage is `__RawSetStorage`: a heap object header, then
     /// `_count`, `_capacity`, `_scale`… (stdlib/public/core/SetStorage.swift).
-    /// Its own rule, not the dictionary's: only the count is a field here.
+    /// Its own rule, not the dictionary's: the count, and the capacity
+    /// `Set.capacity` returns as it is (`_NativeSet.capacity`).
     static let setStorageCountOffset = 16, setStorageWordBytes = 8
+    static let setStorageCapacityOffset = 24
 
     /// The storage layout of a parameter whose whole type is
     /// `Swift.Set<E>` for an `E` of `nativeArrayElements`: a set whose
@@ -147,8 +154,11 @@ struct ClassParameterFieldIndex: Sendable {
               isValueElement(String(typeName.dropFirst(prefix.count).dropLast()))
         else { return nil }
         return FieldMap(
-            typeName: typeName, instanceSize: setStorageCountOffset + setStorageWordBytes,
-            fields: [(offset: setStorageCountOffset, bytes: setStorageWordBytes, name: "count", typeEncoding: "q")])
+            typeName: typeName, instanceSize: setStorageCapacityOffset + setStorageWordBytes,
+            fields: [
+                (offset: setStorageCountOffset, bytes: setStorageWordBytes, name: "count", typeEncoding: "q"),
+                (offset: setStorageCapacityOffset, bytes: setStorageWordBytes, name: "capacity", typeEncoding: "q"),
+            ])
     }
 
     static func build(

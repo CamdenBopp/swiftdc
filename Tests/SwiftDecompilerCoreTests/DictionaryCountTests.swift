@@ -33,13 +33,12 @@ func aNativeDictionaryParametersCountIsNamedIfPresent(image: String) async throw
         .contains("return (arg1.count * arg0)"))
 }
 
-/// What is no count: the capacity word, a dictionary that may be bridged,
+/// What is no count: a dictionary that may be bridged,
 /// and generic, Optional and inout dictionaries.
 @Test(arguments: ["libDictCount.dylib", "libDictCount.Osize.dylib"])
 func aWordThatIsNoNativeDictionaryCountIsNotNamedIfPresent(image: String) async throws {
     guard let bodies = try await dictionaryCountBodies(image) else { return }
     for name in [
-        "DictCount.dictCapacity(Swift.Dictionary<Swift.Int, Swift.Int>) -> Swift.Int",
         "DictCount.dictClassBoth(Swift.Dictionary<DictCount.DCKey, DictCount.DCNode>) -> Swift.Int",
         "DictCount.dictGeneric<A, B where A: Swift.Hashable>(Swift.Dictionary<A, B>) -> Swift.Int",
         "DictCount.dictOptional(Swift.Optional<Swift.Dictionary<Swift.Int, Swift.Int>>) -> Swift.Int",
@@ -48,7 +47,9 @@ func aWordThatIsNoNativeDictionaryCountIsNotNamedIfPresent(image: String) async 
         let body = try #require(bodies[name], "\(bodies.keys.sorted())")
         #expect(!body.contains { $0.range(of: #"arg\d+\.count\b"#, options: .regularExpression) != nil }, "\(name): \(body)")
     }
-    #expect(try #require(bodies["DictCount.dictCapacity(Swift.Dictionary<Swift.Int, Swift.Int>) -> Swift.Int"]).contains("return ?"))
+    // The capacity is its own word, and is named as the capacity.
+    let capacity = try #require(bodies["DictCount.dictCapacity(Swift.Dictionary<Swift.Int, Swift.Int>) -> Swift.Int"])
+    #expect(capacity.contains("return (arg0.capacity + 2)"), "\(capacity)")
 }
 
 /// -Onone calls the getter, and stays as it was.
@@ -63,7 +64,7 @@ func aWordThatIsNoNativeDictionaryCountIsNotNamedIfPresent(image: String) async 
 @Test func onlyADictionaryWithAValueTypeKeyOrValueHasAStorageMap() throws {
     func map(_ type: String) -> FieldMap? { ClassParameterFieldIndex.nativeDictionaryStorageMap(ofParameterType: type) }
     let ints = try #require(map("Swift.Dictionary<Swift.Int, Swift.Int>"))
-    #expect(ints.fields.map { "\($0.name) \($0.offset) \($0.bytes)" } == ["count 16 8"])
+    #expect(ints.fields.map { "\($0.name) \($0.offset) \($0.bytes)" } == ["count 16 8", "capacity 24 8"])
     #expect(map("Swift.Dictionary<Swift.String, A.K>") != nil)
     #expect(map("Swift.Dictionary<A.K, Swift.UInt8>") != nil)
     #expect(map("Swift.Dictionary<Swift.Array<A.K>, Swift.Int>") != nil)
