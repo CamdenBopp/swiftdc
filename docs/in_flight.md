@@ -11,6 +11,10 @@ Each entry says: the id and where it came from, when it started, what was
 reproduced and on which binary, the change so far and the files it
 touches, what has been verified, and what is left.
 
+## arm64e-selector-stubs-unnamed (completeness), started 2026-12-12
+
+Found while measuring sprint 216 on Terminal.app (arm64e): `xrefs --selector count` listed 0 sends and 0 loads for a selector with a selref, and `disasm` renders every stub send as `sub_<stub>(recovered_args: …)`. An arm64e selector stub ends `adrp x17; add x17; ldr x16, [x17]; braa x16, x17`, which `ObjCSelectors.stubNames` does not accept (it knows `b <stub>` and `adrp x16; ldr x16; br x16`). Reproduced on 7b80123f plus sprint 216 with selxrefs.m built `-arch arm64e`: `_viaStub { sub_880(recovered_args: [?, ?, 1, …]) }`. Nothing changed yet. Plan: accept the authenticated tail where x17 is the address of a slot bound to objc_msgSend; arm64e build of the selxrefs fixture; tests in every view and in `--selector`.
+
 ## #158, #170, #166 and unread-formal-stale-argument, started 2026-12-08
 
 - #158 (M06-a): LANDED 2026-12-08 (see fixed.md).

@@ -121,6 +121,10 @@ Ranked order from the triage, for the items still listed: s19-1, TASKPRIO, s15-2
 
 ## Found in passing
 
+- **selector-xrefs-remainder** (completeness, sprint 216 remainder, 2026-12-12): `xrefs --selector` does not list a send through `objc_msgSendSuper2` (Terminal.app: `init` has 61 selref loads and 0 listed sends, most of them `[super init]`), a selector formed by address as in a dyld shared-cache image (`SelectorTable.byStringAddress`), or a selector that reaches x1 through memory or a call's result. The report's footer says so. [open, by design of the first slice; libSelXrefs has no super send]
+- **signatureless-c-send-receiver-unknown** (completeness, seen 2026-12-12 in libSelXrefs): `long viaStub(SX *o) { return [o ping:1] + 2; }` renders `[? ping:1]`: x0 is the untouched first argument and the send reads it as its receiver, but a C function with no signature does not show it as `arg0`. [open, not reduced further]
+- **fat-slice-list-names-x86-as-arm64e** (diagnostics, seen 2026-12-12): `swiftdc xrefs /System/Applications/Utilities/Terminal.app …` without `--arch` answers "Available: arm64e, arm64e.x1". The second slice is presumably x86_64. [open, not reproduced on a fixture]
+
 Filed 2026-12-11 by the gap inventory ([GAPS.md](GAPS.md)), on a3e63abf:
 
 - **noreturn-unwinding-entries** (soundness, not reproduced; the remainder of c-noreturn-falls-through, whose two parts are in fixed.md, 2026-12-11): `objc_exception_throw`, `objc_exception_rethrow`, `__cxa_throw`, `__cxa_rethrow` and `_Unwind_Resume` are left out of `SDKCNeverReturns` until the landing-pad edge is modelled, so the block laid out after one still reads as its continuation. No fixture yet.

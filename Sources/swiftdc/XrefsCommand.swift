@@ -49,6 +49,9 @@ struct XrefsCommand: AsyncParsableCommand {
     @Option(name: .long, help: "Global to cross-reference: matches any symbol in __data, __bss or __common whose name (raw or demangled) contains this string, and lists the functions that read it, write it or take its address.")
     var data: String?
 
+    @Option(name: .long, help: "Objective-C selector to cross-reference, by its exact name (count:, setFrame:display:): lists the calls that send it through its selector stub or through objc_msgSend, and the loads of its selref.")
+    var selector: String?
+
     @Option(name: .long, help: "Demangle preset: default, simplified, interface.")
     var demangle: DemanglePreset = .default
 
@@ -63,6 +66,10 @@ struct XrefsCommand: AsyncParsableCommand {
         if let data, data.allSatisfy(\.isWhitespace) { throw ValidationError("--data needs a name to match.") }
         if data != nil, function != nil || unreferenced {
             throw ValidationError("--data is its own query: pass it without --function or --unreferenced.")
+        }
+        if let selector, selector.allSatisfy(\.isWhitespace) { throw ValidationError("--selector needs a selector name.") }
+        if selector != nil, function != nil || unreferenced || data != nil {
+            throw ValidationError("--selector is its own query: pass it without --function, --data or --unreferenced.")
         }
     }
 
@@ -85,8 +92,8 @@ struct XrefsCommand: AsyncParsableCommand {
             try emit(BinaryLoader.dyldCacheImagePaths(cachePath: cache).joined(separator: "\n"), to: output)
             return
         }
-        guard function != nil || unreferenced || data != nil else {
-            throw ValidationError("Pass --function <name> or --data <name> to cross-reference, or --unreferenced.")
+        guard function != nil || unreferenced || data != nil || selector != nil else {
+            throw ValidationError("Pass --function <name>, --data <name> or --selector <name> to cross-reference, or --unreferenced.")
         }
 
         let disassembler = Disassembler(preset: demangle)
@@ -111,6 +118,16 @@ struct XrefsCommand: AsyncParsableCommand {
                 DataCrossReferences.references(of: $0, to: targets)
             }
             try emit(DataCrossReferences.render(needle: data, symbols: symbols, functions: functions, json: json), to: output)
+            return
+        }
+        if let selector {
+            // The selrefs and stubs are the oracle for what the image
+            // refers to; only the named selector's sites are kept.
+            let index = SelectorCrossReferences.index(in: machO, disassembler: disassembler)
+            let functions = !index.selectors.contains(selector) ? [] : await disassembler.disassembleStreaming(machO: machO) {
+                SelectorCrossReferences.references(of: $0, index: index, selectors: [selector])
+            }
+            try emit(SelectorCrossReferences.render(needle: selector, index: index, functions: functions, json: json), to: output)
             return
         }
         // One function at a time, keeping only its call sites: holding the

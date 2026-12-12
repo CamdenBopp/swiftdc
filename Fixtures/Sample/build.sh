@@ -2471,6 +2471,12 @@ $SWIFTC -parse-as-library -Onone -emit-library -module-name CoroDesc -enable-exp
 $SWIFTC -parse-as-library -O -emit-library -module-name CoroDesc -enable-experimental-feature CoroutineAccessors corodesc.swift corodescfake.o -o libCoroDesc.O.dylib
 rm -f corodescfake.o
 
+echo "==> a selector sent through its stub and through a selref, loaded without a send, and never loaded (selxrefs.m with stubs, selxrefsold.m without, selxrefsraw.s, -O1)"
+$CLANG -arch arm64 -mmacosx-version-min=15.0 -O1 -fobjc-msgsend-selector-stubs -c selxrefs.m -o selxrefs.o
+$CLANG -arch arm64 -mmacosx-version-min=15.0 -O1 -fno-objc-msgsend-selector-stubs -c selxrefsold.m -o selxrefsold.o
+$CLANG -arch arm64 -mmacosx-version-min=15.0 -dynamiclib selxrefs.o selxrefsold.o selxrefsraw.s -framework Foundation -o libSelXrefs.dylib
+rm -f selxrefs.o selxrefsold.o
+
 echo "==> x0 left by a call's first argument at a return, beside results written after the call (staleresultregister.c, -O0 and -O1)"
 $CLANG -arch arm64 -mmacosx-version-min=15.0 -O0 -fno-stack-protector -dynamiclib staleresultregister.c -o libStaleResultRegister.O0.dylib
 $CLANG -arch arm64 -mmacosx-version-min=15.0 -O1 -fno-stack-protector -dynamiclib staleresultregister.c -o libStaleResultRegister.dylib

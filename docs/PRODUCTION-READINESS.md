@@ -1748,6 +1748,52 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-12: sprint 216 (X02), who sends a selector
+
+**FIXED in part** (this commit). Completeness. `xrefs -f 'objc_msgSend$ping:'`
+lists the callers of a selector's stub and nothing else: a send that loads
+the selref and calls `objc_msgSend` is not found, and nothing says who
+only refers to a selector. `xrefs --selector <name>` takes one exact
+selector name and lists:
+
+- sends: a call or tail call to the selector's stub, and a call or tail
+  call to `objc_msgSend` where the tracer has the selector's selref
+  loaded in x1;
+- selref loads: every plain load of the selref, a selref send's own load
+  included.
+
+`__objc_selrefs` and the stubs are the oracle for which selectors exist.
+A selector with a selref and no site is reported as existing (a method the
+image defines has a selref, since its method list names it through one).
+An unknown name, an inexact name (with up to five selectors containing
+it) and an image with no selector references each have their own message.
+The query streams the image and keeps only the named selector's sites.
+
+Fixture libSelXrefs (selxrefs.m with stubs, selxrefsold.m built
+`-fno-objc-msgsend-selector-stubs`, selxrefsraw.s): `ping:` is sent at
+three sites (stub, selref, selref tail call) and loaded at four, of which
+`reference` returns the SEL and `unknownDispatcher` calls `blr x2`.
+
+Blast radius against 852d82be: 0 lines in every view. Cost -0.03%
+instructions, +0.10% footprint over 5,512 renders. Terminal.app (arm64e,
+299K instructions): 8.4 s, 59 MB.
+
+Not covered, and said in the report's footer: sends through
+`objc_msgSendSuper2`, a selector formed by address (dyld cache images), a
+selector that reaches x1 through memory (issues.md
+`selector-xrefs-remainder`). The Terminal run also showed that arm64e
+selector stubs are not recognised at all, so its stub sends are missing
+from this report and unnamed in `disasm`; that is in_flight.md
+`arm64e-selector-stubs-unnamed`, fixed next.
+
+Verified: SelectorXrefsTests, 6 tests. 15 mutations killed (mut25): any
+reference counted as a load; each of the three selector filters removed;
+the render's own selector filter removed; selref sends removed (the
+"callee text only" mutation of the card); any dispatcher accepted as the
+messenger; tail sends dropped; every load counted as a send; stub sends
+removed; an unknown selector read as matched; an empty image read as an
+unknown name; and the three option checks. Suite 3,067 passed.
+
 ## 2026-12-12: a call's leftover x0 commented where the function returns in d0
 
 **FIXED** (852d82be). Soundness, found by the 2026-12-12 Ghidra
