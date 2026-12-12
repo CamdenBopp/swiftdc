@@ -1748,6 +1748,31 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-12: sprint 221, the count of a native Set parameter
+
+**FIXED in part** (this commit). Completeness. `setCountPlus(_ s:
+Set<Int>) -> Int { s.count &+ 1 }` at -O is `ldr x8, [x0, #0x10]; add
+x0, x8, #1` and rendered `return ?`.
+
+A set whose element can never be a class is always native
+(`Set._Variant.guaranteedNative`, SetVariant.swift), so the parameter's
+one word is `__RawSetStorage`: a heap header, then `_count`, `_capacity`
+(SetStorage.swift). A free function's parameter of type `Swift.Set<E>`
+with `E` in the list of standard value types has a field map with
+`count` at 16, by the set's own rule and constants.
+
+Blast radius against 1f82231d: the new fixture only, at -O and -Osize
+(3 functions each, 12 structured lines). Cost -0.01% instructions,
++0.16% footprint over 5,556 renders. -Onone calls the getter and is
+unchanged.
+
+Open (issues.md `set-count-remainder`).
+
+Verified: SetCountTests, 4 tests. Six mutations killed (mut32): no set
+map, the capacity word as the count, both words as the count, any
+element native, any generic type a set, a cut-off type a set. Suite
+3,087 passed.
+
 ## 2026-12-12: sprint 220, the count of a native Dictionary parameter
 
 **FIXED in part** (1f82231d). Completeness. `dictCountPlus(_ d: [Int:

@@ -2481,6 +2481,11 @@ xcrun swiftc -O -parse-as-library -emit-library dictcount.swift -module-name Dic
 xcrun swiftc -Osize -parse-as-library -emit-library dictcount.swift -module-name DictCount -o libDictCount.Osize.dylib
 xcrun swiftc -Onone -parse-as-library -emit-library dictcount.swift -module-name DictCount -o libDictCount.Onone.dylib
 
+echo "==> the count of a native Set parameter read from its storage, beside sets and words that are no such read (setcount.swift, -O, -Osize, -Onone)"
+xcrun swiftc -O -parse-as-library -emit-library setcount.swift -module-name SetCount -o libSetCount.dylib
+xcrun swiftc -Osize -parse-as-library -emit-library setcount.swift -module-name SetCount -o libSetCount.Osize.dylib
+xcrun swiftc -Onone -parse-as-library -emit-library setcount.swift -module-name SetCount -o libSetCount.Onone.dylib
+
 echo "==> a C string referred to by address, as a call argument, by a byte read, through a data slot and through a constant string object, with look-alikes that are other strings (strxrefs.c, strxrefsobjc.m, strxrefsraw.s, -O1)"
 $CLANG -arch arm64 -mmacosx-version-min=15.0 -O1 -dynamiclib strxrefs.c strxrefsobjc.m strxrefsraw.s -framework CoreFoundation -o libStrXrefs.dylib
 

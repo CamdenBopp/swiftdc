@@ -58,6 +58,7 @@ struct ClassParameterFieldIndex: Sendable {
     func fieldMap(ofParameterType typeName: String) -> FieldMap? {
         maps[typeName] ?? Self.nativeArrayStorageMap(ofParameterType: typeName)
             ?? Self.nativeDictionaryStorageMap(ofParameterType: typeName)
+            ?? Self.nativeSetStorageMap(ofParameterType: typeName)
     }
 
     /// Element types that are never a class or an Objective-C existential,
@@ -112,6 +113,27 @@ struct ClassParameterFieldIndex: Sendable {
         return FieldMap(
             typeName: typeName, instanceSize: dictionaryStorageCountOffset + dictionaryStorageWordBytes,
             fields: [(offset: dictionaryStorageCountOffset, bytes: dictionaryStorageWordBytes, name: "count", typeEncoding: "q")])
+    }
+
+    /// Native set storage is `__RawSetStorage`: a heap object header, then
+    /// `_count`, `_capacity`, `_scale`… (stdlib/public/core/SetStorage.swift).
+    /// Its own rule, not the dictionary's: only the count is a field here.
+    static let setStorageCountOffset = 16, setStorageWordBytes = 8
+
+    /// The storage layout of a parameter whose whole type is
+    /// `Swift.Set<E>` for an `E` of `nativeArrayElements`: a set whose
+    /// element can never be a class is always native
+    /// (`Set._Variant.guaranteedNative`, SetVariant.swift), so its one
+    /// word is the storage object and no bridged `NSSet`. Any other set
+    /// has no entry.
+    static func nativeSetStorageMap(ofParameterType typeName: String) -> FieldMap? {
+        let prefix = "Swift.Set<"
+        guard typeName.hasPrefix(prefix), typeName.hasSuffix(">"),
+              nativeArrayElements.contains(String(typeName.dropFirst(prefix.count).dropLast()))
+        else { return nil }
+        return FieldMap(
+            typeName: typeName, instanceSize: setStorageCountOffset + setStorageWordBytes,
+            fields: [(offset: setStorageCountOffset, bytes: setStorageWordBytes, name: "count", typeEncoding: "q")])
     }
 
     static func build(
