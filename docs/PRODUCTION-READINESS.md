@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-12: a bare page base named as the variable that starts the page
 
-**FIXED** (this commit). Soundness, introduced by sprint 215 (b59afa95) and
+**FIXED** (44baa409). Soundness, introduced by sprint 215 (b59afa95) and
 found the next day while reading the scoring rubric's rule on "the
 address of an unrelated symbol". `adrp` yields a page base. Where a
 variable starts the page, sprint 215 named that base as the variable:
