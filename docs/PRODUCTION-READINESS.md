@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-12: sprint 224, a dynamic function's jump is its replacement
 
-**FIXED** (this commit). Completeness. A `dynamic` function's entry is
+**FIXED** (0a285fd7). Completeness. A `dynamic` function's entry is
 `adrp/add x0, <its link entry>; adrp/add x1, <its own code>; bl
 swift_getFunctionReplacement; cbz x0, <body>; … br x1`. The jump
 rendered `indirect_jump(r0)`. At -O the entry is inlined into a caller
