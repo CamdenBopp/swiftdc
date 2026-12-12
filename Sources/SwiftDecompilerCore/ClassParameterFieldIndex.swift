@@ -56,9 +56,18 @@ struct ClassParameterFieldIndex: Sendable {
     /// `Swift.Optional<F.Holder>`, `F.Holder.Type`, `F.Box<Swift.Int>`) is a
     /// different value and has no entry.
     func fieldMap(ofParameterType typeName: String) -> FieldMap? {
-        maps[typeName] ?? Self.nativeArrayStorageMap(ofParameterType: typeName)
-            ?? Self.nativeDictionaryStorageMap(ofParameterType: typeName)
-            ?? Self.nativeSetStorageMap(ofParameterType: typeName)
+        maps[typeName] ?? Self.nativeArrayStorageMap(ofParameterType: typeName, isValueElement: isValueElement)
+            ?? Self.nativeDictionaryStorageMap(ofParameterType: typeName, isValueElement: isValueElement)
+            ?? Self.nativeSetStorageMap(ofParameterType: typeName, isValueElement: isValueElement)
+    }
+
+    /// Whether a collection element printed as `typeName` can never be a
+    /// class or an Objective-C existential: a listed standard value type,
+    /// or a struct or enum by the image's evidence. A name the image also
+    /// proves a class is neither.
+    func isValueElement(_ typeName: String) -> Bool {
+        Self.nativeArrayElements.contains(typeName)
+            || (classTypeIndex.isValueType(typeName) && !classTypeIndex.hasConflictingKind(typeName))
     }
 
     /// Element types that are never a class or an Objective-C existential,
@@ -81,10 +90,12 @@ struct ClassParameterFieldIndex: Sendable {
     /// `Swift.Array<E>` for an `E` of `nativeArrayElements`: its `count`.
     /// Any other array (a class, existential, generic or image-defined
     /// element) has no entry.
-    static func nativeArrayStorageMap(ofParameterType typeName: String) -> FieldMap? {
+    static func nativeArrayStorageMap(
+        ofParameterType typeName: String, isValueElement: (String) -> Bool = nativeArrayElements.contains
+    ) -> FieldMap? {
         let prefix = "Swift.Array<"
         guard typeName.hasPrefix(prefix), typeName.hasSuffix(">"),
-              nativeArrayElements.contains(String(typeName.dropFirst(prefix.count).dropLast()))
+              isValueElement(String(typeName.dropFirst(prefix.count).dropLast()))
         else { return nil }
         return FieldMap(
             typeName: typeName, instanceSize: arrayStorageCountOffset + arrayStorageWordBytes,
@@ -104,12 +115,14 @@ struct ClassParameterFieldIndex: Sendable {
     /// a class is always native (`Dictionary._Variant.guaranteedNative`,
     /// DictionaryVariant.swift), so its one word is the storage object and
     /// no bridged `NSDictionary`. Any other dictionary has no entry.
-    static func nativeDictionaryStorageMap(ofParameterType typeName: String) -> FieldMap? {
+    static func nativeDictionaryStorageMap(
+        ofParameterType typeName: String, isValueElement: (String) -> Bool = nativeArrayElements.contains
+    ) -> FieldMap? {
         let prefix = "Swift.Dictionary<"
         guard typeName.hasPrefix(prefix), typeName.hasSuffix(">") else { return nil }
         let arguments = DisassembledFunction.splitTopLevelArguments(typeName.dropFirst(prefix.count).dropLast())
             .map { $0.trimmingCharacters(in: .whitespaces) }
-        guard arguments.count == 2, arguments.contains(where: nativeArrayElements.contains) else { return nil }
+        guard arguments.count == 2, arguments.contains(where: isValueElement) else { return nil }
         return FieldMap(
             typeName: typeName, instanceSize: dictionaryStorageCountOffset + dictionaryStorageWordBytes,
             fields: [(offset: dictionaryStorageCountOffset, bytes: dictionaryStorageWordBytes, name: "count", typeEncoding: "q")])
@@ -126,10 +139,12 @@ struct ClassParameterFieldIndex: Sendable {
     /// (`Set._Variant.guaranteedNative`, SetVariant.swift), so its one
     /// word is the storage object and no bridged `NSSet`. Any other set
     /// has no entry.
-    static func nativeSetStorageMap(ofParameterType typeName: String) -> FieldMap? {
+    static func nativeSetStorageMap(
+        ofParameterType typeName: String, isValueElement: (String) -> Bool = nativeArrayElements.contains
+    ) -> FieldMap? {
         let prefix = "Swift.Set<"
         guard typeName.hasPrefix(prefix), typeName.hasSuffix(">"),
-              nativeArrayElements.contains(String(typeName.dropFirst(prefix.count).dropLast()))
+              isValueElement(String(typeName.dropFirst(prefix.count).dropLast()))
         else { return nil }
         return FieldMap(
             typeName: typeName, instanceSize: setStorageCountOffset + setStorageWordBytes,

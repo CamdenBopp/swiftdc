@@ -2493,6 +2493,10 @@ for level in O Onone; do
     rm -f DynReplBase.swiftmodule DynReplBase.swiftdoc DynReplBase.swiftsourceinfo DynReplBase.abi.json
 done
 
+echo "==> the count of a collection whose element is a struct or enum of the image, beside elements that prove nothing (valueelementcount.swift, -O and -Osize)"
+xcrun swiftc -O -parse-as-library -emit-library valueelementcount.swift -module-name ValueElementCount -o libValueElementCount.dylib
+xcrun swiftc -Osize -parse-as-library -emit-library valueelementcount.swift -module-name ValueElementCount -o libValueElementCount.Osize.dylib
+
 echo "==> a C string referred to by address, as a call argument, by a byte read, through a data slot and through a constant string object, with look-alikes that are other strings (strxrefs.c, strxrefsobjc.m, strxrefsraw.s, -O1)"
 $CLANG -arch arm64 -mmacosx-version-min=15.0 -O1 -dynamiclib strxrefs.c strxrefsobjc.m strxrefsraw.s -framework CoreFoundation -o libStrXrefs.dylib
 

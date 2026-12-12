@@ -1748,6 +1748,30 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-12: collection counts for struct and enum elements of the image
+
+**FIXED** (this commit). Completeness, from the three count remainders.
+`countPoints(_ points: [VEPoint]) -> Int { points.count &+ 1 }` at -O
+rendered `return ?`: sprints 219 to 221 admitted only a fixed list of
+standard element types.
+
+`ClassParameterFieldIndex.isValueElement` also admits a name the image's
+type index proves a struct or enum (a descriptor or a nominal-kind node
+in a mangled signature, so `Optional<VEPoint>` and `VEBox<Int>` count).
+A name with class evidence and value evidence both is declined:
+`ClassTypeIndex` resolves that conflict to "not a class", which is the
+safe side for a reference layout and the unsafe side here, so it now
+records the conflict (`hasConflictingKind`).
+
+Blast radius against 47bf82ab: the new fixture only, at -O and -Osize
+(6 functions each, 24 structured lines). Cost -0.01% instructions,
+-0.03% footprint over 5,580 renders.
+
+Verified: ValueElementCountTests, 3 tests. Six mutations killed (mut34):
+image value types not admitted, a name also a class admitted, anything
+not a class admitted, and the array, dictionary and set rules each
+ignoring the image. Suite 3,093 passed.
+
 ## 2026-12-12: sprint 224 in part, a dynamic function's link entry is named
 
 **FIXED in part** (47bf82ab). Completeness. A `dynamic` function's
