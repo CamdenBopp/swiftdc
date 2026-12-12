@@ -1748,6 +1748,21 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-12: the replaced declaration in JSON output
+
+**FIXED** (this commit). Completeness. 8ed6fe95 printed `// replaces F`
+in the three text views and left `--json` without it. A function's JSON
+record now has `replaces`, absent for any function that is no
+replacement.
+
+Blast radius against 8ed6fe95: 6 added JSON lines in the four
+replacement fixture images, none in the text views. Cost +0.01%
+instructions, +1.52% footprint in total over 5,588 renders, with no
+input over its budget.
+
+Verified: aReplacementSaysWhichDeclarationItReplacesIfPresent, seen red
+with the field set to nil (mut38). Suite 3,103 passed.
+
 ## 2026-12-12: sprint 225 in part, a dynamic replacement names what it replaces
 
 **FIXED** (8ed6fe95). Completeness. dynreplprovider.swift's

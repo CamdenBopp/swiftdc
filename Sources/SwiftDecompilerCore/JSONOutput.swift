@@ -71,6 +71,9 @@ private struct FunctionDTO: Encodable {
     let objectiveC: ObjCMethodDTO?
     /// Place in an async function's funclet chain, when this is one.
     let async: AsyncFuncletDTO?
+    /// The declaration this function is the dynamic replacement for, by
+    /// the image's replacement records; absent for any other function.
+    let replaces: String?
     let instructions: [InstructionDTO]
     /// Basic blocks (control-flow graph) recovered via Capstone.
     let blocks: [BlockDTO]
@@ -129,6 +132,7 @@ private extension DisassembledFunction {
                     chainIsWhole: $0.chainIsWhole ? true : nil
                 )
             },
+            replaces: replacedDeclaration,
             instructions: instructions.map {
                 InstructionDTO(
                     address: hex($0.address),

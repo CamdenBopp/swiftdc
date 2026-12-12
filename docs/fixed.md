@@ -13,6 +13,7 @@ document, [ABI-SPRINTS.md](ABI-SPRINTS.md)'s status column and `git log`.
 
 | Date | Commit | Closes | Behaviour | Guarded by |
 |---|---|---|---|---|
+| 2026-12-12 | this commit | sprint 225 (U01-b), the JSON field (completeness) | A dynamic replacement's JSON record has `replaces`, the declaration it replaces; absent for any other function. | DynamicReplacementRecordTests |
 | 2026-12-12 | `8ed6fe95` | sprint 225 (U01-b) in part (completeness) | A dynamic replacement says which declaration it replaces, from the image's `__swift5_replace` records: `// replaces DynReplBase.value(Swift.Int) -> Swift.Int  [dynamic replacement record]` under its header. Nothing in any view said so before. | DynamicReplacementRecordTests (7 tests) |
 | 2026-12-12 | `65cb4894` | signatureless-c-send-receiver-unknown (completeness) | A C function with no signature that sends to its untouched first argument names the receiver: `[? ping:1]` is `[arg0 ping:1]`. A call to a selector stub or to libobjc's `objc_msgSend` import, by binding, proves a read of x0. | SendReceiverTests (3 tests) |
 | 2026-12-12 | `babb831c` | dictionary- and set-count-remainder, capacity (completeness) | A native Dictionary or Set parameter names the capacity word it loads: `d.capacity &+ 2` at -O read `return ?`, now `return (arg0.capacity + 2)`. An array's second word is shifted and stays unnamed. | DictionaryCountTests, SetCountTests, ArrayCountTests |
