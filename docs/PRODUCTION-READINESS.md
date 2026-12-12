@@ -1748,6 +1748,37 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-12: a bare page base named as the variable that starts the page
+
+**FIXED** (this commit). Soundness, introduced by sprint 215 (b59afa95) and
+found the next day while reading the scoring rubric's rule on "the
+address of an unrelated symbol". `adrp` yields a page base. Where a
+variable starts the page, sprint 215 named that base as the variable:
+
+    _passPage:  adrp x1, _gCounter@PAGE ; b _usePage
+    _usePage:   str x0, [x1, #0x10]              ; gPair[1]
+
+rendered `usePage(?, &gCounter)`. Nothing there forms gCounter's
+address. `globalVariableAddress` (Disassembler.swift) now names an
+address only where an `add` in the function forms it
+(`FunctionAnalysis.dataReferences`, kind address, from sprint 218). A
+store at exactly a variable's address keeps its name: the access is the
+proof.
+
+Blast radius against 5d9fedb3 (5,500 renders): 10 lines in 3 files per
+view. The fixture's two functions, in both copies, and
+`FixedPoint.unsettled` (fixpoint_order.s), whose source says it returns
+"the page of _fixpoint_target": `return &fixpoint_target` went back to
+`return 0x4000`. Every other `&name` of sprint 215 is formed by an add
+and stays. Cost -0.01% instructions, +0.59% footprint.
+
+**OPEN**: issues.md `formed-address-check-is-per-function` (latent).
+
+Verified: `aBarePageBaseIsNotAVariablesAddressIfPresent`, seen red under
+two mutations (Tools/mutate.py: named without its formation; a load or
+store counted as a formation, killed by `_storeAndPassPage`). Suite
+3,057 passed (SWIFTDC_REQUIRE_FIXTURES=1).
+
 ## 2026-12-11: sprint 218, `xrefs --data` for a global's readers and writers
 
 **FIXED in part** (5d9fedb3). `xrefs -f _gCounter` answered "No function

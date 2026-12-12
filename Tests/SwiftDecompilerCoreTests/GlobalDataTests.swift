@@ -44,6 +44,21 @@ func aStoreThatIsNotToOneVariableKeepsItsAddressIfPresent(function: String) asyn
     #expect(!body.contains { $0.contains("&") }, "\(body)")
 }
 
+/// A bare page base is no variable's address: `adrp x1, page; b
+/// usePage`, whose callee stores 16 bytes in, read `usePage(?,
+/// &gCounter)` because gCounter starts the page.
+@Test func aBarePageBaseIsNotAVariablesAddressIfPresent() async throws {
+    guard let bodies = try await globalDataBodies("libGlobalData.dylib") else { return }
+    let body = try #require(bodies["_passPage"], "\(bodies.keys.sorted())")
+    #expect(body.filter { $0.hasPrefix("usePage(?, 0x") }.count == 1, "\(body)")
+    #expect(!body.contains { $0.contains("&") }, "\(body)")
+    // A store through the page is a write to gCounter, and the page
+    // passed on is still only a page.
+    let stored = try #require(bodies["_storeAndPassPage"], "\(bodies.keys.sorted())")
+    #expect(stored.filter { $0.hasPrefix("mem64[&gCounter] = arg0") }.count == 1, "\(stored)")
+    #expect(stored.filter { $0.contains("usePage(") && !$0.contains("&") }.count == 1, "\(stored)")
+}
+
 /// A load of the variable claims no value, and a const in `__TEXT` is
 /// not named.
 @Test(arguments: ["_readCounter", "_addressOfLimit"])

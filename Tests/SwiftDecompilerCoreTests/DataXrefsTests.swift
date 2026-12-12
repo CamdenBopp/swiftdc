@@ -28,8 +28,9 @@ private func dataReport(_ image: String, _ needle: String, json: Bool = false) a
     guard let report = try await dataReport("libGlobalData.dylib", "gCounter") else { return }
     #expect(report == """
     gCounter  0xN  (_gCounter)
-      writes (1):
+      writes (2):
         0xN  _writeCounter
+        0xN  _storeAndPassPage
       reads (1):
         0xN  _readCounter
       addresses taken (1):
@@ -112,7 +113,7 @@ func anUnmatchedNameSaysHowManySymbolsWereSearchedIfPresent(image: String, needl
     #expect(row["name"] as? String == "gCounter")
     #expect(row["symbol"] as? String == "_gCounter")
     func functions(_ key: String) -> [String] { (row[key] as? [[String: String]] ?? []).compactMap { $0["function"] } }
-    #expect(functions("writes") == ["_writeCounter"])
+    #expect(functions("writes") == ["_writeCounter", "_storeAndPassPage"])
     #expect(functions("reads") == ["_readCounter"])
     #expect(functions("addresses") == ["_addressOfCounter"])
     let none = try #require(try await dataReport("libGlobalData.dylib", "noSuchGlobal", json: true))

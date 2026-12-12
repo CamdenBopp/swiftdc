@@ -16638,10 +16638,28 @@ public struct Disassembler: Sendable {
         /// frame every level of a nested value pays for: with these
         /// temporaries in it, a deep chain overflowed a worker's stack in
         /// a debug build before the depth bound was reached.
+        // The addresses this function forms with an `add` onto a page.
+        var formedAddresses: Set<UInt64>?
+        /// `&name` for a global variable's address, when the function
+        /// forms that address. An `adrp` alone yields a page base, which
+        /// is where the page's first variable starts and may be on its
+        /// way to any offset: `adrp x1, page; b usePage` read
+        /// `usePage(?, &gCounter)` for a callee that stores at +0x10. An
+        /// address is named only where some `add` in the function lands
+        /// on it; a load or store through the page forms nothing.
+        func globalVariableAddress(_ address: UInt64) -> String? {
+            guard let name = resolver.dataSymbolName(at: address) else { return nil }
+            if formedAddresses == nil {
+                formedAddresses = Set(analysis.dataReferences.values.joined()
+                    .filter { $0.kind == .address }.map(\.address))
+            }
+            guard formedAddresses?.contains(address) == true else { return nil }
+            return "&" + name
+        }
         func renderAddress(_ address: UInt64) -> String {
             resolver.name(at: address) ?? objcIndex?.classObjectNames[address]
                 ?? asyncFunctionPointerName(at: address) ?? globalBlockName(at: address)
-                ?? resolver.dataSymbolName(at: address).map { "&" + $0 }
+                ?? globalVariableAddress(address)
                 ?? "0x" + String(address, radix: 16)
         }
         /// `block(<invoke>)` for the address of a global block literal the
