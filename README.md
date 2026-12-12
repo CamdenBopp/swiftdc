@@ -142,7 +142,7 @@ fixture scoring, manifest defaults and the Swift API.
 | `interface` | A full `.swiftinterface`-style view, more faithful than `dump` |
 | `objc` | Objective-C headers, and optionally method bodies |
 | `disasm` | Annotated ARM64, with `--cfg`, `--pseudo` and `--structured` views |
-| `xrefs` | Callers and callees of a function, from the recovered call graph |
+| `xrefs` | Callers and callees of a function, from the recovered call graph; with `--data`, the functions that read, write or take the address of a global |
 | `layout` | Byte offset to Swift stored property, per type |
 | `swift-version` | The Swift version that built the binary, when the binary carries evidence |
 | `devices` | Attached iPhones and iPads |
@@ -208,6 +208,7 @@ swiftdc layout Binary --self-index                 # address to the type of its 
 swiftdc xrefs Binary --function "Circle.describe"
 swiftdc xrefs App.app --function 'objc_msgSend$standardUserDefaults'
 swiftdc xrefs Binary --unreferenced                # nothing calls these statically
+swiftdc xrefs Binary --data gCounter               # who reads, writes or takes the address of a global
 ```
 
 `-f` is short for `--function`, `-s` for `--sections` and `-t` for `--type`.

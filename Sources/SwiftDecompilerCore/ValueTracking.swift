@@ -571,6 +571,15 @@ public struct PackedStackArgument: Sendable, Equatable {
     public var bytes: Int
 }
 
+/// One access to a constant address: a load from it, a store to it, or
+/// its formation as a value (`adrp` then `add`). A page base alone
+/// (`adrp`) forms no address: the access that follows names it.
+public struct DataReference: Sendable, Equatable {
+    public enum Kind: String, Sendable { case read, write, address }
+    public let address: UInt64
+    public let kind: Kind
+}
+
 public struct MemoryWrite: Sendable, Equatable {
     /// What the tracer proved the address is: `frame` (sp, or a register it
     /// followed from sp), `context` (an async context), `array` (an array
@@ -769,6 +778,9 @@ public struct FunctionAnalysis: Sendable {
     public var arrayElements: [UInt64: [Int: AbstractValue]] = [:]
     /// Store address → the write, for stores no other fact describes.
     public var memoryWrites: [UInt64: MemoryWrite] = [:]
+    /// Instruction address → the constant addresses it reads, writes or
+    /// forms (`DataReference`). A pair access has one entry per word.
+    public var dataReferences: [UInt64: [DataReference]] = [:]
     /// `ret` address → the stores through the incoming x8 that reach it. Only
     /// meaningful for a function that reads its incoming x8 (the enrichment pass
     /// checks that separately); for any other function the map is empty.
@@ -2019,6 +2031,10 @@ public struct ValueTracer: Sendable {
                         let producers = unresolvedBranchCallResults(insn, in: registers)
                         if !producers.isEmpty { result.unresolvedBranchCallResults[insn.address] = producers }
                     }
+                }
+                if let detail = insn.detail {
+                    let references = dataReferences(detail, in: registers)
+                    if !references.isEmpty { result.dataReferences[insn.address] = references }
                 }
                 if let detail = insn.detail, let write = memoryWrite(detail, in: registers) {
                     result.memoryWrites[insn.address] = write
@@ -7834,6 +7850,39 @@ public struct ValueTracer: Sendable {
     /// The write a plain store makes, and which proven target it lands in:
     /// the frame, the async contexts, an array literal and the indirect
     /// result are each modelled by their own pass.
+    static let plainLoadIDs: Set<UInt32> = Set([
+        AARCH64_INS_LDR, AARCH64_INS_LDUR, AARCH64_INS_LDRB, AARCH64_INS_LDURB,
+        AARCH64_INS_LDRH, AARCH64_INS_LDURH, AARCH64_INS_LDRSB, AARCH64_INS_LDURSB,
+        AARCH64_INS_LDRSH, AARCH64_INS_LDURSH, AARCH64_INS_LDRSW, AARCH64_INS_LDURSW,
+        AARCH64_INS_LDP, AARCH64_INS_LDNP, AARCH64_INS_LDPSW,
+    ].map(\.rawValue))
+
+    /// The constant addresses `detail` reads, writes or forms, from the
+    /// state before it. An access is one whose base is a proven address
+    /// with no index; a pair access touches one word per register.
+    private func dataReferences(_ detail: StructuredInsn, in registers: State) -> [DataReference] {
+        if detail.id == AARCH64_INS_ADD {
+            guard detail.operands.count == 3,
+                  case .address(let base) = source(detail.operands[1], in: registers),
+                  case .immediate(let offset) = source(detail.operands[2], in: registers)
+            else { return [] }
+            return [DataReference(address: base &+ offset, kind: .address)]
+        }
+        let kind: DataReference.Kind
+        if Self.plainStoreIDs.contains(detail.id.rawValue) {
+            kind = .write
+        } else if Self.plainLoadIDs.contains(detail.id.rawValue) {
+            kind = .read
+        } else {
+            return []
+        }
+        guard case .absolute(let address)? = memoryTarget(detail, in: registers) else { return [] }
+        let words = detail.operands.prefix { !$0.operand.isMemory }.compactMap(\.operand.register)
+        guard let first = words.first else { return [] }
+        let bytes = UInt64(first.widthBits / 8)
+        return words.indices.map { DataReference(address: address &+ UInt64($0) * bytes, kind: kind) }
+    }
+
     private func memoryWrite(_ detail: StructuredInsn, in registers: State) -> MemoryWrite? {
         guard Self.plainStoreIDs.contains(detail.id.rawValue),
               let operand = detail.operands.first(where: { $0.operand.isMemory }),

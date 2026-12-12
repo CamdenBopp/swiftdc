@@ -6,7 +6,7 @@ import SwiftDecompilerCore
 struct XrefsCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "xrefs",
-        abstract: "Show who calls a function, and what it calls.",
+        abstract: "Show who calls a function and what it calls, or who reads and writes a global.",
         discussion: """
         Builds a call graph from resolved branch targets across the whole \
         image, so unlike `disasm --function` it must disassemble everything — \
@@ -46,6 +46,9 @@ struct XrefsCommand: AsyncParsableCommand {
     @Flag(name: .long, help: "List functions with no resolved caller in this image.")
     var unreferenced = false
 
+    @Option(name: .long, help: "Global to cross-reference: matches any symbol in __data, __bss or __common whose name (raw or demangled) contains this string, and lists the functions that read it, write it or take its address.")
+    var data: String?
+
     @Option(name: .long, help: "Demangle preset: default, simplified, interface.")
     var demangle: DemanglePreset = .default
 
@@ -55,7 +58,13 @@ struct XrefsCommand: AsyncParsableCommand {
     @Flag(name: .long, help: "Emit structured JSON.")
     var json = false
 
-    func validate() throws { try validateFunctionFilter(function) }
+    func validate() throws {
+        try validateFunctionFilter(function)
+        if let data, data.allSatisfy(\.isWhitespace) { throw ValidationError("--data needs a name to match.") }
+        if data != nil, function != nil || unreferenced {
+            throw ValidationError("--data is its own query: pass it without --function or --unreferenced.")
+        }
+    }
 
     /// The text-mode qualifier on one edge.
     static func edgeNote(_ edge: CallEdge) -> String {
@@ -76,8 +85,8 @@ struct XrefsCommand: AsyncParsableCommand {
             try emit(BinaryLoader.dyldCacheImagePaths(cachePath: cache).joined(separator: "\n"), to: output)
             return
         }
-        guard function != nil || unreferenced else {
-            throw ValidationError("Pass --function <name> to cross-reference, or --unreferenced.")
+        guard function != nil || unreferenced || data != nil else {
+            throw ValidationError("Pass --function <name> or --data <name> to cross-reference, or --unreferenced.")
         }
 
         let disassembler = Disassembler(preset: demangle)
@@ -93,6 +102,17 @@ struct XrefsCommand: AsyncParsableCommand {
             throw BinaryLoadError("Provide a binary path, or --image <name> to read a dyld shared-cache image.")
         }
         try Disassembler.requireDecodableCode(machO)
+        if let data {
+            // The symbol table is the oracle for what exists; only the
+            // matched addresses' sites are kept from each function.
+            let symbols = DataCrossReferences.symbols(in: machO) { disassembler.demangledSymbol($0) }
+            let targets = Set(DataCrossReferences.matches(symbols, needle: data).map(\.address))
+            let functions = targets.isEmpty ? [] : await disassembler.disassembleStreaming(machO: machO) {
+                DataCrossReferences.references(of: $0, to: targets)
+            }
+            try emit(DataCrossReferences.render(needle: data, symbols: symbols, functions: functions, json: json), to: output)
+            return
+        }
         // One function at a time, keeping only its call sites: holding the
         // whole image's instructions took about 1 KB each.
         let sites = await disassembler.disassembleStreaming(machO: machO, transform: CallGraph.callSites(of:))

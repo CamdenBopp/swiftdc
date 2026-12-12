@@ -303,7 +303,7 @@ moves up and the move is recorded here.
 | 215 | [X01](research/abi-sprints-2026-11-23/04-foreign-ownership.md) | Name a defined global data symbol without claiming its value | completeness | S | fixed in part 2026-12-11 (fixed.md): a global variable's address reads `&gCounter` as a value and as a store's address; a load's value, an address inside a variable and `xrefs` data-symbol targets stay open (issues.md `global-data-symbol-remainder`) |
 | 216 | [X02](research/abi-sprints-2026-11-23/04-foreign-ownership.md) | Index selector references independently of function names | completeness | M | open |
 | 217 | [X03](research/abi-sprints-2026-11-23/04-foreign-ownership.md) | Index exact string references as data references | completeness | M | open |
-| 218 | [X04](research/abi-sprints-2026-11-23/04-foreign-ownership.md) | Cross-reference data-symbol reads and writes | completeness | M | open |
+| 218 | [X04](research/abi-sprints-2026-11-23/04-foreign-ownership.md) | Cross-reference data-symbol reads and writes | completeness | M | fixed in part 2026-12-11 (fixed.md), taken before 216 and 217: `xrefs --data <name>` lists the functions that write, read or take the address of a symbol in `__data`, `__bss` or `__common`, at exactly its address. Interior and indexed accesses, pointer-borne accesses and symbols in other sections stay open (issues.md `global-data-symbol-remainder`) |
 | 219 | [X05](research/abi-sprints-2026-11-23/04-foreign-ownership.md) | Recover a proved native Array storage count | completeness | M | open |
 | 220 to 221 | [X06 and X07](research/abi-sprints-2026-11-23/04-foreign-ownership.md) | Recover Dictionary and Set counts separately | completeness | M | open |
 

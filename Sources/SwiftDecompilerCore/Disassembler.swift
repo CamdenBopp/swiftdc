@@ -2201,6 +2201,10 @@ public struct Disassembler: Sendable {
     /// declines to pick one of its symbols, so each of them selects it:
     /// `-f` on any folded symbol printed "No function matched" for a symbol
     /// the binary exports.
+    /// A symbol's demangled name under this disassembler's preset, or nil
+    /// for a symbol that is not mangled.
+    public func demangledSymbol(_ symbol: String) -> String? { demangle(symbol) }
+
     public func foldedSymbolMatches(_ function: DisassembledFunction, needle: String) -> Bool {
         foldedSymbolMatches(candidates: function.foldedCandidates, needle: needle)
     }
@@ -6209,6 +6213,22 @@ public struct Disassembler: Sendable {
             return String(symbol.dropFirst())
         }
 
+        /// Every symbol in a variable section, by address.
+        static func symbols(in machO: MachOFile) -> [UInt64: Set<String>] {
+            var ranges: [Range<UInt64>] = []
+            for section in machO.sections where Self.sections.contains(section.sectionName) {
+                ranges.append(UInt64(section.address) ..< UInt64(section.address) + UInt64(section.size))
+            }
+            var symbols: [UInt64: Set<String>] = [:]
+            for symbol in machO.symbols {
+                guard let named = Disassembler.sectionAddress(of: symbol),
+                      ranges.contains(where: { $0.contains(named) })
+                else { continue }
+                symbols[named, default: []].insert(symbol.name)
+            }
+            return symbols
+        }
+
         private let lock = NSLock()
         private var names: [UInt64: String]?
 
@@ -6216,17 +6236,7 @@ public struct Disassembler: Sendable {
             lock.lock()
             defer { lock.unlock() }
             if names == nil {
-                var ranges: [Range<UInt64>] = []
-                for section in machO.sections where Self.sections.contains(section.sectionName) {
-                    ranges.append(UInt64(section.address) ..< UInt64(section.address) + UInt64(section.size))
-                }
-                var symbols: [UInt64: Set<String>] = [:]
-                for symbol in machO.symbols {
-                    guard let named = Disassembler.sectionAddress(of: symbol),
-                          ranges.contains(where: { $0.contains(named) })
-                    else { continue }
-                    symbols[named, default: []].insert(symbol.name)
-                }
+                let symbols = Self.symbols(in: machO)
                 var built: [UInt64: String] = [:]
                 for (address, all) in symbols where all.count == 1 {
                     if let symbol = all.first, let name = Self.variableName(of: symbol, demangle: demangle) {

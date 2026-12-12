@@ -1748,6 +1748,56 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-11: sprint 218, `xrefs --data` for a global's readers and writers
+
+**FIXED in part** (this commit). `xrefs -f _gCounter` answered "No function
+matched" for a global that exists (item 1 of the cross-reference list
+below, its data-symbol part). `swiftdc xrefs <binary> --data gCounter`
+now prints
+
+    gCounter  0x4000  (_gCounter)
+      writes (1):
+        0x464  _writeCounter
+      reads (1):
+        0x4bc  _readCounter
+      addresses taken (1):
+        0x470  _addressOfCounter
+
+The tracer records, per instruction, the constant addresses it loads
+from or stores to (base a proven address, no index, one entry per word
+of an `stp`/`ldp`) and the address an `adrp`+`add` forms
+(`FunctionAnalysis.dataReferences`). `DataCrossReferences` takes the
+symbols of `__data`, `__bss` and `__common` from the symbol table, runs
+the tracer on each streamed function and keeps only the sites at the
+matched addresses, so nothing of the image is retained.
+
+Diagnostics: a name that matches nothing reports how many symbols were
+searched; an image whose table names none says that; a matched symbol
+with no proven access is printed with zero counts, and the last line
+says a list is not proof of no access. Two symbols on one word name
+each other. `--data` beside `-f` or `--unreferenced` is refused.
+
+Measured (release, libSwiftSyntax, `--data g`, 30,709 lines, 7,413
+sites): 53 s, 213 MB peak footprint. Blast radius against b59afa95
+(5,500 renders): no line changed in any view; cost +0.04% instructions,
++0.12% footprint.
+
+**OPEN**: issues.md `global-data-symbol-remainder`; `--selector` and
+`--string` (sprints 216, 217).
+
+Verified: DataXrefsTests (11 tests, 14 cases), seen red under 21
+mutations (Tools/mutate.py): a store, a load or an address formation not
+recorded, a load recorded as a write, a pair's second word dropped, the
+word size ignored, the add's offset ignored, references never stored,
+match by name only or symbol only, needle case kept, one message for
+two causes, a shared address not said, kinds merged, symbols merged,
+sites unsorted, symbols unsorted, other targets kept, and the three
+command checks (`--data` beside another query, a blank name, `--data`
+alone refused). `operands.count == 3` against `>= 3` is equivalent (a
+bounds guard). Two survivors were removed: a sort made unnecessary by
+walking instructions in order, and an empty-set guard. Suite 3,056
+passed (SWIFTDC_REQUIRE_FIXTURES=1).
+
 ## 2026-12-11: sprint 215, a global variable's address named by its symbol
 
 **FIXED in part** (b59afa95). `_writeCounter` (Fixtures/Sample/globaldata.c,

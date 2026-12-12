@@ -4,6 +4,8 @@
 // label (`_gTable.cold`), which is no variable either.
 // _writeCustom stores to `_gCustom` in `__DATA,__custom`, a section
 // whose symbols are not taken as variables.
+// _writeBoth stores a pair at `_gLeft`: one instruction writes gLeft
+// and gRight, the next word. _readBoth loads the same pair.
 .data
 .p2align 3
 .globl _gFirstName, _gSecondName
@@ -13,13 +15,18 @@ _gSecondName:
 .globl _gTable.cold
 _gTable.cold:
     .quad 0
+.globl _gLeft, _gRight
+_gLeft:
+    .quad 0
+_gRight:
+    .quad 0
 .section __DATA,__custom
 .p2align 3
 .globl _gCustom
 _gCustom:
     .quad 0
 .text
-.globl _writeAliased, _writeLabelled, _writeCustom
+.globl _writeAliased, _writeLabelled, _writeCustom, _writeBoth, _readBoth
 .p2align 2
 _writeAliased:
     adrp x8, _gFirstName@PAGE
@@ -32,4 +39,14 @@ _writeLabelled:
 _writeCustom:
     adrp x8, _gCustom@PAGE
     str x0, [x8, _gCustom@PAGEOFF]
+    ret
+_writeBoth:
+    adrp x8, _gLeft@PAGE
+    add x8, x8, _gLeft@PAGEOFF
+    stp x0, x1, [x8]
+    ret
+_readBoth:
+    adrp x8, _gLeft@PAGE
+    add x8, x8, _gLeft@PAGEOFF
+    ldp x0, x1, [x8]
     ret
