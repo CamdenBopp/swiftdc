@@ -5685,6 +5685,13 @@ public struct Disassembler: Sendable {
                 }
                 return (address, named, true)
             }
+            // A callee-allocated coroutine's slot holds a record, not
+            // code: `ldr x12, [isa, #slot]; ldrsw x8, [x12]; add x8, x8,
+            // x12; blr x8`. The call is to the ramp that slot's record
+            // names, when the class's descriptor marks the slot so.
+            if case .unary(.descriptorCode, let slot) = value, let dispatch = coroutineRecordDispatch(slot) {
+                return (dispatch.address, dispatch.name, false)
+            }
             if let dispatch = fieldVTableMethod(value) { return (dispatch.address, dispatch.name, false) }
             if let witness = existentialWitnessCall(value, site: site) { return (nil, witness, false) }
             if let witness = valueWitnessCall(value, site: site) { return (nil, witness, false) }
@@ -5802,6 +5809,28 @@ public struct Disassembler: Sendable {
         }
         /// A class parameter of a free function is the same: its declared
         /// type, exactly as the signature prints it (`classArguments`).
+        /// The ramp a record dispatch calls: the slot is one of self's
+        /// class or of a class-typed argument's, and that class's
+        /// descriptor marks it a callee-allocated coroutine's. The
+        /// receiver is always shown (`self: self`), never folded into a
+        /// `self.member` spelling an accessor name has no form for.
+        func coroutineRecordDispatch(_ slotValue: AbstractValue) -> (address: UInt64, name: String)? {
+            let owner: String?, slot: Int
+            switch slotValue {
+            case .selfVTableMethod(let offset):
+                owner = selfTypeName; slot = offset
+            case .loadedFrom(.loadedFrom(.argument(let argument), offset: 0), offset: let offset):
+                owner = argumentClass(argument).flatMap { $0.split(separator: ".").last.map(String.init) }
+                slot = offset
+            default:
+                return nil
+            }
+            guard slot >= 0, slot % 8 == 0, let owner,
+                  let ramp = vtableIndex.coroutineRampAddress(type: owner, offset: slot),
+                  let name = resolver.name(at: ramp, ownedBy: owner)
+            else { return nil }
+            return (ramp, name)
+        }
         func fieldVTableMethod(_ value: AbstractValue) -> (address: UInt64, name: String)? {
             let receiverClass: String?, slot: Int
             switch value {
@@ -13013,6 +13042,10 @@ public struct Disassembler: Sendable {
                 // A typed call's x21 flag is no value: only the forwarding
                 // exit reads it, from the tracer's own facts.
                 return .unknown
+            case .unary(.relativeWord, _), .unary(.descriptorCode, _):
+                // A record's relative word and the code it names are
+                // dispatch plumbing: only a call's target reads them.
+                return .unknown
             case .selfIsaSnapshot where entryHoldsClassMetatype:
                 // The class metadata a `static` method or an allocating
                 // initializer was entered with: `Self`, a value.
@@ -16874,6 +16907,7 @@ public struct Disassembler: Sendable {
                     return Self.renderFloatingConstant(bits: pattern, width: bits, explicitWidth: true) ?? unknownRenderedValue()
                 case .floatResult: return inner
                 case .resultField(let path): return "\(inner).\(path)"
+                case .relativeWord, .descriptorCode: return unknownRenderedValue()
                 }
             case .aggregate(let values):
                 // A multi-word result's two words together: the call.

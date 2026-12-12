@@ -2465,6 +2465,12 @@ $SWIFTC -parse-as-library -Onone -emit-library -module-name CoroFinish -enable-e
 $SWIFTC -parse-as-library -O -emit-library -module-name CoroFinish -enable-experimental-feature CoroutineAccessors corofinish.swift corofinishfake.o -o libCoroFinish.O.dylib
 rm -f corofinishfake.o
 
+echo "==> a yielding mutate accessor dispatched through a vtable slot that holds a coro record, beside code and async slots and hand-written near misses (corodesc.swift, corodescfake.s, -Onone and -O)"
+$CLANG -arch arm64 -mmacosx-version-min=15.0 -c corodescfake.s -o corodescfake.o
+$SWIFTC -parse-as-library -Onone -emit-library -module-name CoroDesc -enable-experimental-feature CoroutineAccessors corodesc.swift corodescfake.o -o libCoroDesc.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name CoroDesc -enable-experimental-feature CoroutineAccessors corodesc.swift corodescfake.o -o libCoroDesc.O.dylib
+rm -f corodescfake.o
+
 echo "==> a _read ramp yielding two integer words, and yields of three words, a computed piece, mixed banks and an address (multiyield.swift, -Onone and -O)"
 $SWIFTC -Onone -emit-library -module-name MultiYield multiyield.swift -o libMultiYield.dylib
 $SWIFTC -O -emit-library -module-name MultiYield multiyield.swift -o libMultiYield.O.dylib

@@ -160,6 +160,15 @@ public enum AbstractUnaryOperator: Equatable, Sendable {
     /// field path (`d`, `i.n`): the operand is the call's result, and the
     /// register holds this field of it, not a scalar the callee returns.
     case resultField(String)
+    /// The signed 32-bit word at the start of the record the operand
+    /// points to (`ldrsw x8, [x12]` where x12 is a vtable slot's value):
+    /// a relative pointer, meaningful only added back to the operand.
+    case relativeWord
+    /// The code a coro function pointer record names: the operand, a
+    /// vtable slot's value, plus its own first word (`ldrsw x8, [x12];
+    /// add x8, x8, x12`). A callee-allocated coroutine's slot holds the
+    /// record, not code.
+    case descriptorCode
 }
 
 /// A small abstract-value lattice for CFG-aware data-flow. Alongside constants
@@ -5318,6 +5327,17 @@ public struct ValueTracer: Sendable {
             }
             let lhs = source(detail.operands[1], in: registers)
             let rhs = source(detail.operands[2], in: registers)
+            // A record's relative word added back to the record's address
+            // is the code it names. In any other expression the word
+            // renders `?` (`aRelativeWordIsNoValueIfPresent`).
+            if detail.id == AARCH64_INS_ADD, dest.kind == .gpr, dest.widthBits == 64, detail.operands.count == 3 {
+                if case .unary(.relativeWord, let record) = lhs, rhs == record {
+                    write(dest, .unary(.descriptorCode, record), into: &registers); return
+                }
+                if case .unary(.relativeWord, let record) = rhs, lhs == record {
+                    write(dest, .unary(.descriptorCode, record), into: &registers); return
+                }
+            }
             let op: AbstractBinaryOperator = (detail.id == AARCH64_INS_ADD || detail.id == AARCH64_INS_ADDS)
                 ? .add : .subtract
             // `shiftedImmediate` is the fix for `sub sp, sp, #0x2, lsl #12`:
@@ -5759,6 +5779,10 @@ public struct ValueTracer: Sendable {
              AARCH64_INS_LDRH, AARCH64_INS_LDURH, AARCH64_INS_LDRSB, AARCH64_INS_LDURSB,
              AARCH64_INS_LDRSH, AARCH64_INS_LDURSH, AARCH64_INS_LDRSW, AARCH64_INS_LDURSW:
             guard let dest = destinationRegister(detail) else { clobber(detail, into: &registers); return }
+            if let word = descriptorRelativeWord(detail, dest: dest, in: registers) {
+                write(dest, word, into: &registers)
+                return
+            }
             noteFieldAccess(insn, detail, in: registers, recordAccess)
             let target = memoryTarget(detail, in: registers)
             let objectField = argumentObjectAccess(detail, in: registers).flatMap { access in
@@ -7872,6 +7896,24 @@ public struct ValueTracer: Sendable {
     /// Where a memory operand points, when its base is a known frame offset or a
     /// known absolute address. A register index (`[x0, w1, uxtw #3]`) is left
     /// unresolved rather than guessed.
+    /// `ldrsw xN, [xM]` where xM holds what a class's vtable slot held:
+    /// the first word of the record that slot points to. Only a plain
+    /// 64-bit load at displacement 0 from a slot of self's vtable or of
+    /// the vtable of an object loaded at +0 qualifies.
+    private func descriptorRelativeWord(_ detail: StructuredInsn, dest: PhysReg, in registers: State) -> AbstractValue? {
+        guard detail.id == AARCH64_INS_LDRSW, dest.kind == .gpr, dest.widthBits == 64, !detail.postIndex,
+              let operand = detail.operands.first(where: { $0.operand.isMemory }),
+              case .memory(let base, let index, let displacement) = operand.operand,
+              let base, index == nil, displacement == 0, let record = registers[Location(base)]
+        else { return nil }
+        switch record {
+        case .selfVTableMethod, .loadedFrom(.loadedFrom(_, offset: 0), offset: _):
+            return .unary(.relativeWord, record)
+        default:
+            return nil
+        }
+    }
+
     private func memoryTarget(_ detail: StructuredInsn, in registers: State) -> MemoryTarget? {
         guard let operand = detail.operands.first(where: { $0.operand.isMemory }),
               case .memory(let base, let index, let displacement) = operand.operand,

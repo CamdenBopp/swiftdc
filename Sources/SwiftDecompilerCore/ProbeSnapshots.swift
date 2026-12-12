@@ -53,6 +53,8 @@ public extension ProbeValue {
                 case .toInteger(let signed, let bits):
                     fields["operator"] = .label("to-integer"); fields["bits"] = .int(bits); fields["signed"] = .bool(signed)
                 case .resultField(let path): fields["operator"] = .label("result-field"); fields["path"] = .name(path)
+                case .relativeWord: fields["operator"] = .label("relative-word")
+                case .descriptorCode: fields["operator"] = .label("descriptor-code")
                 }
                 return leaf("unary", fields)
             case .select(let condition, let whenTrue, let whenFalse):

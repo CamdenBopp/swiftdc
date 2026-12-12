@@ -1748,6 +1748,59 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-11: sprint 210, a yielding accessor dispatched through a vtable record
+
+**FIXED in part** (this commit). `bumpNode(_:)` (Fixtures/Sample/corodesc.swift,
+`node.value &+= 5` on an open class with a `yielding mutate`) rendered
+its ramp call as `indirect_call(?, recovered_args: […])`. A
+callee-allocated coroutine's vtable slot holds a coro function pointer
+record, `{ i32 code relative to the record, i32 frame size }`, not code:
+
+    ldr x8, [x0] ; ldr x12, [x8, #0x98]   ; the slot: the record
+    ldr w8, [x12, #4]                      ; frame size
+    ldrsw x8, [x12] ; add x8, x8, x12      ; the ramp
+    blr x8
+
+VTableIndex already left such a slot out of `methods`, because its
+value is no code. It now records the ramp the record leads to in
+`coroutineRamps`, for a descriptor whose flags have the record bit on a
+coroutine kind (`holdsCoroutineRecord`; the same bit on a method marks
+an async record). The tracer carries the idiom in two unary operators,
+`relativeWord` and `descriptorCode`, which only a call target reads
+(sanitized to unknown, rendered `?` anywhere else). `resolve` names a
+`descriptorCode` of self's slot or of a class-typed argument's.
+
+The call reads `CoroDesc.Node.value.yielding_mutate : Swift.Int(self:
+arg0, ?, …)`. At -O sprint 213's rule then names the completion; at
+-Onone the completion stays unresolved.
+
+Stays unresolved, each pinned (corodescfake.s, hand-written): the idiom
+on `poke()`'s slot (code) and on `later()`'s (an async record), the
+word added to self, the word called alone, the word at +8. The word
+plus self passed to a call renders `log(?)`, and an ordinary `ldrsw`
+of a stack slot keeps its value (`log(7)`).
+
+Blast radius against 2c043353 (5,488 renders): 30 lines in 4 files in
+each of structured, pseudo and listing, 85 in JSON. 15 unresolved
+calls became 11 named ramp calls and 4 resume lines: the new fixture
+(including its own accessors' `n.yielding_mutate` dispatches) and
+CoroAccessors.opt, where `Box.value`'s accessors call
+`Box.stored.yielding_mutate`. In its stripped twin the same two calls
+take the metadata label `CoroAccessors.Box.modify` (issues.md
+`stripped-coroutine-label-reads-recursive`). Cost -0.03% instructions,
++0.14% footprint.
+
+**OPEN**: issues.md `coroutine-record-dispatch-remainder`.
+
+Verified: CoroDescTests (7 tests, 21 cases). Nine mutations killed by
+Tools/mutate.py: the word never tracked, the word added to anything,
+the word of any base, the word at any displacement, the dispatch never
+resolved, the record bit not required, the coroutine kind not required,
+the ramp never indexed, self's slot not resolved. Three survived the
+first round: two got `wordAtEight` and `frameWord`, and the third
+showed two lines unneeded, which were removed. Suite 3,038 passed
+(SWIFTDC_REQUIRE_FIXTURES=1).
+
 ## 2026-12-11: sprint 213, a caller's completion of a yielding accessor
 
 **FIXED** (2c043353). `bumpThrowing(_:)` (Fixtures/Sample/corofinish.swift,

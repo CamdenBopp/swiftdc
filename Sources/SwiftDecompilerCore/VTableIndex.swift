@@ -37,6 +37,13 @@ public struct VTableIndex: Sendable {
     /// associated type's conformance).
     private let witnessTables: [String: [WitnessTableArgument?]]
 
+    /// Class → vtable byte offset → the ramp of the callee-allocated
+    /// coroutine dispatched there. Such a slot holds a coro function
+    /// pointer record, not code, so it is absent from `methods`: a
+    /// dispatch loads the record and adds its first word back to reach
+    /// the ramp.
+    private let coroutineRamps: [String: [Int: UInt64]]
+
     /// A key witness-table argument: the index of the parameter that
     /// conforms, and the protocol descriptor's address.
     public struct WitnessTableArgument: Sendable, Equatable {
@@ -46,8 +53,10 @@ public struct VTableIndex: Sendable {
 
     public init(
         methods: [String: [Int: UInt64]] = [:], genericArguments: [String: (offset: Int, count: Int)] = [:],
-        witnessTables: [String: [WitnessTableArgument?]] = [:], valueGenericArguments: [String: Int] = [:]
+        witnessTables: [String: [WitnessTableArgument?]] = [:], valueGenericArguments: [String: Int] = [:],
+        coroutineRamps: [String: [Int: UInt64]] = [:]
     ) {
+        self.coroutineRamps = coroutineRamps
         self.methods = methods
         self.genericArguments = genericArguments
         self.witnessTables = witnessTables
@@ -116,6 +125,23 @@ public struct VTableIndex: Sendable {
         methods[type]?[offset]
     }
 
+    /// Whether a method descriptor's slot holds a coro function pointer
+    /// record: the record bit on a coroutine kind. The same bit on a
+    /// method, initializer, getter or setter marks an async function's
+    /// record, and a coroutine without it is a legacy one whose slot is
+    /// code.
+    static func holdsCoroutineRecord(isData: Bool, kind: MethodDescriptorKind?) -> Bool {
+        isData && (kind == .readCoroutine || kind == .modifyCoroutine)
+    }
+
+    /// The ramp a class's vtable slot at `offset` reaches through its
+    /// coro function pointer record, when the slot's descriptor is a
+    /// callee-allocated coroutine's (`MethodDescriptorFlags::
+    /// isCalleeAllocatedCoroutine`) and the record leads to code.
+    public func coroutineRampAddress(type: String, offset: Int) -> UInt64? {
+        coroutineRamps[type]?[offset]
+    }
+
     /// Every implementation address in a class's own vtable — used to build the
     /// set of `self`'s accessors so a dispatch to one renders as `self.property`.
     public func methodAddresses(type: String) -> [UInt64] {
@@ -131,6 +157,7 @@ public struct VTableIndex: Sendable {
 
         let implementations = MethodImplementation(machO)
         var methods: [String: [Int: UInt64]] = [:]
+        var coroutineRamps: [String: [Int: UInt64]] = [:]
         var genericArguments: [String: (offset: Int, count: Int)] = [:]
         var witnessTables: [String: [WitnessTableArgument?]] = [:]
         // Keyed by simple name, so two classes that share one (`Alpha.Node`,
@@ -205,10 +232,17 @@ public struct VTableIndex: Sendable {
                 // straight to the slot's value calls nothing this table can
                 // name, so the field is read as code, which the record is not,
                 // and the slot is left out.
-                guard let target = machO.relativeAddress(fromOffset: fieldOffset, displacement: relative),
-                      let address = implementations.code(at: target, isData: false)
-                else { continue }
+                guard let target = machO.relativeAddress(fromOffset: fieldOffset, displacement: relative) else { continue }
                 let byteOffset = (base + slot) * pointerSize
+                // A coroutine's descriptor with the record bit is a
+                // callee-allocated one; an async method's record is not a
+                // coroutine's and is left to the async index.
+                if Self.holdsCoroutineRecord(isData: method.layout.flags.isData, kind: method.layout.flags.kind),
+                   let ramp = implementations.code(at: target, isData: true),
+                   coroutineRamps[typeName]?[byteOffset] == nil {
+                    coroutineRamps[typeName, default: [:]][byteOffset] = ramp
+                }
+                guard let address = implementations.code(at: target, isData: false) else { continue }
                 if methods[typeName] == nil { methods[typeName] = [:] }
                 if methods[typeName]?[byteOffset] == nil {
                     methods[typeName]?[byteOffset] = address
@@ -216,7 +250,7 @@ public struct VTableIndex: Sendable {
             }
         }
         return VTableIndex(methods: methods, genericArguments: genericArguments, witnessTables: witnessTables,
-                           valueGenericArguments: valueGenericArguments)
+                           valueGenericArguments: valueGenericArguments, coroutineRamps: coroutineRamps)
     }
 
     /// The key witness tables of a top-level generic context whose

@@ -143,7 +143,7 @@ public enum TypeInference {
             case .toFloat(let bits), .unsignedToFloat(let bits), .floatConstant(let bits), .floatFromBits(let bits):
                 return .floating(bits)
             case .floatResult(let bits, _): return .floating(bits)
-            case .resultField: return .unknown
+            case .resultField, .relativeWord, .descriptorCode: return .unknown
             case .toInteger(let signed, let bits):
                 return signed ? .signedInteger(bits) : .unsignedInteger(bits)
             case .bitPattern(let bits):
