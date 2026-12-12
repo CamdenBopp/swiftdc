@@ -2476,6 +2476,11 @@ $CLANG -arch arm64 -mmacosx-version-min=15.0 -O1 -fobjc-msgsend-selector-stubs -
 $CLANG -arch arm64 -mmacosx-version-min=15.0 -O1 -fno-objc-msgsend-selector-stubs -c selxrefsold.m -o selxrefsold.o
 $CLANG -arch arm64 -mmacosx-version-min=15.0 -dynamiclib selxrefs.o selxrefsold.o selxrefsraw.s -framework Foundation -o libSelXrefs.dylib
 rm -f selxrefs.o selxrefsold.o
+echo "==> the same on arm64e, whose selector stubs end adrp x17; add; ldr x16, [x17]; braa x16, x17, with three stubs of that opening that are no send (selxrefsauth.s)"
+$CLANG -arch arm64e -mmacosx-version-min=15.0 -O1 -fobjc-msgsend-selector-stubs -c selxrefs.m -o selxrefs.o
+$CLANG -arch arm64e -mmacosx-version-min=15.0 -O1 -fno-objc-msgsend-selector-stubs -c selxrefsold.m -o selxrefsold.o
+$CLANG -arch arm64e -mmacosx-version-min=15.0 -dynamiclib selxrefs.o selxrefsold.o selxrefsraw.s selxrefsauth.s -framework Foundation -o libSelXrefs.arm64e.dylib
+rm -f selxrefs.o selxrefsold.o
 
 echo "==> x0 left by a call's first argument at a return, beside results written after the call (staleresultregister.c, -O0 and -O1)"
 $CLANG -arch arm64 -mmacosx-version-min=15.0 -O0 -fno-stack-protector -dynamiclib staleresultregister.c -o libStaleResultRegister.O0.dylib

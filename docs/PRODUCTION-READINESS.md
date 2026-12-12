@@ -1748,6 +1748,43 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-12: arm64e selector stubs were not recognised
+
+**FIXED** (this commit). Completeness, found by the empty-result rule:
+`xrefs --selector count` on Terminal.app (arm64e) listed 0 sends for a
+selector with a selref. An arm64e selector stub is
+
+    adrp x1; ldr x1, [x1, #selref]
+    adrp x17; add x17, x17, #slot; ldr x16, [x17]; braa x16, x17
+
+and `ObjCSelectors.stubNames` knew only `b <objc_msgSend stub>` and
+`adrp x16; ldr x16; br x16`. Every stub send in an arm64e image was a
+call to an unnamed address in every view: `sub_880(recovered_args: [?, ?,
+1, …])` for `[o ping:1]`.
+
+The recogniser now accepts the authenticated tail where x16 is loaded
+from a slot bound to libobjc's objc_msgSend and x17 is that slot's
+address (it is the jump's discriminator), and the jump is `braa x16,
+x17`.
+
+Terminal.app `disasm --structured`, before and after: calls to an
+unnamed `sub_` 16,367 to 545; lines 68,415 to 64,314. `xrefs --selector
+count`: 0 sends to 223. Blast radius against f87e56f6: the new fixture
+only (8 structured lines). Cost +0.01% instructions, -0.35% footprint
+over 5,516 renders. No blast-radius input is arm64e with selector stubs,
+which is how this went unseen.
+
+Fixture libSelXrefs.arm64e: the sprint 216 sources built for arm64e, plus
+selxrefsauth.s with three stubs that open like a selector stub and do
+not send (the slot is puts', x17 is not the slot's address, the jump is
+`braa x17, x16`).
+
+Verified: AuthSelectorStubTests, 2 tests. Mutations, each seen red
+(mut26): the shape removed; the messenger-slot check removed; the x17
+check removed; the jump's operand check removed. A fifth mutant survived
+(the jump's control-flow check, which `braa` already implies) and that
+check was removed. Suite 3,069 passed.
+
 ## 2026-12-12: sprint 216 (X02), who sends a selector
 
 **FIXED in part** (f87e56f6). Completeness. `xrefs -f 'objc_msgSend$ping:'`
