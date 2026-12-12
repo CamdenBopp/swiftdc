@@ -6,11 +6,12 @@
 // _getter_result:  the register called is a getter's result.
 // _signed_resume:  the continuation is called through blraaz.
 // _unknown_frame:  the buffer is whatever a call left in x9, both times.
+// _wide_flag:      x1 is 2, no abort flag the compiler passes.
 // _funclet_result: the register called is the result of a call to a
 //                  symbol named as a ramp's `.resume.0` continuation.
 .text
 .globl _stale_frame, _unknown_flag, _getter_result, _signed_resume, _unknown_frame, _funclet_result
-.globl _$s10CoroResume4CellV4fakeSivM.resume.0
+.globl _$s10CoroResume4CellV4fakeSivM.resume.0, _wide_flag
 .p2align 2
 _stale_frame:
     sub sp, sp, #0x60
@@ -107,4 +108,19 @@ _funclet_result:
     ret
 _$s10CoroResume4CellV4fakeSivM.resume.0:
     adr x0, _stale_frame
+    ret
+_wide_flag:
+    sub sp, sp, #0x40
+    stp x20, x19, [sp, #0x20]
+    stp x29, x30, [sp, #0x30]
+    mov x20, x0
+    add x0, sp, #0x00
+    bl _$s10CoroResume4CellV5valueSivM
+    mov x8, x0
+    add x0, sp, #0x00
+    mov w1, #2
+    blr x8
+    ldp x29, x30, [sp, #0x30]
+    ldp x20, x19, [sp, #0x20]
+    add sp, sp, #0x40
     ret

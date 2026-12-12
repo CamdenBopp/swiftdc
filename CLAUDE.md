@@ -88,7 +88,7 @@ The pipeline:
 
 Stages hand facts to each other as notes in `Instruction.annotation`, each
 note separated by **two spaces**: `→ name`, `args(…)`, `self=…`, `await=…`,
-`cond: …`, `return …`, `let r0 = …`, `jump=…`, `through=…`, `invoke=…`, `resume=…`, `error-edge=…`. A call's or branch's
+`cond: …`, `return …`, `let r0 = …`, `jump=…`, `through=…`, `invoke=…`, `resume=…`, `resume-abort=…`, `error-edge=…`. A call's or branch's
 callee
 is a typed fact, `Instruction.callee`, fixed where its target is named:
 a rebuild that only appends notes passes `callee: .kept(insn.callee)`.
@@ -96,7 +96,7 @@ Notes still must not look like a name where the fact is derived
 (`parsedCalleeName`). Every other note a renderer needs is a typed fact
 in `Instruction.facts`, written beside its note: exits, bindings,
 `then throw ?`, statements (field writes, `self = …`, `yield`, the
-executor hop), `await=`, `jump=`, `through=`, `invoke=`, `resume=`, `error-edge=`, `cond:`, the loop notes, field reads
+executor hop), `await=`, `jump=`, `through=`, `invoke=`, `resume=`, `resume-abort=`, `error-edge=`, `cond:`, the loop notes, field reads
 and `dispatch=self`. Renderers read only the facts, and a note-only
 rebuild passes `facts: insn.facts`. Never find a note by splitting or
 searching the annotation: a piece of it can be a rendered string

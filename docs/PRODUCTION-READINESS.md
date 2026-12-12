@@ -1748,6 +1748,30 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-11: sprint 212, a caller's abort of a coroutine access
+
+**FIXED** (this commit). `bumpThrowing(_:)` (Fixtures/Sample/cororesume.swift,
+`try mayThrow(&cell.value)`) ends its access twice: with a false abort
+flag where `mayThrow` returned, and with `mov w1, #1` on the arm the
+error test selects (IRGen's `abort_apply`). The second rendered
+`indirect_call(?, recovered_args: [local_40, 1, …])`.
+
+`coroutineResume(at:)` now accepts the constant 1 as well as 0 and
+carries which in `facts.coroutineResumeAborts` (note `resume-abort=`).
+The error arm renders `resume CoroResume.Cell.value.modify(abort:
+true)`. A flag of 2 (`_wide_flag`, hand-written) names nothing.
+
+Blast radius against 73c73fc4 (5,472 renders): 4 lines in 2 files in
+each of structured, pseudo and listing, 8 in JSON: the two abort arms
+of the fixture. No toolchain library aborts a legacy access with a
+proven buffer. Cost +0.06% instructions, +0.18% footprint.
+
+Verified: CoroResumeTests (4 tests, 19 cases). Six mutations killed by
+Tools/mutate.py in one round: abort never named, any constant flag,
+abort read as normal, normal read as abort, the abort fact not
+carried, the abort note read as a callee name. Suite 3,028 passed
+(SWIFTDC_REQUIRE_FIXTURES=1).
+
 ## 2026-12-11: sprint 211, a caller's normal completion of a coroutine access
 
 **FIXED in part** (73c73fc4). `bump(_:)` (Fixtures/Sample/cororesume.swift,

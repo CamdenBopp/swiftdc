@@ -124,6 +124,8 @@ public struct Instruction: Sendable {
     public var blockInvokeTarget: String? { factBox?.facts.blockInvokeTarget }
     /// `facts.coroutineResume`.
     public var coroutineResume: String? { factBox?.facts.coroutineResume }
+    /// `facts.coroutineResumeAborts`.
+    public var coroutineResumeAborts: Bool { factBox?.facts.coroutineResumeAborts ?? false }
     /// `facts.condition`.
     public var condition: String? { factBox?.facts.condition }
     /// `facts.loopUpdates`.
@@ -185,9 +187,12 @@ public struct Instruction: Sendable {
         /// For a `blr` to the continuation a legacy coroutine accessor's
         /// ramp returned (`resume=…`): that ramp's name. Set only when
         /// the register called is that call's x0, x0 at the `blr` is the
-        /// frame buffer the ramp took, and x1 is the constant 0, the
-        /// abort flag of a normal completion.
+        /// frame buffer the ramp took, and x1 is a constant abort flag:
+        /// 0 for a normal completion, 1 with `coroutineResumeAborts`.
         public var coroutineResume: String?
+        /// With `coroutineResume`: x1 is the constant 1, the abort flag of
+        /// the caller's unwind path (`resume-abort=…`), not 0.
+        public var coroutineResumeAborts = false
         /// For a conditional branch whose comparison the tracer rebuilt with
         /// real operands: that comparison, rendered (`cond: …`).
         public var condition: String?
@@ -17547,19 +17552,20 @@ public struct Disassembler: Sendable {
         /// and the abort flag in x1 (false on the normal path). Named
         /// only when the register called is the x0 of a call to a
         /// `.read` or `.modify` ramp, x0 here is the value that call took
-        /// as its buffer, and x1 is the constant 0. A continuation with
-        /// another call's buffer, an unknown flag or an authenticated
-        /// `blraa` names nothing.
-        func coroutineResume(at insn: Instruction) -> String? {
+        /// as its buffer, and x1 is the constant 0 or, on the path a
+        /// throwing caller unwinds by (`abort_apply`), the constant 1. A
+        /// continuation with another call's buffer, any other flag or an
+        /// authenticated `blraa` names nothing.
+        func coroutineResume(at insn: Instruction) -> (ramp: String, aborts: Bool)? {
             guard insn.controlFlow == .call, insn.branchTarget == nil, calleeByAddress[insn.address] == nil,
                   insn.text.hasPrefix("blr\t") || insn.text.hasPrefix("blr "),
                   case .callResult(let producer)? = analysis.indirectControlFlowTargets[insn.address],
                   let callee = calleeByAddress[producer], Self.isLegacyCoroutineAccessorName(callee),
                   let frame = sites[producer]?.arguments.first, frame != .unknown,
                   let arguments = sites[insn.address]?.arguments, arguments.count >= 2,
-                  arguments[0] == frame, arguments[1] == .immediate(0)
+                  arguments[0] == frame, case .immediate(let flag) = arguments[1], flag <= 1
             else { return nil }
-            return callee
+            return (callee, flag == 1)
         }
 
         /// The block a `blr` invokes: the register called is the word at
@@ -19709,9 +19715,11 @@ public struct Disassembler: Sendable {
                 sourceNotes.append(DisassembledFunction.functionValueNote + text)
             }
 
-            if let ramp = coroutineResume(at: insn) {
-                facts.coroutineResume = ramp
-                sourceNotes.append(DisassembledFunction.coroutineResumeNote + ramp)
+            if let resume = coroutineResume(at: insn) {
+                facts.coroutineResume = resume.ramp
+                facts.coroutineResumeAborts = resume.aborts
+                sourceNotes.append((resume.aborts ? DisassembledFunction.coroutineAbortNote
+                                    : DisassembledFunction.coroutineResumeNote) + resume.ramp)
             }
 
             // The block is x0 of this call already, so no further use is

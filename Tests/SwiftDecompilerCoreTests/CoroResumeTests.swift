@@ -35,14 +35,28 @@ func aCallerResumesItsModifyAccessIfPresent(image: String) async throws {
     #expect(!bodies.values.contains { $0.contains { $0.contains("resume=") } })
 }
 
-/// Only the normal completion is named: the arm that passes a true abort
-/// flag stays an unresolved call.
+/// Sprint 212 (O08-b). A throwing caller completes the access with a
+/// false abort flag where the consumer returned and a true one where it
+/// threw, on the arm the error test selects.
 @Test(arguments: ["libCoroResume.dylib", "libCoroResume.O.dylib"])
-func aThrowingCallerNamesOnlyItsNormalResumeIfPresent(image: String) async throws {
+func aThrowingCallerAbortsOnItsErrorArmIfPresent(image: String) async throws {
     guard let bodies = try await coroResumeBodies(image) else { return }
     let body = try #require(bodies["CoroResume.bumpThrowing(inout CoroResume.Cell) throws -> ()"])
+    let abort = "resume CoroResume.Cell.value.modify(abort: true)"
     #expect(body.filter { $0 == valueResume }.count == 1, "\(body)")
-    #expect(body.filter { $0.contains("indirect_call(?, recovered_args: [") && $0.contains(", 1, …])") }.count == 1, "\(body)")
+    #expect(body.filter { $0 == abort }.count == 1, "\(body)")
+    #expect(!body.contains { $0.contains("indirect_call") }, "\(body)")
+    // The normal resume is on the arm that goes on to `log(3)`; the
+    // abort is on the other.
+    let text = body.joined(separator: "\n")
+    let normalArm = image.hasSuffix(".O.dylib")
+        ? "if (error == nil) {\n\(valueResume)\nCoroResume.log(3)\n} else {\n\(abort)\n}"
+        : "if (error != nil) {\n\(abort)\n"
+    #expect(text.contains(normalArm), "\(body)")
+    #expect(text.contains("\(valueResume)\nCoroResume.log(3)"), "\(body)")
+    // A caller that cannot throw never aborts.
+    let bump = try #require(bodies["CoroResume.bump(inout CoroResume.Cell) -> ()"])
+    #expect(!bump.contains(abort), "\(bump)")
 }
 
 /// Two accesses held at once end innermost first, each by its own
@@ -56,9 +70,10 @@ func aThrowingCallerNamesOnlyItsNormalResumeIfPresent(image: String) async throw
 
 /// No resume is named for another buffer, an unknown abort flag, a
 /// getter's result, an authenticated call, a buffer nothing proves or
-/// the result of a `.resume.0` continuation (cororesumefake.s).
+/// the result of a `.resume.0` continuation, or a flag that is neither 0
+/// nor 1 (cororesumefake.s).
 @Test(arguments: ["libCoroResume.dylib", "libCoroResume.O.dylib"],
-      ["_stale_frame", "_unknown_flag", "_getter_result", "_signed_resume", "_unknown_frame", "_funclet_result"])
+      ["_stale_frame", "_unknown_flag", "_getter_result", "_signed_resume", "_unknown_frame", "_funclet_result", "_wide_flag"])
 func aCallThatIsNoResumeStaysUnresolvedIfPresent(image: String, name: String) async throws {
     guard let bodies = try await coroResumeBodies(image) else { return }
     let body = try #require(bodies[name], "\(bodies.keys.sorted())")
