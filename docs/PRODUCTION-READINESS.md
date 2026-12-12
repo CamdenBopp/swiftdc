@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-12: arm64e selector stubs were not recognised
 
-**FIXED** (this commit). Completeness, found by the empty-result rule:
+**FIXED** (b71d177c). Completeness, found by the empty-result rule:
 `xrefs --selector count` on Terminal.app (arm64e) listed 0 sends for a
 selector with a selref. An arm64e selector stub is
 
