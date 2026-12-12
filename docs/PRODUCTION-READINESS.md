@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-11: sprint 210, a yielding accessor dispatched through a vtable record
 
-**FIXED in part** (this commit). `bumpNode(_:)` (Fixtures/Sample/corodesc.swift,
+**FIXED in part** (7f810722). `bumpNode(_:)` (Fixtures/Sample/corodesc.swift,
 `node.value &+= 5` on an open class with a `yielding mutate`) rendered
 its ramp call as `indirect_call(?, recovered_args: […])`. A
 callee-allocated coroutine's vtable slot holds a coro function pointer
