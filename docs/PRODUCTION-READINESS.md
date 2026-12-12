@@ -1748,6 +1748,42 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-12: a send's receiver in a C function with no signature
+
+**FIXED** (this commit). Completeness, `signatureless-c-send-receiver-unknown`.
+selxrefs.m's `long viaStub(SX *o) { return [o ping:1] + 2; }` at -O1 is
+`mov w2, #1; bl _objc_msgSend$ping:` and rendered `[? ping:1]`.
+
+A function with no signature is seeded from the registers its own
+instructions read before writing (`provenArgumentReads`). Here only the
+messenger reads x0, and a call counted as an unproved read. Now a call
+to a selector stub of the image, or to the symbol stub of libobjc's
+`_objc_msgSend`, proves a read of x0 when x0 is still unwritten
+(`Disassembler.messageSendTargets`, by binding: the summary runs before
+callees are named). Not `objc_msgSendSuper2`, whose x0 points at a pair.
+
+Blast radius against babb831c: 200 structured lines in 27 fixture
+images, each checked against its source. All but four pairs are a
+receiver going from `?` to `arg0`. The four: `firstValue(…)` and
+`secondValue(…)` became `firstValue(?, …)` (the callee now proves one
+argument and the caller cannot name it; filed as
+`forwarded-first-argument-unknown`), and objcnilbuffer.s's local
+`_objc_msgSend_stret` prints `objc_msgSend(arg0)` for `objc_msgSend()`.
+Terminal.app (arm64e, 64,314 structured lines): 4 lines, two receivers
+named and two `(…)` to `(?, …)`. Cost +0.08% instructions, -0.14%
+footprint over 5,580 renders; Terminal 153G to 155G instructions.
+
+Eleven expectations in four test files pinned the old `[? …]` and
+`firstValue(…)` renders and were updated.
+
+Verified: SendReceiverTests, 3 tests, through `disassemble(path:)`,
+`disassemble(machO:)`, `disassembleStreaming`, `analyzeEachFunction` and
+a filtered run, on arm64 and arm64e. Nine mutations killed (mut36): a
+send proves no read, selector stubs left out, the symbol stub left out,
+any libobjc import, a namesake in any library, the super messenger, and
+each of the three places the summary is built switched off. Suite 3,096
+tests: 3,085 passed, the 11 old expectations failed, then passed updated.
+
 ## 2026-12-12: the capacity of a native Dictionary or Set parameter
 
 **FIXED** (babb831c). Completeness, from the dictionary and set count

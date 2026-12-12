@@ -69,7 +69,7 @@ import Foundation
     // A variadic send prints its arguments past the colons, so a call
     // there is printed once, inside it.
     let format = try #require(functions.first { $0.displayName == "_formatFirst" }).renderPseudo()
-    #expect(format.components(separatedBy: "firstValue(…)").count == 2, Comment(rawValue: format))
+    #expect(format.components(separatedBy: "firstValue(").count == 2, Comment(rawValue: format))
 }
 
 /// `objc_unsafeClaimAutoreleasedReturnValue`, which ARC wraps a discarded
@@ -81,7 +81,7 @@ import Foundation
     guard FileManager.default.fileExists(atPath: path) else { return }
     let functions = try await withStableDependencies { try await Disassembler().disassemble(path: path) }
     let text = try #require(functions.first { $0.displayName == "_discardDescription" }).renderPseudo()
-    #expect(text.contains("    [? description]\n") && !text.contains("objc_unsafeClaim"), Comment(rawValue: text))
+    #expect(text.contains("    [arg0 description]\n") && !text.contains("objc_unsafeClaim"), Comment(rawValue: text))
 }
 
 /// `objc_autorelease` returns the object it is handed. Modelled as

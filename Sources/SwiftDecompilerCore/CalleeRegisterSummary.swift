@@ -505,6 +505,10 @@ struct CalleeRegisterSummary: Sendable, Equatable {
     /// clobbers it through `bl clobber` or `b clobber`, and one whose
     /// epilogue is an outlined fragment still restores what it saved.
     ///
+    /// `isMessageSend` says a call target is libobjc's messenger or a
+    /// selector stub for it, by its binding: such a call proves a read of
+    /// x0, the receiver.
+    ///
     /// `calleeArity` gives, for a call target, how many argument registers it
     /// takes when that is known (`DisassembledFunction.knownCArity`). A call to
     /// it reads only those. A call to a target `isFunction` names waits in
@@ -514,10 +518,12 @@ struct CalleeRegisterSummary: Sendable, Equatable {
         calleeArity: (UInt64) -> Int? = { _ in nil },
         isFunction: (UInt64) -> Bool = { _ in false },
         isImportStub: (UInt64) -> Bool = { _ in false },
-        isStackProbe: (UInt64) -> Bool = { _ in false }
+        isStackProbe: (UInt64) -> Bool = { _ in false },
+        isMessageSend: (UInt64) -> Bool = { _ in false }
     ) -> CalleeRegisterSummary? {
         analyze(function, calleeEffects: calleeEffects, calleeArity: calleeArity,
-                isFunction: isFunction, isImportStub: isImportStub, isStackProbe: isStackProbe, retainingReads: nil)
+                isFunction: isFunction, isImportStub: isImportStub, isStackProbe: isStackProbe,
+                isMessageSend: isMessageSend, retainingReads: nil)
     }
 
     /// The address a call reaches the stack probe through: a direct `bl`'s
@@ -562,6 +568,7 @@ struct CalleeRegisterSummary: Sendable, Equatable {
         isFunction: (UInt64) -> Bool = { _ in false },
         isImportStub: (UInt64) -> Bool = { _ in false },
         isStackProbe: (UInt64) -> Bool = { _ in false },
+        isMessageSend: (UInt64) -> Bool = { _ in false },
         retainingReads readFacts: CalleeRegisterSummary?, reusingPreservation: Bool = false,
         rebuildingEntryRoles: Bool = true
     ) -> CalleeRegisterSummary? {
@@ -626,6 +633,13 @@ struct CalleeRegisterSummary: Sendable, Equatable {
                 let leavesThroughCall = insn.controlFlow == .call
                     || ((insn.controlFlow == .branch || insn.controlFlow == .conditionalBranch)
                         && !internalBranch && block.switchCases == nil)
+                // A message send reads its receiver: `objc_msgSend`, and a
+                // selector stub that jumps to it, test x0 before anything
+                // else. So x0 still holding the incoming value at a send is
+                // an argument of this function, whatever the method takes
+                // after it. Unproved, a signatureless `long viaStub(SX *o)
+                // { return [o ping:1] + 2; }` had no entry and sent to `?`.
+                if leavesThroughCall, let target = insn.branchTarget, isMessageSend(target) { read("x0") }
                 if leavesThroughCall {
                     // The callee may read any argument register still holding
                     // this function's incoming value, or only its parameters:

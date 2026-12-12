@@ -29,7 +29,7 @@ func packedStackArgumentsAreReadOnlyFromTheirOwnStoreIfPresent(path: String) asy
     guard FileManager.default.fileExists(atPath: path) else { return }
     let optimized = path.hasSuffix(".opt.dylib")
     let found = try await sends(in: path)
-    let receiver = optimized ? "?" : "arg0"
+    let receiver = "arg0"
     let expected: [String: String] = [
         // -O0 stores g and h apart: g's own four-byte store is g. h at sp+4
         // is not read from the eight-byte slots.

@@ -16,17 +16,17 @@ func anUntypedSendPassingAFloatDeclinesItsArgumentsIfPresent(path: String) async
     guard FileManager.default.fileExists(atPath: path) else { return }
     let functions = try await withStableDependencies { try await Disassembler().disassemble(path: path) }
     // -O0 under ARC keeps `o` in a strong local, whose bound
-    // objc_storeStrong stores the first parameter there. At -O2 a body
-    // that never reads `o` before the send does not prove it.
+    // objc_storeStrong stores the first parameter there. At -O2 the send
+    // itself reads `o`, still in x0, which proves it.
     let optimized = path.hasSuffix(".opt.dylib")
     var expected: [String: String] = [
-        "_putValue": optimized ? "[? put:? at:?]" : "[arg0 put:? at:?]",
+        "_putValue": "[arg0 put:? at:?]",
         "_putLoaded": "[arg0 put:? at:?]",
         // A call's double result in d0: an indirect call proves nothing.
         "_putCall": "[arg0 put:? at:?]",
         // A callee whose body writes no v register leaves nothing there.
         "_takeAfterIntCall": "[arg0 take:3 and:4]",
-        "_takeInts": optimized ? "[? take:3 and:4]" : "[arg0 take:3 and:4]",
+        "_takeInts": "[arg0 take:3 and:4]",
         // A double computed in a branch before the send's block is not
         // left for the send.
         "_takeAfterBranch": "[arg0 take:3 and:4]",
@@ -56,7 +56,7 @@ func anUntypedSendPassingAFloatDeclinesItsArgumentsIfPresent(path: String) async
     // declines. It read `put:7 at:?` at -O2. `takeInts` sets up both of its
     // registers, so a float in d0 would make one of those writes dead, and
     // it keeps `take:3 and:4`.
-    expected["_putPassed"] = optimized ? "[? put:? at:?]" : "[arg0 put:? at:?]"
+    expected["_putPassed"] = "[arg0 put:? at:?]"
     for (name, send) in expected.sorted(by: { $0.key < $1.key }) {
         guard let function = functions.first(where: { $0.displayName == name }) else {
             Issue.record("no \(name) in \(path)")

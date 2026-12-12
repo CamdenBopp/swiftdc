@@ -1154,6 +1154,8 @@ public struct Disassembler: Sendable {
         let importStubs = CodeSection.importStubRanges(of: machO)
         let isImportStub = { (target: UInt64) in importStubs.contains { $0.contains(target) } }
         let isStackProbe = stackProbeRecognizer(in: machO, importStubs: importStubs)
+        let messageSends = messageSendTargets(in: machO, importedFunctions: importedFunctions)
+        let isMessageSend = { (target: UInt64) in messageSends.contains(target) }
         var swiftTargets = Set(labelByAddress.compactMap { address, symbol in
             Self.isSwiftMangled(symbol) ? address : nil
         })
@@ -1202,7 +1204,8 @@ public struct Disassembler: Sendable {
                 }
                 registerSummaries[boundaries[index]] = CalleeRegisterSummary.of(
                     Self.withJumpTables(function, machO: machO, ranges: fileRanges),
-                    calleeArity: arity, isFunction: isFunction, isImportStub: isImportStub, isStackProbe: isStackProbe)
+                    calleeArity: arity, isFunction: isFunction, isImportStub: isImportStub, isStackProbe: isStackProbe,
+                    isMessageSend: isMessageSend)
             }
         }
         // Reads first: whether a callee uses the caller's x29 is part of
@@ -1215,7 +1218,7 @@ public struct Disassembler: Sendable {
                     labelByAddress: labelByAddress, foldedByAddress: foldedByAddress,
                     metadataNames: metadataNames, objcIndex: objcIndex, in: machO)
                 return CalleeRegisterSummary.of(Self.withJumpTables(function, machO: machO, ranges: fileRanges),
-                    calleeEffects: effects, calleeArity: arity, isFunction: isFunction, isImportStub: isImportStub, isStackProbe: isStackProbe)
+                    calleeEffects: effects, calleeArity: arity, isFunction: isFunction, isImportStub: isImportStub, isStackProbe: isStackProbe, isMessageSend: isMessageSend)
             }
         }
         CalleeRegisterSummary.closeOverReads(&registerSummaries, takesAsyncContext: { target in
@@ -1717,6 +1720,8 @@ public struct Disassembler: Sendable {
         let isImportStub = { (target: UInt64) in importStubs.contains { $0.contains(target) } }
         let isStackProbe = stackProbeRecognizer(in: machO, importStubs: importStubs)
         let importedFunctions = resolver.importedStubFunctions
+        let messageSends = messageSendTargets(in: machO, importedFunctions: importedFunctions)
+        let isMessageSend = { (target: UInt64) in messageSends.contains(target) }
         var summaryArities: [UInt64: Int?] = [:]
         let arity = { target in
             if let cached = summaryArities[target] { return cached }
@@ -1761,7 +1766,8 @@ public struct Disassembler: Sendable {
                 indirectResultUses[function.startAddress] = Self.indirectResultUse(of: function)
                 if let summary = CalleeRegisterSummary.of(
                     Self.withJumpTables(function, machO: machO, ranges: resolver.fileRanges),
-                    calleeArity: arity, isFunction: isFunction, isImportStub: isImportStub, isStackProbe: isStackProbe) {
+                    calleeArity: arity, isFunction: isFunction, isImportStub: isImportStub, isStackProbe: isStackProbe,
+                    isMessageSend: isMessageSend) {
                     summaries[function.startAddress] = summary
                 }
             }
@@ -1788,7 +1794,7 @@ public struct Disassembler: Sendable {
                 decodedCallees += 1
                 calleeBodies.insert(target)
                 guard let callee = calleeBody(at: target, instructions: instructions), let summary = Probe.muted({
-                    CalleeRegisterSummary.of(callee, calleeArity: arity, isFunction: isFunction, isImportStub: isImportStub, isStackProbe: isStackProbe)
+                    CalleeRegisterSummary.of(callee, calleeArity: arity, isFunction: isFunction, isImportStub: isImportStub, isStackProbe: isStackProbe, isMessageSend: isMessageSend)
                 }) else { continue }
                 summaries[target] = summary
                 next.formUnion(summary.callees.filter { summaries[$0] == nil && boundaries.contains($0) })
@@ -1800,7 +1806,7 @@ public struct Disassembler: Sendable {
             body(at: start).flatMap { function in
                 Probe.muted {
                     CalleeRegisterSummary.of(function, calleeEffects: effects, calleeArity: arity,
-                        isFunction: isFunction, isImportStub: isImportStub, isStackProbe: isStackProbe)
+                        isFunction: isFunction, isImportStub: isImportStub, isStackProbe: isStackProbe, isMessageSend: isMessageSend)
                 }
             }
         }
@@ -2052,6 +2058,8 @@ public struct Disassembler: Sendable {
                 let importStubs = CodeSection.importStubRanges(of: machO)
                 let isImportStub = { (target: UInt64) in importStubs.contains { $0.contains(target) } }
                 let isStackProbe = stackProbeRecognizer(in: machO, importStubs: importStubs)
+                let messageSends = messageSendTargets(in: machO, importedFunctions: resolver.importedStubFunctions)
+                let isMessageSend = { (target: UInt64) in messageSends.contains(target) }
                 var summaryArities: [UInt64: Int?] = [:]
                 let arity = { target in
                     if let cached = summaryArities[target] { return cached }
@@ -2070,7 +2078,7 @@ public struct Disassembler: Sendable {
                 )
                 var summaries = Dictionary(
                     bodies.keys.sorted().compactMap { start in
-                        bodies[start].flatMap { CalleeRegisterSummary.of($0, calleeArity: arity, isFunction: isFunction, isImportStub: isImportStub, isStackProbe: isStackProbe) }
+                        bodies[start].flatMap { CalleeRegisterSummary.of($0, calleeArity: arity, isFunction: isFunction, isImportStub: isImportStub, isStackProbe: isStackProbe, isMessageSend: isMessageSend) }
                             .map { (start, $0) }
                     },
                     uniquingKeysWith: { a, _ in a }
@@ -2109,7 +2117,7 @@ public struct Disassembler: Sendable {
                             machO: machO, ranges: resolver.fileRanges)
                         bodies[target] = body
                         guard let summary = Probe.muted({
-                            CalleeRegisterSummary.of(body, calleeArity: arity, isFunction: isFunction, isImportStub: isImportStub, isStackProbe: isStackProbe)
+                            CalleeRegisterSummary.of(body, calleeArity: arity, isFunction: isFunction, isImportStub: isImportStub, isStackProbe: isStackProbe, isMessageSend: isMessageSend)
                         }) else { continue }
                         summaries[target] = summary
                         next.formUnion(summary.callees.filter { summaries[$0] == nil && boundaries.contains($0) })
@@ -2121,7 +2129,7 @@ public struct Disassembler: Sendable {
                     bodies[start].flatMap { function in
                         Probe.muted {
                             CalleeRegisterSummary.of(function, calleeEffects: effects, calleeArity: arity,
-                                isFunction: isFunction, isImportStub: isImportStub, isStackProbe: isStackProbe)
+                                isFunction: isFunction, isImportStub: isImportStub, isStackProbe: isStackProbe, isMessageSend: isMessageSend)
                         }
                     }
                 }
@@ -4085,6 +4093,25 @@ public struct Disassembler: Sendable {
     private static func stripLeadingUnderscore(_ symbol: String) -> String {
         symbol.hasPrefix("_") ? String(symbol.dropFirst()) : symbol
     }
+
+    /// The call targets that are a message send testing the receiver in
+    /// x0: this image's selector stubs, and the symbol stub of libobjc's
+    /// `objc_msgSend`. By binding, never by a name alone. Not
+    /// `objc_msgSendSuper2`, whose x0 points at a receiver and class pair.
+    func messageSendTargets(
+        in machO: MachOFile, importedFunctions: [UInt64: ImportedFunctionReference]
+    ) -> Set<UInt64> {
+        var targets = Set(objcStubNames(in: machO).keys)
+        for (address, imported) in importedFunctions where Self.isMessenger(imported) { targets.insert(address) }
+        return targets
+    }
+
+    /// Whether an import is libobjc's plain messenger.
+    static func isMessenger(_ imported: ImportedFunctionReference) -> Bool {
+        imported.rawSymbol == "_objc_msgSend" && objcRuntimeLibraries.contains(imported.libraryName)
+    }
+
+    static let objcRuntimeLibraries: Set<String> = ["/usr/lib/libobjc.A.dylib", "/usr/lib/libobjc.dylib"]
 
     /// `stub address → objc_msgSend$selector` for this image's selector stubs.
     func objcStubNames(in machO: MachOFile) -> [UInt64: String] {

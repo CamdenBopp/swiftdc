@@ -22,8 +22,8 @@ import Foundation
         try #require(functions.first { $0.displayName == name }, "\(functions.map(\.displayName))").renderStructured()
             .components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
     }
-    #expect(try body("_viaStub").contains("let r0 = [? ping:1]"))
-    #expect(try body("_other").contains("let r0 = [? pong]"))
+    #expect(try body("_viaStub").contains("let r0 = [arg0 ping:1]"))
+    #expect(try body("_other").contains("let r0 = [arg0 pong]"))
     for caller in ["_callsPutsSlotStub", "_callsOtherDiscriminatorStub", "_callsSwappedStub"] {
         let lines = try body(caller)
         #expect(lines.contains { $0.hasPrefix("sub_") }, "\(lines)")
