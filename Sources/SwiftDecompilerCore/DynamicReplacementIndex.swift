@@ -1,0 +1,142 @@
+import Foundation
+import MachOKit
+
+/// One dynamic replacement the image registers when it loads: a
+/// `DynamicReplacementDescriptor` (swift/include/swift/ABI/Metadata.h).
+struct DynamicReplacementRecord: Equatable, Sendable {
+    /// The replaced function's key, or the pointer slot that holds its
+    /// address when `keyIsIndirect`.
+    let key: UInt64
+    let keyIsIndirect: Bool
+    /// The replacement's code. For an async or coroutine key this is a
+    /// function pointer record, which no function starts at.
+    let function: UInt64
+    /// The replacement's own link entry, which its thunk asks
+    /// `swift_getOrigOfReplaceable` about.
+    let chainEntry: UInt64
+    let flags: UInt32
+}
+
+/// The `__swift5_replace` section: `@_dynamicReplacement(for:)` is in no
+/// symbol, so these records are the only statement of which declaration
+/// a replacement replaces.
+enum DynamicReplacementRecords {
+    static let sectionName = "__swift5_replace"
+    /// `AutomaticDynamicReplacements`: flags, scope count, then a
+    /// relative scope pointer and flags for each scope.
+    static let listHeaderBytes: UInt64 = 8, listEntryBytes: UInt64 = 8
+    /// `DynamicReplacementScope`: flags, count, then the descriptors.
+    static let scopeHeaderBytes: UInt64 = 8, descriptorBytes: UInt64 = 16
+    /// More descriptors than this in one scope is no real image: the
+    /// count is a word of something else, and nothing is claimed.
+    static let maximumDescriptorsPerScope: UInt32 = 1 << 20
+    static let indirectBit: UInt32 = 1
+
+    /// Every record the section's one list reaches, as the runtime walks
+    /// it (`addImageDynamicReplacementBlockCallback` reads a single list
+    /// at the section's start). Nil where a count runs past the section
+    /// or a word cannot be read: a malformed list claims nothing.
+    static func records(
+        sectionStart: UInt64, sectionSize: UInt64, word: (UInt64) -> UInt32?
+    ) -> [DynamicReplacementRecord]? {
+        guard sectionSize >= listHeaderBytes, let scopeCount = word(sectionStart &+ 4),
+              UInt64(scopeCount) <= (sectionSize - listHeaderBytes) / listEntryBytes
+        else { return nil }
+        func target(of field: UInt64, clearing mask: UInt32 = 0) -> UInt64? {
+            guard let raw = word(field) else { return nil }
+            return field &+ UInt64(bitPattern: Int64(Int32(bitPattern: raw & ~mask)))
+        }
+        var records: [DynamicReplacementRecord] = []
+        for scopeIndex in 0 ..< UInt64(scopeCount) {
+            guard let scope = target(of: sectionStart &+ listHeaderBytes &+ scopeIndex &* listEntryBytes),
+                  let count = word(scope &+ 4), count <= maximumDescriptorsPerScope
+            else { return nil }
+            for index in 0 ..< UInt64(count) {
+                let descriptor = scope &+ scopeHeaderBytes &+ index &* descriptorBytes
+                guard let rawKey = word(descriptor), let key = target(of: descriptor, clearing: indirectBit),
+                      let function = target(of: descriptor &+ 4), let chainEntry = target(of: descriptor &+ 8),
+                      let flags = word(descriptor &+ 12)
+                else { return nil }
+                records.append(DynamicReplacementRecord(
+                    key: key, keyIsIndirect: rawKey & indirectBit != 0, function: function,
+                    chainEntry: chainEntry, flags: flags))
+            }
+        }
+        return records
+    }
+
+    static let keyPrefix = "dynamically replaceable key for "
+
+    /// The declaration a key symbol stands for, by its demangling. Nil
+    /// for any symbol that is no replacement key.
+    static func declaration(ofKeySymbol symbol: String, demangle: (String) -> String?) -> String? {
+        guard symbol.hasSuffix("Tx"), let demangled = demangle(symbol), demangled.hasPrefix(keyPrefix)
+        else { return nil }
+        return String(demangled.dropFirst(keyPrefix.count))
+    }
+
+    /// Replacement code address → the declaration it replaces. An address
+    /// two records claim for different declarations, or with a key that
+    /// has no name, has none.
+    static func declarations(
+        of records: [DynamicReplacementRecord], keyDeclaration: (DynamicReplacementRecord) -> String?
+    ) -> [UInt64: String] {
+        var named: [UInt64: String] = [:]
+        var declined: Set<UInt64> = []
+        for record in records {
+            guard let declaration = keyDeclaration(record) else {
+                declined.insert(record.function)
+                continue
+            }
+            if let earlier = named[record.function], earlier != declaration { declined.insert(record.function) }
+            named[record.function] = declaration
+        }
+        for function in declined { named[function] = nil }
+        return named
+    }
+
+    /// The key symbols this image defines, by address.
+    static func keySymbols(in machO: MachOFile) -> [UInt64: String] {
+        unambiguous(machO.symbols.lazy.filter { $0.name.hasSuffix("Tx") }.compactMap { symbol in
+            Disassembler.sectionAddress(of: symbol).map { (address: $0, name: symbol.name) }
+        })
+    }
+
+    /// One name for each address. An address two names share has neither.
+    static func unambiguous(_ symbols: some Sequence<(address: UInt64, name: String)>) -> [UInt64: String] {
+        var names: [UInt64: Set<String>] = [:]
+        for symbol in symbols { names[symbol.address, default: []].insert(symbol.name) }
+        return names.compactMapValues { $0.count == 1 ? $0.first : nil }
+    }
+
+    static let wordBytes: UInt64 = 4
+
+    /// Whether the four bytes at `address` lie inside a `__TEXT` section,
+    /// which the loader never fixes up: the records and their scopes are
+    /// relative words there. A word of any other segment may be a
+    /// pointer the loader rewrites, and is not read.
+    static func isTextWord(
+        _ address: UInt64, sections: some Sequence<(segment: String, address: UInt64, size: UInt64)>
+    ) -> Bool {
+        sections.contains {
+            $0.segment == "__TEXT" && $0.address <= address && $0.size >= wordBytes
+                && address - $0.address <= $0.size - wordBytes
+        }
+    }
+}
+
+/// An image's replacement records, read on the first lookup and shared
+/// by every copy of the resolver.
+final class DynamicReplacementIndex: @unchecked Sendable {
+    private let lock = NSLock()
+    private var declarations: [UInt64: String]?
+
+    func replacedDeclaration(
+        by function: UInt64, in machO: MachOFile, build: () -> [UInt64: String]
+    ) -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        if declarations == nil { declarations = build() }
+        return declarations?[function]
+    }
+}

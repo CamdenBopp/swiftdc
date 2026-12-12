@@ -561,6 +561,10 @@ public struct DisassembledFunction: Sendable {
     /// signature says so (`CalleeRegisterSummary.callerProvenResults`). Set by
     /// analysis; every rebuild carries it.
     var callerProvenResult = false
+    /// The declaration this function is the dynamic replacement for, by
+    /// the image's replacement records (`DynamicReplacementRecords`). Set
+    /// by analysis; `@_dynamicReplacement(for:)` is in no symbol.
+    var replacedDeclaration: String?
 
     /// Legacy/manual functions safely recover their graph on demand without
     /// changing the public initializer or introducing mutable shared storage.
@@ -622,6 +626,7 @@ public struct DisassembledFunction: Sendable {
             switchTargets: switchTargets, semanticName: semanticName, boundary: boundary
         )
         result.callerProvenResult = callerProvenResult
+        result.replacedDeclaration = replacedDeclaration
         return result
     }
 
@@ -636,6 +641,7 @@ public struct DisassembledFunction: Sendable {
             switchTargets: switchTargets, semanticName: semanticName, boundary: boundary, retainedCFG: retainedCFG
         )
         result.callerProvenResult = callerProvenResult
+        result.replacedDeclaration = replacedDeclaration
         retainedCFG?.observeUse(of: result, consumer: "instruction-payload-copy")
         return result
     }
@@ -650,6 +656,7 @@ public struct DisassembledFunction: Sendable {
             switchTargets: switchTargets, semanticName: semanticName, boundary: boundary, retainedCFG: cfg
         )
         result.callerProvenResult = callerProvenResult
+        result.replacedDeclaration = replacedDeclaration
         return result
     }
 
@@ -662,6 +669,7 @@ public struct DisassembledFunction: Sendable {
             switchTargets: tables, semanticName: semanticName, boundary: boundary
         )
         result.callerProvenResult = callerProvenResult
+        result.replacedDeclaration = replacedDeclaration
         return result
     }
 
@@ -775,7 +783,12 @@ public struct DisassembledFunction: Sendable {
 
     /// The one comment line under the header: the async chain's, or the
     /// specialized argument list's.
-    func headerNoteLine() -> String? { asyncHeaderLine() ?? specializedLayoutLine() }
+    func headerNoteLine() -> String? { asyncHeaderLine() ?? replacementLine() ?? specializedLayoutLine() }
+
+    /// For a dynamic replacement: the declaration it replaces.
+    func replacementLine() -> String? {
+        replacedDeclaration.map { "// replaces \($0)  [dynamic replacement record]" }
+    }
 
     /// Render this function as annotated assembly text.
     /// The body of a function boundary with no instruction in its span: a
@@ -2797,6 +2810,7 @@ public struct Disassembler: Sendable {
             callerProvenResult: callerProvenResult
         )
         enriched.callerProvenResult = callerProvenResult != nil
+        enriched.replacedDeclaration = context.resolver.replacedDeclaration(by: function.startAddress)
         return enriched
     }
 
@@ -6375,6 +6389,45 @@ public struct Disassembler: Sendable {
         /// names, shared by every copy of this resolver.
         let asyncRecordSymbols = AsyncRecordSymbols()
         let dataSymbolNames = DataSymbolNames()
+        let dynamicReplacements = DynamicReplacementIndex()
+
+        /// Four bytes of a `__TEXT` section (`DynamicReplacementRecords.isTextWord`).
+        func textWord(at address: UInt64) -> UInt32? {
+            let width = Int(DynamicReplacementRecords.wordBytes)
+            guard DynamicReplacementRecords.isTextWord(address, sections: machO.sections.lazy.map {
+                (segment: $0.segmentName, address: UInt64($0.address), size: UInt64($0.size))
+            }), let offset = machO.fileOffset(of: address),
+            let bytes: [UInt8] = try? machO.readElements(offset: Int(offset), numberOfElements: width),
+            bytes.count == width
+            else { return nil }
+            return bytes.enumerated().reduce(UInt32(0)) { $0 | (UInt32($1.element) << (8 * UInt32($1.offset))) }
+        }
+
+        /// The declaration the function at `address` replaces, where the
+        /// image's replacement records name one. A key is named by the
+        /// symbol at its address, or by the import its pointer slot binds.
+        func replacedDeclaration(by address: UInt64) -> String? {
+            dynamicReplacements.replacedDeclaration(by: address, in: machO) {
+                guard let section = machO.sections.first(where: {
+                    $0.sectionName == DynamicReplacementRecords.sectionName && $0.size > 0
+                }), let records = DynamicReplacementRecords.records(
+                    sectionStart: UInt64(section.address), sectionSize: UInt64(section.size),
+                    word: { textWord(at: $0) })
+                else { return [:] }
+                let local = DynamicReplacementRecords.keySymbols(in: machO)
+                return DynamicReplacementRecords.declarations(of: records) { record in
+                    let symbol: String?
+                    if record.keyIsIndirect {
+                        symbol = boundSymbol(at: record.key) ?? pointerTarget(at: record.key).flatMap { local[$0] }
+                    } else {
+                        symbol = local[record.key]
+                    }
+                    return symbol.flatMap {
+                        DynamicReplacementRecords.declaration(ofKeySymbol: $0) { self.demangleSymbol($0) }
+                    }
+                }
+            }
+        }
 
         func withSwiftErrorBodyProofs(_ facts: [UInt64: CalleeRegisterFacts]) -> Self {
             var resolver = self

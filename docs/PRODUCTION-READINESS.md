@@ -1748,6 +1748,36 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-12: sprint 225 in part, a dynamic replacement names what it replaces
+
+**FIXED** (this commit). Completeness. dynreplprovider.swift's
+`@_dynamicReplacement(for: value(_:)) public func replacedValue` rendered
+as an ordinary function: the attribute is in no symbol, and no view
+said which declaration it replaces.
+
+The image's `__swift5_replace` section says so: a list of scopes, each
+with descriptors of four relative words (the replaced function's key,
+the replacement's code, its link entry, flags;
+`DynamicReplacementDescriptor` in swift/include/swift/ABI/Metadata.h).
+`DynamicReplacementRecords` reads them as the runtime does, and the
+function a code pointer names gets `// replaces F  [dynamic replacement
+record]` under its header. F is the demangled key symbol: the import a
+pointer slot binds (another image) or the symbol at the key (the same
+image). Declined: a count past the section, an unreadable word, a word
+outside `__TEXT`, a key with no key symbol, two records that disagree.
+
+Blast radius against 65cb4894: 6 added lines in each of the structured,
+pseudo and listing views, in libDynReplProvider and the new
+libDynReplSame at -O and -Onone, all the note. JSON unchanged. Cost
++0.06% instructions, -0.27% footprint over 5,588 renders.
+
+Verified: DynamicReplacementRecordTests, 7 tests. 19 mutations killed
+(mut37): the indirect bit, key direct or indirect, each bound, each
+pointer field, the key symbol tests, disagreement and unnamed records,
+the segment and width checks, the analysis hook, the note, and each of
+the two key naming paths. "The header size is not checked" died by a
+trap, not an expectation. Suite 3,103 passed.
+
 ## 2026-12-12: a send's receiver in a C function with no signature
 
 **FIXED** (65cb4894). Completeness, `signatureless-c-send-receiver-unknown`.
