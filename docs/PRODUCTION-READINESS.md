@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-12: a send's receiver in a C function with no signature
 
-**FIXED** (this commit). Completeness, `signatureless-c-send-receiver-unknown`.
+**FIXED** (65cb4894). Completeness, `signatureless-c-send-receiver-unknown`.
 selxrefs.m's `long viaStub(SX *o) { return [o ping:1] + 2; }` at -O1 is
 `mov w2, #1; bl _objc_msgSend$ping:` and rendered `[? ping:1]`.
 
