@@ -1760,6 +1760,18 @@ replacement fixture images, none in the text views. Cost +0.01%
 instructions, +1.52% footprint in total over 5,588 renders, with no
 input over its budget.
 
+The footprint figure is measurement variation, not this change
+(checked 2026-12-12). 27 renders gained more than 5 MB and none lost
+that much, and they include listing views, which the commit does not
+touch. Each had been cached about 50 MB low by the two runs before:
+`disasm goProgram --json` read 305 MB against babb831c, 256 and 250 MB
+in the next two runs, and 301 MB here. One binary measured twice on one
+input gave 138 and 109 MB (65cb4894, the libSwiftParserDiagnostics
+listing). Six back-to-back runs of goProgram `--json` gave 304 to 306 MB
+with d536f8c9 and 260 to 305 MB with 8ed6fe95. The total is within 0.5%
+of the babb831c run's 50,035 MB. What puts a run in the low mode is not
+known.
+
 Verified: aReplacementSaysWhichDeclarationItReplacesIfPresent, seen red
 with the field set to nil (mut38). Suite 3,103 passed.
 
