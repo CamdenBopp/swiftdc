@@ -1748,6 +1748,45 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-12: sprint 217, who refers to a string literal
+
+**FIXED in part** (this commit). Completeness. No `xrefs` mode answered
+who refers to a string. `xrefs --string <exact text>` reads the image's
+C string sections for the strings that are exactly the text (the same
+text at two addresses is two strings), the fixups for the data slots
+that hold one, and each function's tracer results for the sites: the
+address formed, the address in an argument register at a call or tail
+call, a load at the first byte, and a load of a holding slot. A
+`__cfstring` record whose third word is such a slot and whose length is
+the string's is a constant string object, and the sites that form its
+address or pass it are listed too.
+
+A text that is no string says so with the count of strings read and up
+to five strings that contain it; an image with no C string section says
+that instead.
+
+The object step was added after the first real run: Terminal.app
+(arm64e) `--string '%@'` listed one `__cfstring` slot and no use. With
+it: 27 sites pass the object to a call. 9.1 s, 61 MB.
+
+Blast radius against 45f35a74: 0 lines in every view (no render path
+changed). Cost +0.04% instructions, -0.14% footprint over 5,520 renders;
+libGenExUse.Osize `--structured` read +9.1% (4.1G to 4.5G), the same
+input family that read +3.2% in the previous run with no render change.
+
+Open (issues.md `string-xrefs-remainder`): Swift string literals, an
+address inside a string, a pointer loaded from a slot and then used.
+
+Verified: StringXrefsTests, 7 tests. 25 mutations killed (mut28, mut29):
+a store counted as a read, any slot reference counted as a load, prefix
+match, argument sites dropped (calls, tail calls, all), every rebased
+slot indexed, the containing list uncapped or repeating, sites, slots
+and objects of every string under each, the no-section message, any
+string's address kept, the three option checks, a slot at any word or
+below the section taken as an object, a record of any length, the
+length's low byte only, object sites dropped, an object argument listed
+as formed. Suite 3,075 passed.
+
 ## 2026-12-12: super sends in xrefs --selector
 
 **FIXED** (45f35a74). Completeness, from issues.md

@@ -52,6 +52,9 @@ struct XrefsCommand: AsyncParsableCommand {
     @Option(name: .long, help: "Objective-C selector to cross-reference, by its exact name (count:, setFrame:display:): lists the calls that send it through its selector stub or through objc_msgSend, and the loads of its selref.")
     var selector: String?
 
+    @Option(name: .long, help: "C string literal to cross-reference, by its exact text: lists where its address is formed, where it sits in an argument register at a call, where its bytes are read, and the data slots that hold its address.")
+    var string: String?
+
     @Option(name: .long, help: "Demangle preset: default, simplified, interface.")
     var demangle: DemanglePreset = .default
 
@@ -70,6 +73,10 @@ struct XrefsCommand: AsyncParsableCommand {
         if let selector, selector.allSatisfy(\.isWhitespace) { throw ValidationError("--selector needs a selector name.") }
         if selector != nil, function != nil || unreferenced || data != nil {
             throw ValidationError("--selector is its own query: pass it without --function, --data or --unreferenced.")
+        }
+        if string?.isEmpty == true { throw ValidationError("--string needs the text to match.") }
+        if string != nil, function != nil || unreferenced || data != nil || selector != nil {
+            throw ValidationError("--string is its own query: pass it without --function, --data, --selector or --unreferenced.")
         }
     }
 
@@ -92,8 +99,8 @@ struct XrefsCommand: AsyncParsableCommand {
             try emit(BinaryLoader.dyldCacheImagePaths(cachePath: cache).joined(separator: "\n"), to: output)
             return
         }
-        guard function != nil || unreferenced || data != nil || selector != nil else {
-            throw ValidationError("Pass --function <name>, --data <name> or --selector <name> to cross-reference, or --unreferenced.")
+        guard function != nil || unreferenced || data != nil || selector != nil || string != nil else {
+            throw ValidationError("Pass --function <name>, --data <name>, --selector <name> or --string <text> to cross-reference, or --unreferenced.")
         }
 
         let disassembler = Disassembler(preset: demangle)
@@ -128,6 +135,16 @@ struct XrefsCommand: AsyncParsableCommand {
                 SelectorCrossReferences.references(of: $0, index: index, selectors: [selector])
             }
             try emit(SelectorCrossReferences.render(needle: selector, index: index, functions: functions, json: json), to: output)
+            return
+        }
+        if let string {
+            // The C string sections are the oracle for which strings
+            // exist; only the matched strings' sites are kept.
+            let index = StringCrossReferences.index(of: string, in: machO, disassembler: disassembler)
+            let functions = index.strings.isEmpty ? [] : await disassembler.disassembleStreaming(machO: machO) {
+                StringCrossReferences.references(of: $0, index: index)
+            }
+            try emit(StringCrossReferences.render(needle: string, index: index, functions: functions, json: json), to: output)
             return
         }
         // One function at a time, keeping only its call sites: holding the

@@ -142,7 +142,7 @@ fixture scoring, manifest defaults and the Swift API.
 | `interface` | A full `.swiftinterface`-style view, more faithful than `dump` |
 | `objc` | Objective-C headers, and optionally method bodies |
 | `disasm` | Annotated ARM64, with `--cfg`, `--pseudo` and `--structured` views |
-| `xrefs` | Callers and callees of a function, from the recovered call graph; with `--data`, the functions that read, write or take the address of a global; with `--selector`, the calls that send an Objective-C selector and the loads of its selref |
+| `xrefs` | Callers and callees of a function, from the recovered call graph; with `--data`, the functions that read, write or take the address of a global; with `--selector`, the calls that send an Objective-C selector and the loads of its selref; with `--string`, the references to a C string literal |
 | `layout` | Byte offset to Swift stored property, per type |
 | `swift-version` | The Swift version that built the binary, when the binary carries evidence |
 | `devices` | Attached iPhones and iPads |
@@ -210,6 +210,7 @@ swiftdc xrefs App.app --function 'objc_msgSend$standardUserDefaults'
 swiftdc xrefs Binary --unreferenced                # nothing calls these statically
 swiftdc xrefs Binary --data gCounter               # who reads, writes or takes the address of a global
 swiftdc xrefs Binary --selector 'setFrame:display:' # who sends a selector, by stub or selref, and who only loads it
+swiftdc xrefs Binary --string 'usage: %s'           # who forms, passes or reads a C string literal, and which data slots hold it
 ```
 
 `-f` is short for `--function`, `-s` for `--sections` and `-t` for `--type`.
