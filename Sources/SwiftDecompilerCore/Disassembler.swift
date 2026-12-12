@@ -6196,11 +6196,21 @@ public struct Disassembler: Sendable {
     /// cache, a lazy token), has no name. Built on first use.
     final class DataSymbolNames: @unchecked Sendable {
         static let sections: Set<String> = ["__data", "__bss", "__common"]
+        static let replaceableVariablePrefix = "dynamically replaceable variable for "
 
         /// What a symbol in a data section is called as a variable, or
         /// nil where it is none.
         static func variableName(of symbol: String, demangle: (String) -> String?) -> String? {
             if symbol.hasPrefix("_$s") || symbol.hasPrefix("$s") {
+                // The link entry of a `dynamic` function (`…TX`): the
+                // storage `swift_getFunctionReplacement` and
+                // `swift_getOrigOfReplaceable` read the selected
+                // implementation from. It is named whole, as the
+                // demangler prints it: it is no variable of the source.
+                if symbol.hasSuffix("TX") {
+                    guard let demangled = demangle(symbol), demangled.hasPrefix(replaceableVariablePrefix) else { return nil }
+                    return demangled
+                }
                 guard symbol.hasSuffix("vp"), let demangled = demangle(symbol),
                       let separator = demangled.range(of: " : ")
                 else { return nil }

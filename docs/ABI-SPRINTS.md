@@ -319,7 +319,7 @@ target and ranked last.
 |---|---|---|---|---|---|
 | 222 | [A03-a](research/abi-sprints-2026-11-23/03-async-errors.md) | Admit one complete local caller activation | completeness | L | open |
 | 223 | [A03-b](research/abi-sprints-2026-11-23/03-async-errors.md) | Recover the first authentic closed scalar across a hop | completeness | M | open |
-| 224 | [U01-a](research/abi-sprints-2026-11-23/04-foreign-ownership.md) | Retain declared ABI while keeping replacement target effects open | completeness | M | open |
+| 224 | [U01-a](research/abi-sprints-2026-11-23/04-foreign-ownership.md) | Retain declared ABI while keeping replacement target effects open | completeness | M | fixed in part 2026-12-12 (fixed.md): the link entry (`…TX`) is named where `swift_getFunctionReplacement` and `swift_getOrigOfReplaceable` take it. The call through the lookup's result does not take the declared signature yet (issues.md `dynamic-replacement-call-signature`) |
 | 225 | [U01-b](research/abi-sprints-2026-11-23/04-foreign-ownership.md) | Identify previous implementation separately from original definition | completeness | M | open |
 | 226 | [U01-c](research/abi-sprints-2026-11-23/04-foreign-ownership.md) | Preserve async replacement descriptor association | completeness | M | open |
 | 227 | [U01-d](research/abi-sprints-2026-11-23/04-foreign-ownership.md) | Preserve coroutine replacement's distinct descriptor category | completeness | M | open |

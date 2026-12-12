@@ -2486,6 +2486,13 @@ xcrun swiftc -O -parse-as-library -emit-library setcount.swift -module-name SetC
 xcrun swiftc -Osize -parse-as-library -emit-library setcount.swift -module-name SetCount -o libSetCount.Osize.dylib
 xcrun swiftc -Onone -parse-as-library -emit-library setcount.swift -module-name SetCount -o libSetCount.Onone.dylib
 
+echo "==> a dynamic function's link entry, read by its lookup and by a replacement in another image (dynreplbase.swift, dynreplprovider.swift, -O and -Onone)"
+for level in O Onone; do
+    $SWIFTC -parse-as-library -$level -emit-library -emit-module -module-name DynReplBase dynreplbase.swift -o libDynReplBase.$level.dylib
+    $SWIFTC -parse-as-library -$level -emit-library -module-name DynReplProvider dynreplprovider.swift -I . -L . -lDynReplBase.$level -o libDynReplProvider.$level.dylib
+    rm -f DynReplBase.swiftmodule DynReplBase.swiftdoc DynReplBase.swiftsourceinfo DynReplBase.abi.json
+done
+
 echo "==> a C string referred to by address, as a call argument, by a byte read, through a data slot and through a constant string object, with look-alikes that are other strings (strxrefs.c, strxrefsobjc.m, strxrefsraw.s, -O1)"
 $CLANG -arch arm64 -mmacosx-version-min=15.0 -O1 -dynamiclib strxrefs.c strxrefsobjc.m strxrefsraw.s -framework CoreFoundation -o libStrXrefs.dylib
 

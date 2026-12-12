@@ -1748,6 +1748,34 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-12: sprint 224 in part, a dynamic function's link entry is named
+
+**FIXED in part** (this commit). Completeness. A `dynamic` function's
+entry asks the runtime for a replacement through its link entry, the
+symbol `…TX`, and a replacement's thunk asks for the implementation it
+replaced through its own. Both passed it as a bare address:
+`swift_getFunctionReplacement(0x8000, Base.value(Swift.Int) -> Swift.Int)`,
+`indirect_jump(swift_getOrigOfReplaceable(0x8000))`.
+
+`DataSymbolNames.variableName` now names a `…TX` symbol that demangles as
+"dynamically replaceable variable for …" by that whole text. Nothing
+about the target changes: the jump and the call through the lookup's
+result stay indirect, and the original body is still only the arm with no
+replacement.
+
+Blast radius against f783b3aa, 34 structured lines in 7 files, every one
+the address becoming the name: the new fixture's four images and
+libDynamicReplace at -O, -Osize and -Onone. Cost -0.01% instructions,
++0.31% footprint over 5,572 renders.
+
+Open: issues.md `dynamic-replacement-call-signature`; sprints 225 to 227.
+
+Verified: DynamicReplacementLinkEntryTests, 3 tests. Mutations (mut33):
+the branch removed and the name-prefix check removed were each seen red.
+Taking the replacement key (`…Tx`) for a link entry survived: the prefix
+check rejects it, so the suffix test only saves demangling every symbol.
+Suite 3,090 passed.
+
 ## 2026-12-12: sprint 221, the count of a native Set parameter
 
 **FIXED in part** (f783b3aa). Completeness. `setCountPlus(_ s:
