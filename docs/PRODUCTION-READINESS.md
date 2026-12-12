@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-11: sprint 212, a caller's abort of a coroutine access
 
-**FIXED** (this commit). `bumpThrowing(_:)` (Fixtures/Sample/cororesume.swift,
+**FIXED** (fd42f012). `bumpThrowing(_:)` (Fixtures/Sample/cororesume.swift,
 `try mayThrow(&cell.value)`) ends its access twice: with a false abort
 flag where `mayThrow` returned, and with `mov w1, #1` on the arm the
 error test selects (IRGen's `abort_apply`). The second rendered
