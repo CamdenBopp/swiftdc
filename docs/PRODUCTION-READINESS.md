@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-12: sprint 225 in part, a dynamic replacement names what it replaces
 
-**FIXED** (this commit). Completeness. dynreplprovider.swift's
+**FIXED** (8ed6fe95). Completeness. dynreplprovider.swift's
 `@_dynamicReplacement(for: value(_:)) public func replacedValue` rendered
 as an ordinary function: the attribute is in no symbol, and no view
 said which declaration it replaces.
