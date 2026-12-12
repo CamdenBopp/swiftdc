@@ -20,7 +20,7 @@ private func text(_ name: String, in image: String) async throws -> String? {
 @Test(arguments: ["libNarrowPass.O0.dylib", "libNarrowPass.dylib"])
 func aSignaturelessArgumentPassesItsLowBitsIfPresent(image: String) async throws {
     guard let lj = try await text("_lj", in: image) else { return }
-    #expect(lj.contains("longjmp(0x8000, ((arg0 << 32) >>ˢ 32))"), "\(lj)")
+    #expect(lj.contains("longjmp(&jb, ((arg0 << 32) >>ˢ 32))"), "\(lj)")
     let sum = try #require(try await text("_closeSum", in: image))
     #expect(sum.contains(image.contains("O0")
         ? "close((((arg0 + arg1) << 32) >>ˢ 32))"

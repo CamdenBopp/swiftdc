@@ -6183,6 +6183,62 @@ public struct Disassembler: Sendable {
         }
     }
 
+    /// The image's defined global variables by address: the one symbol
+    /// at an address in a variable section (`__data`, `__bss`,
+    /// `__common`). A C symbol is named without
+    /// its underscore; a Swift symbol only when it is a global variable
+    /// (`…vp`), by its demangled name without the type. An address two
+    /// symbols share, or whose symbol is anything else (metadata, a
+    /// cache, a lazy token), has no name. Built on first use.
+    final class DataSymbolNames: @unchecked Sendable {
+        static let sections: Set<String> = ["__data", "__bss", "__common"]
+
+        /// What a symbol in a data section is called as a variable, or
+        /// nil where it is none.
+        static func variableName(of symbol: String, demangle: (String) -> String?) -> String? {
+            if symbol.hasPrefix("_$s") || symbol.hasPrefix("$s") {
+                guard symbol.hasSuffix("vp"), let demangled = demangle(symbol),
+                      let separator = demangled.range(of: " : ")
+                else { return nil }
+                return String(demangled[..<separator.lowerBound])
+            }
+            // A compiler or linker label is no variable of the program.
+            guard symbol.hasPrefix("_"), !symbol.hasPrefix("__"), symbol.count > 1,
+                  !symbol.contains("."), !symbol.contains("$")
+            else { return nil }
+            return String(symbol.dropFirst())
+        }
+
+        private let lock = NSLock()
+        private var names: [UInt64: String]?
+
+        func name(at address: UInt64, in machO: MachOFile, demangle: (String) -> String?) -> String? {
+            lock.lock()
+            defer { lock.unlock() }
+            if names == nil {
+                var ranges: [Range<UInt64>] = []
+                for section in machO.sections where Self.sections.contains(section.sectionName) {
+                    ranges.append(UInt64(section.address) ..< UInt64(section.address) + UInt64(section.size))
+                }
+                var symbols: [UInt64: Set<String>] = [:]
+                for symbol in machO.symbols {
+                    guard let named = Disassembler.sectionAddress(of: symbol),
+                          ranges.contains(where: { $0.contains(named) })
+                    else { continue }
+                    symbols[named, default: []].insert(symbol.name)
+                }
+                var built: [UInt64: String] = [:]
+                for (address, all) in symbols where all.count == 1 {
+                    if let symbol = all.first, let name = Self.variableName(of: symbol, demangle: demangle) {
+                        built[address] = name
+                    }
+                }
+                names = built
+            }
+            return names?[address]
+        }
+    }
+
     /// Resolves a target address to a display name: a known function/descriptor,
     /// a C-string literal (quoted, only inside cstring sections), or a demangled
     /// Swift mangled-name string. Never guesses at arbitrary data.
@@ -6271,6 +6327,7 @@ public struct Disassembler: Sendable {
         /// What the image's own symbols say of each address a symbol
         /// names, shared by every copy of this resolver.
         let asyncRecordSymbols = AsyncRecordSymbols()
+        let dataSymbolNames = DataSymbolNames()
 
         func withSwiftErrorBodyProofs(_ facts: [UInt64: CalleeRegisterFacts]) -> Self {
             var resolver = self
@@ -6836,6 +6893,13 @@ public struct Disassembler: Sendable {
                 else { return nil }
                 return (target, bytes)
             }
+        }
+
+        /// The global variable whose storage starts at `address`
+        /// (`DataSymbolNames`). The name is the storage's, never its
+        /// contents: a writable global holds whatever was last stored.
+        func dataSymbolName(at address: UInt64) -> String? {
+            dataSymbolNames.name(at: address, in: machO) { self.demangleSymbol($0) }
         }
 
         func asyncFunctionPointerTarget(at address: UInt64) -> UInt64? {
@@ -13897,7 +13961,8 @@ public struct Disassembler: Sendable {
             // No facts is still an observed unknown result, not an absent exit.
             // Do not run unrelated enrichment when only this contract is known:
             // the exit, and the stores no other fact describes, are all added.
-            let stores = Self.leafMemoryWrites(function, analysis: analysis, blocks: cfg.basicBlocks(of: function, consumer: "writeback"))
+            let stores = Self.leafMemoryWrites(function, analysis: analysis, blocks: cfg.basicBlocks(of: function, consumer: "writeback"),
+                                               dataSymbol: resolver.dataSymbolName)
             guard function.hasProvenMachineValueReturn || !stores.isEmpty else {
                 return function.retainingCFG(cfg)
             }
@@ -16566,6 +16631,7 @@ public struct Disassembler: Sendable {
         func renderAddress(_ address: UInt64) -> String {
             resolver.name(at: address) ?? objcIndex?.classObjectNames[address]
                 ?? asyncFunctionPointerName(at: address) ?? globalBlockName(at: address)
+                ?? resolver.dataSymbolName(at: address).map { "&" + $0 }
                 ?? "0x" + String(address, radix: 16)
         }
         /// `block(<invoke>)` for the address of a global block literal the
@@ -19348,7 +19414,15 @@ public struct Disassembler: Sendable {
                 }
                 return register
             }
-            var base = rendered(write.base, register: write.baseRegister)
+            // A constant base that is a variable's address stays a number
+            // when the store lands elsewhere (`globalStoreAddress` names
+            // the exact case): `&gCounter + 0x10` is `gPair[1]`.
+            var base: String
+            if case .address(let constant) = write.base, resolver.dataSymbolName(at: constant) != nil {
+                base = "0x" + String(constant, radix: 16)
+            } else {
+                base = rendered(write.base, register: write.baseRegister)
+            }
             if let register = write.indexRegister {
                 let index = rendered(write.index, register: register)
                 base += write.indexShift == 0 ? " + \(index)" : " + (\(index) << \(write.indexShift))"
@@ -19375,8 +19449,9 @@ public struct Disassembler: Sendable {
                     }
                     return (path, rendered(value, register: register))
                 }
-                let address = offset == 0 ? base
-                    : offset > 0 ? "\(base) + 0x\(String(offset, radix: 16))" : "\(base) - 0x\(String(-offset, radix: 16))"
+                let address = Self.globalStoreAddress(of: write, offset: offset, dataSymbol: resolver.dataSymbolName)
+                    ?? (offset == 0 ? base
+                    : offset > 0 ? "\(base) + 0x\(String(offset, radix: 16))" : "\(base) - 0x\(String(-offset, radix: 16))")
                 return ("mem\(write.bytes * 8)[\(address)]", rendered(value, register: register, stored: true))
             })
         }
@@ -20386,8 +20461,20 @@ public struct Disassembler: Sendable {
     /// store's level recorded. With no calls there is no call result to
     /// spell: a value is a constant, an argument, an address or, unproven,
     /// the instruction's register.
+    /// `&name` for a store whose address is exactly a global variable's:
+    /// a constant base, no index, and the base plus the displacement
+    /// landing on the variable's first byte. An address inside a
+    /// variable, or past one, keeps its numbers: `&gCounter + 0x20` would
+    /// name a variable the store does not touch.
+    static func globalStoreAddress(of write: MemoryWrite, offset: Int64, dataSymbol: (UInt64) -> String?) -> String? {
+        guard case .address(let base) = write.base, write.indexRegister == nil,
+              let name = dataSymbol(base &+ UInt64(bitPattern: offset))
+        else { return nil }
+        return "&" + name
+    }
+
     static func leafMemoryWrites(_ function: DisassembledFunction, analysis: FunctionAnalysis,
-                                 blocks: [BasicBlock]) -> [UInt64: String] {
+                                 blocks: [BasicBlock], dataSymbol: (UInt64) -> String? = { _ in nil }) -> [UInt64: String] {
         let readsSystemRegister = function.instructions.contains { $0.text.hasPrefix("mrs") }
         let writebacks = writebackMovedSites(in: blocks)
         let blockStarts = !readsSystemRegister ? [] : Set(function.instructions.indices.compactMap { index -> UInt64? in
@@ -20426,8 +20513,9 @@ public struct Disassembler: Sendable {
                     }
                     statements[insn.address] = joinedAssignments(zip(write.values, write.valueRegisters).enumerated().map { index, pair in
                         let offset = write.displacement + Int64(index * write.bytes)
-                        let address = offset == 0 ? base
-                            : offset > 0 ? "\(base) + 0x\(String(offset, radix: 16))" : "\(base) - 0x\(String(-offset, radix: 16))"
+                        let address = globalStoreAddress(of: write, offset: offset, dataSymbol: dataSymbol)
+                            ?? (offset == 0 ? base
+                            : offset > 0 ? "\(base) + 0x\(String(offset, radix: 16))" : "\(base) - 0x\(String(-offset, radix: 16))")
                         return ("mem\(write.bytes * 8)[\(address)]", rendered(pair.0, register: pair.1))
                     })
                 }

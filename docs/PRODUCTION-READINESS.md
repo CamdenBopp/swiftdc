@@ -1748,6 +1748,53 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-11: sprint 215, a global variable's address named by its symbol
+
+**FIXED in part** (this commit). `_writeCounter` (Fixtures/Sample/globaldata.c,
+`gCounter = v`, -O1) rendered `mem64[0x4000] = arg0`, and
+`_addressOfCounter` returned `0x4000`: `ReferenceResolver.name(at:)`
+knows functions, strings and ObjC data, and no defined data symbol.
+
+`DataSymbolNames` (Disassembler.swift, built on first use) maps an
+address in `__data`, `__bss` or `__common` to its one symbol when that
+symbol is a variable: a C name without its underscore, or a Swift
+`…vp` global by its demangled name without the type. `renderAddress`
+falls back to `&name`. A store whose constant address is exactly a
+variable's names it in both store renderers (`globalStoreAddress`);
+when the base is a variable's address and the store lands elsewhere,
+the base stays a number, because `&gCounter + 0x10` is `gPair[1]`.
+
+The name is the storage's. Nothing reads the variable's initial bytes:
+`_readCounter` still returns `?`.
+
+Stays raw, each pinned: a store 8 bytes into `gPair`, an indexed store,
+a word with two symbols, a dotted label (`_gTable.cold`), a symbol in
+`__DATA,__custom`, a static the stripped copy lost, a const in
+`__TEXT`. In the Swift fixture only `total` is named; the class's
+metadata and caches in the same section are not.
+
+Blast radius against 7f810722 (5,500 renders): 1,860 lines in 198
+files in each of structured and pseudo, 2,602 in the listing, 5,314 in
+JSON. In structured, 930 lines changed one for one, each a raw address
+becoming `&name`: 837 store addresses, the rest call arguments and
+returns. Checked against source: `longjmp(&jb, …)` (NarrowPass, whose
+test expected `0x8000` and was updated), `objc_msgSendSuper(&storedPair,
+@selector(mark))` (objc_super_pair.m), `&metaRW`. The largest groups are
+the oracle fixtures' effect counters (`&main.observations` 383,
+`&main.count` 94). Cost +0.04% instructions, +0.30% footprint.
+
+**OPEN**: issues.md `global-data-symbol-remainder`.
+
+Verified: GlobalDataTests (7 tests, 15 cases). Fourteen mutations
+killed by Tools/mutate.py: an aliased word named, a dotted label, a
+`$` symbol, a double underscore, a bare underscore, no underscore, any
+Swift symbol a variable, any section, an interior store, an indexed
+store, the base named off the variable, the address value not named,
+and each store renderer not naming. Three guards survived and were
+removed as unneeded (empty section, empty name, no sections). Suite:
+3,045 tests, 2 issues, both the NarrowPass expectation of the old raw
+address; updated and rerun green.
+
 ## 2026-12-11: sprint 210, a yielding accessor dispatched through a vtable record
 
 **FIXED in part** (7f810722). `bumpNode(_:)` (Fixtures/Sample/corodesc.swift,

@@ -2471,6 +2471,11 @@ $SWIFTC -parse-as-library -Onone -emit-library -module-name CoroDesc -enable-exp
 $SWIFTC -parse-as-library -O -emit-library -module-name CoroDesc -enable-experimental-feature CoroutineAccessors corodesc.swift corodescfake.o -o libCoroDesc.O.dylib
 rm -f corodescfake.o
 
+echo "==> stores to and addresses of defined global variables, with an interior store, a const, an aliased word and a stripped copy (globaldata.c, globaldataalias.s, -O1; globaldataswift.swift, -O)"
+$CLANG -arch arm64 -mmacosx-version-min=15.0 -O1 -dynamiclib globaldata.c globaldataalias.s -o libGlobalData.dylib
+cp libGlobalData.dylib libGlobalData.stripped.dylib && strip -x libGlobalData.stripped.dylib 2>/dev/null
+$SWIFTC -O -emit-library -module-name GlobalDataSwift globaldataswift.swift -o libGlobalDataSwift.dylib
+
 echo "==> a _read ramp yielding two integer words, and yields of three words, a computed piece, mixed banks and an address (multiyield.swift, -Onone and -O)"
 $SWIFTC -Onone -emit-library -module-name MultiYield multiyield.swift -o libMultiYield.dylib
 $SWIFTC -O -emit-library -module-name MultiYield multiyield.swift -o libMultiYield.O.dylib
