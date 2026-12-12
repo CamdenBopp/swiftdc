@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-11: sprint 213, a caller's completion of a yielding accessor
 
-**FIXED** (this commit). `bumpThrowing(_:)` (Fixtures/Sample/corofinish.swift,
+**FIXED** (2c043353). `bumpThrowing(_:)` (Fixtures/Sample/corofinish.swift,
 `try mayThrow(&cell.value)` through a `yielding mutate`) rendered both
 ends of its access as `indirect_call(?, recovered_args: [buffer0, …])`.
 A `yield_once_2` continuation takes the frame its ramp took and the
