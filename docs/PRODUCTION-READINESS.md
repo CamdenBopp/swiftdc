@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-12: sprint 224 in part, a dynamic function's link entry is named
 
-**FIXED in part** (this commit). Completeness. A `dynamic` function's
+**FIXED in part** (47bf82ab). Completeness. A `dynamic` function's
 entry asks the runtime for a replacement through its link entry, the
 symbol `…TX`, and a replacement's thunk asks for the implementation it
 replaced through its own. Both passed it as a bare address:
