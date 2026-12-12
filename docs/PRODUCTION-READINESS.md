@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-12: collection counts for struct and enum elements of the image
 
-**FIXED** (this commit). Completeness, from the three count remainders.
+**FIXED** (bdfaa67b). Completeness, from the three count remainders.
 `countPoints(_ points: [VEPoint]) -> Int { points.count &+ 1 }` at -O
 rendered `return ?`: sprints 219 to 221 admitted only a fixed list of
 standard element types.
