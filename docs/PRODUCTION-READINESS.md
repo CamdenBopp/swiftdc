@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-12: a call's leftover x0 commented where the function returns in d0
 
-**FIXED** (this commit). Soundness, found by the 2026-12-12 Ghidra
+**FIXED** (852d82be). Soundness, found by the 2026-12-12 Ghidra
 re-score. `big_fp` (frames corpus, f2_O0 and f2_pat0: `double big_fp(double
 a, double b) { char buf[70000]; sink(buf, 1); return a + b + buf[5]; }`)
 read `return // d0 = ?` at 73a8eaaf and `return // x0 = local_11198` at
