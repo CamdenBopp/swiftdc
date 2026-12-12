@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-12: sprint 220, the count of a native Dictionary parameter
 
-**FIXED in part** (this commit). Completeness. `dictCountPlus(_ d: [Int:
+**FIXED in part** (1f82231d). Completeness. `dictCountPlus(_ d: [Int:
 Int]) -> Int { d.count &+ 1 }` at -O is `ldr x8, [x0, #0x10]; add x0,
 x8, #1` and rendered `return ?`.
 
