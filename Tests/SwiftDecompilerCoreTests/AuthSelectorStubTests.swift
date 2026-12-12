@@ -44,5 +44,5 @@ import Foundation
         }
     }
     let sends = functions.flatMap { function in function.sites.filter { $0.kind != .load }.map { "\(function.name) \($0.kind)" } }
-    #expect(sends == ["_viaStub stubSend", "_viaSelref selrefSend", "_tailSelref selrefSend"])
+    #expect(sends == ["_viaStub stubSend", "_viaSelref selrefSend", "_tailSelref selrefSend", "-[SY ping:] superSend"])
 }

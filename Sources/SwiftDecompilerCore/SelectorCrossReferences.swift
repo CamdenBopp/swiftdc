@@ -9,6 +9,9 @@ public struct FunctionSelectorReferences: Sendable {
         /// A call or tail call to `objc_msgSend` with the selector's
         /// selref loaded into x1.
         case selrefSend
+        /// A call to `objc_msgSendSuper2` with the selector's selref
+        /// loaded into x1: `[super …]`.
+        case superSend
         /// A load of the selector's selref.
         case load
     }
@@ -41,6 +44,15 @@ public enum SelectorCrossReferences {
 
     static let stubPrefix = "objc_msgSend$"
 
+    /// The messengers that take their selector in x1, and what a call to
+    /// each is.
+    static let messengers: [String: FunctionSelectorReferences.Kind] = [
+        "objc_msgSend": .selrefSend, "objc_msgSendSuper2": .superSend,
+    ]
+    static let sendKinds: [(kind: FunctionSelectorReferences.Kind, label: String)] = [
+        (.stubSend, "stub"), (.selrefSend, "selref"), (.superSend, "super"),
+    ]
+
     public static func index(in machO: MachOFile, disassembler: Disassembler) -> Index {
         let stubs = disassembler.objcStubNames(in: machO).compactMapValues { name in
             name.hasPrefix(stubPrefix) ? String(name.dropFirst(stubPrefix.count)) : nil
@@ -65,11 +77,11 @@ public enum SelectorCrossReferences {
                 if selectors.contains(selector) {
                     sites.append(.init(address: insn.address, selector: selector, kind: .stubSend))
                 }
-            } else if insn.callee == "objc_msgSend",
+            } else if let kind = messengers[insn.callee ?? ""],
                       let site = analysis.callSites[insn.address] ?? analysis.branchSites[insn.address],
                       site.arguments.count > 1, case .loaded(let slot) = site.arguments[1],
                       let selector = index.bySelref[slot], selectors.contains(selector) {
-                sites.append(.init(address: insn.address, selector: selector, kind: .selrefSend))
+                sites.append(.init(address: insn.address, selector: selector, kind: kind))
             }
         }
         return FunctionSelectorReferences(startAddress: function.startAddress, name: function.displayName, sites: sites)
@@ -90,7 +102,8 @@ public enum SelectorCrossReferences {
                 function.sites.filter { $0.selector == needle && kinds.contains($0.kind) }.map { ($0, function.name) }
             }.sorted { $0.site.address < $1.site.address }
         }
-        let sends = sites([.stubSend, .selrefSend]), loads = sites([.load])
+        let sends = sites(sendKinds.map(\.kind)), loads = sites([.load])
+        func label(_ kind: FunctionSelectorReferences.Kind) -> String { sendKinds.first { $0.kind == kind }?.label ?? "" }
         let selrefs = index.bySelref.filter { $0.value == needle }.keys.sorted()
         let stubs = index.byStub.filter { $0.value == needle }.keys.sorted()
         if json {
@@ -98,7 +111,7 @@ public enum SelectorCrossReferences {
             row["selrefs"] = selrefs.map(hex)
             row["stubs"] = stubs.map(hex)
             row["sends"] = sends.map {
-                ["site": hex($0.site.address), "function": $0.function, "via": $0.site.kind == .stubSend ? "stub" : "selref"]
+                ["site": hex($0.site.address), "function": $0.function, "via": label($0.site.kind)]
             }
             row["loads"] = loads.map { ["site": hex($0.site.address), "function": $0.function] }
             guard let data = try? JSONSerialization.data(
@@ -119,7 +132,7 @@ public enum SelectorCrossReferences {
         if !stubs.isEmpty { lines.append("  stub \(stubs.map(hex).joined(separator: ", "))") }
         lines.append("  sends (\(sends.count)):")
         for send in sends {
-            lines.append("    \(hex(send.site.address))  \(send.function)  (\(send.site.kind == .stubSend ? "stub" : "selref"))")
+            lines.append("    \(hex(send.site.address))  \(send.function)  (\(label(send.site.kind)))")
         }
         lines.append("  selref loads (\(loads.count)):")
         for load in loads { lines.append("    \(hex(load.site.address))  \(load.function)") }
@@ -130,9 +143,9 @@ public enum SelectorCrossReferences {
     static let nearLimit = 5
 
     static let footer = """
-    // Listed: sends through the selector's stub, sends through objc_msgSend with its selref loaded into x1, \
-    and every load of its selref (a selref send's own load included). A selector that reaches the messenger \
-    another way (through memory, a call's result, objc_msgSendSuper2, or formed by address as in a dyld \
-    shared-cache image) is not listed, so an empty list is not proof of no send.
+    // Listed: sends through the selector's stub, sends through objc_msgSend or objc_msgSendSuper2 with its \
+    selref loaded into x1, and every load of its selref (a selref or super send's own load included). A \
+    selector that reaches the messenger another way (through memory, a call's result, or formed by address \
+    as in a dyld shared-cache image) is not listed, so an empty list is not proof of no send.
     """
 }

@@ -23,7 +23,7 @@ private func selectorReport(_ image: String, _ selector: String, json: Bool = fa
     return text.replacingOccurrences(of: "0x[0-9a-f]+", with: "0xN", options: .regularExpression)
 }
 
-/// Two kinds of send and the loads that are no send: `reference` returns
+/// Three kinds of send (stub, selref, `[super ping:]`) and the loads that are no send: `reference` returns
 /// the SEL, and `unknownDispatcher` calls a pointer nothing names.
 @Test func aSelectorsSendsAndLoadsAreListedIfPresent() async throws {
     guard let report = try await selectorReport("libSelXrefs.dylib", "ping:") else { return }
@@ -31,14 +31,16 @@ private func selectorReport(_ image: String, _ selector: String, json: Bool = fa
     ping:
       selref 0xN
       stub 0xN
-      sends (3):
+      sends (4):
         0xN  _viaStub  (stub)
         0xN  _viaSelref  (selref)
         0xN  _tailSelref  (selref)
-      selref loads (4):
+        0xN  -[SY ping:]  (super)
+      selref loads (5):
         0xN  _reference
         0xN  _viaSelref
         0xN  _tailSelref
+        0xN  -[SY ping:]
         0xN  _unknownDispatcher
 
     \(SelectorCrossReferences.footer)
@@ -84,9 +86,9 @@ private func selectorReport(_ image: String, _ selector: String, json: Bool = fa
     #expect((row["selrefs"] as? [String])?.count == 1)
     #expect((row["stubs"] as? [String])?.count == 1)
     let sends = try #require(row["sends"] as? [[String: String]])
-    #expect(sends.map { "\($0["function"] ?? "") \($0["via"] ?? "")" } == ["_viaStub stub", "_viaSelref selref", "_tailSelref selref"])
+    #expect(sends.map { "\($0["function"] ?? "") \($0["via"] ?? "")" } == ["_viaStub stub", "_viaSelref selref", "_tailSelref selref", "-[SY ping:] super"])
     let loads = try #require(row["loads"] as? [[String: String]])
-    #expect(loads.compactMap { $0["function"] } == ["_reference", "_viaSelref", "_tailSelref", "_unknownDispatcher"])
+    #expect(loads.compactMap { $0["function"] } == ["_reference", "_viaSelref", "_tailSelref", "-[SY ping:]", "_unknownDispatcher"])
     let missing = try #require(try await selectorReport("libSelXrefs.dylib", "nope", json: true))
     let none = try #require(try JSONSerialization.jsonObject(with: Data(missing.utf8)) as? [String: Any])
     #expect(none["referenced"] as? Bool == false)

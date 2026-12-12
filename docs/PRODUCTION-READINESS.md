@@ -1748,6 +1748,23 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-12: super sends in xrefs --selector
+
+**FIXED** (this commit). Completeness, from issues.md
+`selector-xrefs-remainder`. `[super ping:a]` is a call to
+`objc_msgSendSuper2` with the selref in x1, and sprint 216 listed it as a
+selref load only. It is now a send marked `(super)`. Terminal.app,
+`xrefs --selector init`: 8 sends to 69 (61 super), 61 loads unchanged.
+Blast radius against b71d177c: 0 lines in every view. Cost -0.03%
+instructions, +0.01% footprint over 5,516 renders; libGenExUse.O
+`--pseudo` read +3.2% (3.7G to 3.8G) with no render path changed.
+
+The fixture gained `-[SY ping:]` (selxrefsold.m).
+
+Verified: SelectorXrefsTests and AuthSelectorStubTests, 8 tests. Three
+mutations killed (mut27): the super messenger removed, a super send read
+as a selref send, super sends left out of the report. Suite 3,069 passed.
+
 ## 2026-12-12: arm64e selector stubs were not recognised
 
 **FIXED** (b71d177c). Completeness, found by the empty-result rule:
