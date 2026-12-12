@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-12: the capacity of a native Dictionary or Set parameter
 
-**FIXED** (this commit). Completeness, from the dictionary and set count
+**FIXED** (babb831c). Completeness, from the dictionary and set count
 remainders. `dictCapacity(_ d: [Int: Int]) -> Int { d.capacity &+ 2 }` at
 -O is `ldr x8, [x0, #0x18]; add x0, x8, #2` and rendered `return ?`.
 
