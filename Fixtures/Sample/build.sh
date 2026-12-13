@@ -2188,6 +2188,14 @@ for opt in Onone O Osize; do
       -o libObjCAsyncCompletion.$opt.dylib
 done
 
+echo "==> imported async completion blocks with a success flag of either sense, and formals that are not one general register (objcasyncflag.swift, -Onone/-O/-Osize)"
+$CLANG -c -fobjc-arc -O1 objcasyncflag.m -o objcasyncflag.o
+for opt in Onone O Osize; do
+  $SWIFTC -parse-as-library -$opt -emit-library -module-name ObjCAsyncFlag \
+      -import-objc-header objcasyncflag.h objcasyncflag.swift objcasyncflag.o \
+      -o libObjCAsyncFlag.$opt.dylib
+done
+
 echo "==> a loop over an awaited Objective-C completion-handler method: resume funclets the chain misses (asyncloopcount.swift, -Onone/-O)"
 for opt in Onone O; do
   $SWIFTC -parse-as-library -$opt -emit-library -module-name AsyncLoopCount \

@@ -536,6 +536,47 @@ struct AsyncFuncletIndex: Sendable {
         name?.hasPrefix("@objc completion handler block implementation for ") == true
     }
 
+    /// The registers a completion handler's block implementation is
+    /// entered with, by its demangled name: the block itself in x0, then
+    /// each of the block's formals in the next general register (register
+    /// key -> argument index, the block being argument 0).
+    ///
+    /// Only where every formal is shown to take exactly one general
+    /// register: `Bool`, an integer, or an optional of an imported type,
+    /// which a C block can only declare for a pointer. A floating-point
+    /// formal, a non-optional imported type (it may be a struct), or any
+    /// other spelling declines the whole entry, since one misplaced formal
+    /// shifts every later one.
+    static func completionBlockRegisters(ofThunk name: String?) -> [String: Int]? {
+        guard let name, isCompletionHandlerThunk(name),
+              let convention = name.range(of: "@convention(block) "),
+              let open = name[convention.upperBound...].firstIndex(of: "("),
+              name[convention.upperBound ..< open].allSatisfy({ $0 == "@" || $0 == " " || $0.isLetter }),
+              let close = name.range(of: ") -> () with result type ", range: open ..< name.endIndex)
+        else { return nil }
+        // Split at every comma: a formal with one inside is none of the
+        // spellings accepted below, and its pieces are not either.
+        let list = name[name.index(after: open) ..< close.lowerBound]
+        let formals = list.isEmpty ? [] : list.components(separatedBy: ", ")
+        // x0 is the block; x1 through x7 are left for formals.
+        guard formals.count <= 7, formals.allSatisfy({ formal in
+            guard formal.hasPrefix(blockFormalConvention) else { return false }
+            return takesOneGeneralRegister(String(formal.dropFirst(blockFormalConvention.count)))
+        }) else { return nil }
+        return Dictionary(uniqueKeysWithValues: (0 ... formals.count).map { ("x\($0)", $0) })
+    }
+    static let blockFormalConvention = "@unowned "
+    static let oneRegisterBlockFormals: Set<String> = [
+        "Swift.Bool", "Swift.Int", "Swift.UInt", "Swift.Int64", "Swift.UInt64", "Swift.Int32", "Swift.UInt32",
+        "Swift.Int16", "Swift.UInt16", "Swift.Int8", "Swift.UInt8",
+    ]
+    static func takesOneGeneralRegister(_ type: String) -> Bool {
+        if oneRegisterBlockFormals.contains(type) { return true }
+        let optional = "Swift.Optional<__C."
+        guard type.hasPrefix(optional), type.hasSuffix(">") else { return false }
+        return type.dropFirst(optional.count).dropLast().allSatisfy { $0.isLetter || $0.isNumber || $0 == "_" }
+    }
+
     static func isMessageSend(_ name: String?) -> Bool {
         guard var name else { return false }
         if name.hasPrefix("_") { name.removeFirst() }

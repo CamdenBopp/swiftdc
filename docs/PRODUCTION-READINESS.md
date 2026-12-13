@@ -1748,6 +1748,44 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-12: sprint 230 step 1, a completion handler block names its formals
+
+**FIXED** (this commit). Completeness. The block the compiler
+implements for an imported-async completion handler (`@objc completion
+handler block implementation for … with result type …`) had no entry
+convention (`swiftdc lab`: `entry none`). In libObjCAsyncFlag.O, whose
+two handlers carry a success flag of opposite senses, the bodies read
+`if (bit 0 of w22 clear)`, `mem64[x8] = x21`, `mem64[x1] = x19`: which
+formal decides the outcome, and which is resumed with, could not be
+read.
+
+The implementation is entered by the C block convention: the block in
+x0, then the block's formals. `completionBlockRegisters(ofThunk:)`
+reads the formals from the demangled name and seeds x0… where every
+formal is `Bool`, an integer, or an optional of an imported type (a
+pointer). A floating-point formal, a non-optional imported type (it may
+be a struct), any other spelling, or more than seven formals declines
+the whole entry.
+
+Blast radius against b35e85af: 34 structured lines in the thunks of
+libObjCAsyncFlag, libObjCAsyncCompletion (three levels each) and
+libAsyncLoopCount.O, every one a register or `?` becoming a formal:
+`mem64[x8] = arg2`, `mem64[x1] = arg3`, `if ((arg1 & 1) == 0)`,
+`_unconditionallyBridgeFromObjectiveC(arg1)`, `swift_errorRetain(arg3)`.
+The listing adds the block's captures as `(arg0 + 32)`. Cost +0.03%
+instructions, -0.01% footprint over 5,612 renders.
+
+Still raw: `if (w22 == 0)` and `if (x19 == 0)`, zero tests of a copy
+kept across a call (step 2, in_flight.md). -Onone tests a frame reload.
+
+Verified: ObjCAsyncFlagTests (3 tests). 12 mutations killed (mut45b,
+mut46): the entry not seeded, a non-thunk name, text before the
+formals, the block not counted, eight formals accepted, seven refused,
+any convention, any type, any optional, a generic imported optional, an
+optional cut short, an empty list as one formal. Three survived first
+and got a negative; a fourth showed the nesting count changed nothing,
+and it was removed. Suite 3,114 passed.
+
 ## 2026-12-12: sprint 226, an async replacement's record names its code
 
 **FIXED** (b35e85af). Completeness. `DynReplAsync.fetchReplaced`, an

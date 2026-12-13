@@ -2645,6 +2645,10 @@ public struct Disassembler: Sendable {
                                       genericWitnessTables: Self.extensionWitnessTableRegisters(
                                         of: function, selfMetadata: selfMetadata))
             }()
+        } else if let registers = AsyncFuncletIndex.completionBlockRegisters(ofThunk: function.analysisDisplayName) {
+            // A completion handler's block implementation is entered by
+            // the C block convention: the block, then its formals.
+            .swiftFunction(scalarArguments: registers)
         } else if let arguments = Self.swiftArgumentRegisters(of: function, enumCaseIndex: context.enumCaseIndex, classTypeIndex: context.classTypeIndex, fieldMaps: context.fieldMaps, isOpaqueExistential: isOpaqueExistential, isClassBoundExistential: isClassBoundExistential, keepingProvenPrefix: true) {
             {
                 let metadata = Self.genericMetadataRegisters(
