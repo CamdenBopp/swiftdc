@@ -917,6 +917,8 @@ public extension DisassembledFunction {
     }
 
     static func strippedCallee(_ name: String) -> String {
+        // A C++ symbol is called by its declaration's name.
+        if let name = ItaniumName.callName(of: name) { return name }
         // A thunk's first arrow belongs to its source function type. Its
         // entire demangled name identifies the conversion and its suffix.
         if isReabstractionThunkName(name) { return name }

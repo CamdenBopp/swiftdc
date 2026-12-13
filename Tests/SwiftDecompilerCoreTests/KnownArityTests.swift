@@ -274,6 +274,6 @@ func aFailedForcedTryPassesItsFiveArgumentsIfPresent(path: String) async throws 
     guard FileManager.default.fileExists(atPath: path) else { return }
     let functions = try await withStableDependencies { try await Disassembler().disassemble(path: path) }
     let text = functions.map { $0.renderStructured() }.joined(separator: "\n")
-    #expect(text.contains("_ZSt9terminatev()"), Comment(rawValue: text))
-    #expect(!text.contains("_ZSt9terminatev(__cxa_begin_catch"), Comment(rawValue: text))
+    #expect(text.contains("std::terminate()"), Comment(rawValue: text))
+    #expect(!text.contains("std::terminate(__cxa_begin_catch") && !text.contains("_ZSt9terminatev"), Comment(rawValue: text))
 }

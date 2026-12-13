@@ -2451,6 +2451,12 @@ echo "==> a throwing Swift method exported to Objective-C: the thunk's error-out
 $SWIFTC -Onone -emit-library -module-name ExportedThrows exportedthrows.swift -o libExportedThrows.dylib
 $SWIFTC -O -emit-library -module-name ExportedThrows exportedthrows.swift -o libExportedThrows.O.dylib
 
+echo "==> Swift calling a C++ struct's member, static and free functions through C++ interop (cxxmember/, cxxmemberuse.swift, -Onone and -O)"
+xcrun clang++ -arch arm64 -c -O1 cxxmember/cxxmember.cpp -o cxxmember/cxxmember.o
+for level in Onone O; do
+  $SWIFTC -$level -cxx-interoperability-mode=default -I cxxmember -emit-library -module-name CxxMemberUse cxxmemberuse.swift cxxmember/cxxmember.o -o libCxxMemberUse.$level.dylib
+done
+
 echo "==> @objc async methods exported with a completion handler: the thunk copies the block and starts a task, and the method's type encoding carries the block's extended signature (exportedasync.swift, -Onone, -O and -Osize)"
 for level in Onone O Osize; do
   $SWIFTC -$level -emit-library -module-name ExportedAsync exportedasync.swift -o libExportedAsync.$level.dylib

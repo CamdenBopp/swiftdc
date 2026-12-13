@@ -1748,6 +1748,47 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-13: sprint 232 step 1, a C++ callee is named by its declaration
+
+**FIXED** (this commit). Completeness. New fixture: Swift calling a C++
+struct's member, mutating member, static member and a free function
+through C++ interop (Fixtures/Sample/cxxmember/, cxxmemberuse.swift,
+libCxxMemberUse.{Onone,O}). The calls rendered their Itanium symbols:
+`return _ZNK7Counter4plusEl(local_18, ?)`, `_Z9freeTwicel(arg0)`.
+Nothing demangled a `_Z` name.
+
+`ItaniumName` asks the C++ runtime's own demangler (`__cxa_demangle`,
+found with `dlsym`), and `strippedCallee` names a call by the
+declaration without its parameter list: `Counter::plus`. Presentation
+only. The analysis keeps the symbol, which is what proves a callee's
+arity (`isItaniumFreeFunctionTakingNothing`), and the arguments are the
+ones it had. No receiver is implied: the mangling does not say whether a
+nested name is a static member. A special name (`vtable for X`, a
+thunk), a variable, a template function (its demangling leads with a
+return type) and an operator spelled with a bracket keep their symbols.
+Two overloads display the same name, as two Swift overloads do.
+
+Blast radius against d1bb5b7a: 66 lines in `--structured` and
+`--pseudo` and 78 in JSON, in the two new images and
+libLandingPadLoop (`_Z1gi(arg0)` to `g(arg0)`, `_ZSt9terminatev()` to
+`std::terminate()`, 33 lines each way, every removed line a `_Z` call);
+12 listing lines in the new images, the `return` and `let` notes. No
+argument changes. Cost -0.01% instructions. One expectation moved
+(KnownArityTests: `std::terminate()`).
+
+Open (in_flight.md): C++ function headers, the listing's `→` note and
+JSON's callee name still print the symbol; the imported struct's entry
+convention; the C++ member body's `return ?`.
+
+Verified: ItaniumNameTests (3 tests). 12 mutations killed (mut52,
+mut53): the call name unused, a rejected name returned, qualifiers kept,
+one qualifier only, a name without parameters called, the first group
+taken for the parameters, an empty name, any name plain, a space in
+brackets ending the name, no operator space, unbalanced brackets. A
+status check that no test could tell from the null result was removed.
+Suite 3,124: 3,123 passed and the one moved expectation, rerun green
+after its update with KnownArityTests and ItaniumNameTests.
+
 ## 2026-12-12: sprint 231 step 1, a block's extended signature is part of its argument
 
 **FIXED** (d1bb5b7a). Completeness. New fixture exportedasync.swift

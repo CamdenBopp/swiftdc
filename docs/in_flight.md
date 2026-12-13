@@ -37,10 +37,15 @@ called from one Swift function. Three separate gaps:
    although the tracer has `([arg0 + 0] + arg1)`, and `bump` renders
    `mem64[arg0] = x8`.
 
-No change yet. Plan: (1) first, with the C++ runtime's own demangler
-and a declared-member form only where the name proves a member
-(`Counter::plus(long) const`), `this` as the first argument and never
-x20; then (2), the layout of an imported `__C` struct.
+(1) landed for calls (fixed.md): the pseudocode views name the callee
+`Counter::plus`, `Counter::twice`, `freeTwice`. The fixture is
+Fixtures/Sample/cxxmember/ and cxxmemberuse.swift
+(libCxxMemberUse.{Onone,O}). Left of (1): a C++ function's own header
+still prints its symbol (`__ZNK7Counter4plusEl {`), the listing's `→`
+note and JSON's callee name keep the symbol, and no receiver role is
+given (the mangling does not say whether a nested name is static; only
+a cv-qualified one proves a member). Next: (2), the entry convention of
+a Swift function that takes an imported `__C` struct, then (3).
 
 ## #158, #170, #166 and unread-formal-stale-argument, started 2026-12-08
 
