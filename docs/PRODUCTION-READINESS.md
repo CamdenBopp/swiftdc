@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-13: a tail call returns a result of several registers
 
-FIXED (soundness), this commit.
+FIXED (soundness), `367af525`.
 
 Symptom: three String rows scored WRONG in the Ghidra comparison. A
 `-> Swift.String` function whose body is `b String.init(repeating:count:)`
