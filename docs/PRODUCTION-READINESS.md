@@ -1748,6 +1748,16 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-13: re-score at 233e9c48
+
+RECORD (validation). `Tools/ghidra-compare/scores/2026-12-13/`: 31 code
+commits after 852d82be, 444 changed renders, 160 scored rows examined,
+45 function-builds changed score, none down. swiftdc interface 1768 /
+60 / 773 to 1768 / 43 / 790 (correct / wrong / declined); body 1030 /
+1111 / 205 / 255 to 1056 / 1113 / 184 / 248. One wrong render found
+(`weakRead`, the entry below) and fixed before the tables were written.
+Command: `Tools/ghidra-compare/tally.py Tools/ghidra-compare/scores/2026-12-13`.
+
 ## 2026-12-13: a weak import's null test says it tests the address
 
 FIXED (soundness), `233e9c48`. Found by the 30-commit re-score.
