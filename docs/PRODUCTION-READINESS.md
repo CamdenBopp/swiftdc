@@ -1748,6 +1748,48 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-13: sprint 238, a C++ vtable jump names its declared member
+
+FIXED (completeness), this commit.
+
+Symptom: `callSecond(BaseB const*)` (libCxxLifeUse, cxxlife.cpp at -O1)
+is `ldr x8, [x0]; ldr x1, [x8]; br x1` and rendered
+`/* unresolved indirect branch */ indirect_jump(?)`. The tracer had the
+target as a load through the first word of the first argument's object,
+which has no rendering as a value.
+
+Change: `Disassembler.cxxVirtualMember` names the member where four
+things hold. The target is word k of the table the first argument's
+first word points at. The function is a free C++ function whose first
+parameter is a pointer to a plainly named class
+(`ItaniumName.firstParameterClass`; a member function is declined, since
+its name does not say whether it is static). The image defines that
+class's `_ZTV` and `_ZTI`, and the table's second word is the type info
+(a class with a virtual base has an offset there). No other symbol
+begins at or before the word read. The word's function must demangle to
+a member of that class. The render is the declared member, `virtual
+BaseB::second() const`: an object of a derived class keeps the base's
+members at the base's offsets, so the declaration is proven and the
+override that runs is not.
+
+The card's `this` adjustment already shows, in the thunk:
+`Both::second((arg0 - 16))`.
+
+Blast radius (`--real --perf` against 87c98094): four jumps, two in each
+of libCxxLifeUse.O and .Onone (`callSecond`, and `destroyB`'s
+`virtual BaseB::~BaseB()`, a control added with this change), in all
+four views. `callTable` (a struct with no vtable) and `callSlot` (a
+pointer to no class) keep `indirect_jump(?)`. Cost: -0.00%
+instructions, -0.20% footprint.
+
+OPEN: the same dispatch as a `blr` (`callSecondPlus`) renders
+`indirect_call(?, recovered_args: […])`: issues.md
+`cxx-virtual-call-through-blr`.
+
+Verified: CxxVirtualMemberTests (6 tests), 14 mutations in mut62 each
+killed, one (an unaligned word) after a case was added for it. Suite:
+3,154 passed.
+
 ## 2026-12-13: sprint 234 step 1, a C++ call says where its result is built
 
 FIXED (completeness), `87c98094`.

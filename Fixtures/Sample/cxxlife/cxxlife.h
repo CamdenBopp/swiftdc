@@ -20,3 +20,8 @@ struct BaseA { long a; virtual long first() const; virtual ~BaseA(); };
 struct BaseB { long b; virtual long second() const; virtual ~BaseB(); };
 struct Both : BaseA, BaseB { long c; long second() const override; Both(long x); };
 long callSecond(const BaseB *b);
+long callSecondPlus(const BaseB *b);
+void destroyB(BaseB *b);
+struct Table { long (**fns)(const Table *); };
+long callTable(const Table *t);
+long callSlot(const long *const *words);

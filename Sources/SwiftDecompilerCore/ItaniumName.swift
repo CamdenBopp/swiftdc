@@ -128,6 +128,26 @@ enum ItaniumName {
         "long", "unsigned long", "long long", "unsigned long long", "wchar_t", "char16_t", "char32_t", "char8_t",
     ]
 
+    /// The class a free function's first parameter points at
+    /// (`callSecond(BaseB const*)`: `BaseB`), when that class has a plain
+    /// name. Nil for a member function, whose first register is `this`
+    /// only when it is not static, which the name does not say; for a
+    /// reference, a pointer to a pointer, and a nested or template class.
+    static func firstParameterClass(ofFreeFunction symbol: String) -> String? {
+        guard let declaration = declaration(of: symbol), declaration.hasSuffix(")"),
+              let name = callName(ofDeclaration: declaration), topLevelComponents(name).count == 1,
+              let first = topLevelParts(Substring(declaration).dropFirst(name.count).dropFirst().dropLast()).first,
+              first.hasSuffix("*")
+        else { return nil }
+        var pointee = first.dropLast()
+        if pointee.hasSuffix(" const") { pointee = pointee.dropLast(6) }
+        guard let head = pointee.first, head.isLetter || head == "_",
+              pointee.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" }),
+              !integerTypes.contains(String(pointee)), !["void", "float", "double"].contains(pointee)
+        else { return nil }
+        return String(pointee)
+    }
+
     /// Whether `symbol` is a complete-object constructor (`C1`): the one
     /// a caller constructing a whole object calls, with the object's
     /// address first.

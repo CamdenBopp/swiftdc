@@ -36,3 +36,12 @@ BaseB::~BaseB() {}
 NI long Both::second() const { return c; }
 Both::Both(long x) { a = x; b = x + 1; c = x + 2; }
 NI long callSecond(const BaseB *b) { return b->second(); }
+// Not a tail call: `blr` through the same vtable word.
+NI long callSecondPlus(const BaseB *b) { return b->second() + 1; }
+// The deleting destructor, two words after `second`.
+NI void destroyB(BaseB *b) { delete b; }
+// The same two loads and a jump, through a table that is no vtable: the
+// image has no `vtable for Table`.
+NI long callTable(const Table *t) { return t->fns[0](t); }
+// And through a pointer to something that is no class.
+NI long callSlot(const long *const *words) { return ((long (*)(const long *const *))words[0][0])(words); }

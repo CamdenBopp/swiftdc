@@ -6572,6 +6572,19 @@ public struct Disassembler: Sendable {
             fixedFunctionTarget(for: value).map(bodyPreservesSwiftError(at:)) ?? false
         }
 
+        /// The address of the one symbol this image defines with this
+        /// exact name; nil when there is none or more than one address.
+        func definedSymbolAddress(named name: String) -> UInt64? {
+            let found = Set(machO.symbols.lazy.filter { $0.name == name }.compactMap { UInt64(exactly: $0.offset) }
+                .filter { $0 != 0 })
+            return found.count == 1 ? found.first : nil
+        }
+
+        /// Whether a symbol this image defines begins in `range`.
+        func hasDefinedSymbol(in range: ClosedRange<UInt64>) -> Bool {
+            machO.symbols.contains { UInt64(exactly: $0.offset).map(range.contains) ?? false }
+        }
+
         /// A target derived from immutable image data, never a mutable load.
         func fixedFunctionTarget(for value: AbstractValue) -> UInt64? {
             switch value {
@@ -12085,6 +12098,38 @@ public struct Disassembler: Sendable {
         guard ItaniumName.declaration(of: callee) != nil, case .indirect? = convention,
               case .frame? = buffer else { return nil }
         return buffer
+    }
+
+    /// The member a C++ class declares in the vtable word a jump goes
+    /// through, as `virtual T::member()`: the target was loaded from word
+    /// `slot` of the vtable of the object in the function's first
+    /// argument, the function's own name says that argument points at a
+    /// `T`, and the image holds T's vtable. An object of a class derived
+    /// from T keeps T's members at T's offsets, so the declared member is
+    /// proven and the override that runs is not.
+    ///
+    /// The table is `_ZTV<T>`: offset-to-top, then T's type info (checked,
+    /// which a class with a virtual base fails), then the members. No
+    /// other symbol may begin before the word read: the next object is
+    /// not this table.
+    static func cxxVirtualMember(
+        function symbol: String, target: AbstractValue?,
+        symbolAddress: (String) -> UInt64?, hasSymbol: (ClosedRange<UInt64>) -> Bool,
+        pointer: (UInt64) -> UInt64?, name: (UInt64) -> String?
+    ) -> String? {
+        guard case .loadedFrom(.loadedFrom(.argument(0), offset: 0), offset: let slot)? = target,
+              slot >= 0, slot % 8 == 0, symbol.hasPrefix("__Z"),
+              let type = ItaniumName.firstParameterClass(ofFreeFunction: String(symbol.dropFirst())),
+              let table = symbolAddress("__ZTV\(type.utf8.count)\(type)"),
+              let info = symbolAddress("__ZTI\(type.utf8.count)\(type)"),
+              pointer(table + 8) == info
+        else { return nil }
+        let word = table + 16 + UInt64(slot)
+        guard !hasSymbol(table + 1 ... word),
+              let member = pointer(word), let memberSymbol = name(member),
+              let declaration = ItaniumName.declaration(of: memberSymbol), declaration.hasPrefix(type + "::")
+        else { return nil }
+        return "virtual " + declaration
     }
 
     /// The frame slot a call constructs an object in: the first argument
@@ -20196,12 +20241,24 @@ public struct Disassembler: Sendable {
                 // A load from a slot the program can rewrite is not its
                 // initial bind: `indirect_jump(puts)` named the callee that
                 // `indirectCallTarget` declines.
-                let target = analysis.indirectControlFlowTargets[insn.address]
+                let traced = analysis.indirectControlFlowTargets[insn.address]
                     .map { value -> AbstractValue in
                         if case .loaded(let slot) = value, !resolver.holdsFixedPointer(at: slot) { return .unknown }
                         return value
                     }
                     .map(sanitizeValue).map { renderValue($0, depth: 0) } ?? "?"
+                // A jump through a word of the vtable of the object a C++
+                // function was handed: the member its class declares
+                // there. Which override runs is the object's to say, so it
+                // is named as the declared member.
+                let target = traced != "?" ? traced
+                    : Self.cxxVirtualMember(
+                        function: function.symbol, target: analysis.indirectControlFlowTargets[insn.address],
+                        symbolAddress: resolver.definedSymbolAddress(named:),
+                        hasSymbol: resolver.hasDefinedSymbol(in:),
+                        pointer: { resolver.fixedFunctionTarget(for: .loaded($0)) },
+                        name: { resolver.names[$0] })
+                    ?? "?"
                 facts.indirectJumpTarget = target
                 sourceNotes.append(DisassembledFunction.indirectJumpNote + target)
             }
