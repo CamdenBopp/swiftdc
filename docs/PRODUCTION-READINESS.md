@@ -1748,6 +1748,48 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-13: an imported C symbol's address is spelled `&name`
+
+FIXED (soundness), this commit. Lead filed from the 2026-12-13 re-score.
+
+Symptom: boundaddress.c (libBoundAddress.dylib, clang -O2).
+`return &extValue` is `adrp; ldr x0, [got]; ret` and rendered
+`return // x0 = extValue`; `*out = &extValue` rendered
+`mem64[arg0] = extValue`. Both read as the variable's value. The value
+itself (`return extValue`, a second load) renders `x0 = ?`.
+
+Mechanism: `loadedName(at:)` names a bound slot's contents by the bound
+symbol, and the value renderer printed that name bare. 233e9c48 fixed
+only the zero test.
+
+Change: a load from a slot the loader owns, bound to a symbol no
+demangler reads (`bindsACSymbolAddress`, `hasCName`), renders `&name`.
+A class, a boxed boolean, a selector and a Swift symbol (`type metadata
+for …`, which says what object it is) are unchanged. An import carries
+no type, so a function gets `&` too: `keep(&puts)`, true and equal to
+`keep(puts)`. The zero test adds no second `&`.
+
+Blast radius (`--real --perf` against e84bdde7): 318 lines in 35 images
+per view. By symbol: `&_swiftEmptyArrayStorage` 293 (the empty array's
+buffer is that object's address), `&_NSConcreteStackBlock` 7 (a block's
+isa), `&kCFTypeArrayCallBacks` 6, `&getpid` and `&getuid` 6,
+`&__NSDictionary0__struct` and `&__NSArray0__struct` 6,
+`&_swiftEmptySetSingleton` 2, `&__kCFBooleanTrue` 2 (the impostor bound
+from a library that is not CoreFoundation), `&extValue` 3, and one each
+of `&puts`, `&swift_release`, `&swift_bridgeObjectRelease`. Two tests
+pinned the bare names (`keep(puts)`, `take:__kCFBooleanTrue`) and now
+pin the `&` form. Cost: -0.01% instructions, -0.18% footprint.
+
+OPEN: a Swift variable's symbol (`Module.global : Swift.Int`) still
+renders bare, issues.md `bound-swift-variable-address`. Not reproduced.
+
+Verified: BoundAddressTests (4 tests) with WeakAddressTests. Five
+mutations in mut66 and mut66b each killed: the address spelled bare;
+every bound name given `&` (survived the first table, killed by a class
+control); a second `&` at the zero test; a demangled symbol counted as
+C; a rewritable slot counted. Suite: 3,165 passed (the full run failed
+only the two tests above before their expectations were updated).
+
 ## 2026-12-13: sprint 214, a `yield_many` coroutine says what it yields
 
 FIXED in part (completeness), `e84bdde7`.

@@ -43,7 +43,7 @@ func aBoxedBooleanArgumentUsesExactObjectBindIfPresent(image: String) async thro
     }
     let function = try #require(functions.first { $0.displayName == "_flPassImpostor" })
     for body in [function.renderStructured(), function.renderPseudo()] {
-        #expect(body.contains("take:__kCFBooleanTrue") && !body.contains("@YES"), Comment(rawValue: body))
+        #expect(body.contains("take:&__kCFBooleanTrue") && !body.contains("@YES"), Comment(rawValue: body))
     }
 }
 

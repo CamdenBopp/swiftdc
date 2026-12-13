@@ -70,5 +70,5 @@ import Testing
     let defaults = try text("_makeDefaults")
     #expect(defaults.contains("[NSUserDefaults standardUserDefaults]"), Comment(rawValue: defaults))
     let passPuts = try text("_passPuts")
-    #expect(passPuts.contains("keep(puts)"), Comment(rawValue: passPuts))
+    #expect(passPuts.contains("keep(&puts)"), Comment(rawValue: passPuts))
 }

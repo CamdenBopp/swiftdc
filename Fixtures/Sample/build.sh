@@ -2587,3 +2587,6 @@ $SWIFTC -O -emit-library -module-name SpecHeader specheader.swift -o libSpecHead
 
 echo "==> a weak import tested by its address (weakaddress.c, -O2)"
 xcrun clang -arch arm64 -O2 -dynamiclib -Wl,-U,_weakValue -Wl,-U,_weakFunction weakaddress.c -o libWeakAddress.dylib
+
+echo "==> an imported symbol's address returned, stored and passed, beside its value (boundaddress.c, -O2)"
+xcrun clang -arch arm64 -O2 -dynamiclib -Wl,-undefined,dynamic_lookup boundaddress.c -o libBoundAddress.dylib

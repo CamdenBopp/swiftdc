@@ -7020,6 +7020,18 @@ public struct Disassembler: Sendable {
                 && Self.namesAnAddress(boundSymbol: boundSymbol(at: slot), boxed: boxedBoolean(boundAt: slot) != nil)
         }
 
+        /// Whether `slot` holds the address of a symbol with a C name, a
+        /// variable or a function, which `loadedName(at:)` names bare. A
+        /// Swift symbol's demangled name says what object it is (`type
+        /// metadata for …`), and a C variable's name means its value.
+        func bindsACSymbolAddress(at slot: UInt64) -> Bool {
+            guard bindsASymbolAddress(at: slot), let symbol = boundSymbol(at: slot) else { return false }
+            return Self.hasCName(demangled: demangleSymbol(symbol))
+        }
+
+        /// A symbol no demangler reads has a C name.
+        static func hasCName(demangled: String?) -> Bool { demangled == nil }
+
         /// A bound symbol is named as its address unless it is a class
         /// or a boxed boolean, which `loadedName(at:)` names as the
         /// object the slot points at.
@@ -17167,7 +17179,11 @@ public struct Disassembler: Sendable {
                 return renderAddress(a)
             case .loaded(let a):
                 // Sanitised above, so a surviving `.loaded` always has a name.
-                return resolver.loadedName(at: a) ?? unknownRenderedValue()
+                // A slot bound to a C symbol holds the symbol's address:
+                // `return &extValue` read `x0 = extValue`, the
+                // variable's value (boundaddress.c).
+                return resolver.loadedName(at: a).map { (resolver.bindsACSymbolAddress(at: a) ? "&" : "") + $0 }
+                    ?? unknownRenderedValue()
             case .frame(let offset):
                 // A frame-relative address: a local's address being passed
                 // (inout/indirect). Named by frame offset, the way a disassembler
@@ -20429,8 +20445,10 @@ public struct Disassembler: Sendable {
                     // symbol's address, and a test of it against zero asks
                     // whether a weak import was found: `&weakValue == 0`.
                     // The bare name would read as the variable's value.
-                    let rendered = (Self.isBoundAddress(operand, resolver: resolver) ? "&" : "")
-                        + renderValue(operand, depth: 0)
+                    // A C symbol's address is already spelled `&name`.
+                    let spelled = renderValue(operand, depth: 0)
+                    let rendered = (Self.isBoundAddress(operand, resolver: resolver) && !spelled.hasPrefix("&") ? "&" : "")
+                        + spelled
                     // Not a value with an unknown part, nor a select
                     // (`c ? a : b`), which reads worse than the register.
                     if !rendered.contains("?") { facts.zeroTestOperand = rendered }
