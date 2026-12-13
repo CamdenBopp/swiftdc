@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-13: a fully specialized callee with no formals takes only its receiver
 
-**FIXED** (this commit). Soundness. Two rows scored WRONG in the Ghidra
+**FIXED** (22fcb17b). Soundness. Two rows scored WRONG in the Ghidra
 comparison (collections, -Osize) printed the caller's own registers as a
 callee's arguments: `Array<Int>._customRemoveLast(self: arg0, arg0)` and
 `_makeUniqueAndReserveCapacityIfNotUnique(self: arg0, arg0, arg1)`.
