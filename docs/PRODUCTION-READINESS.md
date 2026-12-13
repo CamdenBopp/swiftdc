@@ -1748,6 +1748,34 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-12: the signature cache stores a failed parse
+
+**FIXED** (this commit). Speed. Found by a review run of Codex's on
+843cd2f8, the commit that added `SplitSignatureCache`, and confirmed
+here by reading the code and by test.
+
+The cache stored a result with `shard.entries[name] =
+value.map(Entry.parsed) ?? .none`. Its own enum had a case `none` for
+"parsed, no signature", but the assigned slot is `Entry?`, so `.none`
+is `Optional.none`, and assigning that removes the key. A name that is
+no Swift signature (a C symbol, `sub_…`, a runtime entry) was never
+cached and was parsed again on every lookup. Output was never
+affected: the parse is a pure function of the name.
+
+The case is now `unparsed` and the entry is built in a typed local.
+
+Measured with the blast radius against ba201848, same fixtures, every
+view byte-identical: instructions 11,538.6G to 10,860.4G (-5.88%) over
+5,612 renders, footprint -0.34%. Whole-image libSwiftSyntax
+`--structured` 890.6G to 752.0G (-15.6%), `xrefs --unreferenced`
+802.7G to 672.4G (-16.2%); libSwiftParser -4.1% and -4.2%. The largest
+fixture gain is libChkstkWitness, -18.2%.
+
+Verified: SplitSignatureCacheTests (2 tests): a failing name is parsed
+once in three lookups. 2 mutations killed (mut50): the original
+expression's behaviour (the optional assigned as it is, 3 parses), and
+nothing stored. Suite 3,119 passed.
+
 ## 2026-12-12: sprint 230 step 2, a zero test names the value the tracer has
 
 **FIXED** (ba201848). Completeness. A `cbz`/`cbnz` is rendered by

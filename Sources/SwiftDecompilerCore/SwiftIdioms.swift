@@ -531,11 +531,16 @@ extension DisassembledFunction {
 /// functions are analysed across the cores, and each shard has its own lock.
 /// A shard that grows past its bound is emptied, which costs a reparse and
 /// changes nothing else.
-private final class SplitSignatureCache: @unchecked Sendable {
+///
+/// A name that does not parse is cached as well: most names asked about
+/// are not Swift signatures, and each was parsed again on every lookup
+/// while the failure case was spelled `.none`, which an optional
+/// dictionary slot reads as "remove the key".
+final class SplitSignatureCache: @unchecked Sendable {
     static let shared = SplitSignatureCache()
 
     private enum Entry {
-        case none
+        case unparsed
         case parsed(DisassembledFunction.SplitSignature)
     }
 
@@ -564,7 +569,8 @@ private final class SplitSignatureCache: @unchecked Sendable {
         let value = parse()
         shard.lock.lock()
         if shard.entries.count >= Self.shardBound { shard.entries.removeAll(keepingCapacity: true) }
-        shard.entries[name] = value.map(Entry.parsed) ?? .none
+        let entry: Entry = value.map(Entry.parsed) ?? .unparsed
+        shard.entries[name] = entry
         shard.lock.unlock()
         return value
     }
