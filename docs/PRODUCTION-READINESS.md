@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-13: sprint 232 step 2, a C++ function's header says what it declares
 
-**FIXED** (this commit). Completeness. A function whose symbol is a C++
+**FIXED** (9581f791). Completeness. A function whose symbol is a C++
 mangling printed only the symbol: `__ZNK7Counter4plusEl {`.
 `cxxDeclarationLine()` adds a header note from the same demangler,
 `// C++: Counter::plus(long) const`, in the listing, `--pseudo` and
