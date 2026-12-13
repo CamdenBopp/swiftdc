@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-13: sprint 238, a C++ vtable jump names its declared member
 
-FIXED (completeness), this commit.
+FIXED (completeness), `e3afd991`.
 
 Symptom: `callSecond(BaseB const*)` (libCxxLifeUse, cxxlife.cpp at -O1)
 is `ldr x8, [x0]; ldr x1, [x8]; br x1` and rendered
