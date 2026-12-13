@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-12: sprint 231 step 1, a block's extended signature is part of its argument
 
-**FIXED** (this commit). Completeness. New fixture exportedasync.swift
+**FIXED** (d1bb5b7a). Completeness. New fixture exportedasync.swift
 (libExportedAsync.{Onone,O,Osize}): `@objc` async methods, exported
 with a completion handler. `-[Exporter load:completionHandler:]`
 rendered `_Block_copy(?)` and `mem64[x0 + 0x10] = x22`; `swiftdc lab`
