@@ -203,6 +203,12 @@ public struct Instruction: Sendable {
         /// For a conditional branch whose comparison the tracer rebuilt with
         /// real operands: that comparison, rendered (`cond: …`).
         public var condition: String?
+        /// For a branch that tests a value against zero and is not baked
+        /// as `condition`: that value as the tracer has it, rendered. The
+        /// structurer's own substitution stops at a register where the
+        /// value was copied across a call or computed. Not set for a test
+        /// of a call's result, which the structurer inlines.
+        public var zeroTestOperand: String?
         /// For a loop header's branch: the proven induction updates, in the
         /// order the back edge runs them (`loop-update: a | b`).
         public var loopUpdates: [String]
@@ -8766,6 +8772,17 @@ public struct Disassembler: Sendable {
         }
         if isMaskedByte(lhs) || isMaskedByte(rhs) { return false }
         return isBooleanConstant(lhs) || isBooleanConstant(rhs)
+    }
+
+    /// What a comparison with zero tests: the other operand of `X == 0` or
+    /// `X != 0`. Nil for any other condition, and for an unknown or
+    /// constant operand.
+    static func zeroTestOperand(_ value: AbstractValue) -> AbstractValue? {
+        guard case .binary(let op, let lhs, let rhs) = value, op == .equal || op == .notEqual else { return nil }
+        let operand: AbstractValue? = rhs == .immediate(0) ? lhs : lhs == .immediate(0) ? rhs : nil
+        // A constant says the branch is decided, not what was tested.
+        if case .immediate? = operand { return nil }
+        return operand == .unknown ? nil : operand
     }
 
     /// The value register a Swift function returns in.
@@ -20157,6 +20174,11 @@ public struct Disassembler: Sendable {
                     let rendered = renderValue(condition, depth: 0)
                     facts.condition = rendered
                     sourceNotes.append("cond: \(rendered)")
+                } else if callResults.isEmpty, let operand = Self.zeroTestOperand(condition) {
+                    let rendered = renderValue(operand, depth: 0)
+                    // Not a value with an unknown part, nor a select
+                    // (`c ? a : b`), which reads worse than the register.
+                    if !rendered.contains("?") { facts.zeroTestOperand = rendered }
                 }
             }
             // Proven loop induction body updates (`total += i` | `i += 1`) on the
@@ -20389,6 +20411,16 @@ public struct Disassembler: Sendable {
                 callee: .kept(insn.callee), facts: insn.facts
             )
             guard let site = sites[insn.address] else {
+                // A fact with no note of its own still has to be carried.
+                if sourceNotes.isEmpty, !consumedCallResults.contains(insn.address), facts.zeroTestOperand != nil {
+                    return Instruction(
+                        address: insn.address, text: insn.text, annotation: insn.annotation,
+                        controlFlow: flow, branchTarget: insn.branchTarget,
+                        callArguments: insn.callArguments, callSelf: insn.callSelf,
+                        resultConsumed: insn.resultConsumed, sourceType: insn.sourceType, detail: insn.detail,
+                        callee: .kept(insn.callee), facts: facts
+                    )
+                }
                 guard !sourceNotes.isEmpty || consumedCallResults.contains(insn.address) else { return untouched }
                 let merged = ([insn.annotation] + sourceNotes).compactMap { $0 }.joined(separator: "  ")
                 return Instruction(

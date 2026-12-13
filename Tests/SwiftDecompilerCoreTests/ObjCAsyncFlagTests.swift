@@ -89,3 +89,62 @@ func aFlaggedCompletionBlockNamesItsFormalsIfPresent(level: String) async throws
         #expect(text.range(of: #"\barg\d"#, options: .regularExpression) == nil, "\(text)")
     }
 }
+
+/// The -O implementations keep the flag and the error in callee-saved
+/// registers across the call that projects the continuation, where the
+/// text substitution stops. The tracer's value names them.
+@Test func aZeroTestOfACopyKeptAcrossACallNamesItsValueIfPresent() async throws {
+    let path = "Fixtures/Sample/libObjCAsyncFlag.O.dylib"
+    guard FileManager.default.fileExists(atPath: path) else { return }
+    let functions = try await withStableDependencies { try await Disassembler().disassemble(path: path) }
+    func body(_ marker: String) throws -> String {
+        try #require(functions.first { $0.displayName.hasPrefix(thunkPrefix) && $0.displayName.contains(marker) })
+            .renderStructured()
+    }
+    // `cbz w22`: fails where the low word of `ok` is zero.
+    let zero = try body(" zero on error")
+    #expect(zero.contains("if ((arg1 & 0xffffffff) == 0) {"), "\(zero)")
+    for text in [zero, try body(" nonzero on error")] {
+        #expect(text.contains("if (arg3 == 0) {"), "\(text)")
+        #expect(text.range(of: #"if \([wx]\d+ [=!]= 0\)"#, options: .regularExpression) == nil, "\(text)")
+    }
+    // An entry with no convention has no value to name: the register stays.
+    #expect(try body("@unowned Swift.Double").contains("if (x19 == 0) {"))
+}
+
+/// Where the value is not one worth printing, the register stays.
+@Test func aZeroTestKeepsItsRegisterWhereTheValueReadsWorseIfPresent() async throws {
+    func render(_ image: String, _ name: String) async throws -> String? {
+        let path = "Fixtures/Sample/\(image)"
+        guard FileManager.default.fileExists(atPath: path) else { return nil }
+        let functions = try await withStableDependencies { try await Disassembler().disassemble(path: path) }
+        return try #require(functions.first { $0.displayName == name }).renderStructured()
+    }
+    // The tested byte is a select over the argument: three lines of `?:`.
+    if let text = try await render("libAsyncReturn.opt.dylib", "storeEnumTagSinglePayload value witness for AsyncReturn.Mark") {
+        #expect(text.contains("if (w8 == 0) {"), "\(text)")
+    }
+    // A call's result is the structurer's to inline or bind.
+    // (issues.md `zero-test-of-call-result-prints-register`.)
+    let resolve = "static DistributedLocal.Greeter.resolve(id: Distributed.LocalTestingActorID, "
+        + "using: Distributed.LocalTestingDistributedActorSystem) throws -> DistributedLocal.Greeter"
+    if let text = try await render("libDistributedLocal.O.dylib", resolve) {
+        #expect(text.contains("if (x0 == 0) {") && !text.contains("if (!r0) {"), "\(text)")
+    }
+    // A value the text path half-named: the tracer's has no register in it.
+    if let text = try await render("libEnumFam.Onone.dylib", "EnumFam.E256.init(rawValue: Swift.UInt16) -> Swift.Optional<EnumFam.E256>") {
+        #expect(text.contains("if ((arg0 & 0xffff) != 0) {") && !text.contains("w0"), "\(text)")
+    }
+}
+
+@Test func aZeroTestNamesTheOtherOperand() {
+    let argument = AbstractValue.argument(3)
+    #expect(Disassembler.zeroTestOperand(.binary(.equal, argument, .immediate(0))) == argument)
+    #expect(Disassembler.zeroTestOperand(.binary(.notEqual, .immediate(0), argument)) == argument)
+    #expect(Disassembler.zeroTestOperand(.binary(.equal, argument, .immediate(1))) == nil)
+    #expect(Disassembler.zeroTestOperand(.binary(.less, argument, .immediate(0))) == nil)
+    #expect(Disassembler.zeroTestOperand(.binary(.equal, .unknown, .immediate(0))) == nil)
+    // A constant against zero is a decided branch, not a named test.
+    #expect(Disassembler.zeroTestOperand(.binary(.equal, .immediate(16), .immediate(0))) == nil)
+    #expect(Disassembler.zeroTestOperand(argument) == nil)
+}

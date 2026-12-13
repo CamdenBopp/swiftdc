@@ -1748,6 +1748,50 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-12: sprint 230 step 2, a zero test names the value the tracer has
+
+**FIXED** (this commit). Completeness. A `cbz`/`cbnz` is rendered by
+the structurer's text substitution, which stops at a call and at a
+width change. In libObjCAsyncFlag.O the completion blocks keep the flag
+and the error in callee-saved registers across the call that projects
+the continuation, and read `if (w22 == 0)` and `if (x19 == 0)` although
+the tracer has `(arg1 & 0xffffffff) == 0` and `arg3 == 0` (`swiftdc
+lab`). A zero test is not baked as a `cond:` note (`isTruthinessTest`),
+so the tracer's value was never used.
+
+`Facts.zeroTestOperand` carries the tracer's operand of a zero test,
+rendered, and the structurer's `cbz`/`cbnz` condition prefers it. Not
+set for a constant (`if (0 != 0)`), a call's result (the structurer
+inlines or binds those; issues.md
+`zero-test-of-call-result-prints-register`), or a value that renders
+with an unknown part or a select. The fact has no note: an instruction
+with nothing else to add is rebuilt for it.
+
+Blast radius against 2e402f50: 7,358 structured lines in 460 inputs,
+3,679 conditions; no other view changes. 3,121 are a narrow test of a
+formal (`if (w1 == 0)` to `if ((arg1 & 0xffffffff) == 0)`, mostly value
+witnesses), 460 a whole formal (`if (x0 == 0)` to `if (arg0 == 0)`),
+26 `self`, 31 a field or slot of `self` or a formal, the rest
+arithmetic on formals (`(arg0 >>ᵁ 62) != 0`, `(arg1 - arg0) == 0`).
+Read individually: `ErrorEdge.narrow`, a hand-made `cbnz w21` after a
+throwing call, reads `if ((error & 0xffffffff) != 0)` for `if (w21 !=
+0)`, the low word of that call's error and no `error != nil`; four Go
+lines read `&result` for x8 (issues.md
+`entry-x8-named-result-without-a-signature`). Cost +0.20%
+instructions, +0.88% footprint over 5,612 renders.
+
+Eight expectations moved and were checked against their fixture
+sources: the x21 tests (cx21.s: `h`, `b`, and the argument reloaded
+from its frame slot), the terminal-call body, a value witness's `cbz
+w1`, the exported thunk's null test of its error pointer.
+
+Verified: ObjCAsyncFlagTests (6 tests) and the four updated files. 11
+mutations killed (mut48, mut49): the fact not set, not carried without
+a note, ignored by `cbz`, by `cbnz`, by both; a constant named, an
+unknown named, any comparison read, zero on the left unread, a select
+named, a call's result named. The last survived twice until the pin
+named the right function. Suite 3,117 passed.
+
 ## 2026-12-12: sprint 230 step 1, a completion handler block names its formals
 
 **FIXED** (2e402f50). Completeness. The block the compiler

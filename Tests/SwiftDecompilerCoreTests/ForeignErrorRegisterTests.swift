@@ -20,15 +20,17 @@ import Testing
     // A load, in the block of the test.
     let size = try lines("_cx21_size")
     #expect(size.contains("if (x21 == 0) {") && !size.contains { $0.contains("error") }, "\(size)")
-    // A copy of another register, in an earlier block.
+    // A copy of another register, in an earlier block: the value the
+    // tracer follows it to, `h`, tested twice.
     let cross = try lines("_cx21_cross")
-    #expect(cross.contains("if (x21 != 0) {") && !cross.contains { $0.contains("error") }, "\(cross)")
-    // The second register of a paired load.
+    #expect(cross.filter { $0 == "if (arg0 != 0) {" }.count == 2 && !cross.contains { $0.contains("error") }, "\(cross)")
+    // The second register of a paired load: `b`.
     let pair = try lines("_cx21_pair")
-    #expect(pair.contains("if (x21 != 0) {") && !pair.contains { $0.contains("error") }, "\(pair)")
+    #expect(pair.contains("if (arg1 != 0) {") && !pair.contains { $0.contains("error") }, "\(pair)")
     // Cleared, then tested after a call through a pointer: an error
-    // check, by the tracer's proof. The second test reads a loaded value.
+    // check, by the tracer's proof. The second test reads the argument
+    // back from the frame slot it was saved in.
     let caught = try lines("_cx21_caught")
     #expect(caught.filter { $0.contains("error") } == ["if (error != nil) {"], "\(caught)")
-    #expect(caught.filter { $0.hasPrefix("if (x21") } == ["if (x21 != 0) {"], "\(caught)")
+    #expect(caught.filter { $0.hasPrefix("if (") } == ["if (error != nil) {", "if (arg0 != 0) {"], "\(caught)")
 }

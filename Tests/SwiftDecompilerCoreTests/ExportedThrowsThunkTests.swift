@@ -27,7 +27,7 @@ func anExportedThrowingThunkStoresItsErrorOnTheFailureEdgeIfPresent(selector: St
     #expect(thrown < bridge && bridge < store, "\(lines)")
     // One store, and it sits in the else arm of the pointer's null test.
     #expect(lines.filter { $0.hasPrefix("mem64[arg1]") }.count == 1, "\(lines)")
-    let nullTest = try #require(lines[thrown...].firstIndex { $0.hasPrefix("if (x") && $0.hasSuffix(" == 0) {") }, "\(lines)")
+    let nullTest = try #require(lines[thrown...].firstIndex(of: "if (arg1 == 0) {"), "\(lines)")
     let otherwise = try #require(lines[nullTest...].firstIndex(of: "} else {"), "\(lines)")
     #expect(nullTest < otherwise && otherwise < bridge, "\(lines)")
     // The native error register is not the foreign result.

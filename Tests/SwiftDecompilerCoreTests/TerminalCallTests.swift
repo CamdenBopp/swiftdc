@@ -39,7 +39,7 @@ private func body(_ functions: [DisassembledFunction], _ name: String, structure
     // The block after the call sets x0 to 7: not the aborting path's exit.
     let value = try body(functions, "_terminal_value")
     #expect(value == [
-        "_terminal_value {", "if (arg0 == 5) {", "return // x0 = 7", "} else {", "if (x0 != 0) {",
+        "_terminal_value {", "if (arg0 == 5) {", "return // x0 = 7", "} else {", "if (arg0 != 0) {",
         "swift_errorInMain(arg0)", ControlFlowStructure.noFallThrough,
         "} else {", "return // x0 = 1", "}", "}", "}",
     ])

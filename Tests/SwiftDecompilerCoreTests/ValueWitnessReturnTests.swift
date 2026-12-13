@@ -18,7 +18,7 @@ import Testing
     }
     let tag = try render("getEnumTagSinglePayload value witness for WitnessReturn.Tagged")
     // `cbz w1` then `mov w8, #-1; add w0, w8, #1`: 0.
-    #expect(tag.contains("if (w1 == 0) {\n        return // x0 = 0\n"), "\(tag)")
+    #expect(tag.contains("if ((arg1 & 0xffffffff) == 0) {\n        return // x0 = 0\n"), "\(tag)")
     #expect(!tag.contains("return\n"), "\(tag)")
 }
 

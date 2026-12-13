@@ -11,10 +11,6 @@ Each entry says: the id and where it came from, when it started, what was
 reproduced and on which binary, the change so far and the files it
 touches, what has been verified, and what is left.
 
-## Sprint 230 (U02-c), step 2, started 2026-12-12
-
-Step 1 landed (fixed.md): a completion handler's block implementation names the block and its formals. Step 2, not started: a zero test of a callee-saved copy across a call still prints the register (`if (w22 == 0)`, `if (x19 == 0)` in libObjCAsyncFlag.O, `if (x20 == 0)` in libObjCAsyncCompletion.O) although the tracer has `(arg1 & 0xffffffff) == 0` and `arg3 == 0` (`swiftdc lab`). Truthiness tests are left to the structurer's text path (`isTruthinessTest`, Disassembler.swift), which stops at the call. Plan: a typed fact carrying the tracer's operand, read by the structurer only where its own substitution ends at a bare register.
-
 ## #158, #170, #166 and unread-formal-stale-argument, started 2026-12-08
 
 - #158 (M06-a): LANDED 2026-12-08 (see fixed.md).

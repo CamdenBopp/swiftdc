@@ -1062,14 +1062,19 @@ struct ControlFlowStructure {
         func isProvenBoolean(_ value: String, operand: String, before: Int) -> Bool {
             value.hasPrefix("!") || isBooleanSource(operand, before: before, in: block)
         }
+        // The tracer's value for the tested register, where it has one
+        // (`Facts.zeroTestOperand`): it follows a copy across a call and
+        // through arithmetic, where the back-substitution stops at a
+        // register.
+        func named(_ value: String) -> String { terminator.facts.zeroTestOperand ?? value }
         switch mnemonic {
         case "cbz":
             let operand = operands.first ?? "?"
-            let value = resolve(operand, before: last, in: block, consumed: &consumed, width: .belowSignedWord)
+            let value = named(resolve(operand, before: last, in: block, consumed: &consumed, width: .belowSignedWord))
             return (isBoolean(value, operand: operand, before: last) ? "!\(value)" : "\(value) == 0", consumed)
         case "cbnz":
             let operand = operands.first ?? "?"
-            let value = resolve(operand, before: last, in: block, consumed: &consumed, width: .belowSignedWord)
+            let value = named(resolve(operand, before: last, in: block, consumed: &consumed, width: .belowSignedWord))
             return (isBoolean(value, operand: operand, before: last) ? value : "\(value) != 0", consumed)
         case "tbz":
             let operand = operands.first ?? "?"
