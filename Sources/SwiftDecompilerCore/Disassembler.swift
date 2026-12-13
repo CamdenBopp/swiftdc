@@ -19174,7 +19174,14 @@ public struct Disassembler: Sendable {
                 // in place of `d0 = ?`.
                 if let written = resultsWritten[insn.address], written.floating, !written.general { continue }
                 guard let raw = analysis.exitValues[insn.address],
-                      case let exit = sanitizeValue(raw), exit != .unknown, exit != .argument(0),
+                      case let exit = sanitizeValue(raw), exit != .unknown,
+                      // An untouched first argument says nothing of a
+                      // result. One the function put back in x0 after its
+                      // last call does: a C++ constructor returns its
+                      // object (`mov x0, x19; ret`), and read `x0 = ?`.
+                      // Where it wrote d0 too, both stay unsaid together.
+                      exit != .argument(0)
+                        || resultsWritten[insn.address].map({ $0.general && !$0.floating }) == true,
                       // `x0 = x0`, the loop's last x0, says nothing of a result.
                       exit != .local(ValueTracer.loopExitRegisterBase)
                 else { continue }

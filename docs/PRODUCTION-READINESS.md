@@ -1748,6 +1748,39 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-13: sprint 233 step 1, a first argument put back in x0 is shown
+
+FIXED (completeness), this commit.
+
+Symptom: `__ZN5OwnedC2El` (`Owned::Owned(long)`, libCxxLifeUse.O) ends
+`mov x0, x19; ret`: the Apple arm64 C++ ABI returns the object from a
+constructor. It rendered `return // x0 = ?`, though `swiftdc lab` shows
+the tracer has `exit x0=arg0`.
+
+Mechanism: the unproven-result rule drops an exit equal to the first
+argument, because an x0 nobody touched is no evidence of a result. It
+did so even where `resultsWritten` says the function wrote x0 after its
+last call on every path, and the fallback then printed `x0 = ?`.
+
+Change (Disassembler.swift): `.argument(0)` is kept as the unproven
+result when the function wrote x0, and not d0, after its last call.
+Where it wrote d0 too, `x0 = ?, d0 = ?` stays.
+
+Blast radius (`--real --perf` against 367af525): 1,040 exits in 163
+images go from `return // x0 = ?` to `return // x0 = arg0`, in all four
+views (2,080 pseudo and listing lines, 4,156 JSON). In the fixtures:
+625 copy, take and assign value witnesses and their merged forms, which
+return their destination; 42 `__swift_memcpyN_M` helpers; 30 unnamed
+functions; 8 C++ constructors and the rest block copy helpers and C
+functions that return their first argument. In libAccessorKeys.O two
+functions gain a `goto` each: two exits that both read `x0 = ?` were
+one shared return, and now differ. Cost: -0.05% instructions, -0.35%
+footprint.
+
+Verified: RewrittenArgumentResultTests, three mutations in mut59 each
+killed (rewritten argument dropped; untouched argument shown; a float
+beside it dropped). Suite: 3,141 passed.
+
 ## 2026-12-13: a tail call returns a result of several registers
 
 FIXED (soundness), `367af525`.
