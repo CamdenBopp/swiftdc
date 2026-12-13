@@ -80,14 +80,16 @@ enum DynamicReplacementRecords {
     /// different declarations, or with a key that has no name, has none.
     static func declarations(
         of records: [DynamicReplacementRecord],
-        by address: (DynamicReplacementRecord) -> UInt64 = { $0.function },
+        by address: (DynamicReplacementRecord, String?) -> UInt64? = { record, _ in record.function },
         keyDeclaration: (DynamicReplacementRecord) -> String?
     ) -> [UInt64: String] {
         var named: [UInt64: String] = [:]
         var declined: Set<UInt64> = []
         for record in records {
-            let site = address(record)
-            guard let declaration = keyDeclaration(record) else {
+            let replaced = keyDeclaration(record)
+            // A record with no address claims nothing and declines nothing.
+            guard let site = address(record, replaced) else { continue }
+            guard let declaration = replaced else {
                 declined.insert(site)
                 continue
             }
@@ -96,6 +98,17 @@ enum DynamicReplacementRecords {
         }
         for function in declined { named[function] = nil }
         return named
+    }
+
+    /// The code a record's replacement field stands for. For an async
+    /// declaration the field is the replacement's async function pointer
+    /// record, and the code is where that points; nil where the bytes
+    /// there are no such record. A key with no name is taken as the field.
+    static func code(
+        of record: DynamicReplacementRecord, replacing declaration: String?, asyncTarget: (UInt64) -> UInt64?
+    ) -> UInt64? {
+        guard let declaration, Disassembler.namesAsyncFunction(declaration) else { return record.function }
+        return asyncTarget(record.function)
     }
 
     /// The key symbols this image defines, by address.

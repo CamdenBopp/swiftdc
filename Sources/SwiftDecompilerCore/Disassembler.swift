@@ -812,7 +812,12 @@ public struct DisassembledFunction: Sendable {
         return shown
     }
 
-    func headerNoteLine() -> String? { asyncHeaderLine() ?? replacementLine() ?? specializedLayoutLine() }
+    /// The notes under a function's header. An async replacement is both
+    /// an async function and a replacement, and says both.
+    func headerNoteLines() -> [String] {
+        let lines = [asyncHeaderLine(), replacementLine()].compactMap { $0 }
+        return lines.isEmpty ? [specializedLayoutLine()].compactMap { $0 } : lines
+    }
 
     /// For a dynamic replacement: the declaration it replaces.
     func replacementLine() -> String? {
@@ -861,7 +866,7 @@ public struct DisassembledFunction: Sendable {
         if source != .foldedSymbols, foldedCandidates != nil {
             lines.append("  // a body this short can be shared after strip: references to 0x\(String(startAddress, radix: 16)) decline this name")
         }
-        if let noteLine = headerNoteLine() { lines.append("  \(noteLine)") }
+        lines += headerNoteLines().map { "  \($0)" }
         if instructions.isEmpty { lines.append("  \(Self.noDecodedInstructionNote)") }
         for insn in instructions {
             let addr = String(insn.address, radix: 16)
@@ -6503,8 +6508,14 @@ public struct Disassembler: Sendable {
                         DynamicReplacementRecords.declaration(ofKeySymbol: $0) { self.demangleSymbol($0) }
                     }
                 }
-                return (DynamicReplacementRecords.declarations(of: records, keyDeclaration: declaration),
-                        DynamicReplacementRecords.declarations(of: records, by: { $0.chainEntry }, keyDeclaration: declaration))
+                // An async function's record holds its async function
+                // pointer, not its code (IRGen, GenDecl.cpp
+                // emitDynamicReplacements): the code is where that points.
+                let code = DynamicReplacementRecords.declarations(of: records, by: { record, replaced in
+                    DynamicReplacementRecords.code(of: record, replacing: replaced) { asyncFunctionPointerTarget(at: $0) }
+                }, keyDeclaration: declaration)
+                return (code, DynamicReplacementRecords.declarations(
+                    of: records, by: { record, _ in record.chainEntry }, keyDeclaration: declaration))
             }
         }
 

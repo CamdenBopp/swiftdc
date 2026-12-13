@@ -1748,6 +1748,35 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-12: sprint 226, an async replacement's record names its code
+
+**FIXED** (this commit). Completeness. `DynReplAsync.fetchReplaced`, an
+async replacement, had no `// replaces` note and no JSON `replaces`.
+The replacement field of an async declaration's record is the
+replacement's async function pointer record (`…Tu`: relative code,
+context size), not code, so the table keyed by that field never
+matched a function.
+
+For a record whose key declaration is async, the field is read as an
+async function pointer and the record is keyed by the code it names; a
+field that is no such record names nothing. A header had room for one
+note (async, else replacement, else layout); it now prints the async
+note and the replacement note together.
+
+The yielding accessors in the same fixture are yield-once coroutines
+whose records hold code: they had their notes before.
+
+Blast radius against 0a285fd7: the note on `fetchReplaced` in
+libDynReplAsync at -O and -Onone, one line per view. Cost -0.01%
+instructions, -0.16% footprint over 5,596 renders.
+
+Verified: DynamicReplacementRecordTests. 9 mutations killed (mut44):
+keyed by the pointer's address, every record read as a pointer, the
+resolver keying by the field, the replacement note dropped beside an
+async note, the notes swapped, each of the three views dropping or
+truncating the notes, a record with no address declining another's.
+Suite 3,111 passed.
+
 ## 2026-12-12: sprint 224, a dynamic function's jump is its replacement
 
 **FIXED** (0a285fd7). Completeness. A `dynamic` function's entry is

@@ -28,6 +28,18 @@ private let replacements: [String: [String: String]] = [
         "DynReplSame.Holder.getReplaced() -> Swift.Int": "DynReplSame.Holder.get() -> Swift.Int",
         "DynReplSame.riskyReplaced(Swift.Int) throws -> Swift.Int": "DynReplSame.risky(Swift.Int) throws -> Swift.Int",
     ],
+    // dynreplasync.swift: the async record holds an async function pointer.
+    "libDynReplAsync.O.dylib": [
+        "DynReplAsync.fetchReplaced(Swift.Int) async -> Swift.Int": "DynReplAsync.fetch(Swift.Int) async -> Swift.Int",
+        "DynReplAsync.Box.slotReplaced.read : Swift.Int": "DynReplAsync.Box.slot.read : Swift.Int",
+        "DynReplAsync.Box.slotReplaced.modify : Swift.Int": "DynReplAsync.Box.slot.modify : Swift.Int",
+    ],
+    // dynreplasync.swift: the async record holds an async function pointer.
+    "libDynReplAsync.Onone.dylib": [
+        "DynReplAsync.fetchReplaced(Swift.Int) async -> Swift.Int": "DynReplAsync.fetch(Swift.Int) async -> Swift.Int",
+        "DynReplAsync.Box.slotReplaced.read : Swift.Int": "DynReplAsync.Box.slot.read : Swift.Int",
+        "DynReplAsync.Box.slotReplaced.modify : Swift.Int": "DynReplAsync.Box.slot.modify : Swift.Int",
+    ],
     // The replaced image holds no record: nothing is said of any function.
     "libDynReplBase.O.dylib": [:],
     "libDynReplBase.Onone.dylib": [:],
@@ -250,7 +262,7 @@ func aReplacementsThunkJumpsToThePreviousImplementationIfPresent(image: String) 
     }
     let names: [UInt64: String] = [1: "M.a()", 2: "M.b()"]
     let records = [record(1, 0x8000), record(2, 0x8010), record(1, 0x8020), record(2, 0x8020), record(9, 0x8030)]
-    #expect(DynamicReplacementRecords.declarations(of: records, by: { $0.chainEntry }) { names[$0.key] }
+    #expect(DynamicReplacementRecords.declarations(of: records, by: { record, _ in record.chainEntry }) { names[$0.key] }
         == [0x8000: "M.a()", 0x8010: "M.b()"])
 }
 
@@ -338,4 +350,42 @@ func aDynamicFunctionsEntryJumpsToItsReplacementIfPresent(image: String) async t
     facts = Instruction.Facts()
     facts.previousImplementation = true
     #expect(facts.calleeRole == "previous implementation of ")
+}
+
+/// An async replacement is an async function and a replacement, and its
+/// header says both.
+@Test(arguments: ["libDynReplAsync.O.dylib", "libDynReplAsync.Onone.dylib"])
+func anAsyncReplacementKeepsItsAsyncNoteIfPresent(image: String) async throws {
+    let path = "Fixtures/Sample/\(image)"
+    guard FileManager.default.fileExists(atPath: path) else { return }
+    let functions = try await withStableDependencies { try await Disassembler().disassemble(path: path) }
+    let function = try #require(functions.first {
+        $0.displayName == "DynReplAsync.fetchReplaced(Swift.Int) async -> Swift.Int"
+    })
+    for view in [function.renderStructured(), function.renderPseudo(), function.render()] {
+        let lines = view.components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+        let asyncNote = try #require(lines.firstIndex { $0.hasPrefix("// async function") }, "\(view)")
+        #expect(lines[asyncNote + 1] == "// replaces DynReplAsync.fetch(Swift.Int) async -> Swift.Int  \(replacementNote)", "\(view)")
+    }
+}
+
+@Test func anAsyncRecordIsKeyedByTheCodeItsFunctionPointerNames() {
+    let record = DynamicReplacementRecord(key: 1, keyIsIndirect: false, function: 0x4000, chainEntry: 0x8000, flags: 0)
+    let pointers: [UInt64: UInt64] = [0x4000: 0x1000]
+    func code(_ declaration: String?) -> UInt64? {
+        DynamicReplacementRecords.code(of: record, replacing: declaration) { pointers[$0] }
+    }
+    #expect(code("M.f(Swift.Int) async -> Swift.Int") == 0x1000)
+    #expect(code("M.f(Swift.Int) -> Swift.Int") == 0x4000)
+    #expect(code(nil) == 0x4000)
+    // An async declaration whose field is no record names no code.
+    let stray = DynamicReplacementRecord(key: 1, keyIsIndirect: false, function: 0x5000, chainEntry: 0x8000, flags: 0)
+    #expect(DynamicReplacementRecords.code(of: stray, replacing: "M.f() async -> ()") { pointers[$0] } == nil)
+    // A record with no address says nothing, and does not disturb another.
+    let names: [UInt64: String] = [1: "M.a() async -> ()", 2: "M.b()"]
+    let other = DynamicReplacementRecord(key: 2, keyIsIndirect: false, function: 0x6000, chainEntry: 0x8010, flags: 0)
+    let table = DynamicReplacementRecords.declarations(of: [stray, other, record], by: { record, replaced in
+        DynamicReplacementRecords.code(of: record, replacing: replaced) { pointers[$0] }
+    }) { names[$0.key] }
+    #expect(table == [0x6000: "M.b()", 0x1000: "M.a() async -> ()"])
 }

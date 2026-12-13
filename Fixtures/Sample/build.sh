@@ -2498,6 +2498,10 @@ for level in O Onone; do
     $SWIFTC -parse-as-library -$level -emit-library -module-name DynReplSame dynreplsame.swift dynreplraw.o -o libDynReplSame.$level.dylib
     rm -f dynreplraw.o
 done
+echo "==> a dynamic async function and yielding accessors replaced in their own image: the async record names an async function pointer (dynreplasync.swift, -O and -Onone)"
+for level in O Onone; do
+    $SWIFTC -parse-as-library -$level -emit-library -module-name DynReplAsync dynreplasync.swift -o libDynReplAsync.$level.dylib
+done
 
 echo "==> the count of a collection whose element is a struct or enum of the image, beside elements that prove nothing (valueelementcount.swift, -O and -Osize)"
 xcrun swiftc -O -parse-as-library -emit-library valueelementcount.swift -module-name ValueElementCount -o libValueElementCount.dylib
