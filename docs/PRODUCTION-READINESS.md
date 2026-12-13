@@ -1748,6 +1748,49 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-13: a tail call returns a result of several registers
+
+FIXED (soundness), this commit.
+
+Symptom: three String rows scored WRONG in the Ghidra comparison. A
+`-> Swift.String` function whose body is `b String.init(repeating:count:)`
+rendered `Swift.String.init(repeating:count:)("ab", 3)` and nothing
+else, in both views: a call whose result is dropped. Reduced to
+`Fixtures/Sample/tailvalue.swift` (`rep`, `maybe`).
+
+Mechanism: `scalarTailReturnSites` (Disassembler.swift) makes a tail
+call the return only for a caller whose result is one proven register
+(`swiftReturnRegister`). A String is two words, so the site was never a
+return.
+
+Change: the rule also accepts a caller whose result is `.direct` under
+`SwiftLowering` (in registers, more than one) when the callee declares
+exactly that result type. No register is read: the branch hands every
+result register on. The one-register rule's other guards (ordinary
+heads, synchronous, non-throwing) apply unchanged.
+
+A renderer-level version was measured first and dropped: it bypassed
+those guards and changed 927 lines in 68 images, many for merged
+functions and closures the existing rule declines on purpose.
+
+Blast radius (`--real --perf` against 92c54b73): 86 structured, 82
+pseudo, 82 listing and 164 JSON lines in 21 images; in whole-image
+libSwiftSyntax 3 calls and in libSwiftParser 1. Every one is a tail
+call gaining `return`, and where the structured view had `return ?`
+after it that line goes. By callee: String initializers and
+`uppercased`/`lowercased`/`_uncheckedFromUTF8`, `init(rawValue:)` of
+no-payload enums returning an Optional (and their dead-argument
+specializations), a `String` property getter, and a function returning
+a closure. Cost: +0.01% instructions, +0.58% footprint.
+
+Verified: TailCallResultTests, four mutations in mut58 each killed
+(several registers not forwarded; any lowering forwarded; a void result
+forwarded; a different result type forwarded). Two guards an earlier
+draft carried (an incoming indirect result, a narrow-integer exclusion)
+could not be reached and were removed. Suite: 3,139 tests, one failure,
+`accessorClassificationMemoryStaysFlatAsAccessorsGrowIfPresent`, a
+memory-growth ceiling that passes when run alone.
+
 ## 2026-12-13: a tail call's exit does not say the function returns nothing
 
 FIXED (soundness), `92c54b73`.

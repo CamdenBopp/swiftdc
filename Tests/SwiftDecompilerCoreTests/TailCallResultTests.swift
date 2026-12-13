@@ -77,3 +77,45 @@ private func lines(_ path: String, _ name: String) async throws -> [String]? {
         #expect(!ControlFlowStructure.resultMayBeAValue(name), "\(name)")
     }
 }
+
+/// tailvalue.swift: a tail call hands every result register of its callee
+/// to the function's caller, so a callee that declares the function's own
+/// result type returns it, whatever registers it is in.
+private func tailValueBody(_ name: String, view: String) async throws -> [String]? {
+    let path = "Fixtures/Sample/libTailValue.O.dylib"
+    guard FileManager.default.fileExists(atPath: path) else { return nil }
+    let functions = try await withStableDependencies { try await Disassembler().disassemble(path: path) }
+    let function = try #require(functions.first { $0.displayName.hasPrefix("TailValue.\(name)") }, "\(name)")
+    let text = view == "pseudo" ? function.renderPseudo() : function.renderStructured()
+    return text.components(separatedBy: "\n").dropFirst().dropLast().map { $0.trimmingCharacters(in: .whitespaces) }
+}
+
+@Test func aTailCallReturnsAResultOfSeveralRegistersIfPresent() async throws {
+    for view in ["structured", "pseudo"] {
+        // A String is two words, an `Int?` a payload and a tag.
+        guard let rep = try await tailValueBody("rep(", view: view) else { return }
+        #expect(rep == ["return Swift.String.init(repeating:count:)(\"ab\", 3)"], "\(view) \(rep)")
+        let maybe = try #require(try await tailValueBody("maybe(", view: view))
+        #expect(maybe == ["return TailValue.find((arg0 + 6))"], "\(view) \(maybe)")
+        // One register, as before.
+        let twice = try #require(try await tailValueBody("twice(", view: view))
+        #expect(twice == ["return TailValue.scale(arg0, 2)"], "\(view) \(twice)")
+    }
+}
+
+/// A generic `T` prints the same in both signatures without proving the
+/// same registers; `UInt` from an `Int` callee, or `String?` from a `String`
+/// one, is not the same type; and
+/// `()` is no result.
+@Test func aTailCallOfAnUnprovenResultIsNotReturnedIfPresent() async throws {
+    for view in ["structured", "pseudo"] {
+        guard let pass = try await tailValueBody("pass<", view: view) else { return }
+        #expect(pass == ["TailValue.hold<A>(arg0)"], "\(view) \(pass)")
+        let unsigned = try #require(try await tailValueBody("asUnsigned(", view: view))
+        #expect(unsigned == ["TailValue.scale(arg0, 5)"], "\(view) \(unsigned)")
+        let optional = try #require(try await tailValueBody("labelOrNone(", view: view))
+        #expect(optional == ["TailValue.label((arg0 + 1))"], "\(view) \(optional)")
+        let nothing = try #require(try await tailValueBody("relayNothing(", view: view))
+        #expect(nothing == ["TailValue.note((arg0 + 4))"], "\(view) \(nothing)")
+    }
+}

@@ -9020,9 +9020,17 @@ public struct Disassembler: Sendable {
               let first = function.instructions.first, let last = function.instructions.last,
               let name = function.layoutName.map({ witnessRequirement($0) ?? $0 }),
               let caller = DisassembledFunction.splitSignature(name), !caller.isAsync, !caller.isThrowing,
-              ordinaryHead(caller.head) || tailForwardingSignature(name) != nil,
-              let callerRegister = swiftReturnRegister(of: function, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex, cfg: cfg)
+              ordinaryHead(caller.head) || tailForwardingSignature(name) != nil
         else { return [] }
+        let callerRegister = swiftReturnRegister(of: function, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex, cfg: cfg)
+        // A result in more than one register (a String's two words) has no
+        // register to read, and needs none: the branch hands on every
+        // result register of a callee that declares the same type.
+        // `rep() -> Swift.String` ending in `b String.init(repeating:count:)`
+        // read as a call whose result was dropped.
+        let forwardsWholeResult = callerRegister == nil
+            && SwiftLowering.of(caller.result, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex) == .direct
+        guard callerRegister != nil || forwardsWholeResult else { return [] }
         // An opposite-signedness narrow result consumes the same physical
         // low bits. Its source view is applied by typedReturnValue below;
         // accepting the tail must never turn it into a bare callee value.

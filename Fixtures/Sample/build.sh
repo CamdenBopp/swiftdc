@@ -121,6 +121,9 @@ echo "==> a signatureless C function ending each path in a tail call of an undec
 xcrun clang -arch arm64 -O2 -dynamiclib -undefined dynamic_lookup tailresult.c -o libTailResult.dylib
 $SWIFTC -O -emit-library -module-name TailResultSwift tailresultswift.swift -Xlinker -undefined -Xlinker dynamic_lookup -o libTailResultSwift.O.dylib
 
+echo "==> Swift functions whose body ends in a tail call: a String and an Int? forwarded whole, and a generic, a mismatched and a void control (tailvalue.swift, -O)"
+$SWIFTC -parse-as-library -O -emit-library -module-name TailValue tailvalue.swift -o libTailValue.O.dylib
+
 echo "==> C functions whose result cannot be spelled: a slot-built bool, a d0 result (creturn.c, -O0 and -O2)"
 xcrun clang -arch arm64 -O0 -dynamiclib -undefined dynamic_lookup creturn.c -o libCReturn.O0.dylib
 xcrun clang -arch arm64 -O2 -dynamiclib -undefined dynamic_lookup creturn.c -o libCReturn.O2.dylib
