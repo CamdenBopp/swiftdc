@@ -103,3 +103,27 @@ func aJumpThroughAVtableNamesTheDeclaredMemberIfPresent(image: String) async thr
     #expect(try text("__Z9callTablePK5Table").contains("indirect_jump(?)"))
     #expect(try text("__Z8callSlotPKPKl").contains("indirect_jump(?)"))
 }
+
+/// `callSecondPlus(const BaseB *b)` is `b->second() + 1`: `ldr x8, [x0];
+/// ldr x8, [x8]; blr x8`, a call through the same vtable word. It read
+/// `/* unresolved call */ indirect_call(?, recovered_args: […])`.
+@Test func aCallThroughAVtableWordNamesTheDeclaredMemberIfPresent() async throws {
+    for level in ["O", "Onone"] {
+        let path = "Fixtures/Sample/libCxxLifeUse.\(level).dylib"
+        guard FileManager.default.fileExists(atPath: path) else { continue }
+        let functions = try await withStableDependencies { try await Disassembler().disassemble(path: path) }
+        let plus = try #require(functions.first { $0.symbol == "__Z14callSecondPlusPK5BaseB" }, "\(level)")
+        let call = try #require(plus.instructions.first { $0.controlFlow == .call }, "\(level)")
+        #expect(call.virtualCallTarget == "virtual BaseB::second() const", "\(level)")
+        #expect(plus.renderStructured().contains("indirect_call(virtual BaseB::second() const, recovered_args: ["),
+                "\(level): \(plus.renderStructured())")
+        #expect(!plus.renderStructured().contains("unresolved call"), "\(level)")
+        // The jump form keeps its own note and takes no call target.
+        let jump = try #require(functions.first { $0.symbol == "__Z10callSecondPK5BaseB" }, "\(level)")
+        #expect(jump.instructions.allSatisfy { $0.virtualCallTarget == nil }, "\(level)")
+        // A call through a table that is no vtable names nothing.
+        for function in functions where function.symbol != plus.symbol {
+            #expect(function.instructions.allSatisfy { $0.virtualCallTarget == nil }, "\(level) \(function.symbol)")
+        }
+    }
+}

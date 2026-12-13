@@ -120,6 +120,8 @@ public struct Instruction: Sendable {
     public var indirectJumpTarget: String? { factBox?.facts.indirectJumpTarget }
     /// `facts.functionValueTarget`.
     public var functionValueTarget: String? { factBox?.facts.functionValueTarget }
+    /// `facts.virtualCallTarget`.
+    public var virtualCallTarget: String? { factBox?.facts.virtualCallTarget }
     /// `facts.blockInvokeTarget`.
     public var blockInvokeTarget: String? { factBox?.facts.blockInvokeTarget }
     /// `facts.coroutineResume`.
@@ -180,6 +182,10 @@ public struct Instruction: Sendable {
         /// (`through=…`): that call, rendered. Set only when the register
         /// called is the call's code word and x20 its context word.
         public var functionValueTarget: String?
+        /// For a `blr` through a word of the vtable of the object a C++
+        /// function was handed (`virtual=…`): the member its class
+        /// declares there, as `virtual T::member()`.
+        public var virtualCallTarget: String?
         /// For a `blr` through the invoke word of a block `_Block_copy`
         /// returned (`invoke=…`): that block, rendered. Set only when the
         /// register called was loaded from the block's invoke field and
@@ -20369,6 +20375,22 @@ public struct Disassembler: Sendable {
                 let text = renderValue(target, depth: 0)
                 facts.functionValueTarget = text
                 sourceNotes.append(DisassembledFunction.functionValueNote + text)
+            }
+
+            // A call through a word of the vtable of the object a C++
+            // function was handed names the member its class declares
+            // there, as the jump form does: `b->second() + 1` read
+            // `indirect_call(?, …)`. Its parameters are not laid out, so
+            // the values stay recovered.
+            if insn.controlFlow == .call,
+               let member = Self.cxxVirtualMember(
+                function: function.symbol, target: analysis.indirectControlFlowTargets[insn.address],
+                symbolAddress: resolver.definedSymbolAddress(named:),
+                hasSymbol: resolver.hasDefinedSymbol(in:),
+                pointer: { resolver.fixedFunctionTarget(for: .loaded($0)) },
+                name: { resolver.names[$0] }) {
+                facts.virtualCallTarget = member
+                sourceNotes.append(DisassembledFunction.virtualCallNote + member)
             }
 
             if let resume = coroutineResume(at: insn) {

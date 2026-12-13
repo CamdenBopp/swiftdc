@@ -1748,6 +1748,33 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-13: a C++ virtual call names its declared member
+
+FIXED (completeness), this commit. Sprint 238's remainder.
+
+Symptom: `callSecondPlus(BaseB const*)` in libCxxLifeUse (`b->second()
++ 1`) is `ldr x8, [x0]; ldr x8, [x8]; blr x8` and rendered
+`/* unresolved call @ 0x9b0 */ indirect_call(?, recovered_args: […])`.
+e3afd991 named the member for the `br` form only.
+
+Change: at a `blr`, `cxxVirtualMember` (the same proof: the first
+argument's class from the function's own name, its vtable and type info
+in the image) gives a `virtual=` note and the `virtualCallTarget` fact,
+and the call renders `indirect_call(virtual BaseB::second() const,
+recovered_args: […])`. The member's parameters are not laid out, so the
+values stay recovered, and the result is still `return // x0 = ?`.
+
+Blast radius (`--real --perf` against 16d429ce): the one call in each of
+libCxxLifeUse.O and .Onone, per view. Cost: +0.17% instructions, +0.21%
+footprint.
+
+OPEN (issues.md `cxx-virtual-call-result`): the call's result
+(`second() + 1`) and its `this` argument.
+
+Verified: CxxVirtualMemberTests, three mutations in mut67 each killed
+(no target recorded; a jump given a call target; the call rendered
+unresolved). Suite: 3,166 passed.
+
 ## 2026-12-13: an imported C symbol's address is spelled `&name`
 
 FIXED (soundness), `16d429ce`. Lead filed from the 2026-12-13 re-score.
