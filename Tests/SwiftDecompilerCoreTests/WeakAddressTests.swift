@@ -52,3 +52,40 @@ import Testing
     let pointer = try #require(machO.symbols.first { $0.name == "_valuePointer" }.flatMap { UInt64(exactly: $0.offset) })
     #expect(!Disassembler.isBoundAddress(.loaded(pointer), resolver: resolver))
 }
+
+/// `weak_call` returns `weakFunction(x)` on one path and -1 on the other
+/// (`bl; ret` and `mov w0, #-1; ret`). The first exit read a bare
+/// `return` beside `return // x0 = 0xffffffff`.
+@Test func aCallsLeftoverIsAResultWhereAnotherReturnWritesOneIfPresent() async throws {
+    let path = "Fixtures/Sample/libWeakAddress.dylib"
+    guard FileManager.default.fileExists(atPath: path) else { return }
+    let functions = try await withStableDependencies { try await Disassembler().disassemble(path: path) }
+    func lines(_ symbol: String) throws -> [String] {
+        try #require(functions.first { $0.symbol == symbol }, "\(symbol)").renderStructured()
+            .split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+    }
+    let call = try lines("_weak_call")
+    let after = try #require(call.firstIndex { $0.hasPrefix("weakFunction(") }, "\(call)")
+    #expect(call[after + 1] == "return // x0 = ?", "\(call)")
+    #expect(call.contains("return // x0 = 0xffffffff"), "\(call)")
+    // No return of `call_store` writes x0: the leftover says nothing.
+    let store = try lines("_call_store")
+    #expect(!store.contains { $0.contains("x0 =") }, "\(store)")
+}
+
+@Test func aLeftoverIsAResultOnlyBesideAWrittenOne() {
+    let call = AbstractValue.callResult(0x10)
+    // One return writes x0, the other leaves a call's.
+    #expect(Disassembler.leftoverResultExits(written: [0x20: true, 0x30: false], exits: [0x20: .immediate(1), 0x30: call]) == [0x30])
+    // No return writes x0.
+    #expect(Disassembler.leftoverResultExits(written: [0x20: false, 0x30: false], exits: [0x20: call, 0x30: call]).isEmpty)
+    #expect(Disassembler.leftoverResultExits(written: [:], exits: [0x30: call]).isEmpty)
+    // The written return is not itself listed, and an x0 that is no
+    // call's result (an argument left alone, nothing known) is not one.
+    #expect(Disassembler.leftoverResultExits(
+        written: [0x20: true, 0x30: false, 0x40: false, 0x50: false],
+        exits: [0x20: call, 0x30: .argument(0), 0x40: .unknown]).isEmpty)
+    // Ordered by address.
+    #expect(Disassembler.leftoverResultExits(
+        written: [0x20: true, 0x50: false, 0x30: false], exits: [0x50: call, 0x30: call]) == [0x30, 0x50])
+}

@@ -12156,6 +12156,16 @@ public struct Disassembler: Sendable {
         return resolver.bindsASymbolAddress(at: slot)
     }
 
+    /// The returns that leave a call's result in x0 in a function that
+    /// writes x0 itself before another return: `written` says, per
+    /// return, whether the function wrote x0 after its last call, and
+    /// `exits` what x0 holds. None where no return has the function's own
+    /// x0: the last call's leftover is then no evidence of a result.
+    static func leftoverResultExits(written: [UInt64: Bool], exits: [UInt64: AbstractValue]) -> [UInt64] {
+        guard written.values.contains(true) else { return [] }
+        return written.filter { !$0.value }.keys.filter { exits[$0].map(isLeftoverResult) == true }.sorted()
+    }
+
     /// The frame slot a call constructs an object in: the first argument
     /// of a complete C++ constructor, when it is an address in this frame.
     static func constructedObject(callee: String?, arguments: [AbstractValue]?) -> Int64? {
@@ -19343,6 +19353,15 @@ public struct Disassembler: Sendable {
             for (address, written) in resultsWritten {
                 let registers = (written.general ? ["x0 = ?"] : []) + (written.floating ? ["d0 = ?"] : [])
                 if !registers.isEmpty { unprovenRegisters[address] = registers.joined(separator: ", ") }
+            }
+            // Where one return has the function's own x0, the function
+            // returns a value, and a return that leaves a call's x0
+            // there returns that: `return f ? f(x) : -1` read
+            // `f(…); return` beside `return // x0 = 0xffffffff`.
+            for address in Self.leftoverResultExits(
+                written: resultsWritten.mapValues(\.general),
+                exits: analysis.exitValues.mapValues(sanitizeValue)) {
+                unprovenRegisters[address] = "x0 = ?"
             }
         }
         // A call with no name (an unresolved `blr`) renders its arguments and

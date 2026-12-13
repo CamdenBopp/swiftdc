@@ -1748,6 +1748,42 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-13: a call's leftover x0 is a result where another return writes one
+
+FIXED (soundness), this commit. Lead from the 2026-12-13 re-score.
+
+Symptom: `weak_call` in libWeakAddress.dylib (`return weakFunction ?
+weakFunction(x) : -1`) is `bl weakFunction; ret` on one path and
+`mov w0, #-1; ret` on the other. It rendered `weakFunction(…)` then a
+bare `return`, beside `return // x0 = 0xffffffff`: one exit proved the
+function returns a value and the other read as returning none.
+
+Mechanism: a signatureless function's return is annotated only where
+the function wrote x0 after its last call (`resultsWritten`). A call's
+result left in x0 is skipped as no evidence of a result, which is right
+when it is the only evidence and wrong beside a return that has it.
+
+Change: `leftoverResultExits` lists the returns whose x0 is a call's
+result in a function where some return has x0 written by the function;
+each reads `return // x0 = ?`. No return writing x0 (`call_store`:
+`bl; str; ret`) claims nothing, as before.
+
+Blast radius (`--real --perf` against 233e9c48): 1,269 exits in 139
+images go from `return` to `return // x0 = ?` in the structured view
+(1,227 in pseudo and JSON, 300 odd `ret` lines in the listing). By
+function kind: 431 lazy protocol witness table accessors and 238 base
+witness table accessors (the slow path: `bl swift_getWitnessTable; str;
+ret` beside the cached `ldr x0; ret`), 229 unnamed `sub_` functions of
+the same shape in stripped images, 35 metadata instantiation functions,
+and about 250 in the Go runtime. Two lazy accessors of a local type
+(`Badge #1 in badgeHash`) go from `return ?` to `return // x0 = ?`,
+matching their other exit. Cost: +0.06% instructions, -0.40% footprint.
+
+Verified: WeakAddressTests (the two tests above), five mutations in
+mut64 each killed: no leftover marked; a leftover counted with no
+written return; the written return listed too; any x0 a leftover; the
+exits unordered. Suite: 3,159 passed.
+
 ## 2026-12-13: re-score at 233e9c48
 
 RECORD (validation). `Tools/ghidra-compare/scores/2026-12-13/`: 31 code
