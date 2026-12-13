@@ -1748,6 +1748,27 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-13: sprint 232 step 2, a C++ function's header says what it declares
+
+**FIXED** (this commit). Completeness. A function whose symbol is a C++
+mangling printed only the symbol: `__ZNK7Counter4plusEl {`.
+`cxxDeclarationLine()` adds a header note from the same demangler,
+`// C++: Counter::plus(long) const`, in the listing, `--pseudo` and
+`--structured`. The header keeps the symbol, which is the function's
+name for `-f` and `xrefs`; the display name is not changed, so nothing
+reads a C++ declaration as a Swift signature.
+
+Blast radius against 5952d2ad: 12 added lines in each text view, all
+the note, in libCxxMemberUse.{O,Onone} and libLandingPadLoop; nothing
+removed, JSON unchanged. Cost +0.08% instructions.
+
+The sprint's remainder is issues.md `cxx-interop-remainder`: the
+imported struct's layout is not in the image, so the Swift caller's
+entry convention stays declined.
+
+Verified: ItaniumNameTests. 2 mutations killed (mut54): the note left
+out, the linker's underscore kept. Suite 3,124 passed.
+
 ## 2026-12-13: sprint 232 step 1, a C++ callee is named by its declaration
 
 **FIXED** (5952d2ad). Completeness. New fixture: Swift calling a C++

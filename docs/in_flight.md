@@ -11,42 +11,6 @@ Each entry says: the id and where it came from, when it started, what was
 reproduced and on which binary, the change so far and the files it
 touches, what has been verified, and what is left.
 
-## Sprint 232 (F13-a), started 2026-12-12
-
-Source: ABI-SPRINTS.md row 232, card 84 of
-research/abi-sprints-2026-11-23/04-foreign-ownership.md. Sprints 214
-(needs authored SIL), 222 and 223 (an admission issuer over machinery
-that has no production minting API, size L, low confidence) were passed
-over for it; their rows are unchanged.
-
-Reproduced at 8aa77175 with a draft fixture (work/s232/, git-ignored:
-cxxmember.h, cxxmember.cpp, module.modulemap, cxxmember.swift; built
-with `clang++ -c -O1` and `swiftc -cxx-interoperability-mode=default
--I .`, -O and -Onone). `struct Counter { long n; long plus(long) const;
-void bump(long); static long twice(long); }` and `freeTwice`, each
-called from one Swift function. Three separate gaps:
-
-1. The callee is named by its Itanium symbol: `return
-   _ZNK7Counter4plusEl(local_18, ?)`, `_ZN7Counter5twiceEl(arg0)`,
-   `_Z9freeTwicel(arg0)`. Nothing demangles `_Z…`.
-2. `CxxMemberUse.callMember(__C.Counter, Swift.Int)` has no entry
-   convention (`swiftdc lab`: `entry none`), so the formal after the
-   imported struct is `?`. `callMutating(inout __C.Counter, Swift.Int)`
-   is seeded and reads `(arg0, arg1)`.
-3. The C++ bodies: `__ZNK7Counter4plusEl` renders `return // x0 = ?`
-   although the tracer has `([arg0 + 0] + arg1)`, and `bump` renders
-   `mem64[arg0] = x8`.
-
-(1) landed for calls (fixed.md): the pseudocode views name the callee
-`Counter::plus`, `Counter::twice`, `freeTwice`. The fixture is
-Fixtures/Sample/cxxmember/ and cxxmemberuse.swift
-(libCxxMemberUse.{Onone,O}). Left of (1): a C++ function's own header
-still prints its symbol (`__ZNK7Counter4plusEl {`), the listing's `→`
-note and JSON's callee name keep the symbol, and no receiver role is
-given (the mangling does not say whether a nested name is static; only
-a cv-qualified one proves a member). Next: (2), the entry convention of
-a Swift function that takes an imported `__C` struct, then (3).
-
 ## #158, #170, #166 and unread-formal-stale-argument, started 2026-12-08
 
 - #158 (M06-a): LANDED 2026-12-08 (see fixed.md).

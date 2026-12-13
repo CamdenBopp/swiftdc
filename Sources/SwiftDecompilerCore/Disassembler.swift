@@ -821,8 +821,16 @@ public struct DisassembledFunction: Sendable {
     /// The notes under a function's header. An async replacement is both
     /// an async function and a replacement, and says both.
     func headerNoteLines() -> [String] {
-        let lines = [asyncHeaderLine(), replacementLine()].compactMap { $0 }
+        let lines = [cxxDeclarationLine(), asyncHeaderLine(), replacementLine()].compactMap { $0 }
         return lines.isEmpty ? [specializedLayoutLine()].compactMap { $0 } : lines
+    }
+
+    /// For a function whose symbol is a C++ mangling: its declaration.
+    /// The header keeps the symbol, which is the function's name
+    /// everywhere else (`-f`, `xrefs`); the note says what it declares.
+    func cxxDeclarationLine() -> String? {
+        guard symbol.hasPrefix("__Z") else { return nil }
+        return ItaniumName.declaration(of: String(symbol.dropFirst())).map { "// C++: \($0)" }
     }
 
     /// For a dynamic replacement: the declaration it replaces.

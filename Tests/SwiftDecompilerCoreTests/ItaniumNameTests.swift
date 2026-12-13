@@ -60,6 +60,15 @@ func aSwiftCallOfACxxFunctionNamesItIfPresent(level: String) async throws {
         let function = try #require(functions.first { $0.displayName.hasPrefix("CxxMemberUse.\(name)(") }, "\(name)")
         return structured ? function.renderStructured() : function.renderPseudo()
     }
+    // A C++ function's own header keeps its symbol and says what it
+    // declares, in every view; a Swift function has no such note.
+    let plus = try #require(functions.first { $0.symbol == "__ZNK7Counter4plusEl" })
+    for view in [plus.render(), plus.renderPseudo(), plus.renderStructured()] {
+        #expect(view.contains("__ZNK7Counter4plusEl") && view.contains("// C++: Counter::plus(long) const"), "\(view)")
+    }
+    #expect(plus.headerNoteLines() == ["// C++: Counter::plus(long) const"])
+    let swiftCaller = try #require(functions.first { $0.displayName.hasPrefix("CxxMemberUse.callFree(") })
+    #expect(swiftCaller.cxxDeclarationLine() == nil && !swiftCaller.renderStructured().contains("// C++"))
     for structured in [true, false] {
         let member = try text("callMember", structured: structured)
         #expect(member.contains("Counter::plus(") && !member.contains("_ZNK7Counter4plusEl"), "\(member)")
