@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-13: a C++ virtual call names its declared member
 
-FIXED (completeness), this commit. Sprint 238's remainder.
+FIXED (completeness), `87689172`. Sprint 238's remainder.
 
 Symptom: `callSecondPlus(BaseB const*)` in libCxxLifeUse (`b->second()
 + 1`) is `ldr x8, [x0]; ldr x8, [x8]; blr x8` and rendered
