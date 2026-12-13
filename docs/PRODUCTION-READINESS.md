@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-13: sprint 237 step 1, a C++ call takes the registers its declaration proves
 
-**FIXED** (this commit). Completeness. libCxxLifeUse (new fixture:
+**FIXED** (2d02e701). Completeness. libCxxLifeUse (new fixture:
 cxxlife/, cxxlifeuse.swift, -Onone and -O): `CxxLifeUse.owned` rendered
 `Owned::~Owned()` although the call passes the slot's address in x0
 (`swiftdc lab`: `call x0=sp-0x28`, layout `body-reads(0)`). The
