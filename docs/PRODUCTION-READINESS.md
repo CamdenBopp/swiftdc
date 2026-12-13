@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-13: sprint 233 step 1, a first argument put back in x0 is shown
 
-FIXED (completeness), this commit.
+FIXED (completeness), `00098456`.
 
 Symptom: `__ZN5OwnedC2El` (`Owned::Owned(long)`, libCxxLifeUse.O) ends
 `mov x0, x19; ret`: the Apple arm64 C++ ABI returns the object from a
