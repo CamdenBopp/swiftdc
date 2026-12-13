@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-12: sprint 230 step 2, a zero test names the value the tracer has
 
-**FIXED** (this commit). Completeness. A `cbz`/`cbnz` is rendered by
+**FIXED** (ba201848). Completeness. A `cbz`/`cbnz` is rendered by
 the structurer's text substitution, which stops at a call and at a
 width change. In libObjCAsyncFlag.O the completion blocks keep the flag
 and the error in callee-saved registers across the call that projects
