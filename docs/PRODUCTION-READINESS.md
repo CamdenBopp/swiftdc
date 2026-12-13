@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-13: sprint 232 step 1, a C++ callee is named by its declaration
 
-**FIXED** (this commit). Completeness. New fixture: Swift calling a C++
+**FIXED** (5952d2ad). Completeness. New fixture: Swift calling a C++
 struct's member, mutating member, static member and a free function
 through C++ interop (Fixtures/Sample/cxxmember/, cxxmemberuse.swift,
 libCxxMemberUse.{Onone,O}). The calls rendered their Itanium symbols:
