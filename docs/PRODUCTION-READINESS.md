@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-13: sprint 234 step 1, a C++ call says where its result is built
 
-FIXED (completeness), this commit.
+FIXED (completeness), `87c98094`.
 
 Symptom: `CxxLifeUse.owned` (libCxxLifeUse, -O and -Onone) is
 `add x8, sp, #8; bl makeOwned` and rendered `makeOwned(arg0)`. `Owned`
