@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-13: a weak import's null test says it tests the address
 
-FIXED (soundness), this commit. Found by the 30-commit re-score.
+FIXED (soundness), `233e9c48`. Found by the 30-commit re-score.
 
 Symptom: the scoring corpus's `weakRead` (globals, cglob_O2 and
 cglob_Os; truth `&weakExt ? weakExt : -1`) is `adrp; ldr x8, [got];
