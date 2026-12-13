@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-13: an imported C symbol's address is spelled `&name`
 
-FIXED (soundness), this commit. Lead filed from the 2026-12-13 re-score.
+FIXED (soundness), `16d429ce`. Lead filed from the 2026-12-13 re-score.
 
 Symptom: boundaddress.c (libBoundAddress.dylib, clang -O2).
 `return &extValue` is `adrp; ldr x0, [got]; ret` and rendered
