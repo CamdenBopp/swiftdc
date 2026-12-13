@@ -12032,6 +12032,61 @@ public struct Disassembler: Sendable {
         return written
     }
 
+    /// For each `ret`: the frame slot whose word x0 holds there, where a
+    /// constructor built an object at or below that slot, the last thing
+    /// to write x0 after it is a whole-word load from the slot (`reads`),
+    /// all in the `ret`'s own block, and no other call or store lies
+    /// between the constructor and the `ret`. The slot cannot have changed
+    /// since the constructor returned, so the result is a word of the
+    /// object it built: `Made::Made(&slot, x); ldr x0, [slot]; ret`
+    /// returned `?`. `constructed` gives the destination of a call that
+    /// is a complete constructor, and nil for any other.
+    static func frameWordExits(
+        in blocks: [BasicBlock], reads: [UInt64: Int64], constructed: (Instruction) -> Int64?
+    ) -> [UInt64: Int64] {
+        guard !reads.isEmpty else { return [:] }
+        var exits: [UInt64: Int64] = [:]
+        for block in blocks {
+            guard let last = block.instructions.last, last.controlFlow == .return else { continue }
+            var slot: Int64?
+            scan: for insn in block.instructions.dropLast().reversed() {
+                if insn.controlFlow == .call {
+                    if let slot, let object = constructed(insn), slot >= object { exits[last.address] = slot }
+                    break
+                }
+                guard insn.controlFlow == nil || insn.controlFlow == .sequential, let detail = insn.detail else { break }
+                var writesResult = false
+                for info in detail.operands where info.isWritten {
+                    switch info.operand {
+                    case .register(let register):
+                        if register.kind == .gpr, register.number == 0 { writesResult = true }
+                    default:
+                        break scan // a store
+                    }
+                }
+                if writesResult, slot == nil {
+                    guard let read = reads[insn.address] else { break }
+                    slot = read
+                }
+            }
+        }
+        return exits
+    }
+
+    /// The frame slot a call constructs an object in: the first argument
+    /// of a complete C++ constructor, when it is an address in this frame.
+    static func constructedObject(callee: String?, arguments: [AbstractValue]?) -> Int64? {
+        guard let callee, ItaniumName.isCompleteConstructor(callee),
+              case .frame(let object)? = arguments?.first else { return nil }
+        return object
+    }
+
+    /// A slot's word in x0 is the result only of a function that returns
+    /// in x0: one returning a Double leaves x0 to chance.
+    static func frameWordResult(in register: SwiftReturnRegister, slot: Int64?) -> Int64? {
+        register == .integer ? slot : nil
+    }
+
     static func isLeftoverResult(_ value: AbstractValue) -> Bool {
         switch value {
         case .callResult: true
@@ -19595,6 +19650,11 @@ public struct Disassembler: Sendable {
         let isCoroutineRamp = Self.isCoroutineRamp(function)
 
         var observedReturnPaths: [UInt64: AbstractValue]?
+        let frameWordExits = Self.frameWordExits(
+            in: cfg.basicBlocks(of: function, consumer: "frame-word-exit"), reads: analysis.frameWordReads,
+            constructed: { call in
+                Self.constructedObject(callee: calleeByAddress[call.address], arguments: argumentsByAddress[call.address])
+            })
         let scalarTailReturns = Self.scalarTailReturnSites(
             in: function, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex, cfg: cfg,
             isInImageFunction: { registerSummaries[$0] != nil },
@@ -20011,11 +20071,11 @@ public struct Disassembler: Sendable {
                 let rawExit = returnRegister == .floating
                     ? analysis.exitFloatValues[insn.address]
                     : analysis.exitValues[insn.address]
-                if let rawExit {
-                    let exit = sanitizeValue(rawExit)
-                    if exit != .unknown {
-                        noteExit(.normal(renderReturnValue(exit, before: insn.address)))
-                    }
+                let exit = rawExit.map(sanitizeValue) ?? .unknown
+                if exit != .unknown {
+                    noteExit(.normal(renderReturnValue(exit, before: insn.address)))
+                } else if let slot = Self.frameWordResult(in: returnRegister, slot: frameWordExits[insn.address]) {
+                    noteExit(.normal("mem64[\(renderValue(.frame(slot), depth: 0))]"))
                 }
             } else if function.objcMethod == nil, isReturn(insn), normalReturnIsProven(at: insn.address),
                       let buffer = tupleResultBufferElement,

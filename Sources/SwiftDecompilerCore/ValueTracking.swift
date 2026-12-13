@@ -718,6 +718,10 @@ public struct FunctionAnalysis: Sendable {
     /// pass uses Objective-C return types and resolved tail helpers to decide
     /// which of these are honest source-level returns.
     public var exitValues: [UInt64: AbstractValue] = [:]
+    /// Per whole-word load from a slot of this frame: the slot's frame
+    /// offset. The load is a fact, whatever wrote the slot (a callee given
+    /// its address) and whether or not its content is known.
+    public var frameWordReads: [UInt64: Int64] = [:]
     /// x21 at each `ret`: in a throwing Swift function, the error it returns.
     public var exitErrorValues: [UInt64: AbstractValue] = [:]
     /// The calls whose x21 afterwards is a `.callError` token: the
@@ -2087,6 +2091,7 @@ public struct ValueTracer: Sendable {
                     recordSlotStore: { result.asyncSlotStores[$0, default: []].append($1) },
                     recordUnboundedMemoryWrite: { result.asyncUnboundedMemoryWrites = true },
                     recordFieldAlias: { result.selfFieldAliasWidths[$0, default: []].insert($1) },
+                    recordFrameRead: { result.frameWordReads[$0] = $1 },
                     initializerEntry: entry?.isObjectiveCInitializer == true,
                     facts: facts
                 ) }
@@ -2533,6 +2538,7 @@ public struct ValueTracer: Sendable {
         recordSlotStore: ((Int, AbstractValue) -> Void)? = nil,
         recordUnboundedMemoryWrite: (() -> Void)? = nil,
         recordFieldAlias: ((Int, Int) -> Void)? = nil,
+        recordFrameRead: ((UInt64, Int64) -> Void)? = nil,
         initializerEntry: Bool = false,
         facts: FunctionFacts = FunctionFacts()
     ) {
@@ -3127,6 +3133,7 @@ public struct ValueTracer: Sendable {
         apply(insn, into: &registers, recordAccess: recordAccess,
               recordArrayElement: recordArrayElement, recordSlotStore: recordSlotStore,
               recordUnboundedMemoryWrite: recordUnboundedMemoryWrite, recordFieldAlias: recordFieldAlias,
+              recordFrameRead: recordFrameRead,
               writesFreshAllocation: storesIntoTaskAllocation(insn, registers: registers, facts: facts))
         // A frame address or context pointer transformed beyond the tracer's
         // arithmetic still points where it did, at an offset nothing tracks.
@@ -5268,6 +5275,7 @@ public struct ValueTracer: Sendable {
         recordSlotStore: ((Int, AbstractValue) -> Void)? = nil,
         recordUnboundedMemoryWrite: (() -> Void)? = nil,
         recordFieldAlias: ((Int, Int) -> Void)? = nil,
+        recordFrameRead: ((UInt64, Int64) -> Void)? = nil,
         writesFreshAllocation: Bool = false
     ) {
         guard let detail = insn.detail else {
@@ -5866,6 +5874,7 @@ public struct ValueTracer: Sendable {
                         value = signExtended(value, bits: bytes * 8)
                     default: value = narrowed(value, bits: min(bytes * 8, 64))
                     }
+                    if bytes == 8, dest.widthBits == 64, let offset { recordFrameRead?(insn.address, offset) }
                 }
                 write(dest, Self.reloadedFloat(value, bits: dest.kind == .vector ? dest.widthBits : nil), into: &registers)
             case .absolute(let address):

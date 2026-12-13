@@ -1748,6 +1748,45 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-13: sprint 233 step 2, a constructed slot is read back
+
+FIXED (completeness), this commit.
+
+Symptom: `CxxLifeUse.construct` (libCxxLifeUse.O, `Made(x).n`) is
+`bl Made::Made; ldr x0, [sp, #8]; ret` and rendered
+`Made::Made(local_18, arg0)` then `return ?`. The constructor wrote the
+slot through the address it was given, so the tracer has no value for
+it.
+
+Change: the tracer records each whole-word load from a frame slot
+(`frameWordReads`). `frameWordExits` (Disassembler.swift) accepts a
+`ret` where, in its own block, a complete C++ constructor
+(`ItaniumName.isCompleteConstructor`, the `C1` variant) was called with
+a frame address first, x0 was then loaded whole from a slot at or above
+that address, and no other call or store lies between the constructor
+and the `ret`. A function with a proven one-integer result then renders
+`return mem64[local_18]`: a read of the slot, which cannot have changed
+since the constructor returned.
+
+DEAD END for now, the broad rule: any `ret` whose x0 is a fresh
+whole-word frame load. Measured: 553 exits in 163 images go from
+`return ?` to `return mem64[local_N]` (19 of them `frame_N`, the
+caller's frame). Every one is a true read. It failed 16 tests, 338
+issues, that pin `return ?` as their proof that a stack word is
+declined (StackLifetimeTests, UnknownCalleeStoreTests,
+FrameMayReachTests, CallerFrameAliasTests, FrameEscapeTests and eleven
+more). Not adopted without the owner's word on what those guards
+should pin: issues.md `raw-slot-read-at-exit`.
+
+Blast radius (`--real --perf` against 00098456): the one exit, in all
+four views of libCxxLifeUse.O. Cost: +0.04% instructions, -0.26%
+footprint. The fixture gained `Tiny` (a four-byte field) and `refill`
+(an ordinary callee given the slot) as controls.
+
+Verified: FrameWordExitTests (6 tests), 15 mutations across mut60b and
+mut60c each killed, after three survivors were given a direct test of
+the constructor check. Suite: 3,147 passed.
+
 ## 2026-12-13: sprint 233 step 1, a first argument put back in x0 is shown
 
 FIXED (completeness), `00098456`.

@@ -3,6 +3,8 @@
 #pragma once
 void cxxLog(long);
 struct Made { long n; Made(long x); };
+struct Tiny { int n; Tiny(int x); };
+void refill(Made *m);
 struct Pair2 { long a; long b; };
 Pair2 makePair(long x);
 struct Owned {

@@ -128,6 +128,16 @@ enum ItaniumName {
         "long", "unsigned long", "long long", "unsigned long long", "wchar_t", "char16_t", "char32_t", "char8_t",
     ]
 
+    /// Whether `symbol` is a complete-object constructor (`C1`): the one
+    /// a caller constructing a whole object calls, with the object's
+    /// address first.
+    static func isCompleteConstructor(_ symbol: String) -> Bool {
+        guard symbol.contains("C1E"), let declaration = declaration(of: symbol),
+              let open = declaration.firstIndex(of: "(") else { return false }
+        let components = topLevelComponents(String(declaration[..<open]))
+        return isConstructorOrDestructor(components) && components.last?.hasPrefix("~") == false
+    }
+
     private static func isOneIntegerRegister(_ type: Substring) -> Bool {
         integerTypes.contains(String(type)) || type.hasSuffix("*") || type.hasSuffix("&")
     }
