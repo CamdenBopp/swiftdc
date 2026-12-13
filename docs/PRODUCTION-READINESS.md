@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-12: the signature cache stores a failed parse
 
-**FIXED** (this commit). Speed. Found by a review run of Codex's on
+**FIXED** (9f2d1820). Speed. Found by a review run of Codex's on
 843cd2f8, the commit that added `SplitSignatureCache`, and confirmed
 here by reading the code and by test.
 
