@@ -297,6 +297,26 @@ enum ObjCArgumentABI {
             index += 1
             return true
         }
+        /// A block's extended signature, `<v@?q>` after `@?`: the block's
+        /// own result and parameters, which a Swift `@objc` method and a
+        /// protocol's method carry. It is part of the one block argument,
+        /// so it is skipped as a whole, to the `>` that closes it: a nested
+        /// block's signature and a protocol-qualified class name
+        /// (`@"<P>"`) open and close their own. Without it the `<` ended the
+        /// parse and the method's arguments were all left unseeded.
+        mutating func blockSignature() -> Bool {
+            guard current == "<" else { return true }
+            var depth = 0
+            while let c = current {
+                index += 1
+                if c == "<" { depth += 1 }
+                else if c == ">" {
+                    depth -= 1
+                    if depth == 0 { return true }
+                }
+            }
+            return false
+        }
         mutating func type(depth: Int = 0) -> String? {
             guard depth < 64 else { return nil }
             while let c = current, "rnNoORVA".contains(c) { index += 1 }
@@ -305,8 +325,10 @@ enum ObjCArgumentABI {
             index += 1
             switch c {
             case "@":
-                if current == "?" { index += 1 }
-                else if !quoted() { return nil }
+                if current == "?" {
+                    index += 1
+                    guard blockSignature() else { return nil }
+                } else if !quoted() { return nil }
             case "^", "j":
                 guard type(depth: depth + 1) != nil else { return nil }
             case "{", "(", "[":

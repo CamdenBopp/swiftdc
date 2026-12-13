@@ -2451,6 +2451,11 @@ echo "==> a throwing Swift method exported to Objective-C: the thunk's error-out
 $SWIFTC -Onone -emit-library -module-name ExportedThrows exportedthrows.swift -o libExportedThrows.dylib
 $SWIFTC -O -emit-library -module-name ExportedThrows exportedthrows.swift -o libExportedThrows.O.dylib
 
+echo "==> @objc async methods exported with a completion handler: the thunk copies the block and starts a task, and the method's type encoding carries the block's extended signature (exportedasync.swift, -Onone, -O and -Osize)"
+for level in Onone O Osize; do
+  $SWIFTC -$level -emit-library -module-name ExportedAsync exportedasync.swift -o libExportedAsync.$level.dylib
+done
+
 echo "==> a distributed actor method's local implementation and its thunk, called from inside and outside the actor (distributedlocal.swift, -Onone and -O)"
 $SWIFTC -Onone -emit-library -module-name DistributedLocal distributedlocal.swift -o libDistributedLocal.dylib
 $SWIFTC -O -emit-library -module-name DistributedLocal distributedlocal.swift -o libDistributedLocal.O.dylib

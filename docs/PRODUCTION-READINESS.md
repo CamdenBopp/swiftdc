@@ -1748,6 +1748,43 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-12: sprint 231 step 1, a block's extended signature is part of its argument
+
+**FIXED** (this commit). Completeness. New fixture exportedasync.swift
+(libExportedAsync.{Onone,O,Osize}): `@objc` async methods, exported
+with a completion handler. `-[Exporter load:completionHandler:]`
+rendered `_Block_copy(?)` and `mem64[x0 + 0x10] = x22`; `swiftdc lab`
+showed `entry objc seeds: x0=self` and no argument.
+
+The method's type encoding is
+`v32@0:8q16@?<v@?@"NSString"@"NSError">24`: the block's own result and
+parameters follow `@?`. `ObjCArgumentABI`'s parser took `@?` and then
+failed on `<`, so `parameterTypes` was nil and `objcArgumentLocations`
+seeded nothing. Any method with such an encoding lost every argument;
+swiftc writes one for each `@objc` method that takes a block, and clang
+for protocol methods.
+
+`Parser.blockSignature()` skips the signature to the `>` that closes
+it, counting nested `<` (a block that takes a block, a
+protocol-qualified `@"<P>"`). A signature that never closes is no
+encoding.
+
+Blast radius against 9f2d1820: 30 lines in `--structured` and
+`--pseudo`, 36 in the listing, 90 in JSON, all in the three new
+libExportedAsync images: nine `_Block_copy(?)` become `_Block_copy(arg1)`
+or `(arg0)`, six stores of a register become `= arg0`. No other fixture
+and neither swift-syntax dylib has such an encoding. Cost -0.01%
+instructions.
+
+Still open in the sprint (in_flight.md): the task closure's call of the
+block renders `indirect_call(?, …)`.
+
+Verified: ExportedAsyncTests (the encodings, and the thunk at three
+levels). 4 mutations killed (mut51): the signature not skipped, an
+unclosed one accepted, ending at the first `>`, running off the end
+accepted. Two survived until the test had an unclosed signature in last
+position. Suite 3,121 passed.
+
 ## 2026-12-12: the signature cache stores a failed parse
 
 **FIXED** (9f2d1820). Speed. Found by a review run of Codex's on
