@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-13: sprint 233 step 2, a constructed slot is read back
 
-FIXED (completeness), this commit.
+FIXED (completeness), `0a9edc7b`.
 
 Symptom: `CxxLifeUse.construct` (libCxxLifeUse.O, `Made(x).n`) is
 `bl Made::Made; ldr x0, [sp, #8]; ret` and rendered
