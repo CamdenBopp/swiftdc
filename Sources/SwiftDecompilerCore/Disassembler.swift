@@ -12156,6 +12156,41 @@ public struct Disassembler: Sendable {
         return resolver.bindsASymbolAddress(at: slot)
     }
 
+    /// The value x1 holds at a return that hands back a continuation of
+    /// the function's own coroutine: `exit` is x0 there, the address of a
+    /// function named `<root>.resume.<n>`, where `<root>` is this
+    /// function's symbol without its own `.resume.<n>`, or a choice
+    /// between such an address and null (the abort test of a
+    /// continuation). x1 is then the first yielded word. Nil where x0 is
+    /// anything else, where x1 is not known, and where x1 is the argument
+    /// the function was entered with: a ramp's first parameter and a
+    /// continuation's abort flag are there too, yielded or not.
+    static func continuationYield(
+        exit: AbstractValue, x1: AbstractValue?, symbol: String, symbolAt: (UInt64) -> String?
+    ) -> AbstractValue? {
+        func bare(_ name: String) -> Substring { name.hasPrefix("_") ? name.dropFirst() : name[...] }
+        func root(_ name: Substring) -> (root: Substring, isContinuation: Bool) {
+            guard let marker = name.range(of: ".resume.", options: .backwards),
+                  case let index = name[marker.upperBound...], !index.isEmpty, index.allSatisfy(\.isNumber)
+            else { return (name, false) }
+            return (name[..<marker.lowerBound], true)
+        }
+        let own = root(bare(symbol)).root
+        func isOwnContinuation(_ value: AbstractValue) -> Bool {
+            guard case .address(let address) = value, let name = symbolAt(address) else { return false }
+            let target = root(bare(name))
+            return target.isContinuation && target.root == own
+        }
+        let hands: Bool = switch exit {
+        case .select(_, let whenTrue, let whenFalse):
+            isOwnContinuation(whenTrue) && whenFalse == .immediate(0)
+                || whenTrue == .immediate(0) && isOwnContinuation(whenFalse)
+        default: isOwnContinuation(exit)
+        }
+        guard hands, let x1, x1 != .unknown, x1 != .argument(1) else { return nil }
+        return x1
+    }
+
     /// The returns that leave a call's result in x0 in a function that
     /// writes x0 itself before another return: `written` says, per
     /// return, whether the function wrote x0 after its last call, and
@@ -20215,7 +20250,15 @@ public struct Disassembler: Sendable {
                 // No signature and no caller says whether x0 is a result, so
                 // it is shown as what x0 holds, never as the returned value
                 // (`unprovenResults`, above, for what qualifies).
-                noteExit(.unprovenResult(renderReturnValue(unproven.value, before: insn.address)))
+                // Where x0 is one of this coroutine's own continuations,
+                // x1 is what it yields: `yield 11` then `yield 29` read
+                // `x0 = f.resume.0` and `x0 = (… ? 0 : f.resume.1)` with
+                // neither value (yieldmany.sil).
+                let yielded = Self.continuationYield(
+                    exit: unproven.value, x1: analysis.exitYieldValues[insn.address].map(sanitizeValue),
+                    symbol: function.symbol, symbolAt: { address in resolver.name(at: address) })
+                noteExit(.unprovenResult(renderReturnValue(unproven.value, before: insn.address)
+                    + (yielded.map { ", x1 = \(renderValue($0, depth: 0))" } ?? "")))
             } else if isReturn(insn), let registers = unprovenRegisters[insn.address] {
                 noteExit(.unprovenRegisters(registers))
             } else if asyncReturns.contains(insn.address), normalReturnIsProven(at: insn.address), let returnRegister = asyncReturnRegister {

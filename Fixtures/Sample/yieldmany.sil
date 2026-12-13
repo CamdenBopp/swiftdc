@@ -1,0 +1,51 @@
+// A `yield_many` coroutine, which no source syntax produces: authored SIL.
+//
+// The lowering (retcon.many): the ramp takes the buffer in x0 and its
+// argument in x1 and returns the first continuation in x0 and the first
+// yield in x1. Each continuation takes the buffer and an abort flag and
+// returns the next continuation, or null when the coroutine is over, in
+// x0 and the next yield in x1.
+//
+//   yieldTwice            `mov w1, #0xb; ret` with x0 = yieldTwice.resume.0:
+//                         yields 11.
+//   yieldTwice.resume.0   `csel x0, xzr, <resume.1>, ne; mov w1, #0x1d; ret`:
+//                         aborted, it ends; resumed, it yields 29 and
+//                         continues at yieldTwice.resume.1.
+//   yieldTwice.resume.1   calls ym_sink(a) unless aborted and returns null.
+//   yieldNothing          yields no value: x1 at its ramp's return is the
+//                         argument it was entered with, not a yield.
+sil_stage canonical
+import Builtin
+import Swift
+
+sil @ym_sink : $@convention(thin) (Int) -> ()
+
+sil @yieldTwice : $@yield_many @convention(thin) (Int) -> @yields Int {
+bb0(%a : $Int):
+  %0 = integer_literal $Builtin.Int64, 11
+  %1 = struct $Int (%0 : $Builtin.Int64)
+  yield %1 : $Int, resume bb1, unwind bb3
+bb1:
+  %2 = integer_literal $Builtin.Int64, 29
+  %3 = struct $Int (%2 : $Builtin.Int64)
+  yield %3 : $Int, resume bb2, unwind bb3
+bb2:
+  %f = function_ref @ym_sink : $@convention(thin) (Int) -> ()
+  %c = apply %f(%a) : $@convention(thin) (Int) -> ()
+  %r = tuple ()
+  return %r : $()
+bb3:
+  unwind
+}
+
+sil @yieldNothing : $@yield_many @convention(thin) (Int) -> () {
+bb0(%a : $Int):
+  yield (), resume bb1, unwind bb2
+bb1:
+  %f = function_ref @ym_sink : $@convention(thin) (Int) -> ()
+  %c = apply %f(%a) : $@convention(thin) (Int) -> ()
+  %r = tuple ()
+  return %r : $()
+bb2:
+  unwind
+}

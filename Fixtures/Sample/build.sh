@@ -2403,6 +2403,9 @@ $SWIFTC -parse-as-library -Onone -emit-library -module-name CoroYield -enable-ex
     coroyield.swift -o libCoroYield.Onone.dylib
 $SWIFTC -parse-as-library -O -emit-library -module-name CoroYield -enable-experimental-feature CoroutineAccessors \
     -Xfrontend -enable-arm64-corocc coroyield.swift -o libCoroYield.cc.O.dylib
+echo "==> a yield_many coroutine yields at its ramp and again at its first continuation (yieldmany.sil, -O)"
+$SWIFTC -parse-as-library -O -emit-library -module-name YieldMany -Xlinker -undefined -Xlinker dynamic_lookup \
+    yieldmany.sil -o libYieldMany.dylib
 echo "==> a coroutine accessor's ramp yields at its ret, beside a field yield and a plain getter (coroutineramp.swift, -Onone, -O and -Osize)"
 for level in Onone O Osize; do
     $SWIFTC -parse-as-library -$level -emit-library -module-name CoroRamp coroutineramp.swift -o libCoroutineRamp.$level.dylib

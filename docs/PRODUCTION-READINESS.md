@@ -1748,6 +1748,40 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-13: sprint 214, a `yield_many` coroutine says what it yields
+
+FIXED in part (completeness), this commit.
+
+Symptom: an authored SIL `yield_many` coroutine (yieldmany.sil,
+libYieldMany.dylib, -O) yields 11 at its ramp and 29 at its first
+continuation. Each returns the next continuation in x0 and the yield in
+x1. The ramp rendered `return // x0 = yieldTwice.resume.0` and the
+continuation `return // x0 = (((arg1 & 1) != 0) ? 0 :
+yieldTwice.resume.1)`: neither yield was said.
+
+Change: `continuationYield`. Where x0 at a signatureless function's
+return is the address of a function named `<root>.resume.<n>`, with
+`<root>` the function's own symbol less its own `.resume.<n>`, or a
+choice between such an address and null, the exit adds `, x1 = <value>`.
+Not where x1 is unknown or is still the argument the function was
+entered with (a ramp's first parameter, a continuation's abort flag):
+`yieldNothing`, which yields no value, gains nothing.
+
+Blast radius (`--real --perf` against ca87e7d5): the two exits of
+libYieldMany in each view. Cost: +0.08% instructions, +0.69% footprint.
+
+OPEN: the caller side of the card (one activation whose continuation is
+replaced at each resume). The compiler rejects `begin_apply` of a
+`yield_many` function ("expected SIL type to be a yield_once
+coroutine"), so no caller can be built from SIL; issues.md
+`yield-many-caller`. A yield of the ramp's own first argument is left
+unsaid by the rule above.
+
+Verified: YieldManyTests (2 tests). Thirteen mutations in mut65 and
+mut65b each killed; two survived the first table (a name of the same
+root with no suffix; a suffix that is no number) and were killed after
+a case was added for each. Suite: 3,161 passed.
+
 ## 2026-12-13: a call's leftover x0 is a result where another return writes one
 
 FIXED (soundness), `ca87e7d5`. Lead from the 2026-12-13 re-score.
