@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-13: a tail call's exit does not say the function returns nothing
 
-FIXED (soundness), this commit.
+FIXED (soundness), `92c54b73`.
 
 Symptom: eight rows scored WRONG in the Ghidra comparison, C switch
 functions at -O2 and -Os. Each arm is `return ext(9)`, lowered to
