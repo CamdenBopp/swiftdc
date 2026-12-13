@@ -11,27 +11,6 @@ Each entry says: the id and where it came from, when it started, what was
 reproduced and on which binary, the change so far and the files it
 touches, what has been verified, and what is left.
 
-## Sprint 231 (U02-d), started 2026-12-12
-
-Source: ABI-SPRINTS.md row 231, card 75 of
-research/abi-sprints-2026-11-23/04-foreign-ownership.md.
-
-Reproduced at be3d49c9 with a new fixture, exportedasync.swift
-(libExportedAsync.{Onone,O,Osize}): `@objc` async methods, one
-throwing. `-[Exporter load:completionHandler:]` renders `_Block_copy(?)`
-and `mem64[x0 + 0x10] = x22`: none of its arguments is seeded (`swiftdc
-lab`: `entry objc seeds: x0=self`).
-
-Step 1 landed (fixed.md): the type encoding's extended block signature
-is parsed, and the thunk reads `_Block_copy(arg1)` and `= arg0` at all
-three levels.
-
-Later steps, not started: the closure's block invocation
-(`ldr x0, [ctx, #0x10]; ldr x8, [x0, #0x10]; blr x8` in the resume
-funclet renders `indirect_call(?, …)`; the block reaches it through the
-thunk's box, the forwarder and the async frame), and the nil handler.
-This toolchain emits no nil test before the invocation at -O.
-
 ## #158, #170, #166 and unread-formal-stale-argument, started 2026-12-08
 
 - #158 (M06-a): LANDED 2026-12-08 (see fixed.md).
