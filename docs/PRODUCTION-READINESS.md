@@ -1748,6 +1748,47 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-13: a weak import's null test says it tests the address
+
+FIXED (soundness), this commit. Found by the 30-commit re-score.
+
+Symptom: the scoring corpus's `weakRead` (globals, cglob_O2 and
+cglob_Os; truth `&weakExt ? weakExt : -1`) is `adrp; ldr x8, [got];
+cbz x8` and rendered `if (weakExt == 0)`. That reads as a test of the
+variable's value. The slot holds the symbol's address, null when the
+weak import was not found. Before ba201848 (zero tests name the value
+the tracer has) it read `if (x8 == 0)`, raw and true; the suite did not
+pin it and 13 code commits carried it.
+
+Mechanism: `loadedName(at:)` names a bound slot's contents by the bound
+symbol. For a function that is its address by C's own rule; for a class
+it is the class object; for a variable the name means its value.
+
+Change: where a zero test's operand is a load from a slot the loader
+owns and binds to a symbol (`bindsASymbolAddress`, with
+`namesAnAddress` excluding a class and a boxed boolean), the operand
+renders with `&`: `if (&weakValue == 0)`, and `if (&weakFunction == 0)`
+for a weak function, which says the same as the bare name. Reproduced
+on weakaddress.c (libWeakAddress.dylib), which also holds a pointer
+variable that starts bound to the same symbol in writable memory: not
+a bound address.
+
+Blast radius (`--real --perf` against e3afd991): the two tests in
+libWeakAddress, structured view only. In the scoring corpus: `weakRead`
+at two builds, and `__initializeAvailabilityCheck`'s
+`&_availability_version_check != 0` at six. Cost: -0.01% instructions,
++0.36% footprint.
+
+OPEN, filed in issues.md: a bound symbol's address passed as an
+argument still renders by its bare name (`bound-address-as-argument`),
+and `weak_call` ends in a bare `return` after `weakFunction(…)`
+(`c-call-result-exit-bare`).
+
+Verified: WeakAddressTests (3 tests), five mutations in mut63 each
+killed (the name without `&`; a rewritable slot; a slot that binds
+nothing; a class; a boxed boolean), four of them after the rule became
+a pure function with its own test. Suite: 3,157 passed.
+
 ## 2026-12-13: sprint 238, a C++ vtable jump names its declared member
 
 FIXED (completeness), `e3afd991`.

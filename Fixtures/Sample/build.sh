@@ -2581,3 +2581,6 @@ $SWIFTC -Onone -emit-library -module-name LazyWitness lazywitness.swift -o libLa
 
 echo "==> a specialization header that is not a full signature says so (specheader.swift, -O)"
 $SWIFTC -O -emit-library -module-name SpecHeader specheader.swift -o libSpecHeader.dylib
+
+echo "==> a weak import tested by its address (weakaddress.c, -O2)"
+xcrun clang -arch arm64 -O2 -dynamiclib -Wl,-U,_weakValue -Wl,-U,_weakFunction weakaddress.c -o libWeakAddress.dylib

@@ -7013,6 +7013,21 @@ public struct Disassembler: Sendable {
             return symbol.hasPrefix("_") ? String(symbol.dropFirst()) : symbol
         }
 
+        /// Whether `loadedName(at:)` names `slot` by the symbol bound
+        /// there, whose address is what the slot holds.
+        func bindsASymbolAddress(at slot: UInt64) -> Bool {
+            holdsLoaderOwnedPointer(at: slot)
+                && Self.namesAnAddress(boundSymbol: boundSymbol(at: slot), boxed: boxedBoolean(boundAt: slot) != nil)
+        }
+
+        /// A bound symbol is named as its address unless it is a class
+        /// or a boxed boolean, which `loadedName(at:)` names as the
+        /// object the slot points at.
+        static func namesAnAddress(boundSymbol: String?, boxed: Bool) -> Bool {
+            guard let boundSymbol else { return false }
+            return !boundSymbol.hasPrefix(classSymbolPrefix) && !boxed
+        }
+
         /// A boxed Objective-C BOOL: the CoreFoundation object `@YES` or
         /// `@NO` is, bound by its exact symbol from that library. The
         /// pointer variable `kCFBooleanTrue` is a different bind, and the
@@ -12130,6 +12145,15 @@ public struct Disassembler: Sendable {
               let declaration = ItaniumName.declaration(of: memberSymbol), declaration.hasPrefix(type + "::")
         else { return nil }
         return "virtual " + declaration
+    }
+
+    /// Whether `value` is the address of a symbol the loader bound: a
+    /// load from a slot it owns, bound to a symbol that is neither a
+    /// selector, a class nor a boxed boolean, each of which is named as
+    /// the object it is.
+    static func isBoundAddress(_ value: AbstractValue, resolver: ReferenceResolver) -> Bool {
+        guard case .loaded(let slot) = value else { return false }
+        return resolver.bindsASymbolAddress(at: slot)
     }
 
     /// The frame slot a call constructs an object in: the first argument
@@ -20339,7 +20363,12 @@ public struct Disassembler: Sendable {
                     facts.condition = rendered
                     sourceNotes.append("cond: \(rendered)")
                 } else if callResults.isEmpty, let operand = Self.zeroTestOperand(condition) {
-                    let rendered = renderValue(operand, depth: 0)
+                    // A slot the loader binds to a symbol holds that
+                    // symbol's address, and a test of it against zero asks
+                    // whether a weak import was found: `&weakValue == 0`.
+                    // The bare name would read as the variable's value.
+                    let rendered = (Self.isBoundAddress(operand, resolver: resolver) ? "&" : "")
+                        + renderValue(operand, depth: 0)
                     // Not a value with an unknown part, nor a select
                     // (`c ? a : b`), which reads worse than the register.
                     if !rendered.contains("?") { facts.zeroTestOperand = rendered }
