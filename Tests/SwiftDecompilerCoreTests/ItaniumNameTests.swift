@@ -175,3 +175,36 @@ func aCxxDestructorCallNamesWhatItDestroysIfPresent(level: String) async throws 
     #expect(text.contains(" g(?)") && text.contains(" h(?)") && text.contains("!k(?)"))
     #expect(!text.contains(" g()") && !text.contains(" h()") && !text.contains("k(…)"))
 }
+
+/// cxxlife.cpp: what a nontrivial copy, move and destruction do, in
+/// order. The copy constructor stores into its destination and logs,
+/// and never writes its source; the move constructor stores, writes -1
+/// into its source, then logs; the destructor logs. The value copied is
+/// a load through the source that the render does not name yet.
+@Test(arguments: ["Onone", "O"])
+func aCxxCopyMoveAndDestructionKeepTheirEffectsInOrderIfPresent(level: String) async throws {
+    let path = "Fixtures/Sample/libCxxLifeUse.\(level).dylib"
+    guard FileManager.default.fileExists(atPath: path) else { return }
+    let functions = try await withStableDependencies { try await Disassembler().disassemble(path: path) }
+    func body(_ symbol: String) throws -> [String] {
+        let function = try #require(functions.first { $0.symbol == symbol }, "\(symbol)")
+        return function.renderStructured().split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+    }
+    func order(_ lines: [String], _ expected: [String]) -> Bool {
+        var from = lines.startIndex
+        for want in expected {
+            guard let at = lines[from...].firstIndex(of: want) else { return false }
+            from = lines.index(after: at)
+        }
+        return true
+    }
+    let copy = try body("__ZN5OwnedC2ERKS_")
+    #expect(order(copy, ["// C++: Owned::Owned(Owned const&)", "mem64[arg0] = x8", "cxxLog(1)"]), "\(copy)")
+    #expect(!copy.contains { $0.hasPrefix("mem64[arg1]") }, "\(copy)")
+    let move = try body("__ZN5OwnedC2EOS_")
+    #expect(order(move, ["// C++: Owned::Owned(Owned&&)", "mem64[arg0] = x8", "mem64[arg1] = -1", "cxxLog(3)"]), "\(move)")
+    let destroy = try body("__ZN5OwnedD2Ev")
+    #expect(order(destroy, ["// C++: Owned::~Owned()", "cxxLog(2)"]), "\(destroy)")
+    let construct = try body("__ZN5OwnedC2El")
+    #expect(order(construct, ["mem64[arg0] = arg1", "cxxLog(0)"]), "\(construct)")
+}

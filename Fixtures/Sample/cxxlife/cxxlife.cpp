@@ -12,7 +12,11 @@
 //                               that subtracts 16 from `this`
 #include "cxxlife.h"
 #define NI __attribute__((noinline))
-NI void cxxLog(long) {}
+// The log is a store the optimizer cannot drop. With an empty body clang
+// proved the function had no effect and deleted every call of it, so
+// the constructors and the destructor logged nothing.
+volatile long cxxLogged;
+NI void cxxLog(long value) { cxxLogged = value; }
 NI Made::Made(long x) : n(x) {}
 NI Pair2 makePair(long x) { return {x, x + 1}; }
 NI Owned::Owned(long x) : n(x) { cxxLog(0); }
