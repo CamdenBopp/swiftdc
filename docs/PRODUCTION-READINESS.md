@@ -1748,6 +1748,31 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-13: sprint 234 step 1, a C++ call says where its result is built
+
+FIXED (completeness), this commit.
+
+Symptom: `CxxLifeUse.owned` (libCxxLifeUse, -O and -Onone) is
+`add x8, sp, #8; bl makeOwned` and rendered `makeOwned(arg0)`. `Owned`
+has a nontrivial destructor, so it is returned by address, and the
+callee's own body shows it (`Owned::Owned(&result, arg0)`). The call
+read the same as `makePair(arg0)`, whose two longs come back in x0 and
+x1.
+
+Change (Disassembler.swift): `cxxResultDestination` gives the frame
+address in x8 at a call of a C++ function whose callee convention is
+`.indirect`, which `calleeResultConventions` sets only for an in-image
+callee whose body reads the x8 it was entered with. The call's argument
+list then leads with `result: local_28`.
+
+Blast radius (`--real --perf` against 0a9edc7b): the one call in each
+of libCxxLifeUse.O and .Onone, in all four views (4 text lines per
+view, 10 JSON). Cost: +0.06% instructions, +0.31% footprint.
+
+Verified: CxxResultDestinationTests, four mutations in mut61 each
+killed (any callee; a callee that does not read x8; any x8; the
+destination not shown). Suite: 3,149 passed.
+
 ## 2026-12-13: sprint 233 step 2, a constructed slot is read back
 
 FIXED (completeness), `0a9edc7b`.

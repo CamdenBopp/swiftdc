@@ -12073,6 +12073,20 @@ public struct Disassembler: Sendable {
         return exits
     }
 
+    /// Where a C++ call's result is built: the frame address in x8 at a
+    /// call of a C++ function whose body reads the x8 it was entered with
+    /// (`.indirect`), so a nontrivial result returned by address is told
+    /// from one returned in registers. Nil for any other callee, for a
+    /// callee not proven to read x8, and for an address that is not a
+    /// slot of this frame.
+    static func cxxResultDestination(
+        callee: String, convention: CalleeResultConvention?, buffer: AbstractValue?
+    ) -> AbstractValue? {
+        guard ItaniumName.declaration(of: callee) != nil, case .indirect? = convention,
+              case .frame? = buffer else { return nil }
+        return buffer
+    }
+
     /// The frame slot a call constructs an object in: the first argument
     /// of a complete C++ constructor, when it is an address in this frame.
     static func constructedObject(callee: String?, arguments: [AbstractValue]?) -> Int64? {
@@ -20537,6 +20551,13 @@ public struct Disassembler: Sendable {
                 // not surface as a fabricated trailing argument (`abort([? x])`).
                 let clamped = callee.map { normalizedArguments(callee: $0, values: values, at: insn.address) } ?? values
                 var parts = renderArguments(clamped, depth: 0, site: insn.address)
+                // A C++ callee that returns through x8 was handed the
+                // address to build its result at: `makeOwned(arg0)` did
+                // not say where the `Owned` went.
+                if let callee, let destination = Self.cxxResultDestination(
+                    callee: callee, convention: tracer.calleeConventions[insn.address], buffer: site.indirectResult) {
+                    parts.insert("result: \(renderValue(destination, depth: 1))", at: 0)
+                }
                 // The completion block of an imported-async call, wherever
                 // the site's own layout put the register that holds it. The
                 // value is matched, never a position or a keyword.
