@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-12: sprint 226, an async replacement's record names its code
 
-**FIXED** (this commit). Completeness. `DynReplAsync.fetchReplaced`, an
+**FIXED** (b35e85af). Completeness. `DynReplAsync.fetchReplaced`, an
 async replacement, had no `// replaces` note and no JSON `replaces`.
 The replacement field of an async declaration's record is the
 replacement's async function pointer record (`…Tu`: relative code,
