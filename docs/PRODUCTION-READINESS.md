@@ -1748,6 +1748,51 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-13: a tail call's exit does not say the function returns nothing
+
+FIXED (soundness), this commit.
+
+Symptom: eight rows scored WRONG in the Ghidra comparison, C switch
+functions at -O2 and -Os. Each arm is `return ext(9)`, lowered to
+`b ext`, and the structured view printed `ext(…)` then a bare `return`:
+a reader takes the function to return nothing. Reduced to
+`Fixtures/Sample/tailresult.c` (`tr_pick`, `tr_length`, `tr_drop`).
+
+Mechanism: a tail-call block has no `ret` and so no exit fact.
+`sinkTerminator` gave it the valueless return, which is the bare
+`return` whenever the function has no signature to say it returns a
+value.
+
+Change: `exitAfterTailCall` (Structurer.swift) renders
+`return // x0 = ?` when the function has no signature, the call is
+visible in the view, and `resultMayBeAValue` holds for the callee: an
+SDK prototype with a result, or a C symbol of no known arity that
+nothing declares. A void prototype keeps the plain `return`. The flat
+`--pseudo` view prints no return after a tail call and is unchanged.
+
+Two wider rules were measured and dropped. Any tail call: dozens of
+fixtures, including exits after `swift_release` in an outlined consume
+helper. Any undeclared callee, hidden ones included: a destroy witness
+gained the comment after a call the view does not show.
+
+Blast radius (`Tools/blast-radius.sh … --real --perf`): 124 structured
+lines in 27 images, each a bare `return` after a visible tail call
+becoming `return // x0 = ?`; pseudo, listing and JSON unchanged. By
+callee: 46 libc and syscall wrappers with a declared result in the Go
+and emulator images (`open`, `read`, `mmap`, `memcpy`, `strlen`, …), 28
+`gcWriteBarrier` (Go), 25 local `__swift_getEnumTagSinglePayload` and
+`__swift_storeEnumTagSinglePayload` helpers in value witnesses, and 25
+undeclared C functions in fixtures (`sink`, `C`, `tr_ext`, …). The store
+helper returns nothing in fact; nothing in the image says so, and `?`
+claims nothing. Cost: -0.01% instructions, -0.22% footprint.
+
+Verified: TailCallResultTests (5 tests) and SinkTerminatorTests, nine
+mutations in mut57c each killed (bare return restored; signature
+ignored; any callee; hidden call; prototype not consulted; void
+prototype counted; known arity ignored; any name a C symbol; signature
+always known). An earlier table found the separate prototype-nil check
+redundant, and it was removed. Suite: 3,137 passed.
+
 ## 2026-12-13: a fully specialized callee with no formals takes only its receiver
 
 **FIXED** (22fcb17b). Soundness. Two rows scored WRONG in the Ghidra

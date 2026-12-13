@@ -81,6 +81,7 @@ public extension DisassembledFunction {
             returnsValue: callerProvenResult || Self.signatureReturnsValue(
                 displayName: analysisDisplayName, objcSignature: objcMethod?.signature
             ) || Disassembler.keyPathOperatorReturnsAValue(analysisDisplayName),
+            signatureKnown: Self.signatureKnown(displayName: analysisDisplayName, objcSignature: objcMethod?.signature),
             isAsync: asyncFunclet != nil || Self.splitSignature(analysisDisplayName)?.isAsync == true,
             isCoroutineRamp: Disassembler.isCoroutineRamp(self)
         )
@@ -213,6 +214,9 @@ struct ControlFlowStructure {
     /// difference between `return` (void, or unknown) and `return ?` (a value we
     /// could not recover). Default false: unknown declines.
     let returnsValue: Bool
+    /// Whether the function has a signature at all. Without one, nothing
+    /// says it returns no value. Default true: the bare `return` stands.
+    let signatureKnown: Bool
     /// The function is async (its signature, or a recovered funclet): a tail
     /// call there passes a continuation, so it is not proven a return.
     let isAsync: Bool
@@ -235,8 +239,9 @@ struct ControlFlowStructure {
     /// have written before the block starts. Empty unless ObjC arguments.
     private let argumentsWrittenBefore: [Set<String>]
 
-    init(blocks: [BasicBlock], objectiveCArguments: Bool = false, maxDepth: Int = ControlFlowStructure.defaultMaxDepth, isThrowing: Bool = false, threadsSwiftError: Bool? = nil, returnsValue: Bool = false, isAsync: Bool = false, isCoroutineRamp: Bool = false) {
+    init(blocks: [BasicBlock], objectiveCArguments: Bool = false, maxDepth: Int = ControlFlowStructure.defaultMaxDepth, isThrowing: Bool = false, threadsSwiftError: Bool? = nil, returnsValue: Bool = false, signatureKnown: Bool = true, isAsync: Bool = false, isCoroutineRamp: Bool = false) {
         self.returnsValue = returnsValue
+        self.signatureKnown = signatureKnown
         self.isAsync = isAsync
         self.isCoroutineRamp = isCoroutineRamp
         self.blocks = blocks
@@ -859,7 +864,8 @@ struct ControlFlowStructure {
                 // async function, the proven return to the continuation.
                 return isAsync ? valuelessReturn : Self.noFallThrough
             }
-            return isAsync ? Self.noFallThrough : valuelessReturn
+            if isAsync { return Self.noFallThrough }
+            return exitAfterTailCall(block)
         case .call?, .sequential?:
             return Self.noFallThrough
         case .conditionalBranch?, .return?, nil:
@@ -2122,6 +2128,36 @@ struct ControlFlowStructure {
         if let last = block.instructions.last, Self.isTrap(last) { return "trap()" }
         return valuelessReturn
     }
+
+    /// The exit after a tail call in a function with no signature. The
+    /// function returns whatever its callee leaves in x0, and nothing here
+    /// says whether that is a value: `ext(…)` then a bare `return` read
+    /// as returning nothing where the source was `return ext(9)`.
+    static let tailCallReturn = "return // x0 = ?"
+
+    /// Whether a tail call of `callee` may leave the caller's result in
+    /// x0. An SDK prototype answers: `strlen` does, `free` does not. With
+    /// no prototype, a C callee of no known arity is declared nowhere, so
+    /// nothing says it returns nothing. A runtime entry point, a Swift
+    /// function and an outlined helper each have their own contract.
+    static func resultMayBeAValue(_ callee: String) -> Bool {
+        if let declared = SDKCPrototypes.entry(callee)?.first { return declared != "v" }
+        return Disassembler.isUndeclaredCSymbol(callee) && DisassembledFunction.knownCArity(of: callee) == nil
+    }
+
+    /// What follows a tail call that ends a path. Only the bare `return`
+    /// changes: a ramp's yield, a throwing function's exit and `return ?`
+    /// already say what they do not know.
+    private func exitAfterTailCall(_ block: BasicBlock) -> String {
+        let exit = valuelessReturn
+        guard exit == "return", !signatureKnown, let last = block.instructions.last,
+              let callee = DisassembledFunction.calleeName(of: last), Self.resultMayBeAValue(callee),
+              // A call the view hides has no line for the exit to follow.
+              DisassembledFunction.pseudoStatement(of: last, hideRuntime: true) != nil
+        else { return exit }
+        return Self.tailCallReturn
+    }
+
 
     /// How to render a `ret` whose value was not recovered.
     ///
