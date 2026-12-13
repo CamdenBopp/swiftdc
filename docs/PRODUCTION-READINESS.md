@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-12: sprint 230 step 1, a completion handler block names its formals
 
-**FIXED** (this commit). Completeness. The block the compiler
+**FIXED** (2e402f50). Completeness. The block the compiler
 implements for an imported-async completion handler (`@objc completion
 handler block implementation for … with result type …`) had no entry
 convention (`swiftdc lab`: `entry none`). In libObjCAsyncFlag.O, whose
