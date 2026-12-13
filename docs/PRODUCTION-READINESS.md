@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-13: sprint 214, a `yield_many` coroutine says what it yields
 
-FIXED in part (completeness), this commit.
+FIXED in part (completeness), `e84bdde7`.
 
 Symptom: an authored SIL `yield_many` coroutine (yieldmany.sil,
 libYieldMany.dylib, -O) yields 11 at its ramp and 29 at its first
