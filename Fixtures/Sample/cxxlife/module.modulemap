@@ -1,0 +1,1 @@
+module CxxLife { header "cxxlife.h" requires cplusplus export * }

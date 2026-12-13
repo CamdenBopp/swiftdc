@@ -25,6 +25,7 @@ Fixtures/Sample/slidsegments_stripped
 Fixtures/Sample/slidsegments_flat_stripped
 Fixtures/Sample/*.dylib
 Fixtures/Sample/cxxmember/*.o
+Fixtures/Sample/cxxlife/*.o
 Fixtures/Sample/*.dSYM/
 Fixtures/Sample/*.swiftmodule
 Fixtures/Sample/*.swiftdoc

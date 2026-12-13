@@ -1202,6 +1202,11 @@ public extension DisassembledFunction {
         // takes nothing: `_ZSt9terminatev` is `std::terminate()`, and a
         // stale x0 printed as its argument.
         if isItaniumFreeFunctionTakingNothing(callee) { return 0 }
+        // A C++ declaration whose parameters are all integers, pointers
+        // or references, and whose `this` is known, says how many
+        // registers it takes: `Owned::~Owned()` takes `this`, which a
+        // body that never reads it had lost.
+        if let arity = ItaniumName.integerArity(of: callee) { return arity }
         // `() -> WitnessTable` (swift/lib/IRGen/GenDecl.cpp:6384,
         // `FunctionType::get(WitnessTablePtrTy, false)`). A stale x0 used
         // to print as its argument, often a whole unrelated call.

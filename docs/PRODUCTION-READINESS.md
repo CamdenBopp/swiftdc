@@ -1748,6 +1748,40 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-13: sprint 237 step 1, a C++ call takes the registers its declaration proves
+
+**FIXED** (this commit). Completeness. libCxxLifeUse (new fixture:
+cxxlife/, cxxlifeuse.swift, -Onone and -O): `CxxLifeUse.owned` rendered
+`Owned::~Owned()` although the call passes the slot's address in x0
+(`swiftdc lab`: `call x0=sp-0x28`, layout `body-reads(0)`). The
+destructor's body never reads `this`, so the body-read floor was zero.
+libLandingPadLoop had the same for imported callees: `g()` and `h()`
+for `extern void g(int)`, and `k(…)`.
+
+`ItaniumName.integerArity(of:)` reads the count from the declaration the
+C++ runtime's demangler gives, where every parameter is an integer, a
+pointer or a reference by its spelling and whether a `this` precedes
+them is known: none for a free function, one for a member its
+declaration qualifies (`const`, `&`), one for a complete constructor or
+destructor (`C1`, `D1`, `D0`). `knownLanguageArity` consults it. It
+declines a class by value, a floating-point value, a variadic list, a
+function pointer, more than eight registers, a base-object constructor
+or destructor (`C2`, `D2`: a VTT pointer may follow) and an unqualified
+nested name, which is a static member, a namespace's function or an
+instance method.
+
+Blast radius against 9581f791: 50 lines in each text view and 171 in
+JSON, in libCxxLifeUse.{O,Onone} and libLandingPadLoop only: seven
+destructor calls gain their object, six `operator delete()` become
+`operator delete(?)`, and twelve calls of `g`, `h` and `k` take one
+argument. Cost -0.05% instructions.
+
+Open: issues.md `cxx-cleanup-responsibility`.
+
+Verified: ItaniumNameTests. 15 mutations killed (mut55, mut55b); one
+survived until a constructor of a template whose argument has a scope
+was pinned. Suite 3,128 passed.
+
 ## 2026-12-13: sprint 232 step 2, a C++ function's header says what it declares
 
 **FIXED** (9581f791). Completeness. A function whose symbol is a C++

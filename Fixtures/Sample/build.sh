@@ -2457,6 +2457,12 @@ for level in Onone O; do
   $SWIFTC -$level -cxx-interoperability-mode=default -I cxxmember -emit-library -module-name CxxMemberUse cxxmemberuse.swift cxxmember/cxxmember.o -o libCxxMemberUse.$level.dylib
 done
 
+echo "==> Swift constructing, copying and destroying C++ values with nontrivial lifetimes, and a virtual call through a second base (cxxlife/, cxxlifeuse.swift, -Onone and -O)"
+xcrun clang++ -arch arm64 -std=c++17 -c -O1 cxxlife/cxxlife.cpp -o cxxlife/cxxlife.o
+for level in Onone O; do
+  $SWIFTC -$level -cxx-interoperability-mode=default -I cxxlife -emit-library -module-name CxxLifeUse cxxlifeuse.swift cxxlife/cxxlife.o -o libCxxLifeUse.$level.dylib
+done
+
 echo "==> @objc async methods exported with a completion handler: the thunk copies the block and starts a task, and the method's type encoding carries the block's extended signature (exportedasync.swift, -Onone, -O and -Osize)"
 for level in Onone O Osize; do
   $SWIFTC -$level -emit-library -module-name ExportedAsync exportedasync.swift -o libExportedAsync.$level.dylib

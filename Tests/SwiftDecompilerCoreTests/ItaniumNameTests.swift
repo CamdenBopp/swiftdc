@@ -80,3 +80,98 @@ func aSwiftCallOfACxxFunctionNamesItIfPresent(level: String) async throws {
         #expect(free.contains("freeTwice(arg0)") && !free.contains("self"), "\(free)")
     }
 }
+
+/// A C++ declaration whose parameters are all integers, pointers or
+/// references says how many integer registers a call passes, where it
+/// also says whether there is a `this` ahead of them.
+@Test func aCxxDeclarationGivesItsRegisterCountWhereEveryParameterIsOne() {
+    // A free function: its parameters and nothing else.
+    #expect(ItaniumName.integerArity(of: "_Z1gi") == 1)
+    #expect(ItaniumName.integerArity(of: "_Z3quxiPKcRi") == 3)
+    #expect(ItaniumName.integerArity(of: "_ZdlPv") == 1)
+    #expect(ItaniumName.integerArity(of: "_Z10callSecondPK5BaseB") == 1)
+    #expect(ItaniumName.integerArity(ofDeclaration: "f(unsigned long long, Owned&&)", symbol: "") == 2)
+    // A qualified member has a `this`.
+    #expect(ItaniumName.integerArity(of: "_ZNK7Counter4plusEl") == 2)
+    #expect(ItaniumName.integerArity(ofDeclaration: "A::f() &", symbol: "") == 1)
+    // A complete constructor or destructor has one; a base-object one
+    // can also take a VTT pointer and is declined.
+    #expect(ItaniumName.integerArity(of: "_ZN5OwnedD1Ev") == 1)
+    #expect(ItaniumName.integerArity(of: "_ZN5BaseAD0Ev") == 1)
+    #expect(ItaniumName.integerArity(of: "_ZN5OwnedC1ERKS_") == 2)
+    #expect(ItaniumName.integerArity(of: "_ZN4MadeC1El") == 2)
+    #expect(ItaniumName.integerArity(of: "_ZN5OwnedD2Ev") == nil)
+    #expect(ItaniumName.integerArity(of: "_ZN4MadeC2El") == nil)
+    #expect(ItaniumName.integerArity(ofDeclaration: "Box<int>::Box(long)", symbol: "_ZN3BoxIiEC1El") == 2)
+    #expect(ItaniumName.integerArity(ofDeclaration: "Box<int>::~Box()", symbol: "_ZN3BoxIiED1Ev") == 1)
+    // A scope inside a template argument is not a component.
+    #expect(ItaniumName.integerArity(ofDeclaration: "Box<A::B>::Box(long)", symbol: "_ZN3BoxIN1A1BEEC1El") == 2)
+    // A parameter type that spells a complete constructor does not make
+    // a base-object one complete, nor the reverse.
+    #expect(ItaniumName.integerArity(of: "_ZN1XC2ERKN1A2C1E") == nil)
+    #expect(ItaniumName.integerArity(of: "_ZN1XC1ERKN1A2C2E") == nil)
+}
+
+@Test func aCxxDeclarationThatDoesNotProveItsRegistersIsDeclined() {
+    // An unqualified nested name is a static member, a namespace's
+    // function or an instance method.
+    #expect(ItaniumName.integerArity(of: "_ZN7Counter5twiceEl") == nil)
+    #expect(ItaniumName.integerArity(of: "_ZN7Counter4bumpEl") == nil)
+    // A class by value, a floating-point value, a variadic list, a
+    // function pointer and a 128-bit integer are not one integer register.
+    #expect(ItaniumName.integerArity(of: "_Z8useOwned5Owned") == nil)
+    #expect(ItaniumName.integerArity(of: "_Z3bazd") == nil)
+    #expect(ItaniumName.integerArity(of: "_Z3variz") == nil)
+    #expect(ItaniumName.integerArity(ofDeclaration: "run(void (*)(int), long)", symbol: "") == nil)
+    #expect(ItaniumName.integerArity(ofDeclaration: "wide(__int128)", symbol: "") == nil)
+    #expect(ItaniumName.integerArity(ofDeclaration: "two(int, double)", symbol: "") == nil)
+    // A template argument's comma does not split a parameter.
+    #expect(ItaniumName.integerArity(ofDeclaration: "f(Map<int, long>)", symbol: "") == nil)
+    #expect(ItaniumName.integerArity(ofDeclaration: "f(Map<int, long>&, int)", symbol: "") == 2)
+    #expect(ItaniumName.integerArity(ofDeclaration: "ns::Map<A::B, long>::size() const", symbol: "") == 1)
+    // Past the eight argument registers the rest are on the stack.
+    #expect(ItaniumName.integerArity(of: "_Z5eightiiiiiiii") == 8)
+    #expect(ItaniumName.integerArity(of: "_Z4nineiiiiiiiii") == nil)
+    // Not a function, not a mangling, a free function with a member's
+    // qualifier.
+    #expect(ItaniumName.integerArity(of: "_ZTV7Counter") == nil)
+    #expect(ItaniumName.integerArity(of: "_main") == nil)
+    #expect(ItaniumName.integerArity(ofDeclaration: "f(int) const", symbol: "") == nil)
+    #expect(ItaniumName.integerArity(ofDeclaration: "A::A(int)", symbol: "") == nil)
+}
+
+/// cxxlifeuse.swift: a destructor call names the object it destroys.
+/// `Owned::~Owned()` never reads `this` in its body, so the call printed
+/// no argument; its declaration says it takes one. The same for a C++
+/// callee the image only imports (`g(int)` in libLandingPadLoop).
+@Test(arguments: ["Onone", "O"])
+func aCxxDestructorCallNamesWhatItDestroysIfPresent(level: String) async throws {
+    let path = "Fixtures/Sample/libCxxLifeUse.\(level).dylib"
+    guard FileManager.default.fileExists(atPath: path) else { return }
+    let functions = try await withStableDependencies { try await Disassembler().disassemble(path: path) }
+    func text(_ name: String, structured: Bool) throws -> String {
+        let function = try #require(functions.first { $0.displayName.hasPrefix("CxxLifeUse.\(name)(") }, "\(name)")
+        return structured ? function.renderStructured() : function.renderPseudo()
+    }
+    for structured in [true, false] {
+        let owned = try text("owned", structured: structured)
+        #expect(owned.contains(level == "O" ? "Owned::~Owned(local_28)" : "Owned::~Owned(local_20)"), "\(owned)")
+        #expect(!owned.contains("Owned::~Owned()"), "\(owned)")
+        let copy = try text("copyOwned", structured: structured)
+        // The copy is destroyed before the original.
+        let first = try #require(copy.range(of: "Owned::~Owned(local_30)"), "\(copy)")
+        let second = try #require(copy.range(of: "Owned::~Owned(local_28)"), "\(copy)")
+        #expect(first.lowerBound < second.lowerBound && !copy.contains("Owned::~Owned()"), "\(copy)")
+        #expect(copy.contains("Owned::Owned(local_30, local_28)"), "\(copy)")
+    }
+}
+
+@Test func anImportedCxxCalleeTakesItsDeclaredParametersIfPresent() async throws {
+    let path = "Fixtures/Sample/libLandingPadLoop.dylib"
+    guard FileManager.default.fileExists(atPath: path) else { return }
+    let functions = try await withStableDependencies { try await Disassembler().disassemble(path: path) }
+    let text = functions.map { $0.renderStructured() }.joined(separator: "\n")
+    // `extern void g(int); extern void h(int); extern int k(int);`
+    #expect(text.contains(" g(?)") && text.contains(" h(?)") && text.contains("!k(?)"))
+    #expect(!text.contains(" g()") && !text.contains(" h()") && !text.contains("k(…)"))
+}
