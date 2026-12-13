@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-13: a call's leftover x0 is a result where another return writes one
 
-FIXED (soundness), this commit. Lead from the 2026-12-13 re-score.
+FIXED (soundness), `ca87e7d5`. Lead from the 2026-12-13 re-score.
 
 Symptom: `weak_call` in libWeakAddress.dylib (`return weakFunction ?
 weakFunction(x) : -1`) is `bl weakFunction; ret` on one path and
