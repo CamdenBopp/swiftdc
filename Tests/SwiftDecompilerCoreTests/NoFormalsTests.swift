@@ -48,3 +48,50 @@ import Testing
     })
     #expect(line.hasSuffix("_makeUniqueAndReserveCapacityIfNotUnique(self: arg0)"), "\(line)")
 }
+
+/// noformalsforward.swift: `Array<Int>._customRemoveLast()` reloads x0 and
+/// calls on with x1 up unwritten, so its body cannot show it forwards
+/// nothing. Fully specialized, it has no metadata to take, and the site
+/// has its receiver: it read `(self: arg0, arg0)`, the caller's parameter.
+@Test func aFullySpecializedCalleeWithNoFormalsTakesOnlyItsReceiverIfPresent() async throws {
+    let path = "Fixtures/Sample/libNoFormalsForward.size.dylib"
+    guard FileManager.default.fileExists(atPath: path) else { return }
+    let functions = try await withStableDependencies { try await Disassembler(preset: .default).disassemble(path: path) }
+    for name in ["popLast", "popText"] {
+        let function = try #require(functions.first { $0.displayName.hasPrefix("NoFormalsForward.\(name)(") })
+        let call = try #require(function.instructions.first {
+            DisassembledFunction.calleeName(of: $0)?.contains("_customRemoveLast") == true
+        })
+        #expect(call.callArguments == nil || call.callArguments == [], "\(String(describing: call.callArguments))")
+        #expect(call.callSelf == "arg0")
+        for view in [function.renderStructured(), function.renderPseudo()] {
+            let line = try #require(view.components(separatedBy: "\n").first { $0.contains("_customRemoveLast") })
+            #expect(line.hasSuffix("_customRemoveLast(self: arg0)"), "\(line)")
+        }
+    }
+    // A merged function takes what its variants differ by: here the
+    // specialization it calls. It keeps that argument.
+    let push = try #require(functions.first { $0.displayName.hasPrefix("NoFormalsForward.push(") })
+    let merged = try #require(push.renderStructured().components(separatedBy: "\n").first {
+        $0.contains("_makeUniqueAndReserveCapacityIfNotUnique")
+    })
+    #expect(merged.contains("merged") && merged.contains("_consumeAndCreateNew"), "\(merged)")
+}
+
+@Test func onlyAFullGenericSpecializationHasNoMetadataToTake() {
+    #expect(Disassembler.isFullGenericSpecialization("generic specialization <Swift.Int> of Swift.Array._customRemoveLast() -> Swift.Optional<A>"))
+    #expect(!Disassembler.isFullGenericSpecialization("merged generic specialization <Swift.Int> of Swift.Array._makeUniqueAndReserveCapacityIfNotUnique() -> ()"))
+    #expect(!Disassembler.isFullGenericSpecialization("generic partial specialization <Swift.Int> of M.f() -> ()"))
+    #expect(!Disassembler.isFullGenericSpecialization("function signature specialization <Arg[0] = Dead> of generic specialization <Swift.Int> of M.f() -> ()"))
+    #expect(!Disassembler.isFullGenericSpecialization("Swift.Array._customRemoveLast() -> Swift.Optional<A>"))
+}
+
+@Test func aCalleeTakesOnlyItsReceiverWhereBothAreProved() {
+    let full = "generic specialization <Swift.Int> of Swift.Array._customRemoveLast() -> Swift.Optional<A>"
+    #expect(Disassembler.takesOnlyItsReceiver(full, receiverKnown: true))
+    // Without the receiver, x0 may be it.
+    #expect(!Disassembler.takesOnlyItsReceiver(full, receiverKnown: false))
+    // A generic function takes metadata its list omits.
+    #expect(!Disassembler.takesOnlyItsReceiver("M.Box.reset() -> ()", receiverKnown: true))
+    #expect(!Disassembler.takesOnlyItsReceiver("merged " + full, receiverKnown: true))
+}

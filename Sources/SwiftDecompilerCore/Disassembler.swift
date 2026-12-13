@@ -15173,12 +15173,22 @@ public struct Disassembler: Sendable {
             // `push(_ a: inout [Int], _ v: Int)` read `(self: arg0, arg0,
             // arg1)`, the caller's own two parameters. The body is asked
             // too, since a generic function takes metadata its list omits.
+            //
+            // A transfer that could hand the caller's registers on does not
+            // count against a fully specialized generic whose receiver the
+            // site has: with every parameter concrete there is no metadata
+            // to pass, so no register is left for it to forward. At -Osize
+            // `Array<Int>._customRemoveLast()` reloads x0 and calls on with
+            // x1 up unwritten, and read `(self: arg0, arg0)`. A merged
+            // function is not one: it takes what its variants differ by.
             if let callee = calleeByAddress[address], let target = callTargets[address],
                let summary = registerSummaries[target],
+               case let name = layoutName(at: address, callee: callee),
+               case let receiverOnly = Self.takesOnlyItsReceiver(name, receiverKnown: selfValueBySite[address] != nil),
                Self.readsNoArgument(general: summary.argumentCount, floating: summary.provenFloatArgumentCount,
                                     mayReadFloating: summary.mayReadFloatArguments, stack: summary.readsIncomingStack,
-                                    opaqueTransfer: summary.hasOpaqueInputTransfer),
-               Self.listsNoFormals(layoutName(at: address, callee: callee)) {
+                                    opaqueTransfer: summary.hasOpaqueInputTransfer && !receiverOnly),
+               Self.listsNoFormals(name) {
                 argumentsByAddress[address] = []
                 strategy = "no-parameters"
                 continue
@@ -20818,6 +20828,20 @@ public struct Disassembler: Sendable {
     /// Whether a body is proven to read no argument: no general or
     /// floating register, nothing from the incoming stack, and no transfer
     /// that could hand its caller's registers on unread.
+    /// `generic specialization <Swift.Int> of …`: every generic parameter
+    /// is concrete, so the function takes no metadata. Not a merged, partial
+    /// or signature-specialized one, whose names lead with something else.
+    static func isFullGenericSpecialization(_ name: String) -> Bool {
+        name.hasPrefix("generic specialization <")
+    }
+
+    /// A callee with no formals has nothing to forward where it is fully
+    /// specialized and the site has its receiver. Without the receiver, a
+    /// value passed in x0 may be the receiver, and is not dropped.
+    static func takesOnlyItsReceiver(_ name: String, receiverKnown: Bool) -> Bool {
+        isFullGenericSpecialization(name) && receiverKnown
+    }
+
     static func readsNoArgument(
         general: Int, floating: Int, mayReadFloating: UInt8, stack: Bool, opaqueTransfer: Bool
     ) -> Bool {

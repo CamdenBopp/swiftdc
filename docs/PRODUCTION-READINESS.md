@@ -1748,6 +1748,44 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-13: a fully specialized callee with no formals takes only its receiver
+
+**FIXED** (this commit). Soundness. Two rows scored WRONG in the Ghidra
+comparison (collections, -Osize) printed the caller's own registers as a
+callee's arguments: `Array<Int>._customRemoveLast(self: arg0, arg0)` and
+`_makeUniqueAndReserveCapacityIfNotUnique(self: arg0, arg0, arg1)`.
+Reproduced on libNoFormalsForward.size (new fixture,
+noformalsforward.swift).
+
+The no-parameters rule asks the callee's body as well as its signature,
+because a generic function takes metadata its list omits. These bodies
+read no argument register, but they call on with x1 up unwritten, so
+`hasOpaqueInputTransfer` was true, the rule declined, and the site fell
+to the positional layout. A fully specialized generic
+(`generic specialization <`, not a merged, partial or
+signature-specialized one) has no metadata to take, so where the site
+also has its receiver the transfer has nothing to forward
+(`takesOnlyItsReceiver`). Without the receiver the rule still declines:
+a value in x0 may be it.
+
+Blast radius against 2d02e701: 11 structured, 9 pseudo, 10 listing and
+31 JSON lines in libNoFormalsForward.size and
+libSwiftCompilerPluginMessageHandling, plus 2 and 10 structured lines in
+whole-image libSwiftSyntax and libSwiftParser. Every one is a method
+with no formals losing a stale register: `_customRemoveLast(self: arg0,
+arg0)`, `_NativeDictionary.copy(self: local_b0, r0)`,
+`LazyMapSequence.Iterator.next(self: local_98, ?)`,
+`atBindingDeclarationWithoutVarKeyword(self: local_5c8, r1)`. Where the
+dropped value was a bound call result with no other use, its `let`
+folds into the condition that reads it. Cost +0.09% instructions.
+
+Filed: merged-specialization-call-arguments,
+no-formals-residual-stale-register.
+
+Verified: NoFormalsTests. 5 mutations killed (mut56, mut56b); two
+survived the fixture alone until the condition had its own test of each
+half. Suite 3,132 passed.
+
 ## 2026-12-13: sprint 237 step 1, a C++ call takes the registers its declaration proves
 
 **FIXED** (2d02e701). Completeness. libCxxLifeUse (new fixture:

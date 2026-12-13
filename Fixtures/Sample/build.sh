@@ -108,6 +108,9 @@ $CLANG -arch arm64 -dynamiclib -undefined dynamic_lookup loopregs.s -o libLoopRe
 echo "==> a callee with no formals called over the caller's live parameters (noformals.swift, -Osize)"
 $SWIFTC -parse-as-library -Osize -emit-library -module-name NoFormals noformals.swift -o libNoFormals.size.dylib
 
+echo "==> a fully specialized callee with no formals whose body calls on with registers it never wrote (noformalsforward.swift, -Osize)"
+$SWIFTC -Osize -emit-library -module-name NoFormalsForward noformalsforward.swift -o libNoFormalsForward.size.dylib
+
 echo "==> a pair store that swaps two fields (pairswap.swift, -O)"
 $SWIFTC -parse-as-library -O -emit-library -module-name PairSwap pairswap.swift -o libPairSwap.opt.dylib
 
