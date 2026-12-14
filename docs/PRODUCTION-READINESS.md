@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-14: the tracer and the definitions table tell one story
 
-VALIDATION (architecture plan step 2.3; this commit). No render
+VALIDATION (architecture plan step 2.3; fb8983be). No render
 changes. `definitionsAgreeWithTheTracerOnTheFixturesIfPresent` builds
 both for each function and compares them wherever the tracer says a
 register at a call or a return holds exactly a call's result or an

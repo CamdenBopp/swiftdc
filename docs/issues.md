@@ -122,6 +122,8 @@ Ranked order from the triage, for the items still listed: s19-1, TASKPRIO, s15-2
 
 ## Found in passing
 
+- **local-type-witness-takes-enclosing-formals** (soundness; found 2026-12-14 at 0e11f167 while adjudicating Inquest's change lists for ba201848): a value witness of a type declared inside a function is analysed with that function's formals. libPrivateWitness, `getEnumTagSinglePayload value witness for Badge #1 in PrivateWitness.badgeHash(_: Swift.Int, local: Swift.Bool) -> Swift.AnyHashable`: `cbz w1` renders `if (arg1 == 0)` and `cmp w1, #0xff; b.lo` `(arg1 <ᵁ 255)`. `swiftdc lab` shows the entry as `swift-function seeds: x0=arg0 x1=arg1` and the tracer's condition as `((arg1 & 0xffffffff) == 0)`; the render drops the mask, as it does for a `Bool` formal, and arg1 here is the witness's empty-case count, not `local`. The `storeEnumTagSinglePayload` witness of the same type does the same. The same misreading may label or type arguments at calls in other `… #1 in f(…)` entities; not surveyed. [open, reproduced with the release build of 0e11f167]
+
 - **tail-call-return-struct-result** (completeness; seen 2026-12-14 on the packs corpus, g.swift at -O): `Store.init() -> Store` is `b variable initialization expression of Store.d : Dictionary<String, Any>` and renders the bare call. Store is a one-field struct; its result register is not proven by `swiftReturnRegister`, so the same-kind rule does not apply. Not started.
 
 - `_c_entry` (globals corpus, -Onone, 2 wrong-scored rows): a `@_cdecl` thunk `b SG.cEntry` renders `SG.cEntry(?)` with no return. The caller is a C symbol with no signature, so this is leftover-call-result-at-return (a decision, above), not the item before. [checked 2026-12-14 at f0bfbf8a]
