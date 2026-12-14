@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-14: a jump table indexed by a masked value is recovered
 
-FIXED (completeness; this commit). Found by the audit: 772 of the 848
+FIXED (completeness; 3363b132). Found by the audit: 772 of the 848
 `frame unclassified` stores were libEnumFam at -Onone, in functions
 whose analysis was empty behind an unresolved `br`.
 `EnumFam.E255.rawValue.getter` switches over every value of a byte, so
