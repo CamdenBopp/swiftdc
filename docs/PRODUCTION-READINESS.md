@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-14: the audit separates a store at a passed address from one above it
 
-Validation, no render change (this commit). A frame store the function
+Validation, no render change (2aa42477). A frame store the function
 never loads back was one finding, `frame above-passed-address`,
 whether it started exactly at an address a call was given or anywhere
 above one. The two differ in what can be proven. A store that starts at
