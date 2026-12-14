@@ -13,6 +13,7 @@ struct SwiftDC: AsyncParsableCommand {
             AnalyzeCommand.self, DumpCommand.self, InterfaceCommand.self, ObjCCommand.self,
             DisasmCommand.self, XrefsCommand.self, LayoutCommand.self, SwiftVersionCommand.self,
             DevicesCommand.self, AppsCommand.self, ScoreCommand.self, ResearchCommand.self, LabCommand.self,
+            AuditCommand.self,
         ],
         defaultSubcommand: AnalyzeCommand.self
     )

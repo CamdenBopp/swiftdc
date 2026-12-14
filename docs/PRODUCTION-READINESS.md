@@ -1748,6 +1748,52 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-14: `swiftdc audit` totals the labels and lists what has no reason
+
+FIXED (diagnostics; this commit). ARCHITECTURE-PLAN.md phase 1, step
+1.2. The call and store labels could only be read from a probe trace.
+`swiftdc audit <binary>` streams the flat view under a recorder that
+keeps counts and findings only, and prints calls by disposition, stores
+by level and rule, and each store that is hidden with no rule making
+that right (`frame above-passed-address`, `frame unclassified`) or not
+rendered at all (`unresolved`, `unanalysed`). `--json`, `--limit`,
+`--fail-on-findings` (exit 1).
+
+An empty audit consults the image's function starts. Functions listed
+and none analysed is an error (`AuditReport.AnalysedNothing`); no
+function listed prints "the image has no code to audit". An x86_64
+image is refused by architecture before either.
+
+Measured with the release build. libSwiftSyntax: 39,033 functions,
+81,794 calls, 88,872 stores, 8,855 unexplained, in 67 s and 214 MB
+peak footprint, and a second process prints the same bytes. The 1,266
+fixture dylibs: 67,628 functions, 68,836 calls, 125,352 stores, 6,471
+unexplained in 373 images (5,622 above a passed address, 848
+unclassified, 1 unresolved).
+
+`frame unread` (21,315 in the fixtures) is not a finding yet: it mixes
+dead stores with outgoing stack arguments and is to be split first.
+Calls have no finding yet either: a hidden call names its rule, and
+whether the rule is right is ARC-PLAN.md's work.
+
+Blast radius: 0 lines in the four views over 5,668 renders. Cost +0.04%
+instructions, +0.39% footprint in total.
+
+Verified: `theAuditTextGivesTotalsThenFindingsInAddressOrder`,
+`theAuditJSONHoldsEveryFinding`,
+`theAuditCountsWhatTheRenderRecordsIfPresent` (the streamed totals
+equal the array path's events on two fixtures),
+`onlyAnUnexplainedStoreIsAFinding`,
+`theAuditCommandReportsAndFailsOnRequestIfPresent`,
+`anEmptyAuditIsCheckedAgainstTheFunctionStarts`,
+`aCodeFreeImageAuditsToNothingIfPresent`,
+`anImageThatDecodesToNothingFailsTheAuditIfPresent`. 36 mutations
+killed by Tools/mutate.py. One survived a first run (an audit of
+nothing was accepted), which is what added the function-starts check.
+Suite 3,184 passed (SWIFTDC_REQUIRE_FIXTURES=1), run before
+`frame unclassified` joined the findings; the audit tests and that
+mutation were rerun after.
+
 ## 2026-12-14: every call says what the flat view did with it
 
 FIXED (diagnostics; f0b6245d). ARCHITECTURE-PLAN.md phase 1, step

@@ -18,13 +18,13 @@ steps that change no output (phases 0 to 2). Decisions 1 (raw slot
 reads) and 2 (overflow check) are not taken: the auditor names the
 overflow fold as a hiding rule, which is today's behaviour.
 
-Step 1.1 landed for stores (2026-12-13) and calls (2026-12-14), see
-fixed.md. Next: the `swiftdc audit` command (1.2), streaming, that
-totals both events per image and lists the unexplained ones; then the
-fixture invariant with its allow-list (1.3). Still to label: blocks the
-structured view never emits, the idiom fold, a `result-consumed` call
-whose consumer is not rendered, and `unread` frame stores split into
-dead stores and outgoing stack arguments.
+Steps 1.1 (stores 2026-12-13, calls 2026-12-14) and 1.2 (`swiftdc
+audit`, 2026-12-14) landed, see fixed.md. Next: the fixture invariant
+with a committed allow-list (1.3), so a new unexplained store fails a
+test; then triage of the 6,471 fixture findings into issues.md (1.4).
+Still to label: blocks the structured view never emits, the idiom fold,
+a `result-consumed` call whose consumer is not rendered, and `unread`
+frame stores split into dead stores and outgoing stack arguments.
 
 ## #158, #170, #166 and unread-formal-stale-argument, started 2026-12-08
 

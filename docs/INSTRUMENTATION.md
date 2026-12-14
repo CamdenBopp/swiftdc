@@ -623,3 +623,17 @@ coordinates preserve headers outside the affected extent. The existing
 unbounded-memory-write flag remains set when the write cannot be bounded;
 no new event or schema field is introduced, and failed transactions install
 no literal or register prefix.
+
+## The audit command
+
+`swiftdc audit <binary>` totals `render.call` and `render.memory-write`
+over a streamed run of the flat view: calls by disposition and rule,
+plain stores by level and rule, then the operations with no statement
+and no rule that explains why. Today those are stores labelled `frame
+above-passed-address`, `frame unclassified`, `unresolved` or
+`unanalysed`. `--json` prints every finding, `--limit` bounds the text
+list, and `--fail-on-findings` exits 1 when there is any. An audit that
+analysed nothing is checked against the image's function starts: it
+fails when they list functions, and says the image has no code when
+they list none. It proves accounting, not equivalence: a store rendered
+with the wrong value counts as rendered.
