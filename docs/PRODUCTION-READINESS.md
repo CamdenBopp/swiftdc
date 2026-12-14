@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-14: a tail call returns through a callee of the same kind of value
 
-FIXED (completeness; this commit). Measured at f0bfbf8a over every
+FIXED (completeness; 8971a4fe). Measured at f0bfbf8a over every
 fifth fixture dylib: 125 one-statement functions declare a result and
 render a bare tail call. `scalarTailReturnSites` returned through a
 Swift callee only when its printed result type equals the caller's.
