@@ -591,6 +591,21 @@ is the same question; that reading is the integrator's, and it is
 reversible until that step lands. Phase 5 and later were not on the
 list and still wait.
 
+**Decision 2, measured 2026-12-14 (ca2c4a1e) before any change.** The
+second half of the recommendation, printing a wrapping operation as
+`&+`, cannot be done by rule on the text: the fixtures' structured
+renders hold 48,703 lines with `+`, `-` or `*` (5.8% of 834,868), and
+38,111 of them are inside a memory operand (`mem64[arg0 + 0x10]`).
+Nothing in an expression says which instruction produced an operator,
+so "this add had no overflow check" is not known where it is printed.
+Marking the checked operation instead needs the same provenance. It is
+therefore scheduled with phase 6 (typed expressions), where an operator
+can carry "checked". Until the two forms print differently the scoring
+rule stays as it is and the 44 function builds stay WRONG: accepting a
+hidden trap while `+` still means both would be marking our own work
+leniently. The first half stands: the fold stays, and the auditor names
+it as a hiding rule (phase 1).
+
 1. **Raw slot reads at an exit** (issues.md `raw-slot-read-at-exit`,
    open since 0a9edc7b). Today 16 tests use `return ?` as their proof
    that the tool declined. A broader rule would turn 553 exits from
