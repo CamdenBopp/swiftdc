@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-13: every hidden frame store says why it is hidden
 
-FIXED (diagnostics; this commit). ARCHITECTURE-PLAN.md phase 1, step
+FIXED (diagnostics; 2b3bb63a). ARCHITECTURE-PLAN.md phase 1, step
 1.1, for stores. A store to the function's own frame has no statement,
 and nothing said why: `strncpy(buf, s, 63); buf[63] = 0` lost its
 terminator as a "spill" (issues.md escaped-stack-buffer-store). The
