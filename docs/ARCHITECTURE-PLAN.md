@@ -565,6 +565,12 @@ code commits within one, as the scoring cadence already requires.
 | Scope: the plan is about 180 to 250 commits | Each phase ends in a state worth keeping. Stopping after phase 3 still leaves the auditor, identity and joins. |
 | Refactors hide behaviour changes | A refactor commit's blast radius must be empty. Non-empty means it is not a refactor. |
 
+## What follows
+
+Reference counting is planned separately in [ARC-PLAN.md](ARC-PLAN.md).
+It is the next series of sprints and uses phases 1, 2, 4 and 5 of this
+plan.
+
 ## What this plan does not do
 
 - It does not rewrite the Mach-O loading, metadata, demangling, ABI
