@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-14: the gate holds the fixtures' unexplained stores to a baseline
 
-FIXED (validation; this commit). ARCHITECTURE-PLAN.md phase 1, step
+FIXED (validation; e7d466a4). ARCHITECTURE-PLAN.md phase 1, step
 1.3. `swiftdc audit` reported the unexplained stores and nothing failed
 when a change added one. `Tools/audit-baseline.py <swiftdc>` audits all
 1,266 fixture dylibs with a release binary (31 s, four at a time) and
