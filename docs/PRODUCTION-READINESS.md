@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-14: a return after a call proven to return a word says what x0 holds
 
-FIXED in part (completeness; this commit). The owner's decision of
+FIXED in part (completeness; b982c497). The owner's decision of
 2026-12-14 on leftover-call-result-at-return. libStructFamily.Onone
 `_e_make_Pair`, the `@_cdecl` entry `bl StructFamily.e_make_Pair; ret`,
 rendered the bare call and read as a void function. A function with no
