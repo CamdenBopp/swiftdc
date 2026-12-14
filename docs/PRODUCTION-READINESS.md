@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-14: the control-flow graph answers dominance
 
-REFACTOR (architecture plan step 2.1; this commit). Nothing calls it
+REFACTOR (architecture plan step 2.1; 8ced3d33). Nothing calls it
 yet, so no render changes. Only post-dominators existed
 (`Structurer.postDominators`); "which definition reaches this use" was
 answered by backward searches over instructions, each with its own
