@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-14: `swiftdc audit` totals the labels and lists what has no reason
 
-FIXED (diagnostics; this commit). ARCHITECTURE-PLAN.md phase 1, step
+FIXED (diagnostics; 65f0c1b9). ARCHITECTURE-PLAN.md phase 1, step
 1.2. The call and store labels could only be read from a probe trace.
 `swiftdc audit <binary>` streams the flat view under a recorder that
 keeps counts and findings only, and prints calls by disposition, stores
