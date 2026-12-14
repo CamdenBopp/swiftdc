@@ -11,6 +11,26 @@ Each entry says: the id and where it came from, when it started, what was
 reproduced and on which binary, the change so far and the files it
 touches, what has been verified, and what is left.
 
+## frame-store-at-passed-address (completeness), started 2026-12-14
+
+Source: ARCHITECTURE-PLAN.md phase 4 step 2, owner go-ahead 2026-12-14;
+the audit's `frame at-passed-address` findings (2aa42477: 1,403 on the
+fixtures). Reproduced on c1109b1c: libEscapedStore `_build` renders
+`consume(…)` alone though it stores `{x, 7}` at the address it passes.
+
+Change so far (Disassembler.swift): a frame store whose rule is
+`atPassedAddress` is shown as `memN[local_S] = value`, and a shown
+frame store names its slot as a call's argument does. Tests:
+`aStoreAtAPassedFrameAddressIsShownIfPresent`,
+`aShownFrameStoreNamesItsSlotLikeTheCallIfPresent`; 6 mutations killed
+(table mut81). The first suite run failed 16 expectations: the
+interpolation fold stopped at the new store (fixed in SwiftIdioms.swift:
+a frame store inside a run is kept ahead of the string), and the
+naming defect above. Parked in the scratchpad (`full/`) until that
+fix lands. Left: suite, blast radius (large: read a sample of every
+shape against the listing), audit baseline `--update`, records. Stores
+above a passed address (4,219) wait for proven extents.
+
 ## architecture-plan phase 1 (validation), started 2026-12-13
 
 Source: docs/ARCHITECTURE-PLAN.md, owner go-ahead 2026-12-13 for the

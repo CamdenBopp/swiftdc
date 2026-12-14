@@ -20010,6 +20010,18 @@ public struct Disassembler: Sendable {
                 var calls = Set<UInt64>()
                 collectCallResults(in: value, into: &calls)
                 if !calls.isEmpty, !(stored && calls.allSatisfy({ boundResultSites[$0] != nil })) {
+                    // A result register names the call above it. Reloaded
+                    // from a spill after another call, it named that one:
+                    // `bl _convertErrorToNSError; …; bl swift_errorRelease;
+                    // ldr x0, [sp, #8]; stur x0, [x29, #-0x28]` read
+                    // `swift_errorRelease(error)` then `mem64[…] = x0`.
+                    // Only the nearest call statement in the block decides:
+                    // with none, the name points at nothing.
+                    if let register, let index = storeIndex, Self.isResultRegister(register),
+                       let above = Self.nearestCall(before: index, in: function.instructions, blockStarts: enteredAddresses),
+                       !calls.contains(above) {
+                        return "?"
+                    }
                     return named(register, stored: stored)
                 }
                 let text = renderValue(sanitizeValue(value), depth: 0)
@@ -21048,6 +21060,28 @@ public struct Disassembler: Sendable {
                 if case .register(let written) = $0.operand { return $0.isWritten && written.key == key }
                 return false
             }) { return nil }
+        }
+        return nil
+    }
+
+    /// Whether a register is one a call returns a value in (x0 to x7, v0
+    /// to v7): beside a call statement its name reads as that call's result.
+    static func isResultRegister(_ register: String) -> Bool {
+        guard let bank = register.first, let number = Int(register.dropFirst()) else { return false }
+        return "xwqdsv".contains(bank) && (0...7).contains(number)
+    }
+
+    /// The address of the nearest call above instruction `index` in its
+    /// block. A call with no statement counts: skipping those changed no
+    /// fixture render (2026-12-14), so the rule declines there.
+    static func nearestCall(before index: Int, in instructions: [Instruction], blockStarts: Set<UInt64>) -> UInt64? {
+        var position = index
+        while position > 0, position < instructions.count {
+            if blockStarts.contains(instructions[position].address) { return nil }
+            position -= 1
+            let prior = instructions[position]
+            if prior.controlFlow == .call { return prior.address }
+            guard prior.controlFlow == nil || prior.controlFlow == .sequential else { return nil }
         }
         return nil
     }

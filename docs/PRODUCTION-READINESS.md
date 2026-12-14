@@ -1748,6 +1748,42 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-14: a result register is not named beside a call that did not produce it
+
+FIXED (soundness; this commit). libF6Classes.Onone,
+`F6.Owner.back.modify`: `bl swift_coroFrameAlloc … bl
+swift_unownedRetainStrong; ldr x0, [sp, #0x10]; str x8, [x0, #0x18]`
+rendered `swift_unownedRetainStrong(self.back)` then `mem64[x0 + 0x18]
+= x8`. The x0 is the coroutine frame, reloaded from its spill; printed
+under the retain it reads as the retain's result. A store prints an
+unbound call result by the register that holds it
+(`memoryWriteStatement`), and nothing checked which call statement the
+name would sit under.
+
+Now, when the value or base of a store is an unbound call result held
+in x0 to x7 or v0 to v7, and the nearest call above the store in its
+block is not a call that value came from, it prints `?`. With no call
+above it in the block, or under its own call, the name stays
+(`swift_allocObject(…)` then `mem64[x0 + 0x10] = arg1`). Other
+registers keep their names: x20 reads as no call's result.
+
+Blast radius against 2aa42477's build: 72 structured lines in 12 files
+(pseudo 72, listing 72, json 144), each a base or value going from x0,
+x1 or x4's stored x0 to `?`. Checked against the listing: the -Onone
+reloads (libF6Classes, libEnumFam, libKeyPathHelper, libExportedAsync,
+libCoroutineRamp), `sub_1040()` then `mem32[x0] = 41` in
+libProjectionReturnAlias where x0 is the projection's result the
+callee hands back, and array-literal stores after an
+`OUTLINED_FUNCTION_n(?, ?)` that keeps x0 (libResilientTypedError, the
+typed-error oracle, libSwiftParserDiagnostics). In the last group x0
+did still hold the allocation, so the old line was true to the machine
+and read wrong; `?` loses the base. Binding the allocation to a name
+would recover it (issues.md, store-base-unbound-call-result).
+
+DEAD END, same day: skipping calls that have no statement when looking
+for the nearest call. No fixture dylib's render differed with and
+without it, so no test could hold it, and it was removed.
+
 ## 2026-12-14: the audit separates a store at a passed address from one above it
 
 Validation, no render change (2aa42477). A frame store the function

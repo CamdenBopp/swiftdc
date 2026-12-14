@@ -122,6 +122,8 @@ Ranked order from the triage, for the items still listed: s19-1, TASKPRIO, s15-2
 
 ## Found in passing
 
+- **store-base-unbound-call-result** (completeness; seen 2026-12-14 while fixing result-register-named-beside-another-call). A store through a call's result that no `let` binds prints the register, or `?` when another call's statement is above it: `swift_allocObject(…, 224, 7)`, `OUTLINED_FUNCTION_7(?, ?)`, `mem64[? + 0x38] = type metadata for Swift.String` (typed-error-inactive-Osize-oracle, `Main.main`). Also `let r0 = F6.makeWidths(0, 0, 0)` then `mem8[x20 + 0x10] = …` in libF6Classes.O `widthsWrite`, where the base is the bound r0 and still prints x20. Binding the result when a store uses it as a base would name both. Not started.
+
 - **metadata-accessor-result-not-rendered** (completeness; seen 2026-12-14 on libLocalTypes while fixing local-type-witness-takes-enclosing-formals): `type metadata accessor for LocalTypes.Registry` is `adrp x0; add x0; bl objc_opt_self; mov x1, #0; ret` and renders the bare statement `0x8570`; `type metadata accessor for LocalTypes.Outer` (`adrp; add; mov x1, #0; ret`) renders `// no statement recovered from 4 instructions`. A metadata accessor returns the metadata in x0 and its state in x1 by the runtime's contract; nothing gives it a result register, and the bare `0x8570` reads as a statement with no effect. Not started.
 
 - **tail-call-return-struct-result** (completeness; seen 2026-12-14 on the packs corpus, g.swift at -O): `Store.init() -> Store` is `b variable initialization expression of Store.d : Dictionary<String, Any>` and renders the bare call. Store is a one-field struct; its result register is not proven by `swiftReturnRegister`, so the same-kind rule does not apply. Not started.
