@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-14: a function that ends in a branch to its merged body returns through it
 
-FIXED (completeness; this commit). From the wrong-scored rows of
+FIXED (completeness; 6ee3691f). From the wrong-scored rows of
 scores/2026-12-13: `bumpCount()` and `bumpMain()` of the globals corpus
 at -O and -Osize. Two functions that differ in one constant share a
 body, and each original is `adrp/add x0, &global; b merged …`. The
