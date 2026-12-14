@@ -1748,6 +1748,52 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-14: a written floating-point register is no longer the stored value's name
+
+FIXED (soundness; this commit). From the wrong-scored rows of
+scores/2026-12-13: `fuse` in eleven builds of the frames corpus
+(`g_sink = (long)x`). The compiler converts in the vector register,
+`fcvtzs d0, d0; str d0, [x8]`, and the store printed
+`mem64[&g_sink] = d0`. An unproven value prints as its register, and a
+function with no signature has no other name for an incoming `d0`, so
+the line read as storing the argument. The value is the converted
+integer.
+
+`Disassembler.isOverwrittenVectorRegister`: a floating-point or vector
+register that an earlier instruction of the function writes has no
+name once its value is unproven, and prints `?`. Both store renderers
+hold it (the full enrichment and the leaf path). The test is by
+layout, so a write on another path declines too. General registers are
+untouched: their entry values print `argN`, so a raw `x8` never reads
+as an argument.
+
+Before, `_fuse`: `mem64[&g_sink] = d0`. After: `mem64[&g_sink] = ?`.
+
+Blast radius, 5,672 renders: 3,122 lines in each of the pseudo,
+structured and listing views, in 320 files. Every one differs from its
+old line only by a vector register's name becoming `?` (checked by
+normalising both sides, per file, in the three views). 1,362 single
+stores of a `q` register, 80 of a `d`, 5 of an `s`, and 864 lines with
+two stores or more. Most are a 16-byte copy (`ldr q0, [x1]; str q0,
+[x0]`) or a zeroing (`movi v0.2d, #0; stp q0, q0, [x0]`), where `q0`
+never was the incoming register. Largest: libSwiftParserDiagnostics
+387 lines, libSwiftIfConfig 118. Cost +0.04% instructions, -0.36%
+footprint. Audit baseline unchanged at 5,956 but for the new image.
+
+A lost detail that stays true, not a regression: a zeroing store now
+reads `= ?` where the value is provably 0 (issues.md,
+vector-store-value-unproven).
+
+Verified: `aStoredVectorRegisterIsNamedOnlyUntilItIsWrittenIfPresent`
+(fpstore.c: eight functions, kept and written registers, with and
+without a call), `theLeafPathNamesAVectorRegisterOnlyUntilItIsWritten`
+(three hand-built bodies), `onlyAWrittenVectorRegisterLosesItsName`.
+8 mutations killed by Tools/mutate.py; the leaf path's survived until
+its own test was written, because no fixture function with a vector
+write takes that path. Suite 3,188 passed (SWIFTDC_REQUIRE_FIXTURES=1)
+before the last two fixture functions and the leaf test were added;
+the file's three tests were rerun after.
+
 ## 2026-12-14: a jump table indexed by a masked value is recovered
 
 FIXED (completeness; 3363b132). Found by the audit: 772 of the 848

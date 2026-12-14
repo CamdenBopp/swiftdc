@@ -409,6 +409,7 @@ libFPPoolEdges.dylib	-	0
 libFPPools.dylib	-	0
 libFPResults.dylib	store frame above-passed-address	6
 libFPReturns.dylib	-	0
+libFPStore.dylib	-	0
 libFPWideRaw.dylib	-	0
 libFactorySnapshot.O.dylib	-	0
 libFactorySnapshot.Onone.dylib	store frame above-passed-address	4

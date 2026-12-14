@@ -2591,5 +2591,8 @@ xcrun clang -arch arm64 -O2 -dynamiclib -Wl,-U,_weakValue -Wl,-U,_weakFunction w
 echo "==> frame stores by why they are hidden: a save, a reloaded local, memory a call was given (escapedstore.c, -O2)"
 xcrun clang -arch arm64 -O2 -fno-stack-protector -dynamiclib -Wl,-undefined,dynamic_lookup escapedstore.c -o libEscapedStore.dylib
 
+echo "==> a stored floating-point register, as it arrived and after it was written (fpstore.c, -O2)"
+xcrun clang -arch arm64 -O2 -dynamiclib -Wl,-undefined,dynamic_lookup fpstore.c -o libFPStore.dylib
+
 echo "==> an imported symbol's address returned, stored and passed, beside its value (boundaddress.c, -O2)"
 xcrun clang -arch arm64 -O2 -dynamiclib -Wl,-undefined,dynamic_lookup boundaddress.c -o libBoundAddress.dylib

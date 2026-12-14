@@ -19960,6 +19960,7 @@ public struct Disassembler: Sendable {
         /// value at the store); an indexed address is `base[?]`.
         let readsSystemRegister = function.instructions.contains { $0.text.hasPrefix("mrs") }
         let writebacks = Self.writebackMovedSites(in: cfg.basicBlocks(of: function, consumer: "writeback"))
+        let firstRegisterWrites = Self.firstRegisterWrites(in: function.instructions)
         func memoryWriteStatement(_ write: MemoryWrite, storeIndex: Int?) -> String {
             func rendered(_ value: AbstractValue, register: String?, stored: Bool = false) -> String {
                 // A call's result is named by its register here: spelled out,
@@ -19983,6 +19984,10 @@ public struct Disassembler: Sendable {
                 guard let register else { return "?" }
                 if Self.isMovedByWriteback(register, at: storeIndex.map { function.instructions[$0].address },
                                            sites: writebacks) {
+                    return "?"
+                }
+                if let index = storeIndex,
+                   Self.isOverwrittenVectorRegister(register, before: index, firstWrites: firstRegisterWrites) {
                     return "?"
                 }
                 // A system register read is shown by its source: after `cbz
@@ -21112,6 +21117,23 @@ public struct Disassembler: Sendable {
 
     /// Whether `register`, named at the instruction `address`, may hold a
     /// value a writeback moved there.
+    /// Whether `register` is a floating-point or vector register that some
+    /// instruction earlier in the function writes.
+    ///
+    /// An unproven value prints as its register. A function with no
+    /// signature has no other name for an incoming `d0`, so `d0` reads as
+    /// the argument: `fcvtzs d0, d0; str d0, [x8]` printed
+    /// `mem64[&g_sink] = d0` for the converted integer. Once written, the
+    /// register is no longer what arrived, and an unproven value has no
+    /// name. The test is by layout, not by path: a write on another path
+    /// declines too.
+    static func isOverwrittenVectorRegister(_ register: String, before index: Int, firstWrites: [String: Int]) -> Bool {
+        guard let bank = register.first, "qdshbv".contains(bank), let number = Int(register.dropFirst()),
+              let first = firstWrites["v\(number)"]
+        else { return false }
+        return first < index
+    }
+
     static func isMovedByWriteback(_ register: String, at address: UInt64?, sites: [String: Set<UInt64>]) -> Bool {
         guard let address, let bank = register.first, "xw".contains(bank), let number = Int(register.dropFirst())
         else { return false }
@@ -21139,6 +21161,7 @@ public struct Disassembler: Sendable {
                                  blocks: [BasicBlock], dataSymbol: (UInt64) -> String? = { _ in nil }) -> [UInt64: String] {
         let readsSystemRegister = function.instructions.contains { $0.text.hasPrefix("mrs") }
         let writebacks = writebackMovedSites(in: blocks)
+        let firstWrites = firstRegisterWrites(in: function.instructions)
         let blockStarts = !readsSystemRegister ? [] : Set(function.instructions.indices.compactMap { index -> UInt64? in
             let insn = function.instructions[index]
             if index == 0 { return insn.address }
@@ -21154,6 +21177,7 @@ public struct Disassembler: Sendable {
             case .indirectResultPointer: "&result"
             default: register.map {
                 if isMovedByWriteback($0, at: function.instructions[storeIndex].address, sites: writebacks) { return "?" }
+                if isOverwrittenVectorRegister($0, before: storeIndex, firstWrites: firstWrites) { return "?" }
                 return !readsSystemRegister ? $0 : systemRegisterLastWriting($0, before: storeIndex, in: function.instructions, blockStarts: blockStarts) ?? $0
             } ?? "?"
             }
