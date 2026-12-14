@@ -65,6 +65,12 @@ import Testing
     }
     let text = try #require(functions.first { $0.displayName == "sample.Circle.describe() -> Swift.String" })
         .renderStructured()
-    #expect(text.contains("outlined init with copy of Swift.String(local_30, local_60)\n    return \"Circle(\\("),
-            Comment(rawValue: text))
+    // The operands' stores to the slots the appends are given are kept
+    // with it (HiddenFrameStoreRuleTests).
+    #expect(text.contains("""
+            outlined init with copy of Swift.String(local_30, local_60)
+            mem128[local_70] = ?
+            mem64[local_78] = self.radius
+            return "Circle(\\(local_70)) r=\\(local_78)"
+        """), Comment(rawValue: text))
 }

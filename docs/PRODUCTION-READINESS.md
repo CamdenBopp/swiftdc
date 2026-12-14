@@ -1748,6 +1748,44 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-14: a store at a stack address a call is given is shown
+
+FIXED (completeness; this commit). ARCHITECTURE-PLAN.md phase 4 step 2,
+first slice. libEscapedStore `_build` (`struct Pair pair = { x, 7 };
+return consume(&pair)`) rendered `consume(…)` alone: the two words the
+callee reads were hidden as spills. A frame store the function never
+loads back, starting exactly at a frame address a call was given, is in
+the object the callee received whatever its size, so it is now a
+statement: `mem64[local_20] = arg0; mem64[local_20 + 0x8] = 7`. A shown
+frame store names its slot as the call's argument does (`local_40`, not
+`local_50 + 0x10`). A store above a passed address (`buf[63] = 0`)
+still waits for a proven extent.
+
+The interpolation fold reads a run of statements; -Onone stores each
+operand to the slot its append is given, so the new statement ended
+the run (`return "q\"\(local_40)"` came apart into its appends). A
+frame store inside a run is now kept ahead of the string, like the
+operand copy before it, and a run still folds only from its start.
+
+Measured on the fixtures (`Tools/audit-baseline.py`): unexplained
+stores 5,956 to 4,553; `frame at-passed-address` 1,403 to 0. Blast
+radius against d11e52f0's build: structured 366 files, 4,942 lines
+added and 105 removed; pseudo +4,892 -104; listing and json 9,786
+changed lines (annotations). The removed lines are 104 `// no
+statement recovered from N instructions` placeholders and one
+`((local_b0 as? GenExLib.Tagged) != nil)` that became the condition of
+the block holding its store. Of the stored values 1,485 are constants,
+877 arguments, 1,068 expressions, 55 bound results, 402 `?` and 2,801
+a register's name; the x0 ones sit under the call that returned them
+(`Small.init(…)`, `swift_allocObject(…)`), which d11e52f0 enforces.
+Cost: instructions +0.17%, footprint +0.48%.
+
+Seven pinned expectations changed, each to a line checked against the
+listing: GenericResultTests (the argument stored where `copy<A>` reads
+it), HiddenStoreTests and LiteralEscapeTests (operand stores ahead of
+the string), ExportedThrowsThunkTests (`mem64[local_38] = ?` before the
+setter), AuditReportTests and HiddenFrameStoreRuleTests.
+
 ## 2026-12-14: a result register is not named beside a call that did not produce it
 
 FIXED (soundness; d11e52f0). libF6Classes.Onone,

@@ -123,15 +123,12 @@ private func sampleReport() -> AuditReport {
             #expect(report.calls == ["rendered": 8])
             // `terminate` passes a buffer's address and stores above it;
             // `fail_with` does too, before a call that never returns.
-            // `build` and `relay` store at the address they pass.
-            #expect(report.findings.map(\.function) == ["_terminate", "_build", "_relay", "_fail_with"])
-            #expect(report.stores == ["frame entry-save": 5, "frame above-passed-address": 2,
-                                      "frame at-passed-address": 2, "frame reloaded": 2,
-                                      "frame unread": 1])
-            #expect(report.findings.map(\.reason) == [
-                "frame above-passed-address", "frame at-passed-address", "frame at-passed-address",
-                "frame above-passed-address",
-            ])
+            // `build` and `relay` store at the address they pass, and
+            // those stores are shown.
+            #expect(report.findings.map(\.function) == ["_terminate", "_fail_with"])
+            #expect(report.stores == ["frame entry-save": 5, "frame above-passed-address": 2, "address": 2,
+                                      "frame reloaded": 2, "frame unread": 1])
+            #expect(report.findings.allSatisfy { $0.reason == "frame above-passed-address" })
         }
     }
 }

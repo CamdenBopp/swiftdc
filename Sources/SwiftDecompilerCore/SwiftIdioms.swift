@@ -15,7 +15,9 @@ extension DisassembledFunction {
             if let (literal, consumed) = matchStringInterpolation(statements, at: index) {
                 // A copy of an operand made inside the run is still a
                 // statement: it goes ahead of the string it fed.
-                out.append(contentsOf: statements[index ..< index + consumed].filter(isStoreHelper))
+                out.append(contentsOf: statements[index ..< index + consumed].filter {
+                    isStoreHelper($0) || isFrameStoreStatement($0)
+                })
                 out.append(literal)
                 index += consumed
                 continue
@@ -58,7 +60,10 @@ extension DisassembledFunction {
         if isBuilderInit(statements[index]) {
             sawBuilderInit = true
             index += 1
-        } else if start > 0, isInterpolationStep(statements[start - 1]) {
+        } else if let before = statements[..<start].last(where: { !(isStoreHelper($0) || isFrameStoreStatement($0)) }),
+                  isInterpolationStep(before) {
+            // (Looking back past a statement kept inside the run: a store
+            // between the unparsed piece and the next append is no start.)
             // A run folds only from its start. Retried from a later append
             // after a piece that did not parse, the tail folded alone and took
             // the closing `String(stringInterpolation:)` with it: -Onone
@@ -79,14 +84,19 @@ extension DisassembledFunction {
                 components += "\\(\(value))"
                 sawInterpolation = true
                 index += 1
-            } else if isStoreHelper(statement), index + 1 < statements.count,
-                      isInterpolationStep(statements[index + 1]) {
+            } else if let next = statements[index...].firstIndex(where: {
+                !(isStoreHelper($0) || isFrameStoreStatement($0))
+            }), next > index, isInterpolationStep(statements[next]) {
+                // So does the store of an operand passed by address
+                // (`mem64[local_40] = arg0` before
+                // `appendInterpolation(local_40)`).
                 // -Onone copies an interpolated operand to a temporary
                 // between two appends (`outlined init with copy of
                 // Swift.String`). It does not end the run: ended there, the
                 // appends after it folded alone and the string lost its
                 // head (`"Circle(\(a)) r=\(b)"` read `"\(a)) r=\(b)"`).
-                index += 1
+                // Several such statements may sit together.
+                index = next
             } else {
                 break
             }
@@ -111,6 +121,16 @@ extension DisassembledFunction {
         // standalone folder so this only claims genuine interpolations.
         guard sawInterpolation, index > start else { return nil }
         return ("\"\(components)\"", index - start)
+    }
+
+    /// A statement that is only stores to the function's own frame:
+    /// `mem64[local_40] = arg0`, or several joined by `; `.
+    static func isFrameStoreStatement(_ statement: String) -> Bool {
+        statement.components(separatedBy: "; ").allSatisfy { part in
+            guard part.hasPrefix("mem") else { return false }
+            let width = part.dropFirst(3).prefix { $0.isNumber }
+            return !width.isEmpty && part.dropFirst(3 + width.count).hasPrefix("[local_") && part.contains("] = ")
+        }
     }
 
     /// The builder's own `DefaultStringInterpolation.init(capacity, count)`,

@@ -20065,8 +20065,16 @@ public struct Disassembler: Sendable {
             // when the store lands elsewhere (`globalStoreAddress` names
             // the exact case): `&gCounter + 0x10` is `gPair[1]`.
             var base: String
+            // A store to the function's own frame names its slot, as a call
+            // given that address does: `add x1, sp, #0x10` is `local_40`,
+            // and `stp x0, x1, [sp, #0x10]` read `mem64[local_50 + 0x10]`.
+            var displacement = write.displacement
             if case .address(let constant) = write.base, resolver.dataSymbolName(at: constant) != nil {
                 base = "0x" + String(constant, radix: 16)
+            } else if write.kind == "frame", write.indexRegister == nil, case .frame(let frameBase) = write.base,
+                      case let (slot, overflow) = frameBase.addingReportingOverflow(write.displacement), !overflow {
+                base = rendered(.frame(slot), register: write.baseRegister)
+                displacement = 0
             } else {
                 base = rendered(write.base, register: write.baseRegister)
             }
@@ -20077,7 +20085,7 @@ public struct Disassembler: Sendable {
             // Both members of one send are its whole result: 16 bytes at
             // the first word's address, named once.
             if let site = wholeTwoWordSendStored(by: write), let name = boundResultSites[site] {
-                let offset = write.displacement
+                let offset = displacement
                 let address = offset == 0 ? base
                     : offset > 0 ? "\(base) + 0x\(String(offset, radix: 16))" : "\(base) - 0x\(String(-offset, radix: 16))"
                 return "mem128[\(address)] = \(name)"
@@ -20096,9 +20104,10 @@ public struct Disassembler: Sendable {
                     }
                     return (path, rendered(value, register: register))
                 }
+                let local = displacement + Int64(index * write.bytes)
                 let address = Self.globalStoreAddress(of: write, offset: offset, dataSymbol: resolver.dataSymbolName)
-                    ?? (offset == 0 ? base
-                    : offset > 0 ? "\(base) + 0x\(String(offset, radix: 16))" : "\(base) - 0x\(String(-offset, radix: 16))")
+                    ?? (local == 0 ? base
+                    : local > 0 ? "\(base) + 0x\(String(local, radix: 16))" : "\(base) - 0x\(String(-local, radix: 16))")
                 return ("mem\(write.bytes * 8)[\(address)]", rendered(value, register: register, stored: true))
             })
         }
@@ -20204,8 +20213,12 @@ public struct Disassembler: Sendable {
                         return "let \(local.name) = \(result)"
                     }
                     if let escapedLocal { noteStatement(.assignment(escapedLocal)) }
+                    // A frame store that starts at an address a call was
+                    // given, and that the function never loads back, writes
+                    // the first bytes of the object the callee received.
                     let shown = write.kind == "address"
                         || (write.kind == "result" && !(signatureKnown && everyExitRendersResult))
+                        || (write.kind == "frame" && hiddenFrameStoreRules[insn.address] == .atPassedAddress)
                     // A store to the function's own frame that updates the
                     // slot it writes is the source's assignment, not a spill.
                     let update = write.kind == "context" && statements.isEmpty && !isCalleeContextHeader(write)

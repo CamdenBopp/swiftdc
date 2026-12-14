@@ -26,13 +26,17 @@ private func body(_ name: String, in functions: [DisassembledFunction]) throws -
 
 @Test func aGenericResultBoundToAWordIsThatCallsValueIfPresent() async throws {
     guard let functions = try await functions() else { return }
-    #expect(try body("useInt", in: functions) == ["let r0 = GenericResult.copy<A>(local_28)", "return (r0 + 1)"])
+    // The argument is stored where `copy` is told to read it.
+    #expect(try body("useInt", in: functions)
+        == ["mem64[local_28] = arg0", "let r0 = GenericResult.copy<A>(local_28)", "return (r0 + 1)"])
     #expect(try body("useIntSink", in: functions)
-        == ["let r0 = GenericResult.copy<A>(local_28)", "GenericResult.sink(r0)"])
-    #expect(try body("useUnsigned", in: functions) == ["let r0 = GenericResult.copy<A>(local_28)", "return (r0 ^ 5)"])
+        == ["mem64[local_28] = arg0", "let r0 = GenericResult.copy<A>(local_28)", "GenericResult.sink(r0)"])
+    #expect(try body("useUnsigned", in: functions)
+        == ["mem64[local_28] = arg0", "let r0 = GenericResult.copy<A>(local_28)", "return (r0 ^ 5)"])
     // The result is the second parameter, whose metadata is in x3.
     #expect(try body("useSecond", in: functions)
-        == ["let r0 = GenericResult.second<A, B>(local_30, local_38)", "return (r0 - 2)"])
+        == ["mem64[local_30] = arg0", "mem64[local_38] = arg1",
+            "let r0 = GenericResult.second<A, B>(local_30, local_38)", "return (r0 - 2)"])
     // The inner result is copied to a local and passed on by address.
     #expect(try body("useTwice", in: functions).suffix(2)
         == ["let r0 = GenericResult.copy<A>(local_28)", "return (r0 + 6)"])
@@ -42,13 +46,15 @@ private func body(_ name: String, in functions: [DisassembledFunction]) throws -
 @Test func aGenericResultOfNoProvenSizeStaysUnknownIfPresent() async throws {
     guard let functions = try await functions() else { return }
     // The word after an Int's buffer is no part of the result.
-    #expect(try body("keepsNeighbour", in: functions) == ["GenericResult.copy<A>(local_20)", "return ?"])
+    #expect(try body("keepsNeighbour", in: functions)
+        == ["mem64[local_20] = arg0", "GenericResult.copy<A>(local_20)", "return ?"])
     for name in ["useTrio", "useString", "useMarked", "useUnboxed", "useOwn"] {
         let lines = try body(name, in: functions)
         #expect(lines.last == "return ?", "\(name): \(lines)")
         #expect(!lines.contains { $0.hasPrefix("let r0") }, "\(name): \(lines)")
     }
-    #expect(try body("useByte", in: functions) == ["GenericResult.copy<A>(local_1a)", "GenericResult.sinkByte(?)"])
+    #expect(try body("useByte", in: functions)
+        == ["mem8[local_1a] = (arg0 & 255)", "GenericResult.copy<A>(local_1a)", "GenericResult.sinkByte(?)"])
 }
 
 /// Which register carries a parameter's metadata, from the printed name
