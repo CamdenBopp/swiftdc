@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-14: code made for a local type no longer takes its function's signature
 
-FIXED (soundness; this commit). Found by Inquest's change list for
+FIXED (soundness; 26fb6753). Found by Inquest's change list for
 ba201848: libPrivateWitness, `getEnumTagSinglePayload value witness for
 Badge #1 in PrivateWitness.badgeHash(_: Swift.Int, local: Swift.Bool)
 -> Swift.AnyHashable`, rendered `cbz w1` as `if (arg1 == 0)`. The
