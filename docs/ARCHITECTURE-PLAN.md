@@ -582,6 +582,15 @@ plan.
 
 ## Decisions for the owner
 
+**Answered 2026-12-14.** The owner said "go ahead with all" to the open
+list put to them that day: the overflow check (decision 2), the bare
+`return` after a call whose result is left in x0 (issues.md
+`leftover-call-result-at-return`), and phases 3 and 4. Each is taken as
+its recommendation below. Decision 1 is taken with phase 4, whose step 4
+is the same question; that reading is the integrator's, and it is
+reversible until that step lands. Phase 5 and later were not on the
+list and still wait.
+
 1. **Raw slot reads at an exit** (issues.md `raw-slot-read-at-exit`,
    open since 0a9edc7b). Today 16 tests use `return ?` as their proof
    that the tool declined. A broader rule would turn 553 exits from
