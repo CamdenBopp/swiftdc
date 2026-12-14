@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-14: the property setter helper assigns an ivar only on self
 
-FIXED (soundness; this commit). Found while reading the `-[Kid
+FIXED (soundness; 2711ebbe). Found while reading the `-[Kid
 setAname:]` rows of scores/2026-12-13. A tail call to
 `objc_setProperty…(object, _cmd, value, offset)` rendered `self->_ivar
 = value`, naming the ivar from the offset alone
