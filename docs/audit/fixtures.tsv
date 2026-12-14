@@ -346,8 +346,8 @@ libEnumArgs.O.dylib	-	0
 libEnumArgs.Onone.dylib	store frame above-passed-address	6
 libEnumFam.O.dylib	-	0
 libEnumFam.Onone.dylib	store frame above-passed-address	46
-libEnumFam.Onone.dylib	store frame unclassified	768
-libEnumFam.Osize.dylib	store frame unclassified	4
+libEnumFam.Onone.dylib	store frame unclassified	257
+libEnumFam.Osize.dylib	-	0
 libEnumIdentityExternal.dylib	store frame above-passed-address	20
 libEnumIdentityLocal.dylib	store frame above-passed-address	20
 libEnumSelf.O.dylib	-	0

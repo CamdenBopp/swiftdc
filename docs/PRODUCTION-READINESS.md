@@ -1748,6 +1748,48 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-14: a jump table indexed by a masked value is recovered
+
+FIXED (completeness; this commit). Found by the audit: 772 of the 848
+`frame unclassified` stores were libEnumFam at -Onone, in functions
+whose analysis was empty behind an unresolved `br`.
+`EnumFam.E255.rawValue.getter` switches over every value of a byte, so
+it has no `cmp; b.hi` guard: the index is `and x8, x8, #0xff`, spilled
+and loaded back (`str x8, [sp, #16]; ldr x11, [sp, #16]`) before
+`ldrsw x9, [x10, x11, lsl #2]`. `JumpTables` accepted a bound only from
+a guard or the hardened `csel` clamp. It now also accepts an index
+whose last write in the block is `and` with a mask of contiguous low
+bits (the mask is the bound), reached directly or through one store
+and load that are adjacent and name the same base, offset and 64-bit
+width. Every other link is as before: the table bytes are file-backed
+and every target is an instruction of the function.
+
+Before: `/* unresolved indirect branch @ 0xba8c */ indirect_jump(?)`,
+255 labels, `return ?`. After: `switch (?) {` with `case 0:` to
+`case 255:`. The subject and the per-case values are still `?` (they
+pass through frame slots at -Onone).
+
+Fixture survey (table-load `br`s recovered): 21 -> 36 of 215. Blast
+radius, 5,668 renders, two files. libEnumFam.Onone: 2 switches
+recovered, 1,844 structured lines (labels and gotos become cases), and
+two calls of `E2.rawValue.getter` gain their argument. libEnumFam.Osize:
+13 switches recovered (`and x9, x0, #0x3; ldrb w12, [x10, x9]`, the
+source's `switch a & 3`), 494 structured lines; with their functions
+analysed, 6 stores print their value (`mem64[&result] = arg1`), and
+`mkSPFull`'s case 2 prints `return EnumFam.SPFull.b`, checked against
+the listing (`mov w0, #1` with `w1 = 1`) and the source. Audit
+baseline: 6,471 -> 5,956 findings (libEnumFam.Onone unclassified 768
+-> 257, Osize 4 -> 0). Cost -0.00% instructions, -0.12% footprint.
+
+Verified: `aTableIndexedByAMaskedByteIsRecoveredIfPresent`,
+`aMaskedIndexNeedsEveryLinkOfItsProofIfPresent` (17 edited bodies that
+must decline or change the count, 4 that must still recover). 18
+mutations killed by Tools/mutate.py. Four survived a first run: one
+got a test (a store through another base at the same offset), and
+three were restrictions no input needs (sp or x29 only, a 64-bit index
+register, a register-kind check), removed. Suite 3,186 passed
+(SWIFTDC_REQUIRE_FIXTURES=1).
+
 ## 2026-12-14: the gate holds the fixtures' unexplained stores to a baseline
 
 FIXED (validation; e7d466a4). ARCHITECTURE-PLAN.md phase 1, step

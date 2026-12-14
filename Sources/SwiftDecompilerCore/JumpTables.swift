@@ -21,7 +21,9 @@ import MachOKit
 /// index is clamped in the same block, `cmp xI, #k; csel xI, xI, xzr, ls`, so
 /// an out-of-range index takes case 0, and the entries are signed 32-bit byte
 /// offsets, `ldrsw xE, [xB, xI, lsl #2]; adr xA, #0; add xT, xA, xE`. The
-/// clamp is the bound. A `br` with no
+/// clamp is the bound. A switch over every value of a masked subject has
+/// no guard: `and xI, xS, #(2^n - 1)` is the bound (`maskedIndexBound`).
+/// A `br` with no
 /// recovered targets orphaned every arm from the CFG. A table is accepted only
 /// when every link holds: each register's last definition before its use is
 /// the expected instruction, the table block is entered only by the guard's
@@ -134,7 +136,11 @@ enum JumpTables {
         // is a zero-extended copy of.
         var guarded = indexRegister.key
         var indexIsCopiedWord = false
-        if let copy = definition(of: indexRegister.key, before: load.index),
+        if let masked = maskedIndexBound(of: indexRegister, before: load.index, in: block) {
+            // No guard at all: the index is a low-bit mask of its subject,
+            // so it cannot exceed the mask.
+            limit = masked
+        } else if let copy = definition(of: indexRegister.key, before: load.index),
            let source = zeroExtendedWordSource(of: copy.detail) {
             // A 32-bit subject: `cmp wS, #k; b.hi default; mov wI, wS`. The
             // copy clears the index's high half, so the index is the wS the
@@ -230,6 +236,57 @@ enum JumpTables {
             targets.append(target)
         }
         return targets
+    }
+
+    /// The bound of an index that is `and xS, xT, #(2^n - 1)`: the mask.
+    ///
+    /// An unoptimized switch over every value of a byte has no guard. It
+    /// masks the subject and, at -Onone, spills the index and loads it
+    /// back before the table:
+    ///
+    ///     and  x8, x8, #0xff
+    ///     str  x8, [sp, #16]
+    ///     ldr  x11, [sp, #16]
+    ///     ldrsw x9, [x10, x11, lsl #2]
+    ///
+    /// The reload is followed only when the store is the instruction
+    /// right before it, to the same base and offset at the same 64-bit
+    /// width, so nothing can come between them and the base is the
+    /// same address in both. The mask must
+    /// write the whole 64-bit index: a 32-bit `and` zero-extends, a
+    /// 64-bit one bounds every bit.
+    private static func maskedIndexBound(of index: PhysReg, before position: Int, in block: [Instruction]) -> UInt64? {
+        var key = index.key
+        func lastWrite(of key: String, before position: Int) -> (index: Int, detail: StructuredInsn)? {
+            for index in stride(from: position - 1, through: 0, by: -1) {
+                guard let detail = block[index].detail, block[index].controlFlow != .call else { return nil }
+                if writes(detail, key) { return (index, detail) }
+            }
+            return nil
+        }
+        guard var definition = lastWrite(of: key, before: position) else { return nil }
+        if definition.detail.id == AARCH64_INS_LDR || definition.detail.id == AARCH64_INS_LDUR {
+            guard !definition.detail.writeback, definition.detail.operands.count == 2,
+                  definition.detail.operands[0].operand.register?.widthBits == 64,
+                  case .memory(let base?, nil, let displacement) = definition.detail.operands[1].operand,
+                  definition.index >= 1, let store = block[definition.index - 1].detail,
+                  store.id == AARCH64_INS_STR || store.id == AARCH64_INS_STUR,
+                  !store.writeback, store.operands.count == 2,
+                  let stored = store.operands[0].operand.register, stored.kind == .gpr, stored.widthBits == 64,
+                  case .memory(let storeBase?, nil, let storeDisplacement) = store.operands[1].operand,
+                  storeBase == base, storeDisplacement == displacement
+            else { return nil }
+            key = stored.key
+            guard let earlier = lastWrite(of: key, before: definition.index - 1) else { return nil }
+            definition = earlier
+        }
+        guard definition.detail.id == AARCH64_INS_AND, definition.detail.operands.count == 3,
+              definition.detail.operands[0].operand.register?.kind == .gpr,
+              definition.detail.operands[1].operand.register != nil,
+              let mask = definition.detail.operands[2].operand.immediateValue,
+              mask > 0, mask & (mask + 1) == 0
+        else { return nil }
+        return UInt64(mask)
     }
 
     private static let callerSaved: Set<String> = Set((0...17).map { "x\($0)" } + ["x30"])
