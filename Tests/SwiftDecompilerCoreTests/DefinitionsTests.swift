@@ -17,7 +17,7 @@ private func body(_ words: [UInt32]) throws -> DisassembledFunction {
                                 instructions: instructions, source: .address)
 }
 
-private func table(_ words: [UInt32], callDefinitions: (Int) -> UInt64 = { _ in 0 }) throws -> Definitions {
+private func table(_ words: [UInt32], callDefinitions: (Int) -> UInt64? = { _ in nil }) throws -> Definitions {
     let function = try body(words)
     return Definitions(function, cfg: FunctionCFG(function), callDefinitions: callDefinitions)
 }
@@ -91,9 +91,25 @@ private let ret: UInt32 = 0xd65f03c0
     let root = definitions.root(x(1), .write(2))
     #expect(root.location == x(0) && root.definition == .entry)
     // A callee known not to keep x19 defines it too.
-    let clobbering = try table(words) { $0 == 1 ? x(19).mask : 0 }
+    let clobbering = try table(words) { $0 == 1 ? Definitions.defaultCallDefinitions | x(19).mask : nil }
     #expect(clobbering.reaching(x(19), before: 2) == .call(1))
     #expect(clobbering.root(x(1), .write(2)).definition == .call(1))
+    // The stack probe keeps the argument registers and x8.
+    let probing = try table(words) { $0 == 1 ? Definitions.stackProbeDefinitions : nil }
+    #expect(probing.reaching(x(0), before: 3) == .entry)
+    #expect(probing.reaching(x(8), before: 3) == .entry)
+    #expect(probing.reaching(x(10), before: 3) == .entry)
+    for number in [9, 16, 17, 30] { #expect(probing.reaching(x(number), before: 3) == .call(1)) }
+    #expect(probing.reaching(.flags, before: 3) == .call(1))
+    // A call that returns its argument still defines x0, and the root
+    // is the x0 it was given.
+    let handing = Definitions(try body(words), cfg: FunctionCFG(try body(words)), returnsFirstArgument: { $0 == 1 })
+    #expect(handing.reaching(x(0), before: 3) == .call(1))
+    let handed = handing.root(x(0), .call(1))
+    #expect(handed.location == x(0) && handed.definition == .entry)
+    // Only x0 is handed through, and only by such a call.
+    #expect(handing.root(x(1), .call(1)).definition == .call(1))
+    #expect(definitions.root(x(0), .call(1)).definition == .call(1))
 }
 
 /// `ldp x8, x9, [x0]; ldr x10, [x0], #8; str x8, [x0]; cmp x0, x1;
@@ -156,6 +172,22 @@ private let ret: UInt32 = 0xd65f03c0
     #expect(definitions.reaching(v0, before: 1) == .write(0))
     let root = definitions.root(v0, .write(0))
     #expect(root.location == v0 && root.definition == .write(0))
+}
+
+/// A call returns its argument only by the ARC runtime's contract: the
+/// name alone is not it, and another runtime call has no such contract.
+@Test func onlyAnARCIdentityCallReturnsItsArgument() throws {
+    let call = try #require(try body([0x94000100, ret]).instructions.first)
+    func named(_ callee: String, contract: Bool) -> Instruction {
+        var facts = call.facts
+        facts.arcIdentityContract = contract
+        return Instruction(address: call.address, text: call.text, annotation: "→ \(callee)", controlFlow: call.controlFlow,
+                           branchTarget: call.branchTarget, detail: call.detail, callee: .kept(callee), facts: facts)
+    }
+    #expect(Definitions.returnsItsArgument(named("objc_retain", contract: true)))
+    #expect(!Definitions.returnsItsArgument(named("objc_retain", contract: false)))
+    #expect(!Definitions.returnsItsArgument(named("objc_release", contract: true)))
+    #expect(!Definitions.returnsItsArgument(call))
 }
 
 /// An instruction with no decoded detail may write anything.

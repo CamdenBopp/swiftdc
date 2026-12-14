@@ -1748,6 +1748,31 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-14: the tracer and the definitions table tell one story
+
+VALIDATION (architecture plan step 2.3; this commit). No render
+changes. `definitionsAgreeWithTheTracerOnTheFixturesIfPresent` builds
+both for each function and compares them wherever the tracer says a
+register at a call or a return holds exactly a call's result or an
+incoming argument: the table must trace that register, through
+whole-register moves and joins, to that call's x0 or to the entry's
+argument register. Over every fixture (`SWIFTDC_DEFINITIONS_ALL=1`):
+65,691 functions, 26,787 places agree, 1,237 pass through a load (the
+table follows no memory yet; every one of them is `ldr`/`ldur`), none
+disagree. The suite runs a twentieth of the fixtures.
+
+The first run had 16 disagreements and the second 40, all the table's:
+it knew nothing of a call that returns the x0 it was given
+(`objc_retain` and the autoreleased-return-value family, by the ARC
+contract), nor of the stack probe, which keeps every register but x9,
+x16, x17, the link register and the flags. `Definitions` now takes
+both: `returnsFirstArgument`, which `root` follows through the call,
+and an exact per-call definition set (`stackProbeDefinitions`). One
+apparent disagreement was two names for one value: with no entry
+convention the tracer calls an object handed through `objc_retain` by
+that call, and the table follows it to where it came from. No tracer
+defect was found.
+
 ## 2026-12-14: a table says which definition of a register reaches an instruction
 
 REFACTOR (architecture plan step 2.2; 0e11f167). Nothing calls it
