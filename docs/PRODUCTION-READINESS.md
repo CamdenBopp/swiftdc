@@ -1748,6 +1748,29 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-14: the control-flow graph answers dominance
+
+REFACTOR (architecture plan step 2.1; this commit). Nothing calls it
+yet, so no render changes. Only post-dominators existed
+(`Structurer.postDominators`); "which definition reaches this use" was
+answered by backward searches over instructions, each with its own
+bound. `Dominators` (Dominators.swift) holds each block's immediate
+dominator, its dominance frontier and whether the entry reaches it, by
+Cooper, Harvey and Kennedy's iteration over a reverse post-order,
+without recursion; `FunctionCFG.dominators()` builds it. A block the
+entry does not reach has no dominator and an empty frontier, and
+dominates only itself. Step 2.2 places a register's joins at the
+frontiers of its definitions.
+
+Checked against the definition computed the slow way (a dominates b
+when removing a cuts b off from the entry): hand-built graphs, 600
+random graphs of up to twelve blocks, and every function of a tenth of
+the fixture dylibs, 4,992 functions, 603 with a frontier and 43 with a
+loop header in its own. With `SWIFTDC_DOMINATORS_ALL=1`
+the same test compares every fixture: 67,663 functions agree (5,941
+with a frontier, 280 with a loop header in its own), 9 over 150 blocks
+left out, 295 s.
+
 ## 2026-12-14: a tail call returns through a callee of the same kind of value
 
 FIXED (completeness; 8971a4fe). Measured at f0bfbf8a over every
