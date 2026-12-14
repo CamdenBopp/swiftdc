@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-14: every call says what the flat view did with it
 
-FIXED (diagnostics; this commit). ARCHITECTURE-PLAN.md phase 1, step
+FIXED (diagnostics; f0b6245d). ARCHITECTURE-PLAN.md phase 1, step
 1.1, for calls, and ARC-PLAN.md's split of the hidden reference-count
 calls. A hidden call was only counted per function, in the "no
 statement recovered" note. `DisassembledFunction.callDisposition`
@@ -1766,9 +1766,10 @@ Measured over the 1,266 fixture dylibs (`--pseudo --probe <out>
 2,198 folded statement; hidden 5,937 reference-count, 5,307
 exclusivity, 3,709 autorelease, 2,945 generic-plumbing, 866
 task-allocation, 268 stack-probe, 23 uniqueness-check. 19,055 calls
-(28%) have no statement of their own that names them, and 9,669 of
-those are hidden by the callee's name alone, which ARC-PLAN.md phase
-A2 is to replace with pairing.
+(28%) are hidden. 9,669 of those are reference-count, autorelease
+and uniqueness-check calls, hidden by the callee's name and its
+identity contract with no check that they pair, which ARC-PLAN.md
+phase A2 is to replace with pairing.
 
 Not covered yet: the structured view's own drops (a block it never
 emits) and the idiom fold over the flat statements. Whether a
