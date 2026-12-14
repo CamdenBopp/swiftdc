@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-14: a result register is not named beside a call that did not produce it
 
-FIXED (soundness; this commit). libF6Classes.Onone,
+FIXED (soundness; d11e52f0). libF6Classes.Onone,
 `F6.Owner.back.modify`: `bl swift_coroFrameAlloc … bl
 swift_unownedRetainStrong; ldr x0, [sp, #0x10]; str x8, [x0, #0x18]`
 rendered `swift_unownedRetainStrong(self.back)` then `mem64[x0 + 0x18]
