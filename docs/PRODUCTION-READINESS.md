@@ -1748,6 +1748,39 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-14: a table says which definition of a register reaches an instruction
+
+REFACTOR (architecture plan step 2.2; this commit). Nothing calls it
+yet, so no render changes. `Definitions` (Definitions.swift) answers,
+for a general register, a vector register or the flags at an
+instruction: the one write that reaches it, a call's, the function's
+entry, or a join of several at a block start, with the join's inputs
+per predecessor edge. Joins sit at the iterated dominance frontier of
+each location's writes (step 2.1), so a block with no join reads what
+leaves its immediate dominator. `root` follows whole 64-bit register
+moves back (`mov x19, x0`).
+
+It over-defines on purpose: a call defines every caller-saved
+register, the link register, the flags and all of each vector
+register, plus whatever the caller says its callee does not keep; an
+undecoded instruction defines everything; the atomics and pair loads
+define every register operand, as the tracer's `clobber` treats them
+(Capstone's access marks miss a write there, which the mutation proof
+showed). A spurious definition costs an answer; a missed one would
+pass two values as one.
+
+Stack slots are not in it yet: the plan's "register or stack slot"
+needs the frame model of phase 4. A "same value at both points" query
+was drafted and dropped before commit: equal reaching definitions do
+not prove it inside a loop, where the definition can run again between
+the two points.
+
+Checked against textbook reaching definitions (sets, iterated to a
+fixpoint) on every instruction and location of every function of a
+twentieth of the fixture dylibs: 13,811 functions, 5,391,616 queries,
+13,677 answered by a join; each join opens to exactly the reaching
+set, and none joins a single definition.
+
 ## 2026-12-14: the control-flow graph answers dominance
 
 REFACTOR (architecture plan step 2.1; 8ced3d33). Nothing calls it

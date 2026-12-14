@@ -31,22 +31,25 @@ struct Dominators: Sendable, Equatable {
     /// Each reachable block's depth in the dominator tree: 0 for the
     /// entry. Lets `dominates` walk up from the deeper block only.
     private let depth: [Int]
+    /// The reached blocks in reverse post-order: a block comes after its
+    /// immediate dominator.
+    let order: [BlockID]
 
     /// The dominators of a graph given as each node's successors, with
     /// node 0 the entry. A successor outside `0..<count` is ignored.
     init(successors: [[Int]]) {
-        (immediate, frontier, reachable, depth) = Self.compute(successors)
+        (immediate, frontier, reachable, depth, order) = Self.compute(successors)
     }
 
     private static func compute(
         _ successors: [[Int]]
-    ) -> (immediate: [BlockID?], frontier: [[BlockID]], reachable: [Bool], depth: [Int]) {
+    ) -> (immediate: [BlockID?], frontier: [[BlockID]], reachable: [Bool], depth: [Int], order: [BlockID]) {
         let count = successors.count
         var reachable = [Bool](repeating: false, count: count)
         var immediate = [BlockID?](repeating: nil, count: count)
         var frontier = [[BlockID]](repeating: [], count: count)
         var depth = [Int](repeating: 0, count: count)
-        guard count > 0 else { return (immediate, frontier, reachable, depth) }
+        guard count > 0 else { return (immediate, frontier, reachable, depth, []) }
 
         // Post-order from the entry, without recursion: a function can
         // have tens of thousands of blocks in a chain.
@@ -122,7 +125,7 @@ struct Dominators: Sendable, Equatable {
                 }
             }
         }
-        return (immediate, frontier, reachable, depth)
+        return (immediate, frontier, reachable, depth, postorder.reversed())
     }
 
     /// Whether every path from the entry to `block` passes through

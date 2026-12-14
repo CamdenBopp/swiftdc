@@ -6331,6 +6331,12 @@ public struct ValueTracer: Sendable {
         applyWriteback(detail, into: &registers)
     }
 
+    /// Whether an instruction's register writes are not all in Capstone's
+    /// access marks: every register operand counts as written (`clobber`).
+    static func writesEveryRegisterOperand(_ detail: StructuredInsn) -> Bool {
+        atomicReadModifyWrite.contains(detail.id.rawValue) || pairLoads.contains(detail.id.rawValue)
+    }
+
     /// Stores write memory, not registers.
     ///
     /// The exclusive stores (STXR/STLXR/STXP/STLXP) are deliberately ABSENT:
