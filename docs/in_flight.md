@@ -11,6 +11,17 @@ Each entry says: the id and where it came from, when it started, what was
 reproduced and on which binary, the change so far and the files it
 touches, what has been verified, and what is left.
 
+## architecture-plan phase 1 (validation), started 2026-12-13
+
+Source: docs/ARCHITECTURE-PLAN.md, owner go-ahead 2026-12-13 for the
+steps that change no output (phases 0 to 2). Decisions 1 (raw slot
+reads) and 2 (overflow check) are not taken: the auditor names the
+overflow fold as a hiding rule, which is today's behaviour.
+
+Step 1.1 in hand: probe events that give every call and every store a
+disposition (rendered, folded, hidden by a named rule, unresolved).
+Nothing verified yet.
+
 ## #158, #170, #166 and unread-formal-stale-argument, started 2026-12-08
 
 - #158 (M06-a): LANDED 2026-12-08 (see fixed.md).
