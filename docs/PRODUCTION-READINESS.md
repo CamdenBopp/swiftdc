@@ -1748,6 +1748,22 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-14: the audit separates a store at a passed address from one above it
+
+Validation, no render change (this commit). A frame store the function
+never loads back was one finding, `frame above-passed-address`,
+whether it started exactly at an address a call was given or anywhere
+above one. The two differ in what can be proven. A store that starts at
+the passed address writes the first bytes of the object the callee
+received, whatever the object's size. A store above it is inside the
+object only if the object reaches that far, which needs an extent
+(ARCHITECTURE-PLAN.md phase 4 step 2). The first kind is now `frame
+at-passed-address`. On the fixtures: 1,403 at, 4,219 above
+(`Tools/audit-baseline.py`, docs/audit/fixtures.tsv); the total stays
+5,956. In libEscapedStore `build` and `relay`, which fill a two-word
+struct and pass its address, are the first kind; `terminate`'s
+`buf[63] = 0` is the second. Blast radius 0 lines in all four views.
+
 ## 2026-12-14: code made for a local type no longer takes its function's signature
 
 FIXED (soundness; 26fb6753). Found by Inquest's change list for

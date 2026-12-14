@@ -121,13 +121,17 @@ private func sampleReport() -> AuditReport {
         #expect(report.findings.allSatisfy { $0.operation == "store" && AuditReport.unexplainedStores.contains($0.reason) })
         if path == escaped {
             #expect(report.calls == ["rendered": 8])
-            // `terminate`, `build` and `relay` pass a buffer's address and
-            // store above it; `fail_with` does too, before a call that
-            // never returns.
+            // `terminate` passes a buffer's address and stores above it;
+            // `fail_with` does too, before a call that never returns.
+            // `build` and `relay` store at the address they pass.
             #expect(report.findings.map(\.function) == ["_terminate", "_build", "_relay", "_fail_with"])
-            #expect(report.stores == ["frame entry-save": 5, "frame above-passed-address": 4, "frame reloaded": 2,
+            #expect(report.stores == ["frame entry-save": 5, "frame above-passed-address": 2,
+                                      "frame at-passed-address": 2, "frame reloaded": 2,
                                       "frame unread": 1])
-            #expect(report.findings.allSatisfy { $0.reason == "frame above-passed-address" })
+            #expect(report.findings.map(\.reason) == [
+                "frame above-passed-address", "frame at-passed-address", "frame at-passed-address",
+                "frame above-passed-address",
+            ])
         }
     }
 }
@@ -136,8 +140,8 @@ private func sampleReport() -> AuditReport {
 @Test func onlyAnUnexplainedStoreIsAFinding() {
     // `unread` is not one yet: it mixes dead stores with outgoing stack
     // arguments, and it is split before it is counted.
-    #expect(AuditReport.unexplainedStores == ["frame above-passed-address", "frame unclassified", "unresolved",
-                                              "unanalysed"])
+    #expect(AuditReport.unexplainedStores == ["frame at-passed-address", "frame above-passed-address",
+                                              "frame unclassified", "unresolved", "unanalysed"])
 }
 
 @Test func theAuditCommandReportsAndFailsOnRequestIfPresent() throws {

@@ -23,9 +23,15 @@ import Testing
     #expect(rule((0x10, -16, 8, false), loads: [(-8, 8)]) == .unread)
     // Reloaded wins over a passed address: the function reads it itself.
     #expect(rule((0x10, -16, 8, false), passed: [-32], loads: [(-16, 8)]) == .reloaded)
-    // At or above a passed address, and never below every one.
-    #expect(rule((0x10, -16, 1, false), passed: [-16]) == .abovePassedAddress)
+    // Starting at a passed address: the first bytes of what the callee
+    // was given, whatever else was passed.
+    #expect(rule((0x10, -16, 1, false), passed: [-16]) == .atPassedAddress)
+    #expect(rule((0x10, -16, 16, false), passed: [-80, -16]) == .atPassedAddress)
+    // Above one, and never below every one. A store that only covers a
+    // passed address starts below it.
     #expect(rule((0x10, -16, 1, false), passed: [-80]) == .abovePassedAddress)
+    #expect(rule((0x10, -15, 1, false), passed: [-16]) == .abovePassedAddress)
+    #expect(rule((0x10, -24, 16, false), passed: [-16]) == .unread)
     #expect(rule((0x10, -16, 1, false), passed: [-8]) == .unread)
     #expect(rule((0x10, -16, 1, false)) == .unread)
 }
@@ -73,13 +79,13 @@ import Testing
         }
     }
     #expect(try stores("terminate") == ["stp entry-save", "strb above-passed-address"])
-    #expect(try stores("build") == ["stp entry-save", "stp above-passed-address"])
+    #expect(try stores("build") == ["stp entry-save", "stp at-passed-address"])
     #expect(try stores("scratch") == ["str reloaded"])
     // A function with no call and no result takes the leaf path.
     #expect(try stores("idle").sorted() == ["str reloaded", "str unread"])
     #expect(try stores("fail_with") == ["stp entry-save", "strb above-passed-address"])
     let relay = try stores("relay")
-    #expect(relay.last == "stp above-passed-address", Comment(rawValue: "\(relay)"))
+    #expect(relay.last == "stp at-passed-address", Comment(rawValue: "\(relay)"))
     #expect(relay.dropLast().allSatisfy { $0.hasSuffix("entry-save") }, Comment(rawValue: "\(relay)"))
     // Labelling renders nothing.
     for function in functions {

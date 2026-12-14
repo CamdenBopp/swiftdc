@@ -12244,8 +12244,13 @@ public struct Disassembler: Sendable {
         case entrySave = "entry-save"
         /// The function loads the bytes back itself: a local or a spill.
         case reloaded
-        /// Never loaded here, at or above a frame address a call was
-        /// given: memory a callee may read. Unexplained, so a finding.
+        /// Never loaded here, and it starts at a frame address a call was
+        /// given: the first bytes of the object the callee received,
+        /// whatever its size. Unexplained, so a finding.
+        case atPassedAddress = "at-passed-address"
+        /// Never loaded here, above a frame address a call was given:
+        /// memory a callee may read if the object reaches that far.
+        /// Unexplained, so a finding.
         case abovePassedAddress = "above-passed-address"
         /// Never loaded here and below every address passed to a call:
         /// a dead store or an outgoing stack argument.
@@ -12267,6 +12272,8 @@ public struct Disassembler: Sendable {
                 result[store.address] = .entrySave
             } else if loads.contains(where: { $0.slot < end && store.slot < $0.slot + Int64($0.bytes) }) {
                 result[store.address] = .reloaded
+            } else if passed.contains(store.slot) {
+                result[store.address] = .atPassedAddress
             } else if passed.contains(where: { $0 <= store.slot }) {
                 result[store.address] = .abovePassedAddress
             } else {

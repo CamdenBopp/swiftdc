@@ -40,7 +40,7 @@ public struct AuditReport: Sendable, Equatable {
     /// The store labels that are no explanation: nothing rendered and no
     /// rule that makes hiding it right.
     public static let unexplainedStores: Set<String> = [
-        "frame above-passed-address", "frame unclassified", "unresolved", "unanalysed",
+        "frame at-passed-address", "frame above-passed-address", "frame unclassified", "unresolved", "unanalysed",
     ]
 
     /// The audit analysed nothing in an image the linker says has
