@@ -1748,6 +1748,19 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-13: sprints 222 and 223 parked
+
+RECORD (docs). Owner decision, 2026-12-13. On closed-await-hop-oracle
+(57b1fdc7) `useInt` renders `sink(?, "sink")` for `sink(await
+intResult(value) &+ 2)`. The chain is declined because the awaited
+callee holds the Parent link to the caller's context and is not a leaf
+(`swiftdc disasm … -f useInt --probe <file>`: `stored-context-pointer`,
+`unproved-transfer-effect`). Carrying the slot would rest on the Swift
+async convention that a callee does not write through that link, which
+the image does not prove. Both rows stay parked until a contract can be
+checked from the binary; ABI-SPRINTS.md rows 222 and 223 hold the
+evidence.
+
 ## 2026-12-13: a C++ virtual call names its declared member
 
 FIXED (completeness), `87689172`. Sprint 238's remainder.
