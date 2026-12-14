@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-14: a table says which definition of a register reaches an instruction
 
-REFACTOR (architecture plan step 2.2; this commit). Nothing calls it
+REFACTOR (architecture plan step 2.2; 0e11f167). Nothing calls it
 yet, so no render changes. `Definitions` (Definitions.swift) answers,
 for a general register, a vector register or the flags at an
 instruction: the one write that reaches it, a call's, the function's
