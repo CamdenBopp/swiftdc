@@ -53,6 +53,11 @@ private struct AsyncFuncletDTO: Encodable {
     /// Entries of every chain that resumes into this funclet, when more than
     /// one does (identical code folding) and so none owns it.
     let sharedBy: [String]?
+    /// Present only for an entry independently proven to suspend nowhere.
+    let suspendsNowhere: Bool?
+    /// Present only where `chain` is proven to be every funclet of the
+    /// function; absent, it is what was recovered and may be short.
+    let chainIsWhole: Bool?
 }
 
 private struct FunctionDTO: Encodable {
@@ -66,6 +71,9 @@ private struct FunctionDTO: Encodable {
     let objectiveC: ObjCMethodDTO?
     /// Place in an async function's funclet chain, when this is one.
     let async: AsyncFuncletDTO?
+    /// The declaration this function is the dynamic replacement for, by
+    /// the image's replacement records; absent for any other function.
+    let replaces: String?
     let instructions: [InstructionDTO]
     /// Basic blocks (control-flow graph) recovered via Capstone.
     let blocks: [BlockDTO]
@@ -119,14 +127,18 @@ private extension DisassembledFunction {
                 AsyncFuncletDTO(
                     parent: $0.parent.map(hex), ordinal: $0.ordinal, kind: $0.kind?.rawValue,
                     predecessor: $0.predecessor.map(hex), chain: $0.chain.map(hex),
-                    resumedBy: $0.resumedBy, sharedBy: $0.sharedBy.isEmpty ? nil : $0.sharedBy.map(hex)
+                    resumedBy: $0.resumedBy, sharedBy: $0.sharedBy.isEmpty ? nil : $0.sharedBy.map(hex),
+                    suspendsNowhere: $0.suspendsNowhere ? true : nil,
+                    chainIsWhole: $0.chainIsWhole ? true : nil
                 )
             },
+            replaces: replacedDeclaration,
             instructions: instructions.map {
                 InstructionDTO(
                     address: hex($0.address),
                     text: $0.text,
-                    annotation: $0.annotation,
+                    annotation: $0.facts.calleeRole != nil
+                        ? DisassembledFunction.namingCalleeRole(in: $0.annotation, of: $0) : $0.annotation,
                     controlFlow: ($0.controlFlow == nil || $0.controlFlow == .sequential)
                         ? nil : $0.controlFlow?.rawValue,
                     branchTarget: $0.branchTarget.map(hex),

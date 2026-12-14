@@ -59,9 +59,28 @@ enum ObjCArgumentABI {
             switch placement {
             case .scalar(let location):
                 location.hasPrefix("stack@") ? Int(location.dropFirst("stack@".count)) : nil
-            case .aggregate(let stack): stack
+            case .aggregate(let stack, _): stack
             }
         }.sorted()
+    }
+
+    /// The explicit arguments that are a struct of exactly two 64-bit
+    /// integers passed in two consecutive x registers, each with its first
+    /// register: `take:(Pair)p tail:(long)n` gives `[0: 2]`, the pair in
+    /// x2-x3. Each register is then one member, in declaration order. No
+    /// other struct has an entry: an HFA is in v registers, two ints share
+    /// one word, a pointer member is not an integer, a nested struct has
+    /// other member names, and a pair that spilled is on the stack.
+    static func twoWordRegisterArguments(encoding: String, argumentCount: Int) -> [Int: Int] {
+        guard let types = parameterTypes(encoding: encoding, argumentCount: argumentCount),
+              let placements = placements(types) else { return [:] }
+        var result: [Int: Int] = [:]
+        for (argument, placement) in placements.enumerated() {
+            guard case .aggregate(_, let registers?) = placement,
+                  isTwoIntegerWords(types[argument]) else { continue }
+            result[argument] = registers.lowerBound
+        }
+        return result
     }
 
     /// How one explicit argument travels.
@@ -69,8 +88,9 @@ enum ObjCArgumentABI {
         /// A scalar in one register (`x2`, `v0`) or at `stack@<offset>`.
         case scalar(String)
         /// A struct: in registers, as the address of a copy, or on the stack
-        /// starting at `stack`.
-        case aggregate(stack: Int?)
+        /// starting at `stack`. `xRegisters` are the x registers that hold
+        /// its value, for a struct passed by value in them.
+        case aggregate(stack: Int?, xRegisters: Range<Int>?)
     }
 
     /// How many of v0–v7 a method's explicit arguments arrive in, its
@@ -112,10 +132,10 @@ enum ObjCArgumentABI {
                     // later floating argument goes in a v register.
                     if fp + members <= maxRegisters {
                         fp += members
-                        result.append(.aggregate(stack: nil))
+                        result.append(.aggregate(stack: nil, xRegisters: nil))
                     } else {
                         fp = maxRegisters
-                        result.append(.aggregate(stack: onStack(size: members * memberSize, alignment: memberSize)))
+                        result.append(.aggregate(stack: onStack(size: members * memberSize, alignment: memberSize), xRegisters: nil))
                     }
                 case .composite(let size):
                     // C.10-C.11: one or two consecutive x registers if they
@@ -124,11 +144,11 @@ enum ObjCArgumentABI {
                     // and no later argument goes in an x register.
                     let words = (size + 7) / 8
                     if gp + words <= maxRegisters {
+                        result.append(.aggregate(stack: nil, xRegisters: gp ..< gp + words))
                         gp += words
-                        result.append(.aggregate(stack: nil))
                     } else {
                         gp = maxRegisters
-                        result.append(.aggregate(stack: onStack(size: words * 8, alignment: 8)))
+                        result.append(.aggregate(stack: onStack(size: words * 8, alignment: 8), xRegisters: nil))
                     }
                 case .byReference:
                     // B.3: the address of a copy the caller makes, in an x
@@ -136,9 +156,9 @@ enum ObjCArgumentABI {
                     // run out.
                     if gp < maxRegisters {
                         gp += 1
-                        result.append(.aggregate(stack: nil))
+                        result.append(.aggregate(stack: nil, xRegisters: nil))
                     } else {
-                        result.append(.aggregate(stack: onStack(size: 8, alignment: 8)))
+                        result.append(.aggregate(stack: onStack(size: 8, alignment: 8), xRegisters: nil))
                     }
                 }
                 continue
@@ -193,6 +213,39 @@ enum ObjCArgumentABI {
         return shape.size <= maxRegisterCompositeBytes ? .composite(size: shape.size) : .byReference
     }
 
+    /// Whether a result type is a struct whose members are exactly two
+    /// 64-bit integers (`{Pair=qq}`), which AAPCS64 returns with its first
+    /// member in x0 and its second in x1. A nested struct has the same
+    /// words under other member names, and is left alone.
+    static func isTwoIntegerWords(_ type: String) -> Bool {
+        guard type.count(where: { $0 == "{" }) == 1 else { return false }
+        var parser = Parser(Array(type))
+        guard let shape = parser.flattenStruct(), parser.atEnd else { return false }
+        return shape.members.count == 2 && shape.members.allSatisfy { $0 == "q" || $0 == "Q" }
+    }
+
+    /// A struct encoding without its quoted member names: an ivar's
+    /// `{?="a"q"b"q}` is `{?=qq}`, the form a method's result has. An
+    /// object member's class name goes too (`@"NSString"` is `@`).
+    static func withoutMemberNames(_ type: String) -> String {
+        var result = ""
+        var quoted = false
+        for character in type {
+            if character == "\"" { quoted.toggle() } else if !quoted { result.append(character) }
+        }
+        return result
+    }
+
+    /// Whether a result type is a struct whose members are exactly two
+    /// doubles (`{Point=dd}`), a homogeneous aggregate AAPCS64 returns
+    /// with its first member in d0 and its second in d1.
+    static func isTwoDoubles(_ type: String) -> Bool {
+        guard type.count(where: { $0 == "{" }) == 1 else { return false }
+        var parser = Parser(Array(type))
+        guard let shape = parser.flattenStruct(), parser.atEnd else { return false }
+        return shape.members == ["d", "d"]
+    }
+
     /// Exact byte extents for the stack locations produced by `locations`.
     /// The final packed scalar may occupy fewer than eight bytes, so its upper
     /// bytes cannot be inferred merely because no later argument follows it.
@@ -244,6 +297,26 @@ enum ObjCArgumentABI {
             index += 1
             return true
         }
+        /// A block's extended signature, `<v@?q>` after `@?`: the block's
+        /// own result and parameters, which a Swift `@objc` method and a
+        /// protocol's method carry. It is part of the one block argument,
+        /// so it is skipped as a whole, to the `>` that closes it: a nested
+        /// block's signature and a protocol-qualified class name
+        /// (`@"<P>"`) open and close their own. Without it the `<` ended the
+        /// parse and the method's arguments were all left unseeded.
+        mutating func blockSignature() -> Bool {
+            guard current == "<" else { return true }
+            var depth = 0
+            while let c = current {
+                index += 1
+                if c == "<" { depth += 1 }
+                else if c == ">" {
+                    depth -= 1
+                    if depth == 0 { return true }
+                }
+            }
+            return false
+        }
         mutating func type(depth: Int = 0) -> String? {
             guard depth < 64 else { return nil }
             while let c = current, "rnNoORVA".contains(c) { index += 1 }
@@ -252,8 +325,10 @@ enum ObjCArgumentABI {
             index += 1
             switch c {
             case "@":
-                if current == "?" { index += 1 }
-                else if !quoted() { return nil }
+                if current == "?" {
+                    index += 1
+                    guard blockSignature() else { return nil }
+                } else if !quoted() { return nil }
             case "^", "j":
                 guard type(depth: depth + 1) != nil else { return nil }
             case "{", "(", "[":

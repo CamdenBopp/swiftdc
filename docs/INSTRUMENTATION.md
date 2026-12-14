@@ -223,12 +223,13 @@ now represented directly:
 | `values.loop-initialization` | name, value, stackOffset; proven constant entry binding, at the header branch |
 | `render.return-outcome` | status, type, path; recovered, partial, tail-call, unknown, void (the signature says so), no-signature (no result type known: nothing rendered, nothing claimed), throw, forwarded (a throwing call's outcome handed on, `return try …`), or unsupported layout/value |
 | `render.return-value` | value, register, type, rendered, path; a recovered return claim |
-| `render.memory-write` | level: frame, context, array or result (a target the tracer proved and another pass models; a result write is shown as `address` when the function has no known signature), semantic (a field write or other statement describes it), address (shown as `memN[base + off] = value`, unproven parts naming the instruction's registers), unresolved (an indexed address; not shown), unanalysed (no tracer state at the store) |
+| `render.memory-write` | level: frame, context, array or result (a target the tracer proved and another pass models; a result write is shown as `address` when the function has no known signature), semantic (a field write or other statement describes it), address (shown as `memN[base + off] = value`, unproven parts naming the instruction's registers), unresolved (an indexed address; not shown), frame-update (a store to the async frame that updates its own slot; shown in raw slot form), frame-initialization (a constant stored to an async frame slot that a funclet of the same chain updates; shown in raw slot form), unanalysed (no tracer state at the store) |
 | `render.function` | view, symbol, returns, returnStatements, unknownReturns, gotos, lines; committed output only |
 | `async.context-escape` | offset; possible aliases on either incoming path invalidate slots |
 | `async.context-escape-cap` | blocks, cap; no slots proven after an incomplete analysis |
-| `async.context-escape-unknown` | reason; missing instruction semantics |
+| `async.context-escape-unknown` | reason; missing instruction semantics, or `unproved-transfer-effect`: the chain suspends through an await, a runtime wait or a continuation, whose writes to the context are unproved |
 | `async.slot-proven` | offset, value; a portable slot fact assigned to a resume funclet |
+| `async.descriptor-handoff` | descriptor, entry, resume, sizeOperand, sizeLoad, allocationCall, provider, incomingPrivacy; the requested size and direct machine handoff, with incoming privacy unknown |
 
 `ProbeValue` supports exact unsigned bit patterns (`uint`, JSON hex strings),
 arrays and objects. Nested `name` values follow the existing redaction policy.
@@ -262,6 +263,21 @@ scalar width from this rule. Rendering peels precision wrappers iteratively,
 so nested FP calls add no renderer frame for their metadata.
 This metadata does not consume the semantic expression-depth budget, while
 the bounded probe exporter still counts every exported node.
+
+The unary `result-field` operator records the `path` of the one scalar
+field a call's struct result is made of (`d`, `i.u`); its operand is that
+call's result.
+
+The `call-threw` leaf is x21 after a typed-throwing call at `site`:
+non-zero where it threw. It is a flag, not the error, and no render
+prints it; `call-error` is the untyped call's error value. `call-left-error`
+is x21 after a call at `site` that was entered with x21 zero and whose
+callee is not proven to keep it. `armed-error-register` is x21 with no one
+call's error in it: on entry to a throwing function, and where paths meet. `await-error`
+is x20 at the resume of an await of an untyped-throwing async callee. `await-threw`
+is x20 at the resume of an await of a typed-throwing async callee whose
+result and error are each one integer register: a flag like `call-threw`,
+non-zero where the callee threw.
 
 ```json
 {"schema":"swiftdc-value/1","expression":{"kind":"binary","operator":"unsigned-less",

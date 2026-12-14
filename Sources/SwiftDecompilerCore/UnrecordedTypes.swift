@@ -53,9 +53,9 @@ enum UnrecordedTypes {
 
     static func fieldDescriptorOffset(of type: TypeContextWrapper, in machO: MachOFile) -> Int? {
         switch type {
-        case .struct(let m): return try? m.descriptor.fieldDescriptor(in: machO).offset
-        case .enum(let m): return try? m.descriptor.fieldDescriptor(in: machO).offset
-        case .class(let m): return try? m.descriptor.fieldDescriptor(in: machO).offset
+        case .struct(let m): return try? m.descriptor.fieldDescriptor(in: machO.context).offset
+        case .enum(let m): return try? m.descriptor.fieldDescriptor(in: machO.context).offset
+        case .class(let m): return try? m.descriptor.fieldDescriptor(in: machO.context).offset
         }
     }
 

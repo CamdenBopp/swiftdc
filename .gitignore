@@ -24,15 +24,23 @@ Fixtures/Sample/slidsegments_c_flat
 Fixtures/Sample/slidsegments_stripped
 Fixtures/Sample/slidsegments_flat_stripped
 Fixtures/Sample/*.dylib
+Fixtures/Sample/cxxmember/*.o
+Fixtures/Sample/cxxlife/*.o
 Fixtures/Sample/*.dSYM/
 Fixtures/Sample/*.swiftmodule
 Fixtures/Sample/*.swiftdoc
 Fixtures/Sample/*.swiftsourceinfo
 Fixtures/Sample/*.abi.json
 Fixtures/Sample/*.o
+Fixtures/Sample/inheritedwitness_patched.s
+Fixtures/Sample/objc_super_meta_patched.s
 Fixtures/Sample/*.a2s
 Fixtures/Sample/*.shape
 Fixtures/Sample/abi-source-oracle
+Fixtures/Sample/sprint-native-oracle
+Fixtures/Sample/receiver-native-oracle
+Fixtures/Sample/emu-oracle
+Fixtures/Sample/closed-await-hop-oracle
 Fixtures/Sample/abi-source-resilient-oracle
 Fixtures/Sample/exception-cleanup-oracle
 Fixtures/Sample/async-fp-raw-oracle
@@ -86,3 +94,5 @@ Fixtures/Sample/narrow-integer-return-*-oracle
 Fixtures/Sample/async-outlined-context-*-oracle
 
 Fixtures/Sample/typed-error-inactive-*-oracle
+
+Fixtures/Sample/arc-value-self-oracle

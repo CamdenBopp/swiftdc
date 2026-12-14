@@ -6,7 +6,7 @@ import SwiftDecompilerCore
 struct XrefsCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "xrefs",
-        abstract: "Show who calls a function, and what it calls.",
+        abstract: "Show who calls a function and what it calls, or who reads and writes a global.",
         discussion: """
         Builds a call graph from resolved branch targets across the whole \
         image, so unlike `disasm --function` it must disassemble everything — \
@@ -46,6 +46,15 @@ struct XrefsCommand: AsyncParsableCommand {
     @Flag(name: .long, help: "List functions with no resolved caller in this image.")
     var unreferenced = false
 
+    @Option(name: .long, help: "Global to cross-reference: matches any symbol in __data, __bss or __common whose name (raw or demangled) contains this string, and lists the functions that read it, write it or take its address.")
+    var data: String?
+
+    @Option(name: .long, help: "Objective-C selector to cross-reference, by its exact name (count:, setFrame:display:): lists the calls that send it through its selector stub or through objc_msgSend, and the loads of its selref.")
+    var selector: String?
+
+    @Option(name: .long, help: "C string literal to cross-reference, by its exact text: lists where its address is formed, where it sits in an argument register at a call, where its bytes are read, and the data slots that hold its address.")
+    var string: String?
+
     @Option(name: .long, help: "Demangle preset: default, simplified, interface.")
     var demangle: DemanglePreset = .default
 
@@ -55,7 +64,21 @@ struct XrefsCommand: AsyncParsableCommand {
     @Flag(name: .long, help: "Emit structured JSON.")
     var json = false
 
-    func validate() throws { try validateFunctionFilter(function) }
+    func validate() throws {
+        try validateFunctionFilter(function)
+        if let data, data.allSatisfy(\.isWhitespace) { throw ValidationError("--data needs a name to match.") }
+        if data != nil, function != nil || unreferenced {
+            throw ValidationError("--data is its own query: pass it without --function or --unreferenced.")
+        }
+        if let selector, selector.allSatisfy(\.isWhitespace) { throw ValidationError("--selector needs a selector name.") }
+        if selector != nil, function != nil || unreferenced || data != nil {
+            throw ValidationError("--selector is its own query: pass it without --function, --data or --unreferenced.")
+        }
+        if string?.isEmpty == true { throw ValidationError("--string needs the text to match.") }
+        if string != nil, function != nil || unreferenced || data != nil || selector != nil {
+            throw ValidationError("--string is its own query: pass it without --function, --data, --selector or --unreferenced.")
+        }
+    }
 
     /// The text-mode qualifier on one edge.
     static func edgeNote(_ edge: CallEdge) -> String {
@@ -76,8 +99,8 @@ struct XrefsCommand: AsyncParsableCommand {
             try emit(BinaryLoader.dyldCacheImagePaths(cachePath: cache).joined(separator: "\n"), to: output)
             return
         }
-        guard function != nil || unreferenced else {
-            throw ValidationError("Pass --function <name> to cross-reference, or --unreferenced.")
+        guard function != nil || unreferenced || data != nil || selector != nil || string != nil else {
+            throw ValidationError("Pass --function <name>, --data <name>, --selector <name> or --string <text> to cross-reference, or --unreferenced.")
         }
 
         let disassembler = Disassembler(preset: demangle)
@@ -93,6 +116,37 @@ struct XrefsCommand: AsyncParsableCommand {
             throw BinaryLoadError("Provide a binary path, or --image <name> to read a dyld shared-cache image.")
         }
         try Disassembler.requireDecodableCode(machO)
+        if let data {
+            // The symbol table is the oracle for what exists; only the
+            // matched addresses' sites are kept from each function.
+            let symbols = DataCrossReferences.symbols(in: machO) { disassembler.demangledSymbol($0) }
+            let targets = Set(DataCrossReferences.matches(symbols, needle: data).map(\.address))
+            let functions = targets.isEmpty ? [] : await disassembler.disassembleStreaming(machO: machO) {
+                DataCrossReferences.references(of: $0, to: targets)
+            }
+            try emit(DataCrossReferences.render(needle: data, symbols: symbols, functions: functions, json: json), to: output)
+            return
+        }
+        if let selector {
+            // The selrefs and stubs are the oracle for what the image
+            // refers to; only the named selector's sites are kept.
+            let index = SelectorCrossReferences.index(in: machO, disassembler: disassembler)
+            let functions = !index.selectors.contains(selector) ? [] : await disassembler.disassembleStreaming(machO: machO) {
+                SelectorCrossReferences.references(of: $0, index: index, selectors: [selector])
+            }
+            try emit(SelectorCrossReferences.render(needle: selector, index: index, functions: functions, json: json), to: output)
+            return
+        }
+        if let string {
+            // The C string sections are the oracle for which strings
+            // exist; only the matched strings' sites are kept.
+            let index = StringCrossReferences.index(of: string, in: machO, disassembler: disassembler)
+            let functions = index.strings.isEmpty ? [] : await disassembler.disassembleStreaming(machO: machO) {
+                StringCrossReferences.references(of: $0, index: index)
+            }
+            try emit(StringCrossReferences.render(needle: string, index: index, functions: functions, json: json), to: output)
+            return
+        }
         // One function at a time, keeping only its call sites: holding the
         // whole image's instructions took about 1 KB each.
         let sites = await disassembler.disassembleStreaming(machO: machO, transform: CallGraph.callSites(of:))

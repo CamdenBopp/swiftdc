@@ -21,14 +21,19 @@ import Testing
         // On one path; the other still returns.
         let guarded = try structured("failIfZero")
         #expect(guarded.contains("throw arg1") && guarded.contains("return arg0"), "\(level): \(guarded)")
-        // A rethrow of a callee's error shares its `ret` with the normal
-        // return, and x21 is known on neither: no throw is claimed for it.
+        // A rethrow of a callee's error: x21 is that call's error, the
+        // value `swift_willThrow` is given. Optimized, it shares its `ret`
+        // with the normal return and no throw is claimed for it.
         let passed = try structured("passOn")
         // A fresh `swift_allocError` box is not a source value: `throw ?`.
         let boxed = try structured("risky")
         #expect(boxed.contains("throw ?") && !boxed.contains("throw r") && !boxed.contains("throw swift_allocError"),
                 "\(level): \(boxed)")
         let statements = passed.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
-        #expect(!statements.contains { $0.hasPrefix("throw ") }, "\(level): \(passed)")
+        if level == "Onone" {
+            #expect(statements.contains("throw error") && statements.contains("return r0"), "\(level): \(passed)")
+        } else {
+            #expect(!statements.contains { $0.hasPrefix("throw ") }, "\(level): \(passed)")
+        }
     }
 }

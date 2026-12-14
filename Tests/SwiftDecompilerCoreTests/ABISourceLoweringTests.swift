@@ -382,7 +382,7 @@ struct ABISourceLoweringTests {
     let functions = try await withStableDependencies { try await Disassembler().disassemble(path: path) }
     let text = functions.map { $0.renderStructured() }.joined(separator: "\n")
     #expect(text.contains("GenericCalls.identity<A>(local_20)\n"), Comment(rawValue: text))
-    #expect(text.contains("GenericCalls.split<A>(?, ?)\n"), Comment(rawValue: text))
+    #expect(text.contains("GenericCalls.split<A>(local_20, arg1)\n"), Comment(rawValue: text))
 }
 
 /// A `Tt` generic specialization drops the arguments its substitution made
@@ -461,7 +461,9 @@ struct ABISourceLoweringTests {
     // and d0, so 2.0 is d1; Pt takes d0 and d1, so k is x0.
     #expect(try text("callMix").contains("return StructArgs.fMix(?, 2.0)"))
     #expect(try text("callPt").contains("return StructArgs.fPt(?, arg1)"))
-    #expect(try text("callSIMD").contains("return StructArgs.fSIMD(?, ?)"))
+    // A SIMD4<Float> is one q register, so k after it is x0, untouched
+    // from the caller's own k (`ldr q0, …; b fSIMD`).
+    #expect(try text("callSIMD").contains("return StructArgs.fSIMD(?, arg0)"))
     #expect(try text("callLead").contains("return StructArgs.fLead(arg0, ?)"))
     // A value type's method: its formal is unplaced, and `self`'s two
     // Doubles follow it in d1 and d2: the caller's own `p`, whose fields
@@ -636,7 +638,7 @@ struct ABISourceLoweringTests {
     }
     // x0 still holds `k`: the callee ignores `t`, so nothing set it.
     #expect(try text("callDescribe").contains("MetatypeArgs.describe<A>(?, arg0)"))
-    #expect(try text("callClassMeta").contains("MetatypeArgs.classMeta(type metadata accessor for MetatypeArgs.Base(), arg0)"))
+    #expect(try text("callClassMeta").contains("MetatypeArgs.classMeta(MetatypeArgs.Base.self, arg0)"))
     // A generic value-type method: `self` and then T's metadata follow the
     // formals, so nothing past them is shown. callPut's own `k` is seeded
     // after its Box (one Int word), so it reads arg1.
@@ -661,9 +663,10 @@ struct ABISourceLoweringTests {
         let text = try #require(functions.first { $0.displayName.hasPrefix("StructLowering.pass_\(shape)(") }).renderStructured()
         #expect(text.contains("return StructLowering.take_\(shape)(?, 7)\n"), Comment(rawValue: text))
     }
-    // An empty struct has no field map here, so its footprint is not proven.
+    // An empty struct is proven empty by its descriptor's field count
+    // (sprint L02-b): no register, and the formal after it is placed.
     let empty = try #require(functions.first { $0.displayName.hasPrefix("StructLowering.pass_Empty(") }).renderStructured()
-    #expect(empty.contains("return StructLowering.take_Empty(?, ?)\n"), Comment(rawValue: empty))
+    #expect(empty.contains("return StructLowering.take_Empty(?, 7)\n"), Comment(rawValue: empty))
 }
 
 /// A value method's `self` follows its formals in the receiver's own
@@ -815,9 +818,10 @@ struct ABISourceLoweringTests {
     let decode = try #require(functions.first { $0.displayName.contains("of ChkstkWitness.Message.init(from:") }).renderStructured()
     #expect(decode.contains("destroy value witness for Swift.KeyedDecodingContainer<ChkstkWitness.Message.(PingCodingKeys"),
             Comment(rawValue: decode))
-    // The allocation's address is no source value.
+    // The allocation's address is no arithmetic on sp: it is the buffer
+    // that the move into sp allocated, by its number in the function.
     #expect(!decode.contains("& -16"), Comment(rawValue: decode))
-    #expect(decode.contains("allKeys.getter(self: ?)"), Comment(rawValue: decode))
+    #expect(decode.contains("allKeys.getter(self: buffer3)"), Comment(rawValue: decode))
 }
 
 /// A result-buffer store is shown by the return that renders it; when no
@@ -888,23 +892,23 @@ struct ABISourceLoweringTests {
         try #require(functions.first { $0.displayName.hasPrefix("ClassProtoWitness.\(name)(") }).renderStructured()
     }
     let reading = try text("Gauge.reading")
-    #expect(reading.contains("ClassProtoWitness.Meter.reading() witness for A()"), Comment(rawValue: reading))
+    #expect(reading.contains("ClassProtoWitness.Meter.reading() witness for A(self: buffer0)"), Comment(rawValue: reading))
     let scaled = try text("Gauge.scaled")
-    #expect(scaled.contains("ClassProtoWitness.Meter.scaled(by:) witness for A(arg0)"), Comment(rawValue: scaled))
+    #expect(scaled.contains("ClassProtoWitness.Meter.scaled(by:) witness for A(self: buffer0, arg0)"), Comment(rawValue: scaled))
     let label = try text("Gauge.label")
-    #expect(label.contains("ClassProtoWitness.Meter.label.getter witness for A()"), Comment(rawValue: label))
+    #expect(label.contains("ClassProtoWitness.Meter.label.getter witness for A(self: buffer0)"), Comment(rawValue: label))
     // `m.level += 1` calls level.modify, a coroutine, through word 7.
     let bump = try text("Gauge.bump")
     #expect(!namesARequirementWitness(bump), Comment(rawValue: bump))
     // A requirement whose parameters are not placed reads none by position.
     let split = try text("Gauge.split")
-    #expect(split.contains("ClassProtoWitness.Meter.split(_:) witness for A(…)"), Comment(rawValue: split))
+    #expect(split.contains("ClassProtoWitness.Meter.split(_:) witness for A(self: buffer0, …)"), Comment(rawValue: split))
     // B's table follows A's and B's metadata.
     let pair = try text("Pair.reading")
-    #expect(pair.contains("ClassProtoWitness.Meter.reading() witness for B()"), Comment(rawValue: pair))
+    #expect(pair.contains("ClassProtoWitness.Meter.reading() witness for B(self: buffer0)"), Comment(rawValue: pair))
     // Precise's requirement 1 (requirement 0 is its base protocol).
     let error = try text("Lab.error")
-    #expect(error.contains("ClassProtoWitness.Precise.error() witness for A()"), Comment(rawValue: error))
+    #expect(error.contains("ClassProtoWitness.Precise.error() witness for A(self: buffer0)"), Comment(rawValue: error))
     // Meter's requirement reached through Precise's base-protocol slot.
     let labReading = try text("Lab.reading")
     #expect(!namesARequirementWitness(labReading), Comment(rawValue: labReading))
@@ -1015,7 +1019,7 @@ private func namesARequirementWitness(_ text: String) -> Bool {
     let run = try #require(functions.first { $0.displayName.hasPrefix("LoopIsa.Listener.run(") }).renderStructured()
     // The witness call may decline when the loop's calls may clobber x29
     // and the frame escapes; it never names another witness.
-    #expect(!run.contains("witness for A()") || run.contains("LoopIsa.Link.close() witness for A()"), Comment(rawValue: run))
+    #expect(!run.contains(" witness for A(") || run.contains("LoopIsa.Link.close() witness for A("), Comment(rawValue: run))
 }
 
 /// The same join, as machine code: `ldr x22, [x20]; loop: bl; mov x?, x0;
@@ -1075,23 +1079,23 @@ private func namesARequirementWitness(_ text: String) -> Bool {
         try #require(functions.first { $0.displayName.hasPrefix("FuncProtoWitness.\(name)<") }).renderStructured()
     }
     let feed = try text("feed")
-    #expect(feed.contains("FuncProtoWitness.Sink.put(_:) witness for A(arg1)"), Comment(rawValue: feed))
-    #expect(feed.contains("return FuncProtoWitness.Sink.level.getter witness for A()"), Comment(rawValue: feed))
+    #expect(feed.contains("FuncProtoWitness.Sink.put(_:) witness for A(self: arg0, arg1)"), Comment(rawValue: feed))
+    #expect(feed.contains("return FuncProtoWitness.Sink.level.getter witness for A(self: arg0)"), Comment(rawValue: feed))
     let pair = try text("pair")
-    #expect(pair.contains("FuncProtoWitness.Sink.put(_:) witness for A(1)")
-            && pair.contains("FuncProtoWitness.Sink.put(_:) witness for B(2)"), Comment(rawValue: pair))
+    #expect(pair.contains("FuncProtoWitness.Sink.put(_:) witness for A(self: arg0, 1)")
+            && pair.contains("FuncProtoWitness.Sink.put(_:) witness for B(self: arg1, 2)"), Comment(rawValue: pair))
     let both = try text("both")
-    #expect(both.contains("FuncProtoWitness.Tap.tap() witness for A()")
-            && both.contains("FuncProtoWitness.Sink.put(_:) witness for A(3)"), Comment(rawValue: both))
+    #expect(both.contains("FuncProtoWitness.Tap.tap() witness for A(self: arg0)")
+            && both.contains("FuncProtoWitness.Sink.put(_:) witness for A(self: arg0, 3)"), Comment(rawValue: both))
     let unit = try text("unitOf")
-    #expect(unit.contains("static FuncProtoWitness.Sink.unit.getter witness for A()"), Comment(rawValue: unit))
+    #expect(unit.contains("static FuncProtoWitness.Sink.unit.getter witness for A(self: arg0)"), Comment(rawValue: unit))
     let hashed = try text("hashed")
-    #expect(hashed.contains("FuncProtoWitness.Sink.put(_:) witness for A(4)"), Comment(rawValue: hashed))
+    #expect(hashed.contains("FuncProtoWitness.Sink.put(_:) witness for A(self: arg0, 4)"), Comment(rawValue: hashed))
     let anyObject = try text("anyObject")
-    #expect(anyObject.contains("FuncProtoWitness.Sink.put(_:) witness for A(8)"), Comment(rawValue: anyObject))
+    #expect(anyObject.contains("FuncProtoWitness.Sink.put(_:) witness for A(self: local_28, 8)"), Comment(rawValue: anyObject))
     // A.Item's Sink table is not a parameter's.
     let deep = try text("deep")
-    #expect(deep.contains("FuncProtoWitness.Holder.item.getter witness for A()")
+    #expect(deep.contains("FuncProtoWitness.Holder.item.getter witness for A(self: arg0)")
             && !deep.contains("Sink.put"), Comment(rawValue: deep))
     for name in ["mixed", "mixedTap", "feedBox", "based"] {
         let declined = try text(name)
@@ -1136,7 +1140,9 @@ private func namesARequirementWitness(_ text: String) -> Bool {
 /// no formal or requirement supplies or removes one. Counting parameters
 /// otherwise names the wrong one: `keep<A, B>(Box<A>, B)` has B's metadata
 /// in x2, and copying its `u` read `initializeWithCopy value witness for A`
-/// (metadatasource.swift, each register read from the listing).
+/// (metadatasource.swift, each register read from the listing). A class
+/// formal supplies the parameters among its arguments, so the rest keep
+/// their order: declining all of them left keep's copy unnamed.
 @Test func aGenericFunctionsMetadataIsNotCountedPastASourceIfPresent() async throws {
     let path = "Fixtures/Sample/libMetadataSource.dylib"
     guard FileManager.default.fileExists(atPath: path) else { return }
@@ -1144,24 +1150,34 @@ private func namesARequirementWitness(_ text: String) -> Bool {
     func function(_ name: String) throws -> DisassembledFunction {
         try #require(functions.first { $0.displayName.hasPrefix("MetadataSource.\(name)<") })
     }
-    // Nothing is missing: the name is the parameter's.
+    func passed(_ name: String) throws -> [Int]? {
+        try Disassembler.passedGenericMetadata(symbol: function(name).symbol)
+    }
+    // Nothing is missing, or a class formal supplies A and B's follows the
+    // formals: the name is the parameter's.
     for (name, parameter) in [("plain", "B"), ("optional", "B"), ("inoutBox", "B"), ("array", "B"),
-                              ("plainBound", "B"), ("sameMember", "C")] {
+                              ("plainBound", "B"), ("sameMember", "C"),
+                              ("keep", "B"), ("nested", "B"), ("owned", "B")] {
         let text = try function(name).renderStructured()
         #expect(text.contains("initializeWithCopy value witness for \(parameter)("), Comment(rawValue: text))
+        #expect(!text.contains(" value witness for A("), Comment(rawValue: text))
     }
-    // A parameter's metadata is not passed: no name by position.
-    for name in ["keep", "nested", "owned", "bound", "sameParam", "sameConcrete"] {
+    #expect(try passed("plain") == [0, 1] && passed("optional") == [0, 1] && passed("inoutBox") == [0, 1])
+    #expect(try passed("keep") == [1] && passed("nested") == [1] && passed("owned") == [1])
+    // A class's metatype and a class in a tuple are sources too; their
+    // formals are not laid out today.
+    #expect(try passed("classType") == [1] && passed("tupled") == [1])
+    // A parameter's metadata is not passed, by a path not followed: no
+    // name by position. A struct's or an array's metatype is thin and no
+    // source, but is declined all the same.
+    for name in ["bound", "sameParam", "sameConcrete", "structType", "arrayType"] {
+        #expect(try passed(name) == nil, Comment(rawValue: name))
         let text = try function(name).renderStructured()
         #expect(!text.contains(" value witness for "), Comment(rawValue: text))
     }
-    // Declined by the layout today, and by the signature whatever it does.
-    for name in ["classType", "tupled"] {
-        #expect(try !Disassembler.passesEveryGenericMetadata(symbol: function(name).symbol), Comment(rawValue: name))
-    }
     // A closure, escaping or not, supplies nothing.
     for name in ["closure", "escaping"] {
-        #expect(try Disassembler.passesEveryGenericMetadata(symbol: function(name).symbol), Comment(rawValue: name))
+        #expect(try passed(name) == [0, 1], Comment(rawValue: name))
     }
 }
 

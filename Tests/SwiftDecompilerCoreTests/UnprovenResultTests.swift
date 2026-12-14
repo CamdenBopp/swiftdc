@@ -30,7 +30,8 @@ import Testing
     // A call that cannot be bound (hidden runtime bookkeeping) is not
     // spelled in a comment alone.
     let hidden = try structured("_hidden")
-    #expect(!hidden.contains("// x0"), Comment(rawValue: hidden))
+    // x0 was written after it, which is noted without the call.
+    #expect(hidden.contains("return // x0 = ?") && !hidden.contains("// x0 = swift"), Comment(rawValue: hidden))
     // The last call's result alone is no evidence of a result.
     let either = try structured("_eitherCall")
     #expect(!either.contains("// x0"), Comment(rawValue: either))

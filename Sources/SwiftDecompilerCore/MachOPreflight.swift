@@ -2537,6 +2537,9 @@ public enum MachOPreflight {
     /// `sample.release 150 7` mutant 104 (LC_LOAD_DYLIB name offset's third
     /// byte) each killed `dump` and `interface` by SIGTRAP; 0.19.0 never read
     /// dependencies on that path, so the same mutants only failed cleanly there.
+    /// Since the swift-fileio-extra 0.4.0 pin that read returns nil instead of
+    /// trapping (`aDylibNameOffsetPastTheFileIsReadWithoutATrapIfPresent`);
+    /// the file is still refused here, because its name cannot be read.
     private static func validateDylib(
         at offset: Int, prefix: Data, bigEndian: Bool, index: Int, fail: (String) -> BinaryLoadError
     ) throws {

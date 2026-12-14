@@ -1,0 +1,26 @@
+date,category,percent,evidence
+2026-12-06,weighted_overall,84.55,engineering judgment; these percentages are not measured accuracy
+2026-12-06,binary_analysis,94,engineering judgment; these percentages are not measured accuracy
+2026-12-06,broad_swift_decompilation,73,engineering judgment; these percentages are not measured accuracy
+2026-12-06,practical_utility,88,engineering judgment; these percentages are not measured accuracy
+2026-12-06,ARC and ownership reconstruction,62,engineering judgment; these percentages are not measured accuracy
+2026-12-06,ARM64 instruction decoding,97,engineering judgment; these percentages are not measured accuracy
+2026-12-06,ARM64 semantic modeling,85,engineering judgment; these percentages are not measured accuracy
+2026-12-06,Aggregate ABI handling,74,engineering judgment; these percentages are not measured accuracy
+2026-12-06,Async/await reconstruction,60,engineering judgment; these percentages are not measured accuracy
+2026-12-06,Binary structure recovery,94,engineering judgment; these percentages are not measured accuracy
+2026-12-06,C and mixed-language reconstruction,68,engineering judgment; these percentages are not measured accuracy
+2026-12-06,Control-flow reconstruction,82,engineering judgment; these percentages are not measured accuracy
+2026-12-06,Cross-reference recovery,84,engineering judgment; these percentages are not measured accuracy
+2026-12-06,Function boundaries,91,engineering judgment; these percentages are not measured accuracy
+2026-12-06,Generic specialization,74,engineering judgment; these percentages are not measured accuracy
+2026-12-06,High-fidelity Swift source reconstruction,56,engineering judgment; these percentages are not measured accuracy
+2026-12-06,Mach-O parsing,96,engineering judgment; these percentages are not measured accuracy
+2026-12-06,Objective-C behavioral reconstruction,83,engineering judgment; these percentages are not measured accuracy
+2026-12-06,Objective-C metadata,95,engineering judgment; these percentages are not measured accuracy
+2026-12-06,Stripped Swift function identification,83,engineering judgment; these percentages are not measured accuracy
+2026-12-06,Swift behavioral reconstruction,73,engineering judgment; these percentages are not measured accuracy
+2026-12-06,Swift metadata,89,engineering judgment; these percentages are not measured accuracy
+2026-12-06,Symbol recovery,91,engineering judgment; these percentages are not measured accuracy
+2026-12-06,Value propagation,80,engineering judgment; these percentages are not measured accuracy
+2026-12-06,Witness dispatch,78,engineering judgment; these percentages are not measured accuracy

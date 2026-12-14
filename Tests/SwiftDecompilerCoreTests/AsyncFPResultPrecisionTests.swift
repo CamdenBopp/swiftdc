@@ -122,6 +122,26 @@ private func awaitedFPConventionFixture(_ callee: String?, conflictingOwner: Boo
     #expect(Disassembler.asyncConvention(for: shared, base: nil, index: index) == nil)
 }
 
+/// Sprint A05-d. An awaited struct of an integer and a Double: each
+/// field is its own register, and the Double's promises its 64 bits.
+@Test func anAwaitedDoubleFieldKeepsItsWidth() throws {
+    func map(_ name: String, _ fields: [(Int, Int, String, String)]) -> FieldMap {
+        var map = FieldMap(
+            typeName: name, instanceSize: fields.map { $0.0 + $0.1 }.max() ?? 0,
+            fields: fields.map { (offset: $0.0, bytes: $0.1, name: $0.2, typeEncoding: "") }
+        ).withFieldTypeNames(Dictionary(uniqueKeysWithValues: fields.map { ($0.2, $0.3) }))
+        map.isStruct = true
+        return map
+    }
+    let maps = ["Calls.Mixed": map("Calls.Mixed", [(0, 8, "n", "Swift.UInt64"), (8, 8, "d", "Swift.Double")])]
+    let (function, index) = try awaitedFPConventionFixture("Calls.produce() async -> Calls.Mixed")
+    let convention = try #require(Disassembler.asyncConvention(for: function, base: nil, index: index, fieldMaps: maps))
+    guard case .asyncFunclet(_, let seeds) = convention else { Issue.record("Expected await-return convention"); return }
+    #expect(seeds["x0"] == .unary(.resultField("n"), .awaitResult(1)))
+    #expect(seeds["v0"] == .unary(.floatResult(bits: 64, upperZero: true), .unary(.resultField("d"), .awaitResult(1))))
+    #expect(seeds["x1"] == nil && seeds["v1"] == nil)
+}
+
 @Test func awaitedFPWordCopiesKeepLowBitsWithoutInventingWiderValues() throws {
     let engine = try #require(CapstoneEngine())
     func trace(_ move: UInt32, seed: AbstractValue) -> (AbstractValue?, AbstractValue?) {

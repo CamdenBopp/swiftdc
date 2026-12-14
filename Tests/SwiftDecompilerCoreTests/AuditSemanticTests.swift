@@ -16,7 +16,7 @@ import Testing
             try #require(!matching.isEmpty)
             for text in [matching.map { $0.renderPseudo() }.joined(separator: "\n"), matching.map { $0.renderStructured() }.joined(separator: "\n")] {
                 #expect(text.contains(path.contains("Await") ? "await indirect_call(" : "indirect_jump("), Comment(rawValue: text))
-                #expect(!text.contains("leaf / pure computation"), Comment(rawValue: text))
+                #expect(!text.contains("no statement recovered"), Comment(rawValue: text))
                 if name == "choose_and_apply" {
                     #expect(text.components(separatedBy: "choose(").count == 2, Comment(rawValue: text))
                     // The jump goes through choose's one result: inline when
@@ -36,10 +36,16 @@ import Testing
 func structuredLoops(_ text: String) -> [(header: String, body: [String], after: String?)] {
     let lines = text.components(separatedBy: "\n")
     var loops: [(String, [String], String?)] = []
-    for (index, line) in lines.enumerated() where line.trimmingCharacters(in: .whitespaces).hasPrefix("while (") {
+    for (index, line) in lines.enumerated() {
+        let opening = line.trimmingCharacters(in: .whitespaces)
+        // A loop tested at the bottom closes on its test: `} while (…)`.
+        let testedAtBottom = opening == "do {"
+        guard opening.hasPrefix("while (") || testedAtBottom else { continue }
         let indent = line.prefix { $0 == " " }.count
         guard let close = lines[(index + 1)...].firstIndex(where: {
-            $0.prefix { $0 == " " }.count == indent && $0.trimmingCharacters(in: .whitespaces) == "}"
+            let closing = $0.trimmingCharacters(in: .whitespaces)
+            return $0.prefix { $0 == " " }.count == indent
+                && (testedAtBottom ? closing.hasPrefix("} while (") : closing == "}")
         }) else { continue }
         loops.append((line, Array(lines[(index + 1)..<close]), close + 1 < lines.count ? lines[close + 1] : nil))
     }
@@ -153,7 +159,7 @@ func structuredLoops(_ text: String) -> [(header: String, body: [String], after:
 /// self dispatch to the getter was named after the type: `self.Int()`.
 @Test func anAccessorCallNamesItsPropertyNotItsTypeIfPresent() async throws {
     #expect(DisassembledFunction.strippedCallee("M.Box.value.getter : Swift.Int") == "M.Box.value.getter")
-    #expect(DisassembledFunction.selfDispatchCall("M.Box.value.getter : Swift.Int") == "self.value.getter")
+    #expect(DisassembledFunction.selfDispatchCall("M.Box.value.getter : Swift.Int", typeOfSelf: false) == "self.value.getter")
     #expect(DisassembledFunction.strippedCallee("M.f(Swift.Int) -> Swift.Int") == "M.f")
     #expect(DisassembledFunction.strippedCallee("M.P.a.modify : Swift.Int with unmangled suffix \".resume.0\"")
         == "M.P.a.modify with unmangled suffix \".resume.0\"")
@@ -237,7 +243,11 @@ func structuredLoops(_ text: String) -> [(header: String, body: [String], after:
     }
     let text = functions.map { $0.renderStructured() }.joined(separator: "\n")
     #expect(text.contains("await TypedThrowsAwait.codeAsync(?)"), Comment(rawValue: text))
-    #expect(!text.contains("awaited1"), Comment(rawValue: text))
+    // The await itself is named since sprint E09-a: the resume opens on
+    // the x20 test. Both outcomes then hop, and nothing after the hop
+    // may read the name.
+    #expect(text.components(separatedBy: "awaited1").count == 2, Comment(rawValue: text))
+    #expect(text.contains("TypedThrowsAwait.onError(?)"), Comment(rawValue: text))
 }
 
 /// The control: plain `throws` returns its error in x20, so x0 at the

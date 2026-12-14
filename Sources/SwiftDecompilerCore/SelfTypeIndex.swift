@@ -80,7 +80,7 @@ public struct SelfTypeIndex: Sendable {
         var shared: Set<UInt64> = []
         for type in UnrecordedTypes.all(in: machO) {
             guard case .class(let model) = type,
-                  let typeName = try? model.descriptor.name(in: machO)
+                  let typeName = try? model.descriptor.name(in: MachOContext(machO))
             else { continue }
 
             for (slot, method) in model.methodDescriptors.enumerated() {
@@ -88,7 +88,8 @@ public struct SelfTypeIndex: Sendable {
                 let relative = Int(method.layout.implementation.relativeOffset)
                 // A null relative pointer means the slot has no implementation
                 // in this image (a resilient or externally-defined method).
-                guard relative != 0,
+                // A kind the descriptor's flags do not spell is not named.
+                guard relative != 0, let kind = method.layout.flags.kind,
                       let target = machO.relativeAddress(fromOffset: fieldOffset, displacement: relative),
                       let address = implementations.code(at: target, isData: method.layout.flags.isData)
                 else { continue }
@@ -100,7 +101,7 @@ public struct SelfTypeIndex: Sendable {
 
                 bindings[address] = SelfBinding(
                     selfTypeName: typeName,
-                    kind: Self.describe(method.layout.flags.kind),
+                    kind: Self.describe(kind),
                     isInstance: method.layout.flags.isInstance,
                     source: .vtableSlot(type: typeName, slot: slot)
                 )

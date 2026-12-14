@@ -21,8 +21,49 @@ public extension DisassembledFunction {
         }
     }
 
+    /// A block that ends in a conditional branch with exactly two places
+    /// to go: the only kind whose one edge can be printed as an `if`. A
+    /// jump table's case, or a branch to the instruction after it, is not.
+    static func isTwoWayTest(_ block: BasicBlock) -> Bool {
+        block.instructions.last?.controlFlow == .conditionalBranch && block.switchCases == nil
+            && block.successors.count == 2 && Set(block.successors).count == 2
+    }
+
+    /// The block `splittingErrorEdges` makes: one synthetic instruction
+    /// that throws, at an address no arm64 instruction has.
+    static func isErrorEdgeSink(_ block: BasicBlock) -> Bool {
+        guard block.startAddress & 3 == 1, block.instructions.count == 1, block.successors.isEmpty,
+              case .throw? = block.instructions[0].exit
+        else { return false }
+        return true
+    }
+
+    /// A test's error edge into an exit other paths share (`facts
+    /// .errorEdge`) gets a block of its own that only throws, so the
+    /// structure reads `if (error != nil) { throw ? }` and the shared exit
+    /// is the return of the paths that are left. The block's address is
+    /// the test's plus one, which no instruction has.
+    static func splittingErrorEdges(_ blocks: [BasicBlock]) -> [BasicBlock] {
+        var result: [BasicBlock] = []
+        for block in blocks {
+            guard let test = block.instructions.last, let target = test.facts.errorEdge,
+                  isTwoWayTest(block), block.successors.contains(target)
+            else { result.append(block); continue }
+            let sink = test.address &+ 1
+            result.append(BasicBlock(startAddress: block.startAddress, instructions: block.instructions,
+                                     successors: block.successors.map { $0 == target ? sink : $0 },
+                                     switchCases: block.switchCases))
+            result.append(BasicBlock(
+                startAddress: sink,
+                instructions: [Instruction(address: sink, text: "ret", controlFlow: .return,
+                                           facts: Instruction.Facts(exit: .throw("?")))],
+                successors: []))
+        }
+        return result
+    }
+
     private func renderStructuredBody(maxStructuringDepth: Int) -> String {
-        let blocks = basicBlocks(consumer: "structured-renderer")
+        let blocks = Self.splittingErrorEdges(basicBlocks(consumer: "structured-renderer"))
         guard blocks.count > 1 else { return Probe.muted { renderPseudo() } }
 
         let depth = maxStructuringDepth > 0 ? maxStructuringDepth : ControlFlowStructure.defaultMaxDepth
@@ -33,16 +74,22 @@ public extension DisassembledFunction {
             // cannot throw, but it still threads x21 under the convention of
             // the throwing function it specializes.
             threadsSwiftError: Self.splitSignature(analysisDisplayName)?.isThrowing ?? false,
+            // A key path index operator's mangling prints no signature,
+            // but it returns a Bool or an Int: an exit the enrichment did
+            // not classify (a tail call whose result is the result)
+            // returns what was not recovered, never nothing.
             returnsValue: callerProvenResult || Self.signatureReturnsValue(
                 displayName: analysisDisplayName, objcSignature: objcMethod?.signature
-            ),
-            isAsync: asyncFunclet != nil || Self.splitSignature(analysisDisplayName)?.isAsync == true
+            ) || Disassembler.keyPathOperatorReturnsAValue(analysisDisplayName),
+            signatureKnown: Self.signatureKnown(displayName: analysisDisplayName, objcSignature: objcMethod?.signature),
+            isAsync: asyncFunclet != nil || Self.splitSignature(analysisDisplayName)?.isAsync == true,
+            isCoroutineRamp: Disassembler.isCoroutineRamp(self)
         )
         let header = "\(displayName) {"
         // The ObjC signature and the async-chain line share one header slot: at
         // most one applies (an ObjC IMP is never an async funclet).
         let objcLine = objcMethod.map { "    // \($0.signature)" }
-            ?? asyncHeaderLine().map { "    \($0)" }
+            ?? { $0.isEmpty ? nil : $0.map { "    \($0)" }.joined(separator: "\n") }(headerNoteLines())
 
         // The structurer recurses with the CFG's nesting depth, and each frame is
         // large; a deeply nested CFG (a giant switch → a long if-else-if cascade)
@@ -53,6 +100,13 @@ public extension DisassembledFunction {
         ControlFlowStructure.onLargeStack {
             result.lines = cfg.renderLines(header: header, objcLine: objcLine)
         }
+        if result.lines.first == header {
+            result.lines.insert(contentsOf: foldedSymbolNote(indent: "    "), at: 1)
+        }
+        let entryBindings = (instructions.first?.facts.entrySnapshotBindings ?? []).filter { binding in
+            result.lines.contains { Self.readsWord(binding.name, in: $0) }
+        }
+        result.lines.insert(contentsOf: entryBindings.map { "    \($0.statement)" }, at: 1)
         if let fallThroughNote, result.lines.last == "}" {
             result.lines.insert("    \(fallThroughNote)", at: result.lines.count - 1)
         }
@@ -100,6 +154,12 @@ public extension DisassembledFunction {
         // must not be mistaken for this form.
         if let range = displayName.range(of: ".getter : ") {
             return !displayName[range.upperBound...].trimmingCharacters(in: .whitespaces).isEmpty
+        }
+        // A local variable's getter, `getter of name #1 : Type in
+        // <function>`: it returns the variable's value, whatever the
+        // enclosing function after ` in ` returns.
+        if displayName.hasPrefix("getter of "), Self.topLevelRange(of: " : ", in: displayName) != nil {
+            return true
         }
 
         return false
@@ -154,9 +214,15 @@ struct ControlFlowStructure {
     /// difference between `return` (void, or unknown) and `return ?` (a value we
     /// could not recover). Default false: unknown declines.
     let returnsValue: Bool
+    /// Whether the function has a signature at all. Without one, nothing
+    /// says it returns no value. Default true: the bare `return` stands.
+    let signatureKnown: Bool
     /// The function is async (its signature, or a recovered funclet): a tail
     /// call there passes a continuation, so it is not proven a return.
     let isAsync: Bool
+    /// The function is a `yield_once` accessor's ramp: each of its exits
+    /// yields, and none completes the accessor.
+    let isCoroutineRamp: Bool
 
     let blocks: [BasicBlock]
     let exit: Int
@@ -173,9 +239,11 @@ struct ControlFlowStructure {
     /// have written before the block starts. Empty unless ObjC arguments.
     private let argumentsWrittenBefore: [Set<String>]
 
-    init(blocks: [BasicBlock], objectiveCArguments: Bool = false, maxDepth: Int = ControlFlowStructure.defaultMaxDepth, isThrowing: Bool = false, threadsSwiftError: Bool? = nil, returnsValue: Bool = false, isAsync: Bool = false) {
+    init(blocks: [BasicBlock], objectiveCArguments: Bool = false, maxDepth: Int = ControlFlowStructure.defaultMaxDepth, isThrowing: Bool = false, threadsSwiftError: Bool? = nil, returnsValue: Bool = false, signatureKnown: Bool = true, isAsync: Bool = false, isCoroutineRamp: Bool = false) {
         self.returnsValue = returnsValue
+        self.signatureKnown = signatureKnown
         self.isAsync = isAsync
+        self.isCoroutineRamp = isCoroutineRamp
         self.blocks = blocks
         self.exit = blocks.count
         self.objectiveCArguments = objectiveCArguments
@@ -251,7 +319,10 @@ struct ControlFlowStructure {
             var work: [Int] = []
             if u != h { body.insert(u); work.append(u) }
             while let n = work.popLast() {
-                for p in fullPredecessors[n] where !body.contains(p) { body.insert(p); work.append(p) }
+                // A predecessor the entry DFS never reaches is detached code,
+                // not part of this reachable loop. Pulling it into a rotated
+                // body can execute it after the body's continue is removed.
+                for p in fullPredecessors[n] where color[p] != 0 && !body.contains(p) { body.insert(p); work.append(p) }
             }
             bodies[h, default: [h]].formUnion(body)
         }
@@ -265,6 +336,15 @@ struct ControlFlowStructure {
         }
         var loops: [Int: LoopInfo] = [:]
         for (header, body) in bodies {
+            // A DFS back-edge is not necessarily a natural loop: an
+            // irreducible cycle can enter below its proposed header. If the
+            // predecessor walk reaches the function entry without crossing
+            // that header, the header does not dominate its latch. Folding
+            // it can put the caller's join inside the loop body, so reaching
+            // that join repeats the header instead of running the join.
+            // Keep explicit edges for this cycle; an enclosing natural loop
+            // may still fold independently.
+            guard header == 0 || !body.contains(0) else { continue }
             var exits = Set<Int>()
             for n in body {
                 for s in forward[n] where !body.contains(s) && !isSinkTail(s) { exits.insert(s) }
@@ -407,8 +487,11 @@ struct ControlFlowStructure {
     /// into `while (i < n) { … }`. Returns nil (keep `while (true)`) for anything
     /// not provably this shape: a header that does real work, a multi-exit or
     /// mid-body exit, a `do/while` (exit at the back-edge), etc.
-    private func whileCondition(header: Int, info: LoopInfo) -> (text: String, bodyStart: Int, exit: Int)? {
+    private func whileCondition(header: Int, info: LoopInfo) -> (text: String, bodyStart: Int, exit: Int, consumed: Set<UInt64>)? {
         let block = blocks[header]
+        // Two distinct switch targets still require selecting a case, not
+        // testing the indirect branch's assembly text as a Boolean.
+        guard DisassembledFunction.isTwoWayTest(block) else { return nil }
         let succs = block.successors.compactMap { index(of: $0) }
         guard succs.count == 2 else { return nil }
         // Rotation lifts the header test into the `while`, which presumes a single
@@ -418,11 +501,13 @@ struct ControlFlowStructure {
         guard branch.text != "?" else { return nil }
         // The header must carry the loop test only: a statement that must run each
         // iteration would be lost by moving the test into the `while`.
+        // A block that branches back to itself keeps its statements: they
+        // render inside the `do`, ahead of the test.
         let hasStatement = block.instructions.contains { insn in
             !branch.consumed.contains(insn.address)
                 && DisassembledFunction.pseudoStatement(of: insn, hideRuntime: true) != nil
         }
-        guard !hasStatement else { return nil }
+        guard !hasStatement || succs.contains(header) else { return nil }
         // Exactly one successor continues the loop (in the body); the other leaves.
         let takenInBody = info.body.contains(succs[0])
         let fallInBody = info.body.contains(succs[1])
@@ -438,10 +523,23 @@ struct ControlFlowStructure {
                 || (isTrivialTail(exitSucc) && (info.exit == nil || info.exit == exitSucc))
         else { return nil }
         let bodyStart = takenInBody ? succs[0] : succs[1]
+        // A block that branches back to itself is tested at the bottom: its
+        // work runs before the test, every time, the first included. Lifted
+        // into a `while`, `subs x0, x0, #1; b.hi` (run again while the old
+        // count was above one) read `while (i >ᵁ 1) { i -= 1 }`, one pass
+        // short of the three that a count of three makes. The caller
+        // renders it `do { … } while (…)`.
+        // A named step (`i -= 1`) is written for the value the test read,
+        // so it belongs after the test and before the next pass, a place
+        // `do { … } while (…)` does not have: that loop keeps its test
+        // inside a `while (true)`.
+        if bodyStart == header {
+            guard Self.bakedLoopUpdate(block.instructions.last).isEmpty else { return nil }
+        }
         // `succs[0]` is the branch-taken target. If taking the branch stays in the
         // loop, that condition keeps it running; otherwise invert the exit test.
         let text = takenInBody ? branch.text : Self.inverted(branch.text)
-        return (text, bodyStart, exitSucc)
+        return (text, bodyStart, exitSucc, branch.consumed)
     }
 
     func emit(from start: Int, until stop: Int, indent: Int, visited: inout Set<Int>, gotoTargets: inout Set<Int>, loop: LoopContext?, depth: Int) -> [String] {
@@ -485,7 +583,11 @@ struct ControlFlowStructure {
             // Enter a foldable loop. A header that is purely a single loop-exit
             // test rotates into `while (cond) { … }`; anything else stays
             // `while (true) { … }` with the test inside.
-            if let info = loops[current], loop?.header != current {
+            // A nonrotated wrapper recursively emits this same header. At
+            // the depth boundary that call would defer it without visiting
+            // it, then the drain would define the wrapper's label again.
+            // Emit the block's explicit edges instead at that boundary.
+            if let info = loops[current], loop?.header != current, depth < maxDepth {
                 if gotoTargets.contains(current) { lines.append("\(pad)loc_\(hex(blocks[current].startAddress)):") }
                 for declaration in Self.bakedLoopInitialization(blocks[current].instructions.last) {
                     lines.append("\(pad)\(declaration)")
@@ -503,7 +605,19 @@ struct ControlFlowStructure {
                     context.breakLandsElsewhere = true
                 }
                 if stop != exit, !info.body.contains(stop) { context.leavesAt = stop }
-                if let rotated = whileCondition(header: current, info: info) {
+                if let rotated = whileCondition(header: current, info: info), rotated.bodyStart == current {
+                    // The whole loop is this one block: its statements, then
+                    // the test that runs it again.
+                    visited.insert(current)
+                    lines.append("\(pad)do {")
+                    for insn in blocks[current].instructions where !rotated.consumed.contains(insn.address) {
+                        guard let statement = DisassembledFunction.pseudoStatement(of: insn, hideRuntime: true)
+                        else { continue }
+                        lines += statement.components(separatedBy: "\n").map { "\(pad)    \($0)" }
+                    }
+                    lines.append("\(pad)} while (\(rotated.text))")
+                    current = rotated.exit
+                } else if let rotated = whileCondition(header: current, info: info) {
                     visited.insert(current)   // header consumed as the loop condition
                     lines.append("\(pad)while (\(rotated.text)) {")
                     var body = emit(from: rotated.bodyStart, until: stop, indent: indent + 1, visited: &visited, gotoTargets: &gotoTargets, loop: context, depth: depth + 1)
@@ -514,6 +628,13 @@ struct ControlFlowStructure {
                     lines += drainBodyInsideLoop(info: info, context: context, stop: stop, indent: indent, visited: &visited, gotoTargets: &gotoTargets, depth: depth)
                     lines.append("\(pad)}")
                     current = rotated.exit   // resume at the loop's exit successor
+                    // A rotated while's false path reaches this stop without
+                    // edge() or the top-of-walk exit check. It must still leave
+                    // the enclosing loop rather than run its next iteration.
+                    if current == stop, let loop, loop.exitNode == stop {
+                        lines.append(loopExitStatement(to: stop, loop: loop, pad: pad, gotoTargets: &gotoTargets))
+                        break
+                    }
                 } else {
                     lines.append("\(pad)while (true) {")
                     lines += emit(from: current, until: stop, indent: indent + 1, visited: &visited, gotoTargets: &gotoTargets, loop: context, depth: depth + 1)
@@ -555,7 +676,7 @@ struct ControlFlowStructure {
                     // An exit's statement, or a throw after this one, ends
                     // the path: `pseudoStatement` renders either ahead of
                     // anything else on the instruction.
-                    emittedReturn = emittedReturn || insn.exit != nil || insn.thenThrows
+                    emittedReturn = emittedReturn || insn.exit != nil || insn.thenThrows || insn.yields
                 }
             }
             if isReturn(block) {
@@ -596,9 +717,10 @@ struct ControlFlowStructure {
                 for target in order {
                     guard let arm = index(of: target), let caseLabels = labels[target] else { continue }
                     lines.append("\(pad)case \(caseLabels.map(String.init).joined(separator: ", ")):")
-                    let body = arm == merge
-                        ? []
-                        : edge(from: current, to: arm, until: merge, indent: indent + 1, visited: &visited, gotoTargets: &gotoTargets, loop: caseLoop, depth: depth + 1)
+                    // A join edge can also leave the enclosing loop. Let
+                    // edge spell that transfer before dropping an ordinary
+                    // empty arm; a bare break here exits only the switch.
+                    let body = edge(from: current, to: arm, until: merge, indent: indent + 1, visited: &visited, gotoTargets: &gotoTargets, loop: caseLoop, depth: depth + 1)
                     lines += body.isEmpty ? ["\(pad)    break"] : body
                 }
                 lines.append("\(pad)}")
@@ -648,6 +770,11 @@ struct ControlFlowStructure {
                 }
                 lastArms = (thenLines, elseLines)
                 if merge == exit { break }
+                // Both arms left: nothing reaches the loop's exit from here,
+                // and the `break` written for it followed `continue` and
+                // `break` arms.
+                if let loop, merge == loop.exitNode,
+                   [thenLines, elseLines].allSatisfy(Self.endsInTransfer) { break }
                 if let loop, loop.boundsBody, !loop.body.contains(merge),
                    !isTrivialTail(merge) {
                     gotoTargets.insert(merge)
@@ -737,7 +864,8 @@ struct ControlFlowStructure {
                 // async function, the proven return to the continuation.
                 return isAsync ? valuelessReturn : Self.noFallThrough
             }
-            return isAsync ? Self.noFallThrough : valuelessReturn
+            if isAsync { return Self.noFallThrough }
+            return exitAfterTailCall(block)
         case .call?, .sequential?:
             return Self.noFallThrough
         case .conditionalBranch?, .return?, nil:
@@ -826,9 +954,6 @@ struct ControlFlowStructure {
 
     // MARK: - Conditions
 
-    /// If the block's terminator is a Swift error check — a branch on the error
-    /// register x21 against zero (`cbnz x21`, `cbz x21`, or `cmp x21, #0; b.ne/eq`)
-    /// — return `error != nil` / `error == nil`. Nil when it is not that shape.
     /// Does any instruction zero x21 (`mov x21, #0` / `mov x21, xzr`)? The
     /// swifterror setup before a throwing call.
     static func clearsSwiftErrorRegister(_ blocks: [BasicBlock]) -> Bool {
@@ -874,25 +999,6 @@ struct ControlFlowStructure {
         return false
     }
 
-    private func swiftErrorCondition(of block: BasicBlock) -> String? {
-        guard let terminator = block.instructions.last else { return nil }
-        let (mnemonic, operands) = Self.decode(terminator.text)
-        let firstReg = operands.first.flatMap(Self.canonicalRegister)
-        if mnemonic == "cbnz", firstReg == "x21" { return "error != nil" }
-        if mnemonic == "cbz", firstReg == "x21" { return "error == nil" }
-        guard mnemonic == "b.ne" || mnemonic == "b.eq" else { return nil }
-        let notEqual = mnemonic == "b.ne"
-        // The nearest preceding flag-setting compare must test x21 against zero.
-        for index in stride(from: block.instructions.count - 2, through: 0, by: -1) {
-            let (m, ops) = Self.decode(block.instructions[index].text)
-            guard ["cmp", "subs", "cmn"].contains(m), !ops.isEmpty else { continue }
-            let testsX21 = ops.contains { Self.canonicalRegister($0) == "x21" }
-            let versusZero = ops.contains { $0 == "xzr" || $0 == "wzr" || Self.cleanImmediate($0) == "0" }
-            return (testsX21 && versusZero) ? (notEqual ? "error != nil" : "error == nil") : nil
-        }
-        return nil
-    }
-
     /// Reconstruct a readable branch condition from the block's terminator,
     /// back-substituting compared registers through the block (`w8` →
     /// `(w1 & 0xff)`) so the condition reflects what's actually tested.
@@ -901,7 +1007,35 @@ struct ControlFlowStructure {
     /// inlined into it — a `bool`-returning `[recv isSomething]` that only feeds
     /// the branch — so the caller can drop those from the straight-line body
     /// rather than print the send twice.
+    ///
+    /// A call is consumed only when the condition text shows it. Resolving
+    /// an operand inlines its call before the compare is checked, and a
+    /// compare that then declines (`adds x1, x0, x20; b.vs`, an overflow
+    /// test, renders `?`) dropped the call from the body and showed it
+    /// nowhere: frames2.c's `big_args` under -fsanitize=undefined lost
+    /// `use(a)` entirely.
     func condition(of block: BasicBlock) -> (text: String, consumed: Set<UInt64>) {
+        let raw = unfilteredCondition(of: block)
+        guard !raw.consumed.isEmpty else { return raw }
+        // Calls that spell the same text are kept together or not at all:
+        // with fewer copies in the text than calls, which one it shows is
+        // unknown.
+        var byExpression: [String: [UInt64]] = [:]
+        for address in raw.consumed {
+            guard let call = block.instructions.first(where: { $0.address == address }),
+                  let expression = Self.callValueExpression(call)
+            else { continue }
+            byExpression[expression, default: []].append(address)
+        }
+        var kept = Set<UInt64>()
+        for (expression, calls) in byExpression
+        where raw.text.components(separatedBy: expression).count - 1 >= calls.count {
+            kept.formUnion(calls)
+        }
+        return (raw.text, kept)
+    }
+
+    private func unfilteredCondition(of block: BasicBlock) -> (text: String, consumed: Set<UInt64>) {
         var consumed: Set<UInt64> = []
         guard let terminator = block.instructions.last else { return ("?", consumed) }
         // Prefer the value tracer's reconstructed comparison when the enrichment
@@ -911,13 +1045,6 @@ struct ControlFlowStructure {
         // to the text path, which inlines them more readably.
         if let baked = Self.bakedCondition(terminator) {
             return (baked, consumed)
-        }
-        // A test of the Swift error register (x21) against zero is an error check:
-        // `x21 != 0` means a call threw. Name it (`error != nil`) instead of a raw
-        // register — the compiler back-substitution below would otherwise mistake
-        // the pre-call `mov x21, #0` for the tested value.
-        if usesSwiftError, let errorCondition = swiftErrorCondition(of: block) {
-            return (errorCondition, consumed)
         }
         let (mnemonic, operands) = Self.decode(terminator.text)
         let last = block.instructions.count - 1
@@ -941,14 +1068,19 @@ struct ControlFlowStructure {
         func isProvenBoolean(_ value: String, operand: String, before: Int) -> Bool {
             value.hasPrefix("!") || isBooleanSource(operand, before: before, in: block)
         }
+        // The tracer's value for the tested register, where it has one
+        // (`Facts.zeroTestOperand`): it follows a copy across a call and
+        // through arithmetic, where the back-substitution stops at a
+        // register.
+        func named(_ value: String) -> String { terminator.facts.zeroTestOperand ?? value }
         switch mnemonic {
         case "cbz":
             let operand = operands.first ?? "?"
-            let value = resolve(operand, before: last, in: block, consumed: &consumed, width: .belowSignedWord)
+            let value = named(resolve(operand, before: last, in: block, consumed: &consumed, width: .belowSignedWord))
             return (isBoolean(value, operand: operand, before: last) ? "!\(value)" : "\(value) == 0", consumed)
         case "cbnz":
             let operand = operands.first ?? "?"
-            let value = resolve(operand, before: last, in: block, consumed: &consumed, width: .belowSignedWord)
+            let value = named(resolve(operand, before: last, in: block, consumed: &consumed, width: .belowSignedWord))
             return (isBoolean(value, operand: operand, before: last) ? value : "\(value) != 0", consumed)
         case "tbz":
             let operand = operands.first ?? "?"
@@ -1259,15 +1391,17 @@ struct ControlFlowStructure {
                let number = Int(register.dropFirst()), number <= 17 {
                 if register == "x0" {
                     if case .selfInitialization? = instruction.statement { return "self" }
+                    // A one-field struct result: x0 is the field of it.
+                    let field = instruction.facts.resultField.map { ".\($0)" } ?? ""
                     // A result bound because it has several uses is tested by
                     // its name; inlining the call would show it run again.
-                    if let binding = instruction.binding { return binding.name }
+                    if let binding = instruction.binding { return binding.name + field }
                     // The branch tests the value this call returned. Inline the
                     // send so the condition reads as source (`[x isKindOfClass:…]`),
                     // and record the call so the body drops its now-dead statement.
                     if let send = Self.callValueExpression(instruction) {
                         consumed.insert(instruction.address)
-                        return send
+                        return send + field
                     }
                     // ARC identity wrappers (objc_retain / …AutoreleasedReturnValue)
                     // return x0 unchanged, so the real producer is one call back —
@@ -1276,8 +1410,15 @@ struct ControlFlowStructure {
                        instruction.facts.arcIdentityContract, DisassembledFunction.returnsItsArgument(callee) {
                         continue
                     }
+                    return token
                 }
-                return token
+                // Another register a call wrote holds what the callee left
+                // there (a second result word, a metadata accessor's state)
+                // or nothing. Its name reads as the value the function was
+                // handed: `if (x1 >ᵁ 0x3f)` after a hidden `type metadata
+                // accessor` tested the state it returned, and two such
+                // tests of two calls printed alike.
+                return "?"
             }
             // A callee that may throw returns its error in x21 (Swift's
             // swifterror), so no definition before the call is the value tested
@@ -1422,7 +1563,8 @@ struct ControlFlowStructure {
             || DisassembledFunction.isGenericPlumbingCallee(insn) { return nil }
         let arguments = DisassembledFunction.strippingGenericPlumbing(rawArguments)
         if let send = DisassembledFunction.MessageSend(
-            callee: callee, arguments: arguments, takesCommand: !insn.isDirectObjCMethod) {
+            callee: callee, arguments: arguments, takesCommand: !insn.isDirectObjCMethod,
+            provesSuper: insn.facts.provesObjCSuperSend) {
             return send.rendered
         }
         if let idiom = DisassembledFunction.objcRuntimeIdiom(callee: callee, arguments: arguments) {
@@ -1431,7 +1573,7 @@ struct ControlFlowStructure {
         // A Swift receiver arrives in x20, not the argument registers, so show it
         // explicitly the way the statement form does rather than dropping it.
         let parts = insn.callSelf.map { ["self: \($0)"] + arguments } ?? arguments
-        return "\(DisassembledFunction.strippedCallee(callee))(\(parts.joined(separator: ", ")))"
+        return "\(insn.facts.calleeRole ?? "")\(DisassembledFunction.strippedCallee(callee, closureOwner: insn.facts.closureOwner))(\(parts.joined(separator: ", ")))"
     }
 
     /// Whether a rendered value is a bound call result's name (`r0`): a call
@@ -1847,11 +1989,24 @@ struct ControlFlowStructure {
         guard forwardSuccessors[node].isEmpty, backSuccessors[node].isEmpty,
               let last = blocks[node].instructions.last
         else { return false }
+        // The throw an error edge was split into is one statement with no
+        // effect and no address of its own: printed wherever it is reached,
+        // never under a label.
+        if DisassembledFunction.isErrorEdgeSink(blocks[node]) { return true }
+        // A return that only names the result registers written says the
+        // same on every path that reaches it, and has no effect.
         let hasStatements = blocks[node].instructions.contains {
-            !$0.isTrap && DisassembledFunction.pseudoStatement(of: $0, hideRuntime: true) != nil
+            !$0.isTrap && !Self.namesWrittenRegisters($0)
+                && DisassembledFunction.pseudoStatement(of: $0, hideRuntime: true) != nil
         }
         guard !hasStatements else { return false }
         return last.controlFlow == .return || Self.isTrap(last)
+    }
+
+    /// Whether an instruction's exit is `return // x0 = ?`: the result
+    /// registers written, and no value.
+    static func namesWrittenRegisters(_ insn: Instruction) -> Bool {
+        if case .unprovenRegisters? = insn.exit { true } else { false }
     }
 
     private static func isTrap(_ insn: Instruction) -> Bool {
@@ -1968,9 +2123,41 @@ struct ControlFlowStructure {
     }
 
     private func tailStatement(_ block: BasicBlock) -> String {
+        if DisassembledFunction.isErrorEdgeSink(block), let exit = block.instructions.first?.exit { return exit.statement }
+        if let last = block.instructions.last, Self.namesWrittenRegisters(last), let exit = last.exit { return exit.statement }
         if let last = block.instructions.last, Self.isTrap(last) { return "trap()" }
         return valuelessReturn
     }
+
+    /// The exit after a tail call in a function with no signature. The
+    /// function returns whatever its callee leaves in x0, and nothing here
+    /// says whether that is a value: `ext(…)` then a bare `return` read
+    /// as returning nothing where the source was `return ext(9)`.
+    static let tailCallReturn = "return // x0 = ?"
+
+    /// Whether a tail call of `callee` may leave the caller's result in
+    /// x0. An SDK prototype answers: `strlen` does, `free` does not. With
+    /// no prototype, a C callee of no known arity is declared nowhere, so
+    /// nothing says it returns nothing. A runtime entry point, a Swift
+    /// function and an outlined helper each have their own contract.
+    static func resultMayBeAValue(_ callee: String) -> Bool {
+        if let declared = SDKCPrototypes.entry(callee)?.first { return declared != "v" }
+        return Disassembler.isUndeclaredCSymbol(callee) && DisassembledFunction.knownCArity(of: callee) == nil
+    }
+
+    /// What follows a tail call that ends a path. Only the bare `return`
+    /// changes: a ramp's yield, a throwing function's exit and `return ?`
+    /// already say what they do not know.
+    private func exitAfterTailCall(_ block: BasicBlock) -> String {
+        let exit = valuelessReturn
+        guard exit == "return", !signatureKnown, let last = block.instructions.last,
+              let callee = DisassembledFunction.calleeName(of: last), Self.resultMayBeAValue(callee),
+              // A call the view hides has no line for the exit to follow.
+              DisassembledFunction.pseudoStatement(of: last, hideRuntime: true) != nil
+        else { return exit }
+        return Self.tailCallReturn
+    }
+
 
     /// How to render a `ret` whose value was not recovered.
     ///
@@ -1992,6 +2179,8 @@ struct ControlFlowStructure {
     ///   does not throw keeps the bare form. Its exits are returns; whether
     ///   one carries a value is not proven here.
     private var valuelessReturn: String {
+        // A ramp's exit is a yield of what it did not prove, never the end.
+        if isCoroutineRamp { return "yield ?" }
         if isThrowing { return DisassembledFunction.unresolvedSwiftExitStatement }
         return returnsValue && !usesSwiftError ? "return ?" : "return"
     }

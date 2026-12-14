@@ -61,6 +61,9 @@ extension ProbeEvent {
 }
 
 extension ProbeEvent {
+    static let asyncDescriptorHandoff = ProbeEvent("async.descriptor-handoff", .async, .claim,
+        "A linked descriptor supplied the task allocator size operand and agrees with the direct context handoff.")
+
     // MARK: values (outlined fragments)
     static let outlinedFragmentInlined = ProbeEvent(
         "values.outlined-inlined", .values, .decision,
@@ -74,7 +77,7 @@ extension ProbeEvent {
     // MARK: abi
     static let argumentLayout = ProbeEvent(
         "abi.argument-layout", .abi, .decision,
-        "How a call site's arguments were laid out: strategy is swift-signature, swift-leading, no-parameters, c-arity, c-declaration, c-format, c-format-unread, objc-format, objc-signature, objc-signature-disputed, objc-maybe-nonpositional, objc-variadic, body-reads, will-throw, witness-unplaced, unproven-arity or positional.")
+        "How a call site's arguments were laid out: strategy is swift-signature, swift-leading, no-parameters, float-getter-self, integer-getter-self, metadata-accessor-request, extension-formals, extension-value-bound, extension-float-receiver, c-arity, c-declaration, c-format, c-format-unread, objc-format, objc-signature, objc-signature-disputed, objc-maybe-nonpositional, objc-variadic, body-reads, body-floor, will-throw, witness-unplaced, unproven-arity or positional.")
 }
 
 extension ProbeEvent {

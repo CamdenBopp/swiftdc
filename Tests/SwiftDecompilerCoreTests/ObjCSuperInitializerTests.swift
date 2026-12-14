@@ -53,7 +53,11 @@ func superMessagesOnlyAdoptAProvenReplacementReceiverIfPresent(path: String) asy
     #expect(assignments(opaque).isEmpty)
     for text in [opaque.renderStructured(), opaque.renderPseudo()] {
         #expect(text.contains("[super initDecorative]"), Comment(rawValue: text))
-        #expect(text.contains("[super description]"), Comment(rawValue: text))
+        // The later pair's receiver word is not proven self (above), so
+        // that send is no proven `super` send: it stays the runtime call.
+        #expect(text.contains("objc_msgSendSuper2("), Comment(rawValue: text))
+        #expect(text.contains("@selector(description)"), Comment(rawValue: text))
+        #expect(!text.contains("[super description]"), Comment(rawValue: text))
     }
     let opaqueTrace = ValueTracer().analyze(opaque, entry: .objectiveCInitializer(argumentCount: 1))
     let opaqueSends = opaque.instructions.filter {
@@ -318,7 +322,7 @@ func superMessagesOnlyAdoptAProvenReplacementReceiverIfPresent(path: String) asy
         ("opaque consumer of forgotten super header", true, (13, 0x94000040), true, false),
         ("known no-stack call", true, (13, 0x94000040), true, true),
         ("implicit retain of original x21", true, (13, 0x94000040), true, false),
-        ("unknown base can read escaped header", true, (13, 0xf9400128), true, false), // ldr x8,[x9]
+        ("unknown base cannot read an unescaped header", true, (13, 0xf9400128), true, true), // ldr x8,[x9]
         ("one branch publishes a frame address", true, nil, true, false),
         ("external store publishes a frame address", true, nil, true, false),
         ("swpal publishes a frame address", true, nil, true, false),

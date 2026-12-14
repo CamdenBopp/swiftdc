@@ -36,3 +36,16 @@ public func middleBell(_ x: Int, _ y: Int) -> String { "x=\(x) \u{7} y=\(y)" }
 public func accented(_ x: Int) -> String { "café \(x)" }
 public func longStore() { sink = "a literal that is longer than forty-eight characters, by a few" }
 public func longInterp(_ x: Int) -> String { "a literal that is longer than forty-eight characters: \(x)" }
+// Scalars a reader cannot see. Printed raw, `"a\u{200B}b"` reads `"ab"`,
+// `"\u{FEFF}x"` reads `"x"`, and the right-to-left override in
+// `rightToLeft` reorders the rest of the rendered line. Each literal
+// holds exactly the scalars written here.
+public func zeroWidth() { take("a\u{200B}b") }
+public func noBreak() { take("a\u{A0}b") }
+public func byteOrder() { take("\u{FEFF}x") }
+public func rightToLeft() { take("ab\u{202E}cd") }
+public func nextLine() { take("a\u{85}b") }
+public func longUnseen() { take("a long literal with a zero-width\u{200B}space in it") }
+// Visible scalars past ASCII stay as they are: a combining accent and a
+// variation selector change the character before them.
+public func visible() { take("e\u{301} \u{2764}\u{FE0F} 日本") }

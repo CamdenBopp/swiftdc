@@ -1,0 +1,402 @@
+{
+  "areas": {
+    "actors": {
+      "grades": {
+        "ghidra_body": {
+          "correct": 77,
+          "declined": 0,
+          "partial": 71,
+          "wrong": 43
+        },
+        "ghidra_interface": {
+          "correct": 72,
+          "declined": 98,
+          "partial": 0,
+          "wrong": 21
+        },
+        "swiftdc_body": {
+          "correct": 49,
+          "declined": 30,
+          "partial": 105,
+          "wrong": 7
+        },
+        "swiftdc_interface": {
+          "correct": 147,
+          "declined": 38,
+          "partial": 0,
+          "wrong": 6
+        }
+      },
+      "rows": 191
+    },
+    "collections": {
+      "grades": {
+        "ghidra_body": {
+          "correct": 110,
+          "declined": 0,
+          "partial": 7,
+          "wrong": 58
+        },
+        "ghidra_interface": {
+          "correct": 144,
+          "declined": 2,
+          "partial": 0,
+          "wrong": 29
+        },
+        "swiftdc_body": {
+          "correct": 3,
+          "declined": 11,
+          "partial": 123,
+          "wrong": 38
+        },
+        "swiftdc_interface": {
+          "correct": 175,
+          "declined": 0,
+          "partial": 0,
+          "wrong": 0
+        }
+      },
+      "rows": 175
+    },
+    "frames": {
+      "grades": {
+        "ghidra_body": {
+          "correct": 177,
+          "declined": 0,
+          "partial": 18,
+          "wrong": 154
+        },
+        "ghidra_interface": {
+          "correct": 253,
+          "declined": 55,
+          "partial": 0,
+          "wrong": 41
+        },
+        "swiftdc_body": {
+          "correct": 12,
+          "declined": 0,
+          "partial": 260,
+          "wrong": 77
+        },
+        "swiftdc_interface": {
+          "correct": 69,
+          "declined": 230,
+          "partial": 0,
+          "wrong": 50
+        }
+      },
+      "rows": 349
+    },
+    "globals": {
+      "grades": {
+        "ghidra_body": {
+          "correct": 103,
+          "declined": 1,
+          "partial": 34,
+          "wrong": 15
+        },
+        "ghidra_interface": {
+          "correct": 141,
+          "declined": 4,
+          "partial": 0,
+          "wrong": 8
+        },
+        "swiftdc_body": {
+          "correct": 30,
+          "declined": 21,
+          "partial": 94,
+          "wrong": 8
+        },
+        "swiftdc_interface": {
+          "correct": 100,
+          "declined": 49,
+          "partial": 0,
+          "wrong": 4
+        }
+      },
+      "rows": 153
+    },
+    "intmath": {
+      "grades": {
+        "ghidra_body": {
+          "correct": 369,
+          "declined": 6,
+          "partial": 0,
+          "wrong": 23
+        },
+        "ghidra_interface": {
+          "correct": 358,
+          "declined": 6,
+          "partial": 0,
+          "wrong": 34
+        },
+        "swiftdc_body": {
+          "correct": 330,
+          "declined": 18,
+          "partial": 37,
+          "wrong": 13
+        },
+        "swiftdc_interface": {
+          "correct": 283,
+          "declined": 115,
+          "partial": 0,
+          "wrong": 0
+        }
+      },
+      "rows": 398
+    },
+    "linker": {
+      "grades": {
+        "ghidra_body": {
+          "correct": 49,
+          "declined": 6,
+          "partial": 0,
+          "wrong": 47
+        },
+        "ghidra_interface": {
+          "correct": 58,
+          "declined": 6,
+          "partial": 1,
+          "wrong": 37
+        },
+        "swiftdc_body": {
+          "correct": 23,
+          "declined": 26,
+          "partial": 48,
+          "wrong": 5
+        },
+        "swiftdc_interface": {
+          "correct": 22,
+          "declined": 75,
+          "partial": 0,
+          "wrong": 5
+        }
+      },
+      "rows": 102
+    },
+    "noncopyable": {
+      "grades": {
+        "ghidra_body": {
+          "correct": 73,
+          "declined": 2,
+          "partial": 12,
+          "wrong": 39
+        },
+        "ghidra_interface": {
+          "correct": 73,
+          "declined": 25,
+          "partial": 0,
+          "wrong": 28
+        },
+        "swiftdc_body": {
+          "correct": 52,
+          "declined": 39,
+          "partial": 34,
+          "wrong": 1
+        },
+        "swiftdc_interface": {
+          "correct": 72,
+          "declined": 53,
+          "partial": 0,
+          "wrong": 1
+        }
+      },
+      "rows": 126
+    },
+    "objcrt": {
+      "grades": {
+        "ghidra_body": {
+          "correct": 226,
+          "declined": 0,
+          "partial": 62,
+          "wrong": 101
+        },
+        "ghidra_interface": {
+          "correct": 382,
+          "declined": 2,
+          "partial": 0,
+          "wrong": 5
+        },
+        "swiftdc_body": {
+          "correct": 221,
+          "declined": 16,
+          "partial": 148,
+          "wrong": 4
+        },
+        "swiftdc_interface": {
+          "correct": 381,
+          "declined": 8,
+          "partial": 0,
+          "wrong": 0
+        }
+      },
+      "rows": 389
+    },
+    "packs": {
+      "grades": {
+        "ghidra_body": {
+          "correct": 62,
+          "declined": 14,
+          "partial": 49,
+          "wrong": 81
+        },
+        "ghidra_interface": {
+          "correct": 125,
+          "declined": 60,
+          "partial": 0,
+          "wrong": 21
+        },
+        "swiftdc_body": {
+          "correct": 74,
+          "declined": 41,
+          "partial": 72,
+          "wrong": 19
+        },
+        "swiftdc_interface": {
+          "correct": 159,
+          "declined": 47,
+          "partial": 0,
+          "wrong": 0
+        }
+      },
+      "rows": 206
+    },
+    "strings": {
+      "grades": {
+        "ghidra_body": {
+          "correct": 38,
+          "declined": 2,
+          "partial": 101,
+          "wrong": 127
+        },
+        "ghidra_interface": {
+          "correct": 241,
+          "declined": 19,
+          "partial": 0,
+          "wrong": 8
+        },
+        "swiftdc_body": {
+          "correct": 121,
+          "declined": 14,
+          "partial": 111,
+          "wrong": 22
+        },
+        "swiftdc_interface": {
+          "correct": 233,
+          "declined": 32,
+          "partial": 0,
+          "wrong": 3
+        }
+      },
+      "rows": 268
+    },
+    "switch": {
+      "grades": {
+        "ghidra_body": {
+          "correct": 60,
+          "declined": 1,
+          "partial": 18,
+          "wrong": 54
+        },
+        "ghidra_interface": {
+          "correct": 112,
+          "declined": 15,
+          "partial": 0,
+          "wrong": 6
+        },
+        "swiftdc_body": {
+          "correct": 13,
+          "declined": 24,
+          "partial": 69,
+          "wrong": 27
+        },
+        "swiftdc_interface": {
+          "correct": 69,
+          "declined": 49,
+          "partial": 0,
+          "wrong": 15
+        }
+      },
+      "rows": 133
+    },
+    "wrappers": {
+      "grades": {
+        "ghidra_body": {
+          "correct": 70,
+          "declined": 4,
+          "partial": 10,
+          "wrong": 27
+        },
+        "ghidra_interface": {
+          "correct": 72,
+          "declined": 17,
+          "partial": 0,
+          "wrong": 22
+        },
+        "swiftdc_body": {
+          "correct": 39,
+          "declined": 24,
+          "partial": 37,
+          "wrong": 11
+        },
+        "swiftdc_interface": {
+          "correct": 60,
+          "declined": 50,
+          "partial": 0,
+          "wrong": 1
+        }
+      },
+      "rows": 111
+    }
+  },
+  "binary_sha256": "e89ae8b68b212c76681513f752cdee1d578999c2f905b8328c6d6fb97b7ab6e2",
+  "evidence": "reviewed compiler-generated fixture corpus; unreviewed rows carried forward",
+  "grades": {
+    "ghidra_body": {
+      "correct": 1414,
+      "declined": 36,
+      "partial": 382,
+      "wrong": 769
+    },
+    "ghidra_interface": {
+      "correct": 2031,
+      "declined": 309,
+      "partial": 1,
+      "wrong": 260
+    },
+    "swiftdc_body": {
+      "correct": 967,
+      "declined": 264,
+      "partial": 1138,
+      "wrong": 232
+    },
+    "swiftdc_interface": {
+      "correct": 1770,
+      "declined": 746,
+      "partial": 0,
+      "wrong": 85
+    }
+  },
+  "input_count": 173,
+  "revision": "efecd5db687da00cb54dc0433ada1c8603bf5d71",
+  "rows": 2601,
+  "run_sha256": "870b3c1b44a99cc823315b72e71a4a3492103114244b469c837a971b83691fe9",
+  "schema": "swiftdc-reviewed-corpus/1",
+  "score_date": "2026-12-05",
+  "score_files_sha256": {
+    "RUBRIC.md": "d1c23f55f91ebb8624df4a3ad15597661c55cebf75417117fcf125caa47ceb1b",
+    "SUMMARY.md": "dd6bc3fd5168cc3bac671362fa86a88bf268a189b8909cb079ba4130aef04588",
+    "actors.md": "4fda2bea395bedf08b6ebd2ed5f3647a392274be091d89152713f595d281ffff",
+    "collections.md": "9fb3f8b93c106886cdeaf1495c497e7ff70835970eb1223cae03b86824018e13",
+    "frames.md": "e751640e31a4eae7d5f41cee06c32940a3cf7155f4dbcae98f88b7c8e201ad23",
+    "globals.md": "725b6dfdc5beff6d834be8603845ee642a5e71a55dceef7b8eecbca6c4eb85c1",
+    "intmath.md": "3f1c78bcbae4a6c8f5e822f8dbfe27a7138f20dc48056ab5e5911306544ea4c9",
+    "linker.md": "70b38862e27ef28be5866d00d4e3d5b783fc1c8a0a1a2982af8f2191151ebc3c",
+    "noncopyable.md": "7c919ee0ca285aaa123f33e83fbbea47f7a4cd758d26855bf9665c53a5a5d240",
+    "objcrt.md": "7fd02a1f845de4954296256b81c0e78f272be16b8d1d60396cda5e86c703b022",
+    "packs.md": "189bad095d7094228f9191e8580085e60feb6ad79e6ff7e8be0b5fb64e59f2cd",
+    "strings.md": "b309b89b6cd923265228f2c595b9956d94801cfd56f984b0e13961e248caa8f2",
+    "switch.md": "72af338704c65d84ddb605f32826155e4355327494cf8d7c11a950f223317542",
+    "wrappers.md": "597217ee385191bed3a030e934b4ebe16950ac9a056cbbc15b87b013ccec8690"
+  }
+}

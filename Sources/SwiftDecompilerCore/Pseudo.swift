@@ -22,19 +22,31 @@ public extension DisassembledFunction {
     }
 
     private func renderPseudoBody(hideRuntime: Bool) -> String {
-        var lines = ["\(displayName) {"]
+        var lines = ["\(displayName) {"] + foldedSymbolNote(indent: "    ")
         if let objcMethod { lines.append("    // \(objcMethod.signature)") }
-        if let asyncLine = asyncHeaderLine() { lines.append("    \(asyncLine)") }
+        lines += headerNoteLines().map { "    \($0)" }
         var statements: [String] = []
         var declarations: [Int: String] = [:]   // statement index -> declared name
-        for insn in instructions {
+        var hiddenCalls = 0
+        for (index, insn) in instructions.enumerated() {
             let recovered = Self.pseudoStatement(of: insn, hideRuntime: hideRuntime)
+            if hideRuntime, recovered == nil, Self.isHiddenCall(insn) { hiddenCalls += 1 }
             let fallback: String? = if insn.controlFlow != .return { nil }
                 else if signatureThrows { Self.unresolvedSwiftExitStatement }
                 else if hasProvenMachineValueReturn { "return ?" }
                 else { nil }
             if let statement = recovered ?? fallback {
                 statements += statement.components(separatedBy: "\n")
+            }
+            // A test whose error edge is a throw: the flat view has no edge
+            // to print it on, and lists it where the test is.
+            if insn.facts.errorEdge != nil { statements.append("throw ?") }
+            // The flat view lists what follows a call that never returns
+            // straight after it, as if it ran next. A trap there says it
+            // already.
+            if recovered != nil, insn.facts.neverReturns, index + 1 < instructions.count,
+               !instructions[index + 1].isTrap {
+                statements.append(ControlFlowStructure.noFallThrough)
             }
             // A loop's counters, declared before the loop is entered: the
             // flat view has no loop to declare them at, and read them
@@ -58,16 +70,43 @@ public extension DisassembledFunction {
             }
         }
         if hideRuntime { statements = Self.foldSwiftIdioms(statements) }
+        let entryBindings = (instructions.first?.facts.entrySnapshotBindings ?? []).filter { binding in
+            statements.contains { Self.readsWord(binding.name, in: $0) }
+        }
+        statements.insert(contentsOf: entryBindings.map(\.statement), at: 0)
         if instructions.isEmpty {
             lines.append("    \(Self.noDecodedInstructionNote)")
         } else if statements.isEmpty {
-            lines.append("    // no non-runtime calls (leaf / pure computation)")
+            let onlyReturns = instructions.count == 1 && instructions[0].controlFlow == .return
+            lines.append("    \(onlyReturns ? Self.onlyReturnNote : Self.noStatementNote(instructions: instructions.count, hiddenCalls: hiddenCalls))")
         } else {
             for statement in statements { lines.append("    \(statement)") }
         }
         if let fallThroughNote { lines.append("    \(fallThroughNote)") }
         lines.append("}")
         return lines.joined(separator: "\n")
+    }
+
+    /// A named call this view shows no statement for: runtime bookkeeping or
+    /// generic plumbing. A call whose result another statement prints is
+    /// shown there.
+    static func isHiddenCall(_ insn: Instruction) -> Bool {
+        (insn.controlFlow == .call || insn.controlFlow == .branch)
+            && !insn.resultConsumed && calleeName(of: insn) != nil
+    }
+
+    /// The body of a function that is one return instruction.
+    static let onlyReturnNote = "// nothing but a return"
+
+    /// The body of a function with instructions and no recovered statement.
+    /// It says what was seen and never that the body is pure: an
+    /// instruction with no statement may still write memory, and a hidden
+    /// runtime call is an effect. A body with no instruction at all has
+    /// `noDecodedInstructionNote`.
+    static func noStatementNote(instructions: Int, hiddenCalls: Int) -> String {
+        let seen = "\(instructions) instruction\(instructions == 1 ? "" : "s")"
+        guard hiddenCalls > 0 else { return "// no statement recovered from \(seen)" }
+        return "// no statement recovered from \(seen): \(hiddenCalls) runtime call\(hiddenCalls == 1 ? "" : "s") hidden"
     }
 
     /// The name a `var name = value` declaration binds.
@@ -114,9 +153,10 @@ public extension DisassembledFunction {
         // A path that throws after this instruction (a throw merged into the
         // shared epilogue): its own statement, then the throw.
         if insn.thenThrows {
+            let thrown = insn.facts.thrownValue ?? "?"
+            let note = Self.thenThrowPrefix + thrown
             let rest = insn.annotation.map {
-                $0.replacingOccurrences(of: "  " + Self.thenThrowNote, with: "")
-                    .replacingOccurrences(of: Self.thenThrowNote, with: "")
+                $0.replacingOccurrences(of: "  " + note, with: "").replacingOccurrences(of: note, with: "")
             }
             var facts = insn.facts
             facts.thenThrows = false
@@ -126,7 +166,7 @@ public extension DisassembledFunction {
                 callArguments: insn.callArguments, callSelf: insn.callSelf,
                 resultConsumed: insn.resultConsumed, sourceType: insn.sourceType, detail: insn.detail,
                 calleeDisplayName: insn.calleeDisplayName, callee: .kept(insn.callee), facts: facts)
-            return pseudoStatement(of: base, hideRuntime: hideRuntime).map { "\($0)\nthrow ?" } ?? "throw ?"
+            return pseudoStatement(of: base, hideRuntime: hideRuntime).map { "\($0)\nthrow \(thrown)" } ?? "throw \(thrown)"
         }
         if insn.isTrap { return "trap()" }
         // An unproved tail result still executes its call. Keep that typed
@@ -176,6 +216,33 @@ public extension DisassembledFunction {
             if let target = insn.branchTarget {
                 return "sub_\(String(target, radix: 16))(recovered_args: [\(arguments.joined(separator: ", "))])"
             }
+            // The function called is known, a value another call returned;
+            // its parameters are not laid out, so the values stay recovered.
+            if let target = insn.functionValueTarget {
+                return "\(target)(recovered_args: [\(arguments.joined(separator: ", "))])"
+            }
+            // The member a C++ class declares in the vtable word called:
+            // which override runs is the object's to say.
+            if let member = insn.virtualCallTarget {
+                return "indirect_call(\(member), recovered_args: [\(arguments.joined(separator: ", "))])"
+            }
+            // A block's invoke: the block called is known and is x0, the
+            // object its invoke function takes first. It is the target, so
+            // it is not listed again; `callArguments` keeps it.
+            if let target = insn.blockInvokeTarget {
+                return "\(target)(recovered_args: [\(arguments.dropFirst().joined(separator: ", "))])"
+            }
+            // The continuation of a coroutine accessor: the frame buffer
+            // and the abort flag are the whole call, so nothing else is
+            // listed.
+            if let ramp = insn.coroutineCompletion {
+                // A `yielding` accessor's name keeps its ` : Type`.
+                let name = ramp.range(of: " : ").map { String(ramp[..<$0.lowerBound]) } ?? ramp
+                return "resume \(name)()"
+            }
+            if let ramp = insn.coroutineResume {
+                return "resume \(strippedCallee(ramp, closureOwner: nil))(abort: \(insn.coroutineResumeAborts))"
+            }
             return "/* unresolved call @ 0x\(String(insn.address, radix: 16)) */ indirect_call(?, recovered_args: [\(arguments.joined(separator: ", "))])"
         }
         guard !insn.resultConsumed else { return nil }
@@ -187,19 +254,22 @@ public extension DisassembledFunction {
         if hideRuntime, let literal = arrayLiteralPlaceholder(callee: callee) { return literal }
         if hideRuntime, isRuntimeNoise(insn) || isGenericPlumbingCallee(insn) { return nil }
         let arguments = hideRuntime ? strippingGenericPlumbing(rawArguments) : rawArguments
-        if let send = MessageSend(callee: callee, arguments: arguments, takesCommand: !insn.isDirectObjCMethod) {
-            return send.rendered
+        if let send = MessageSend(callee: callee, arguments: arguments, takesCommand: !insn.isDirectObjCMethod,
+                                  provesSuper: insn.facts.provesObjCSuperSend) {
+            // The send of an imported-async await (`completionSends`).
+            return insn.awaitBinding == nil ? send.rendered : "await \(send.rendered)"
         }
         if let idiom = objcRuntimeIdiom(callee: callee, arguments: arguments) { return idiom }
         // A Swift method's receiver arrives in x20, not x0, so show it as an
         // explicit `self:` rather than letting it vanish from the call.
         if insn.isSelfDispatch {
-            let call = "\(selfDispatchCall(insn.calleeDisplayName ?? callee))(\(arguments.joined(separator: ", ")))"
+            let call = "\(selfDispatchCall(insn.calleeDisplayName ?? callee, typeOfSelf: insn.facts.selfDispatchTakesTypeOfSelf))(\(arguments.joined(separator: ", ")))"
             guard let binding = insn.awaitBinding else { return call }
             return binding.isEmpty ? "await \(call)" : "let \(binding) = await \(call)"
         }
         let parts = insn.callSelf.map { ["self: \($0)"] + arguments } ?? arguments
-        let call = "\(strippedCallee(insn.calleeDisplayName ?? callee))(\(parts.joined(separator: ", ")))"
+        let role = insn.facts.calleeRole ?? ""
+        let call = "\(role)\(strippedCallee(insn.calleeDisplayName ?? callee, closureOwner: insn.facts.closureOwner))(\(parts.joined(separator: ", ")))"
         // A suspension point: the tail call is an `await`, and its result is
         // bound to the name the resume funclet reads it under, when proven.
         guard let binding = insn.awaitBinding else { return call }
@@ -209,10 +279,32 @@ public extension DisassembledFunction {
     /// The note on a `br` through a register to no known function, followed
     /// by the rendered register value or `?` (`Instruction.indirectJumpTarget`).
     static let indirectJumpNote = "jump="
+    /// The note on a `blr` through a function value a call returned,
+    /// followed by that call (`Instruction.functionValueTarget`).
+    static let functionValueNote = "through="
+    /// The note on a `blr` through a word of a C++ vtable, followed by
+    /// the declared member (`Instruction.virtualCallTarget`).
+    static let virtualCallNote = "virtual="
+    /// The note on a `blr` through the invoke word of a copied block,
+    /// followed by that block (`Instruction.blockInvokeTarget`).
+    static let blockInvokeNote = "invoke="
+    /// The note on a `blr` that completes a legacy coroutine accessor's
+    /// activation, followed by its ramp (`Instruction.coroutineResume`).
+    static let coroutineResumeNote = "resume="
+    /// The same on the caller's unwind path, where the abort flag is
+    /// true (`Instruction.coroutineResumeAborts`).
+    static let coroutineAbortNote = "resume-abort="
+    /// The note on a `blr` that completes a `yielding` accessor's
+    /// activation, followed by its ramp (`Instruction.coroutineCompletion`).
+    static let coroutineCompletionNote = "complete="
+    /// `error-edge=0x…`: the successor a test reaches only by throwing.
+    static let errorEdgeNote = "error-edge="
 
     /// The note on the last instruction of a path that throws into a shared
     /// epilogue.
-    static let thenThrowNote = "then throw ?"
+    /// The note of a path that throws after its instruction: the prefix,
+    /// then the error or `?`.
+    static let thenThrowPrefix = "then throw "
 
     /// ARC runtime helpers that are exact lowerings of a source message send,
     /// rendered back as that send.
@@ -313,19 +405,63 @@ public extension DisassembledFunction {
         }
     }
 
-    /// The Swift type named by a metadata argument — `type metadata accessor for
-    /// Foo.Bar(0)` / `type metadata for Swift.String` → `Foo.Bar` / `Swift.String`
-    /// — or nil when the argument is not a nameable metadata reference (e.g. a
-    /// mangled-name instantiation we can't resolve to a spelling here).
+    /// The Swift type named by a metadata argument, or nil when the argument
+    /// does not name one complete type.
+    ///
+    /// `type metadata for X` is X whole. The name was cut at its first `(`
+    /// to drop an accessor's call arguments, which also cut a type that
+    /// contains one: `x as? Shelf<(Int, Int)>` rendered `as? Cast.Shelf<`,
+    /// and a tuple target named nothing.
+    ///
+    /// `type metadata accessor for N(…)` is a call. With no argument, or
+    /// a constant metadata request alone, N is not generic and the result
+    /// is N.
+    /// With more, N is generic and the arguments are its parameters, which
+    /// the spelling N does not carry: `x as? Shelf<T>` rendered
+    /// `as? Cast.Shelf`, a type the program does not have. That declines,
+    /// and the cast stays the runtime call it is.
     static func swiftTypeName(fromMetadata argument: String) -> String? {
-        let prefixes = ["type metadata accessor for ", "type metadata for ", "type metadata pattern for "]
-        guard let prefix = prefixes.first(where: argument.hasPrefix) else { return nil }
-        var name = String(argument.dropFirst(prefix.count))
-        // An accessor is a call — drop its "(metadataRequest)" argument group,
-        // which a nominal or generic type name (using `<>`, not `()`) never has.
-        if let paren = name.firstIndex(of: "(") { name = String(name[..<paren]) }
-        name = name.trimmingCharacters(in: .whitespaces)
-        return name.isEmpty ? nil : name
+        for prefix in ["type metadata for ", "type metadata pattern for "] where argument.hasPrefix(prefix) {
+            let name = argument.dropFirst(prefix.count).trimmingCharacters(in: .whitespaces)
+            return name.isEmpty ? nil : name
+        }
+        let accessor = "type metadata accessor for "
+        guard argument.hasPrefix(accessor) else { return nil }
+        let call = argument.dropFirst(accessor.count)
+        // The call's own argument group is the last, balanced one: a name
+        // can open with a group of its own (`(extension in M):N.T`).
+        guard call.hasSuffix(")") else { return nil }
+        var depth = 0
+        var open: Substring.Index?
+        for index in call.indices.reversed() {
+            if call[index] == ")" { depth += 1 }
+            if call[index] == "(" {
+                depth -= 1
+                if depth == 0 { open = index; break }
+            }
+        }
+        guard let open else { return nil }
+        let name = call[..<open].trimmingCharacters(in: .whitespaces)
+        let arguments = splitTopLevelArguments(call[call.index(after: open)..<call.index(before: call.endIndex)])
+            .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+        // The one argument a non-generic accessor takes is its request: a
+        // constant, or the result of an earlier call. After a failed
+        // `as?` the compiler reuses that cast's nil, still in x0, as the
+        // zero request of the next class's accessor, and `accessor for
+        // M.Two(r1)` named no type: the second cast printed
+        // `swift_dynamicCastClass(r0)`, its class gone. `…` is an unproven
+        // list, and `?` an unknown argument: neither shows the accessor
+        // takes no type.
+        let isRequest = arguments.first.map { text in
+            if text.wholeMatch(of: #/r[0-9]+/#) != nil { return true }
+            let digits = text.hasPrefix("0x") ? text.dropFirst(2) : Substring(text)
+            return !digits.isEmpty && digits.allSatisfy(\.isHexDigit)
+        } ?? true
+        guard !name.isEmpty, arguments.count <= 1, isRequest else { return nil }
+        // A system type the SDK table gives key arguments is generic
+        // however few arguments its rendered call kept.
+        if let keys = SDKMetadataAccessors.keyArguments[name], keys > 0 { return nil }
+        return name
     }
 
     /// Whether a `swift_dynamicCast` flags operand has `DynamicCastFlags`'
@@ -358,9 +494,15 @@ public extension DisassembledFunction {
         /// own arguments start at `x2`.
         /// A direct method (`takesCommand: false`) has no `_cmd`: its
         /// arguments start at x1.
-        init?(callee: String, arguments: [String], takesCommand: Bool = true) {
+        /// A super send is `[super sel]` only when `provesSuper`: its
+        /// objc_super pair is self and the owner's superref. Otherwise it is
+        /// no message send here, and renders as the runtime call.
+        init?(callee: String, arguments: [String], takesCommand: Bool = true, provesSuper: Bool) {
             let selector: String
+            var isSuper = false
             if callee.hasPrefix("objc_msgSend") {
+                isSuper = callee.hasPrefix("objc_msgSendSuper")
+                guard !isSuper || provesSuper else { return nil }
                 if let marker = callee.firstIndex(of: "$") {
                     selector = String(callee[callee.index(after: marker)...])
                 } else if arguments.count >= 2, let literal = Self.selectorLiteral(arguments[1]) {
@@ -374,7 +516,7 @@ public extension DisassembledFunction {
                 return nil
             }
             guard !selector.isEmpty else { return nil }
-            self.receiver = callee.hasPrefix("objc_msgSendSuper") ? "super" : (arguments.first ?? "?")
+            self.receiver = isSuper ? "super" : (arguments.first ?? "?")
             self.selector = selector
             self.arguments = Array(arguments.dropFirst(takesCommand ? 2 : 1))
         }
@@ -572,8 +714,8 @@ public extension DisassembledFunction {
         guard let annotation else { return nil }
         let base = stripNotes(annotation)
         if base.isEmpty || base.hasPrefix("args(") || base.hasPrefix("self=") || base.hasPrefix("→")
-            || base.hasPrefix("await=") || base.hasPrefix(indirectJumpNote) || base.hasPrefix("swift-exit=")
-            || base.hasPrefix(thenThrowNote) || base == directObjCMethodNote
+            || base.hasPrefix("await=") || base.hasPrefix(indirectJumpNote) || base.hasPrefix(functionValueNote) || base.hasPrefix(virtualCallNote) || base.hasPrefix(blockInvokeNote) || base.hasPrefix(coroutineResumeNote) || base.hasPrefix(coroutineAbortNote) || base.hasPrefix(coroutineCompletionNote) || base.hasPrefix(errorEdgeNote) || base.hasPrefix("swift-exit=")
+            || base.hasPrefix(thenThrowPrefix) || base == directObjCMethodNote
             // A loop's counters declared on the `b` that enters it.
             || base.hasPrefix("loop-entry: ") {
             return nil
@@ -636,16 +778,27 @@ public extension DisassembledFunction {
     /// The note on a call to a direct Objective-C method.
     static let directObjCMethodNote = "objc-direct"
 
-    /// `self.member` for a self dispatch to `callee`.
-    static func selfDispatchCall(_ callee: String) -> String {
+    /// `self.member` for a self dispatch to `callee`. A class method or an
+    /// allocating initializer takes the metatype, not the instance, so from
+    /// an instance method its receiver is `type(of: self)` (`typeOfSelf`):
+    /// `Self.kind()` read `self.kind()`. From a class method it is `self`.
+    static func selfDispatchCall(_ callee: String, typeOfSelf: Bool) -> String {
         let stripped = strippedCallee(callee)
         let parts = stripped.split(separator: ".").map(String.init)
+        let receiver = typeOfSelf ? "type(of: self)" : "self"
         // An accessor keeps its property: `self.value.getter`, never the
         // accessor keyword alone.
         if parts.count >= 2, accessorKeywords.contains(parts[parts.count - 1]) {
-            return "self.\(parts[parts.count - 2]).\(parts[parts.count - 1])"
+            return "\(receiver).\(parts[parts.count - 2]).\(parts[parts.count - 1])"
         }
-        return "self.\(parts.last ?? stripped)"
+        return "\(receiver).\(parts.last ?? stripped)"
+    }
+
+    /// Whether a vtable entry takes the class's metatype in x20, not an
+    /// instance: a class method or property (`static M.C.kind() -> Int`)
+    /// or a required initializer's allocating entry.
+    static func selfDispatchReceivesMetatype(_ callee: String) -> Bool {
+        callee.hasPrefix("static ") || callee.contains(".__allocating_init(")
     }
 
     private static let accessorKeywords: Set<String> = [
@@ -678,10 +831,113 @@ public extension DisassembledFunction {
         symbol.hasPrefix("_") ? String(symbol.dropFirst()) : symbol
     }
 
+    /// A reabstraction thunk's name, under any `merged ` and `partial apply
+    /// forwarder for ` prefixes.
+    static func isReabstractionThunkName(_ name: String) -> Bool {
+        var body = name[...]
+        while true {
+            if body.hasPrefix("merged ") { body = body.dropFirst("merged ".count) }
+            else if body.hasPrefix("partial apply forwarder for ") {
+                body = body.dropFirst("partial apply forwarder for ".count)
+            } else { break }
+        }
+        return body.hasPrefix("reabstraction thunk ")
+    }
+
     /// Drop a demangled name's trailing return clause and argument-label
     /// signature so the recovered `(args)` reads cleanly:
     /// `String.append(_:)` → `String.append`, `Tree.sum()` → `Tree.sum`.
+    /// The owner a call to a closure names when the closure is not the
+    /// caller's own: `merged closure #1 (TokenSyntax) -> Swift.Bool in
+    /// G.visit(FunctionParameterSyntax) -> Kind`, branched to from
+    /// `closure #1 … in G.visit(TupleTypeElementSyntax)`, read `merged
+    /// closure #1 (?)`, the caller's own name. The owner is its name up to
+    /// its signature's arrow, `G.visit(FunctionParameterSyntax)`, and a
+    /// closure inside a closure keeps the chain. Nil for a name that is not
+    /// a closure's, and for a closure of the caller or of the caller's own
+    /// owner chain: a function's own closures, and a forwarder's or a
+    /// sibling's, keep their short name.
+    static func foreignClosureOwner(of callee: String, caller: String) -> String? {
+        guard let owner = closureOwnerHead(of: callee) else { return nil }
+        let callerChain = closureParts(of: caller).map { "\($0.closure) in \($0.owner)" } ?? head(of: caller)
+        guard callerChain != owner, !callerChain.hasSuffix(" in \(owner)") else { return nil }
+        return owner
+    }
+
+    /// A function's name up to its signature's arrow, without its effects,
+    /// and an accessor's without its property's ` : Type`, which read as a
+    /// call through the type (`….getter : Swift.String(?)`).
+    private static func head(of name: String) -> String {
+        var head = name
+        if let arrow = topLevelRange(of: " -> ", in: head) { head = String(head[..<arrow.lowerBound]) }
+        if !head.contains(" in conformance "), let colon = topLevelRange(of: " : ", in: head),
+           let keyword = head[..<colon.lowerBound].split(separator: ".").last,
+           accessorKeywords.contains(String(keyword)) {
+            head = String(head[..<colon.lowerBound])
+        }
+        while let effect = head.range(of: #" (async|throws|rethrows)(\([^()]*\))?$"#, options: .regularExpression) {
+            head = String(head[..<effect.lowerBound])
+        }
+        return head
+    }
+
+    /// The closure part of a closure's name, `[prefix ]closure #N`, and its
+    /// owner's head, or nil when the name is not a closure's.
+    private static func closureParts(of name: String) -> (closure: Substring, owner: String)? {
+        // Nearly no callee is a closure; the byte scan spares them the regex.
+        guard mayNameClosure(name), let marker = name.range(of: #"closure #[0-9]+ "#, options: .regularExpression),
+              let inRange = topLevelRange(of: " in ", in: String(name[marker.upperBound...]))
+        else { return nil }
+        let tail = String(name[marker.upperBound...])
+        let owner = String(tail[inRange.upperBound...])
+        guard !owner.isEmpty else { return nil }
+        let closure = name[..<name.index(before: marker.upperBound)]
+        if let inner = closureParts(of: owner) {
+            return (closure, "\(inner.closure) in \(inner.owner)")
+        }
+        return (closure, head(of: owner))
+    }
+
+    private static func closureOwnerHead(of name: String) -> String? { closureParts(of: name)?.owner }
+
+    /// Whether `name` contains `closure #`, in one pass over its bytes:
+    /// `String.contains` on every callee of an image cost 0.8% of a
+    /// libSwiftSyntax `xrefs` run.
+    static func mayNameClosure(_ name: String) -> Bool {
+        let needle = Array("closure #".utf8)
+        var matched = 0
+        for byte in name.utf8 {
+            if byte == needle[matched] {
+                matched += 1
+                if matched == needle.count { return true }
+            } else {
+                matched = byte == needle[0] ? 1 : 0
+            }
+        }
+        return false
+    }
+
+    /// `strippedCallee`, naming a foreign closure with its owner:
+    /// `merged closure #1 in G.visit(FunctionParameterSyntax)`.
+    static func strippedCallee(_ name: String, closureOwner: String?) -> String {
+        guard closureOwner != nil, let parts = closureParts(of: name) else { return strippedCallee(name) }
+        return "\(parts.closure) in \(parts.owner)"
+    }
+
     static func strippedCallee(_ name: String) -> String {
+        // A C++ symbol is called by its declaration's name.
+        if let name = ItaniumName.callName(of: name) { return name }
+        // A thunk's first arrow belongs to its source function type. Its
+        // entire demangled name identifies the conversion and its suffix.
+        if isReabstractionThunkName(name) { return name }
+        // A suffix names a different function: the `.resume.0` half of a
+        // `modify` coroutine is not its ramp. It ends the name, so it comes
+        // off before any cut and goes back on after: a property of function
+        // type (`f.modify : (Int) -> Int with unmangled suffix ".resume.0"`)
+        // lost it at its own arrow, and the branch read as a call of `f.modify`.
+        if let suffix = name.range(of: #" with unmangled suffix "[^"]*"$"#, options: .regularExpression) {
+            return strippedCallee(String(name[..<suffix.lowerBound])) + name[suffix]
+        }
         // A closure-propagated clause can leave an unclosed `[`, hiding
         // the signature's arrow. Strip the suffix and preserve its clauses.
         let core = Disassembler.withoutSpecializationClauses(name)
@@ -703,10 +959,7 @@ public extension DisassembledFunction {
         if !s.contains(" in conformance "), let colon = topLevelRange(of: " : ", in: s),
            let keyword = s[..<colon.lowerBound].split(separator: ".").last,
            accessorKeywords.contains(String(keyword)) {
-            // Keep a suffix that names a different function: the `.resume.0`
-            // half of a `modify` coroutine is not its ramp.
-            let suffix = s[colon.upperBound...].range(of: " with unmangled suffix ").map { String(s[$0.lowerBound...]) } ?? ""
-            s = String(s[..<colon.lowerBound]) + suffix
+            s = String(s[..<colon.lowerBound])
         }
         // Effect specifiers follow the parameter list (`f(Swift.Int) async
         // throws`); they are not part of the callee's name, and left in place
@@ -722,6 +975,11 @@ public extension DisassembledFunction {
             else if s[index] == "(" {
                 depth -= 1
                 if depth == 0 {
+                    // A group after a `.` is a private name's discriminator,
+                    // never a parameter list: `M.Cache.(Node in _5AAF…)`
+                    // cut there read `M.Cache.(0, ?, ?, ?)`, the call of
+                    // Cache's own accessor.
+                    if index > s.startIndex, s[s.index(before: index)] == "." { return s }
                     let parameters = s[s.index(after: index)..<s.index(before: s.endIndex)]
                     return String(s[..<index]) + argumentLabelSuffix(parameters)
                 }
@@ -952,6 +1210,11 @@ public extension DisassembledFunction {
         // takes nothing: `_ZSt9terminatev` is `std::terminate()`, and a
         // stale x0 printed as its argument.
         if isItaniumFreeFunctionTakingNothing(callee) { return 0 }
+        // A C++ declaration whose parameters are all integers, pointers
+        // or references, and whose `this` is known, says how many
+        // registers it takes: `Owned::~Owned()` takes `this`, which a
+        // body that never reads it had lost.
+        if let arity = ItaniumName.integerArity(of: callee) { return arity }
         // `() -> WitnessTable` (swift/lib/IRGen/GenDecl.cpp:6384,
         // `FunctionType::get(WitnessTablePtrTy, false)`). A stale x0 used
         // to print as its argument, often a whole unrelated call.
@@ -1112,7 +1375,11 @@ public extension DisassembledFunction {
              // arguments, pattern)`, and :832, `(metadata, method,
              // description)`.
              "swift_allocateGenericClassMetadata", "swift_lookUpClassMethod",
-             "swift_getGenericMetadata":
+             "swift_getGenericMetadata",
+             // secure/_string.h:170-182: the fortified form of a function
+             // takes that function's arguments and then the destination's
+             // object size. `strcpy`, `stpcpy` and `strcat` take two.
+             "__strcpy_chk", "__stpcpy_chk", "__strcat_chk":
             return 3
         case "swift_arrayInitWithCopy", "swift_arrayInitWithTakeFrontToBack", "swift_arrayInitWithTakeBackToFront",
              // swift/include/swift/Runtime/Exclusivity.h:40, `(pointer,
@@ -1124,7 +1391,15 @@ public extension DisassembledFunction {
              // MetadataLookup.cpp:2735, `(typeNameStart, typeNameLength,
              // context, genericArgs)`.
              "swift_allocateGenericValueMetadata", "swift_getTypeByMangledNameInContext2",
-             "swift_beginAccess", "swift_allocError", "swift_getEnumTagSinglePayloadGeneric":
+             "swift_beginAccess", "swift_allocError", "swift_getEnumTagSinglePayloadGeneric",
+             // secure/_string.h:39-77 and :140-188: three arguments and
+             // the destination's object size.
+             "__memcpy_chk", "__memmove_chk", "__memset_chk", "__strncpy_chk", "__stpncpy_chk",
+             "__strncat_chk", "__strlcpy_chk", "__strlcat_chk",
+             // compiler-rt/lib/builtins/divti3.c, udivti3.c, modti3.c and
+             // umodti3.c: `(ti_int a, ti_int b)`, two 128-bit integers in
+             // x0:x1 and x2:x3. Swift's `dividingFullWidth` calls them.
+             "__divti3", "__udivti3", "__modti3", "__umodti3":
             return 4
         // swift/include/swift/Runtime/Metadata.h:690: `(self, flags,
         // numFields, fieldTypes, fieldOffsets)`; Metadata.h:388, `(request,
@@ -1139,7 +1414,9 @@ public extension DisassembledFunction {
              // stdlib/public/stubs/Assert.cpp:103: five parameters each.
              "swift_dynamicCast", "swift_dynamicCastClassUnconditional", "swift_getAssociatedConformanceWitness",
              "swift_getTupleTypeMetadata2", "swift_initClassMetadata2", "swift_storeEnumTagSinglePayloadGeneric",
-             "_swift_stdlib_reportUnimplementedInitializer":
+             "_swift_stdlib_reportUnimplementedInitializer",
+             // secure/_string.h:82-85: `memccpy`'s four and the object size.
+             "__memccpy_chk":
             return 5
         // swift/include/swift/Runtime/Concurrency.h:1238: `(file,
         // fileLength, fileIsASCII, line, executor)`, the executor two words.
@@ -1176,8 +1453,19 @@ public extension DisassembledFunction {
     /// other struct or an unclassified type).
     struct CPrototype: Equatable {
         let result: Character
+        /// The declared type of an integer result narrower than a register
+        /// (`int atoi`: `Swift.Int32`), nil for any other. The callee
+        /// defines only those low bits of x0.
+        let resultType: String?
         let parameters: [String]
         let isVariadic: Bool
+
+        init(result: Character, resultType: String? = nil, parameters: [String], isVariadic: Bool) {
+            self.result = result
+            self.resultType = resultType
+            self.parameters = parameters
+            self.isVariadic = isVariadic
+        }
     }
 
     /// The integer parameter codes of `SDKCPrototypes` and the type each is
@@ -1192,7 +1480,11 @@ public extension DisassembledFunction {
     static func cPrototype(of callee: String) -> CPrototype? {
         guard let entry = SDKCPrototypes.entry(callee) ?? SwiftRuntimeSignatures.table[callee]
                 ?? SwiftIntrinsicSignatures.table[callee],
-              let result = entry.first else { return nil }
+              let declared = entry.first else { return nil }
+        // A narrow integer result is still one integer register; its width
+        // is a separate fact (`resultType`).
+        let resultType = declared == "i" ? nil : cIntegerParameterTypes[String(declared)]
+        let result: Character = resultType == nil ? declared : "i"
         var body = Substring(entry.dropFirst(2))
         let isVariadic = body.hasSuffix("...")
         if isVariadic { body = body.dropLast(3) }
@@ -1208,7 +1500,7 @@ public extension DisassembledFunction {
             }
             parameters.append(token)
         }
-        return CPrototype(result: result, parameters: parameters, isVariadic: isVariadic)
+        return CPrototype(result: result, resultType: resultType, parameters: parameters, isVariadic: isVariadic)
     }
 
     internal static func cPrototype(of callee: String, namedABIContract: Bool) -> CPrototype? {
@@ -1235,7 +1527,13 @@ public extension DisassembledFunction {
     /// the program logic stands out.
     static func isRuntimeNoise(_ insn: Instruction) -> Bool {
         guard let callee = calleeName(of: insn) else { return false }
-        return (!isARCReferenceHelper(callee) || insn.facts.arcIdentityContract) && isRuntimeNoise(callee)
+        // Hiding a call says it is the runtime's bookkeeping. The name
+        // says that only for the library's own function: an ARC entry
+        // point by its identity contract, anything else by its binding.
+        // An in-image `swift_endAccess` that wrote a field was hidden.
+        let bound = isARCReferenceHelper(callee) ? insn.facts.arcIdentityContract : insn.facts.namedABIContract
+        // A release that can run a deinit is a statement (O02-b).
+        return bound && isRuntimeNoise(callee) && !insn.facts.releasesStackObject
     }
 
     static func isRuntimeNoise(_ callee: String) -> Bool {
@@ -1291,6 +1589,19 @@ public extension DisassembledFunction {
     static func returnsItsArgument(_ callee: String) -> Bool {
         guard let name = arcRuntimeName(callee) else { return false }
         return argumentIdentityRuntimeNames.contains(name)
+    }
+
+    /// Whether a callee's name is a class's destroying destructor, the
+    /// entity that demangles as a bare `M.C.deinit`. It takes the object
+    /// in x20 and returns the same object for its caller to deallocate or
+    /// to go on destroying (SILGenDestructor.cpp, emitDestroyingDestructor:
+    /// `-> @owned Builtin.NativeObject`). The deallocating entry
+    /// (`__deallocating_deinit`) and an isolated one return nothing. A
+    /// name with words before it (a merged body, a specialization, an
+    /// `@objc` thunk) is some other function, and so is a method spelled
+    /// `deinit`, whose signature has spaces of its own.
+    static func isDestroyingDeinit(_ callee: String) -> Bool {
+        callee.hasSuffix(".deinit") && !callee.prefix(while: { $0 != "<" }).contains(" ")
     }
 
     // Shared immutable storage: the per-call contract checks do not rebuild a
@@ -1432,6 +1743,33 @@ public extension DisassembledFunction {
         "swift_instantiateConcreteTypeFromMangledName",
         "__swift_instantiateConcreteTypeFromMangledName",
     ]
+
+    /// A metadata reference as the source value it is when the callee's
+    /// own parameter is a metatype: `type metadata for X` passed for a
+    /// `T.Type` or `Any.Type` formal is the argument `X.self`. Metadata
+    /// passed after the formals is plumbing and is stripped by spelling, so
+    /// a formal left in that spelling was stripped with it:
+    /// `describe(Box<Int>.self)` rendered `describe()`, a call with fewer
+    /// arguments than it makes. Nil for any other parameter type, and for
+    /// a value that is not one named type's metadata.
+    static func sourceMetatypeArgument(_ rendered: String, parameterType: String) -> String? {
+        guard parameterType.trimmingCharacters(in: .whitespaces).hasSuffix(".Type") else { return nil }
+        let name: Substring
+        if rendered.hasPrefix("type metadata for ") {
+            name = rendered.dropFirst("type metadata for ".count)
+        } else if rendered.hasPrefix("type metadata accessor for "), rendered.hasSuffix("()") {
+            // A non-generic type's accessor takes nothing and returns that
+            // type's metadata; a generic one takes arguments and is left.
+            name = rendered.dropFirst("type metadata accessor for ".count).dropLast(2)
+        } else {
+            return nil
+        }
+        guard !name.isEmpty else { return nil }
+        // `(any P).self`, `((Int) -> Int).self`: a spelling with a space
+        // binds looser than the member access.
+        let simple = !name.contains(" ") || (name.hasPrefix("(") && name.hasSuffix(")"))
+        return simple ? "\(name).self" : "(\(name)).self"
+    }
 
     /// Drop implicit-plumbing arguments, leaving the source-level values.
     ///

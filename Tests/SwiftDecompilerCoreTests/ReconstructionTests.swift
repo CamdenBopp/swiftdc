@@ -376,13 +376,16 @@ private func reconstructionStructured(
     }
 }
 
-/// Adversarial: a PAYLOAD enum's `==` can name no case (its operands pass
-/// indirectly and its tags don't index the case list), so the reconstruction
-/// must not fabricate `.ping` — it declines to the raw call or nothing.
+/// Adversarial: a PAYLOAD enum's `==` names no case from the call to the
+/// synthesized `==` (-Onone), so the reconstruction must not fabricate
+/// `.ping` there. At -O the test is inlined to the tag byte, `(w1 & 0xff)
+/// == 1`, and `ping` is the only case with tag 1: that names it.
 @Test func declinesPayloadEnumEqualityNamingIfPresent() async throws {
-    for fixture in [reconstructionFixture, "Fixtures/Sample/libReconstruction.opt.dylib"] {
-        guard let ping = try await reconstructionPseudo("isPing", in: fixture) else { continue }
-        #expect(!ping.contains(".ping"))
+    if let ping = try await reconstructionPseudo("isPing", in: reconstructionFixture) {
+        #expect(!ping.contains(".ping"), Comment(rawValue: ping))
+    }
+    if let ping = try await reconstructionPseudo("isPing", in: "Fixtures/Sample/libReconstruction.opt.dylib") {
+        #expect(ping.contains("return (arg0 == Reconstruction.Msg.ping)"), Comment(rawValue: ping))
     }
 }
 
@@ -658,9 +661,11 @@ private func reconstructionStructured(
     // Adversarial: an explicit `_modify` that yields a differently-named backing
     // field (`exposed.modify` yields `&self._backing`). The property name and the
     // yielded field disagree, so naming the storage would be a guess — decline.
+    // The ramp still yields there, and says so without naming what
+    // (`yield ?`, coroutineramp.swift).
     if let exposed = try await reconstructionPseudo("BackedWrapper.exposed.modify", in: resilient) {
-        #expect(exposed.contains("no non-runtime calls"))
-        #expect(!exposed.contains("yield"))
+        #expect(exposed.contains("no statement recovered"))
+        #expect(!exposed.contains("yield &") && exposed.contains("yield ?"), "\(exposed)")
     }
 }
 
@@ -950,12 +955,12 @@ private let indirectFixture = "Fixtures/Sample/libIndirect.dylib"
     #expect(!onone.contains("return arg0"))
 }
 
-/// Negative: a result pointer that escapes into a call argument (a generic
-/// result written by the value witness) or a result with no stored-property
+/// A generic result written by its own copy witness is the buffer, never
+/// the argument in x0 (CopyResultTests). A result with no stored-property
 /// layout (an existential) explicitly declines its result.
 @Test func declinesEscapedOrUnlaidOutIndirectResultIfPresent() async throws {
     guard let generic = try await reconstructionPseudo("identity<", in: indirectFixture) else { return }
-    #expect(generic.contains("return ?"))
+    #expect(generic.contains("return result"))
     #expect(!generic.contains("return arg0"))
     for fixture in [indirectFixture, "Fixtures/Sample/libIndirect.opt.dylib"] {
         guard let existential = try await reconstructionPseudo("asAny", in: fixture) else { continue }
@@ -1127,7 +1132,9 @@ private func structuredText(_ name: String, in fixture: String) async throws -> 
     guard FileManager.default.fileExists(atPath: path) else { return }
     let functions = try await withStableDependencies { try await Disassembler().disassemble(path: path) }
     let isInt = try #require(functions.first { $0.displayName.hasPrefix("DynamicCast.isInt") }).renderStructured()
-    #expect(isInt.contains("return ((? as? Swift.Int) != nil)"), Comment(rawValue: isInt))
+    // The value is cast from the stack buffer that it was copied into.
+    #expect(isInt.contains("initializeWithCopy value witness for A(buffer0, arg0)"), Comment(rawValue: isInt))
+    #expect(isInt.contains("return ((buffer0 as? Swift.Int) != nil)"), Comment(rawValue: isInt))
     let isStr = try #require(functions.first { $0.displayName.hasPrefix("DynamicCast.isStr") }).renderStructured()
     #expect(isStr.contains("as? Swift.String) != nil)"), Comment(rawValue: isStr))
 }

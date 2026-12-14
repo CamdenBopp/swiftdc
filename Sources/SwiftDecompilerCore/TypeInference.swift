@@ -60,10 +60,7 @@ public enum TypeInference {
         if let w = unsignedInts[type] { return .unsignedInteger(w) }
         if let w = floats[type] { return .floating(w) }
         if type == "Swift.Bool" { return .boolean }
-        if type == "Swift.OpaquePointer" || type == "Swift.UnsafeRawPointer"
-            || type == "Swift.UnsafeMutableRawPointer"
-            || type.hasPrefix("Swift.UnsafePointer<")
-            || type.hasPrefix("Swift.UnsafeMutablePointer<") { return .pointer }
+        if Disassembler.isSingleRegisterPointer(type) { return .pointer }
         // A reference (class) optional is a single-register nilable value; typing
         // it `.optional` is what lets its `== 0`/`!= 0` render as `== nil`/`!= nil`.
         if classTypeIndex.referenceOptionalInner(type) != nil {
@@ -86,6 +83,10 @@ public enum TypeInference {
         case .local:
             // A loop induction variable is a Swift `Int` index — signed.
             return .signedInteger(nil)
+        case .callError, .awaitError:
+            // A call's error register: the error box, or nil when the call
+            // returned. Its test against 0 is a nil check.
+            return ValueType(category: .optional, width: 64, signedness: .unknownSign)
         case .immediate:
             return ValueType(category: .integer, width: nil, signedness: .unknownSign)
         case .binary(let op, let lhs, let rhs):
@@ -142,6 +143,7 @@ public enum TypeInference {
             case .toFloat(let bits), .unsignedToFloat(let bits), .floatConstant(let bits), .floatFromBits(let bits):
                 return .floating(bits)
             case .floatResult(let bits, _): return .floating(bits)
+            case .resultField, .relativeWord, .descriptorCode: return .unknown
             case .toInteger(let signed, let bits):
                 return signed ? .signedInteger(bits) : .unsignedInteger(bits)
             case .bitPattern(let bits):

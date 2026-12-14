@@ -57,7 +57,9 @@ private func nonThrowingContractBody(_ words: [UInt32], trusted: Bool, name: Str
                 tracer.callFactsCache = cache
                 if inImage { tracer.inImageCallTargets = [0x2000] }
                 let result = tracer.analyze(function).exitValues[0x100c]
-                #expect(result == (trusted ? .immediate(0) : nil))
+                // Untrusted, the zero is what the call at 0x1004 left: zero
+                // unless it threw.
+                #expect(result == (trusted ? .immediate(0) : .callLeftError(0x1004)))
                 #expect(ValueTracer.CallFacts(function.instructions[1]).provablyDoesNotThrow == trusted)
                 #expect(ValueTracer.provablyDoesNotThrow(function.instructions[1]) == trusted)
             }
@@ -405,7 +407,7 @@ private func swiftErrorBodyCall(at start: UInt64, to target: UInt64) -> [UInt32]
                     if inImage { tracer.inImageCallTargets = [0x2000] }
                     let result = tracer.analyze(function).exitValues[0x100c]
                     if trusted { #expect(result == .immediate(0)) }
-                    else if name == "body_error_leaf" { #expect(result == nil) }
+                    else if name == "body_error_leaf" { #expect(result == .callLeftError(0x1004)) }
                     else { #expect(result != .immediate(0)) }
                     #expect(ValueTracer.CallFacts(instructions[1]).provablyDoesNotThrow == trusted)
                     #expect(ValueTracer.provablyDoesNotThrow(instructions[1]) == trusted)
@@ -721,7 +723,10 @@ private func swiftErrorBodyCall(at start: UInt64, to target: UInt64) -> [UInt32]
                 calleeEffects: effects, calleeArity: arity, isFunction: starts.contains)
         }
         #expect(summaries[leaf.startAddress]?.clobberedCalleeSaved.contains("x19") == true)
-        #expect(summaries[leaf.startAddress]?.definitelyClobbered.contains("x19") == false)
+        // The leaf stores x19 and never loads it back, so the clobber
+        // carries; carried, it is an unknown value and no frame address,
+        // and the strict closure below is what finds the alias.
+        #expect(summaries[leaf.startAddress]?.definitelyClobbered.contains("x19") == true)
         #expect(summaries[middle.startAddress]?.hasProvenReturnTargets == true)
         if kind == "fp" {
             #expect((summaries[writer.startAddress]?.mayReadFloatArguments ?? 0) & 1 != 0)

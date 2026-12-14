@@ -26,7 +26,17 @@ struct CalleeRegisterFacts: Sendable {
     /// Actual body preservation, closed over every outgoing transfer. The
     /// ordinary opaque ABI's callee-saved default is not this proof.
     var bodyPreservesSwiftError = false
+    /// The body never returns to its caller: it has no return, and every
+    /// way out of it (`CalleeRegisterSummary.terminalTargets`) is a
+    /// function proved never to return.
+    var bodyNeverReturns = false
     let storesOnlyToStack: Bool
+    /// `CalleeRegisterSummary.leavesOnlyThroughReturn`.
+    let leavesOnlyThroughReturn: Bool
+    /// `CalleeRegisterSummary.callerFrameReach`, closed over its calls.
+    let callerFrameReach: Int64
+    /// `CalleeRegisterSummary.frameReachPoints`, closed over its calls.
+    let frameReachPoints: [Int64]
     let writesNoFields: Bool
     let memoryEffect: CalleeMemoryEffect
     /// `CalleeRegisterSummary.provenAllocationSites`, for the function's own
@@ -35,6 +45,14 @@ struct CalleeRegisterFacts: Sendable {
     /// `CalleeRegisterSummary.readsIncomingStack`: its call passes stack
     /// arguments beyond its registers.
     let readsIncomingStack: Bool
+    /// The call may pass stack arguments its registers do not show: the body
+    /// loads one (`readsIncomingStack`), or it makes an address at or above
+    /// its entry sp (`frameReachPoints`), which is the caller's outgoing
+    /// area. `va_start` does only the second: `add x8, sp, #0x10; str x8,
+    /// [sp, #8]` in a 16-byte frame, then every read goes through the saved
+    /// pointer, and `vsum(3, 10, 20, 30)` read `vsum(3)`. How many words the
+    /// body takes through the address is not proven, so the tail is unknown.
+    var mayTakeStackArguments: Bool { readsIncomingStack || !frameReachPoints.isEmpty }
     /// Closed opaque-transfer extent; it supplies no concrete arity.
     let hasOpaqueInputTransfer: Bool
     /// `CalleeRegisterSummary.mayReadRegisters`.
@@ -46,6 +64,26 @@ struct CalleeRegisterFacts: Sendable {
     /// and it proves no one x0 result (`callerProvenResults`), x0 at a
     /// return is not offered as a possible result either.
     var resultEvidence = false
+
+    /// Whether some caller in the image reads x1 after calling this
+    /// function (`CalleeRegisterSummary.secondWordResults`): its result
+    /// has a second word, and x0 alone is no whole result.
+    var callersReadSecondWord = false
+
+    /// Whether the image's evidence about this function's result leaves a
+    /// lone x0 result open without proving it: callers read x21 as they
+    /// return (a possible forwarded error) and at most x0 besides, and its
+    /// own body leaves x21 alone. `callerProvenResults`
+    /// declines it for the x21 read, but nothing disproves x0, so the
+    /// return keeps what x0 holds as a comment
+    /// (`CalleeRegisterSummary.undecidedLoneResults`).
+    var resultEvidenceLeavesX0Open = false
+
+    /// The body asks the runtime for the implementation installed for it
+    /// (`swift_getFunctionReplacement`): it is a `dynamic` member's entry,
+    /// which branches to that implementation with the caller's registers.
+    /// What its own body reads is only what the original reads.
+    var asksForReplacement = false
 
     var argumentCount: Int { (argumentReads.max() ?? -1) + 1 }
     var provenArgumentCount: Int { (provenArgumentReads.max() ?? -1) + 1 }
@@ -65,6 +103,9 @@ struct CalleeRegisterFacts: Sendable {
         provenEntryRegisterReads = summary.provenEntryRegisterReads
         clobberedCalleeSaved = summary.clobberedCalleeSaved
         storesOnlyToStack = summary.storesOnlyToStack
+        leavesOnlyThroughReturn = summary.leavesOnlyThroughReturn
+        callerFrameReach = summary.callerFrameReach
+        frameReachPoints = summary.frameReachPoints
         writesNoFields = summary.writesNoFields
         memoryEffect = summary.memoryEffect
         provenAllocationSites = summary.provenAllocationSites
@@ -81,16 +122,19 @@ struct CalleeRegisterFacts: Sendable {
     static func finish(
         _ summaries: inout [UInt64: CalleeRegisterSummary],
         externalPreservesSwiftError: (UInt64) -> Bool = { _ in false },
+        externalNeverReturns: (UInt64) -> Bool = { _ in false },
         body: (UInt64) -> DisassembledFunction? = { _ in nil },
         calleeArity: (UInt64) -> Int? = { _ in nil },
+        asksForReplacement: (UInt64) -> Bool = { _ in false },
         projecting registerSummaryStarts: Set<UInt64>? = nil
     ) -> (facts: [UInt64: CalleeRegisterFacts], registerFacts: [UInt64: CalleeRegisterFacts],
           callerProvenResults: [UInt64: Disassembler.SwiftReturnRegister]) {
         // Bodies decoded only to qualify Swift's error register do not
         // introduce argument/result contracts at an indirect call boundary.
-        let (callerProven, evidence) = {
+        let (callerProven, evidence, secondWords, undecided) = {
             let inputs = registerSummaryStarts.map { starts in summaries.filter { starts.contains($0.key) } } ?? summaries
-            return (CalleeRegisterSummary.callerProvenResults(inputs), CalleeRegisterSummary.resultEvidence(inputs))
+            return (CalleeRegisterSummary.callerProvenResults(inputs), CalleeRegisterSummary.resultEvidence(inputs),
+                    CalleeRegisterSummary.secondWordResults(inputs), CalleeRegisterSummary.undecidedLoneResults(inputs))
         }()
         // A closed cycle with no error-register write preserves x21 on any
         // path that returns. Remove every candidate that reaches an unproved
@@ -221,8 +265,28 @@ struct CalleeRegisterFacts: Sendable {
             rejected.append(contentsOf: callers[start] ?? [])
         }
         var facts = summaries.mapValues(Self.init)
+        // The least fixpoint: a cycle of bodies that only call each other
+        // proves nothing and stays out.
+        var neverReturning: Set<UInt64> = []
+        let terminals = summaries.compactMapValues(\.terminalTargets)
+        var grew = true
+        while grew {
+            grew = false
+            for start in terminals.keys.sorted() where !neverReturning.contains(start) {
+                guard terminals[start]?.allSatisfy({ neverReturning.contains($0) || externalNeverReturns($0) }) == true
+                else { continue }
+                neverReturning.insert(start)
+                grew = true
+            }
+        }
         for start in preserving { facts[start]?.bodyPreservesSwiftError = true }
+        for start in neverReturning { facts[start]?.bodyNeverReturns = true }
         for start in evidence { facts[start]?.resultEvidence = true }
+        for start in secondWords { facts[start]?.callersReadSecondWord = true }
+        for start in undecided { facts[start]?.resultEvidenceLeavesX0Open = true }
+        for (start, summary) in summaries where summary.callees.contains(where: asksForReplacement) {
+            facts[start]?.asksForReplacement = true
+        }
         summaries.removeAll()
         let registerFacts = registerSummaryStarts.map { starts in facts.filter { starts.contains($0.key) } } ?? facts
         return (facts, registerFacts, callerProven)

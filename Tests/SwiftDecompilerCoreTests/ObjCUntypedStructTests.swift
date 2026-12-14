@@ -30,7 +30,8 @@ private func sends(in path: String) async throws -> [String: String] {
 @Test(arguments: ["Fixtures/Sample/libObjCUntypedStruct.dylib", "Fixtures/Sample/libObjCUntypedStruct.opt.dylib"])
 func untypedSendOfAStructTakingSelectorDeclinesItsArgumentsIfPresent(path: String) async throws {
     guard FileManager.default.fileExists(atPath: path) else { return }
-    let receiver = path.hasSuffix(".opt.dylib") ? "arg0" : "?"
+    // -O0 under ARC reloads the receiver from a strong local.
+    let receiver = "arg0"
     let found = try await sends(in: path)
     let expected: [String: String] = [
         "-[SDUntypedStructChild sendSpanTo:]": "[\(receiver) span:? count:?]",
@@ -46,16 +47,18 @@ func untypedSendOfAStructTakingSelectorDeclinesItsArgumentsIfPresent(path: Strin
     }
 }
 
-/// A receiver of known class that does not declare the selector inherits or
-/// forwards it, so its send has no signature either and the image's
-/// implementations doubt the layout the same way: `[self span:r count:5]`
-/// from `SDUntypedStructLeaf`, which inherits `span:count:` from its
-/// superclass, rendered `span:3 count:4`.
+/// A receiver of known class that does not declare the selector inherits
+/// it: `[self span:r count:5]` from `SDUntypedStructLeaf`, whose
+/// superclass declares `span:(NSRange) count:(long)`. With no signature it
+/// once rendered `span:3 count:4`, the range's two words, and then
+/// declined both. The inherited declaration (sprint F05-b) puts the range
+/// in x2 and x3 and the count in x4: the range is its two members and
+/// the count is 5.
 @Test(arguments: ["Fixtures/Sample/libObjCUntypedStruct.dylib", "Fixtures/Sample/libObjCUntypedStruct.opt.dylib"])
 func inheritedSendOfAStructTakingSelectorDeclinesItsArgumentsIfPresent(path: String) async throws {
     guard FileManager.default.fileExists(atPath: path) else { return }
     let found = try await sends(in: path)
-    #expect(found["-[SDUntypedStructLeaf sendInheritedSpan]"] == "[self span:? count:?]",
+    #expect(found["-[SDUntypedStructLeaf sendInheritedSpan]"] == "[self span:(3, 4) count:5]",
             "\(path): \(found["-[SDUntypedStructLeaf sendInheritedSpan]"] ?? "no function")")
 }
 

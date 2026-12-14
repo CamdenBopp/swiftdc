@@ -117,9 +117,9 @@ public struct InterfaceReconstructor: Sendable {
         let missing = recorded.compactMap { type -> String? in
             let name: String?
             switch type {
-            case .enum(let model): name = try? model.descriptor.name(in: machO)
-            case .struct(let model): name = try? model.descriptor.name(in: machO)
-            case .class(let model): name = try? model.descriptor.name(in: machO)
+            case .enum(let model): name = try? model.descriptor.name(in: machO.context)
+            case .struct(let model): name = try? model.descriptor.name(in: machO.context)
+            case .class(let model): name = try? model.descriptor.name(in: machO.context)
             }
             guard let name, !name.isEmpty else { return nil }
             let display = SwiftDeclarationDumper.displayName(of: type, in: machO)

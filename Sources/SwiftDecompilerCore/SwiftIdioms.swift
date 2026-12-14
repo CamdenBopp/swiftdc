@@ -273,9 +273,89 @@ extension DisassembledFunction {
         return colon.lowerBound < arrow.lowerBound
     }
 
-    static func splitSignature(
+    /// Whether a storage entity is a subscript's accessor: the declaration
+    /// before its ` : ` ends in `.subscript.<accessor>`.
+    static func isSubscriptAccessorName(_ name: String) -> Bool {
+        guard let colon = topLevelRange(of: " : ", in: name) else { return false }
+        let declaration = name[..<colon.lowerBound]
+        guard let accessor = declaration.lastIndex(of: ".") else { return false }
+        return declaration[..<accessor].hasSuffix(".subscript")
+    }
+
+    /// The accessor of a subscript accessor's name (`getter`, `setter`,
+    /// `modify`, …), or nil for any other name.
+    static func subscriptAccessorKind(_ name: String) -> String? {
+        guard isSubscriptAccessorName(name), let colon = topLevelRange(of: " : ", in: name),
+              let dot = name[..<colon.lowerBound].lastIndex(of: ".")
+        else { return nil }
+        return String(name[name.index(after: dot)..<colon.lowerBound])
+    }
+
+    /// The signature of a subscript accessor other than its getter. Its
+    /// printed type is the subscript's, indices to element, and is not the
+    /// accessor's convention. A setter is `(newValue, indices…) -> ()`, self
+    /// in x20 (swift/lib/SIL/IR/SILFunctionType.cpp, the setter's lowered
+    /// type puts the value first): read as `(indices) -> Element`, `Grid.
+    /// subscript.setter` named its new value as the index and returned it,
+    /// `self.x = arg0; return self.x` after `str x0, [x20, #8]; ret`. A
+    /// modify or read coroutine takes its frame buffer in x0 before the
+    /// indices and returns a continuation; it has no signature here, as a
+    /// property's coroutine has none.
+    private static func subscriptSetterSignature(
+        _ name: String, arrow: Range<String.Index>, accessor: String
+    ) -> SplitSignature? {
+        guard accessor == "setter" else { return nil }
+        let head = String(name[..<arrow.lowerBound]).trimmingCharacters(in: .whitespaces)
+        let element = String(name[arrow.upperBound...]).trimmingCharacters(in: .whitespaces)
+        guard !element.isEmpty, strippingEffects(head) == head,
+              let indices = outermostArgumentListRange(of: head)
+        else { return nil }
+        let rest = head[indices].trimmingCharacters(in: .whitespaces)
+        let parameters = rest.isEmpty ? element : element + ", " + rest
+        return (head[..<indices.lowerBound] + parameters + head[indices.upperBound...], "()", false, false, nil)
+    }
+
+    /// A printed signature's parts. Parsed once for each distinct name: a
+    /// callee's name is asked for its parts at every call to it and by a
+    /// dozen passes, and the scan for its top-level arrow was 11% of a
+    /// whole-image render (libSwiftSyntax, 2026-11-27).
+    typealias SplitSignature = (head: String, result: String, isAsync: Bool, isThrowing: Bool, thrownType: String?)
+
+    ///
+    /// The head is the printed text's. The result and the effects are the
+    /// mangled name's when the name came from `Disassembler.demangle`
+    /// (`SwiftEntitySignature.of(printed:)`), and the text's otherwise.
+    static func splitSignature(_ name: String) -> SplitSignature? {
+        guard let text = textSignature(name) else { return nil }
+        // A suffixed piece (`.cold.1`), an async function pointer and an
+        // attribute the tree does not read are not the entity's own code.
+        guard let tree = SwiftEntitySignature.of(printed: name),
+              tree.wrappers.isDisjoint(with: [.suffix, .asyncFunctionPointer, .otherAttribute])
+        else { return text }
+        // An entity with no function type of its own has no signature,
+        // whatever arrow its name prints: a local class's deallocator,
+        // `__deallocating_deinit in Local #1 in M.f() -> Swift.AnyObject`,
+        // read its enclosing function's result as its own.
+        guard tree.declaresCallSignature, let result = tree.result else { return nil }
+        return (text.head, result, tree.isAsync, tree.isThrowing, tree.thrownType)
+    }
+
+    /// The printed name's parts as the text alone gives them.
+    static func textSignature(_ name: String) -> SplitSignature? {
+        SplitSignatureCache.shared.value(for: name) { parseSignature(name) }
+    }
+
+    private static func parseSignature(
         _ name: String
     ) -> (head: String, result: String, isAsync: Bool, isThrowing: Bool, thrownType: String?)? {
+        // A storage entity's arrow belongs to the storage's type. Read as
+        // a signature, `M.Box.transform.getter : (Int, Int) -> Int` was a
+        // function of two Ints returning an Int: the getter, which takes
+        // nothing, printed an `arg0`, and the setter named the two words of
+        // its new closure value `arg0` and `arg1`.
+        // A subscript's accessor is the exception: its printed type is its
+        // signature, indices to element (`Grid.subscript.getter : (Swift.Int)
+        // -> Swift.Int`).
         guard let arrow = topLevelRange(of: " -> ", in: name) else {
             // The demangler prints a closure-propagated specialization with
             // an unclosed `[` (`<Arg[0] = [Closure Propagated : …, Argument
@@ -286,6 +366,18 @@ extension DisassembledFunction {
             guard core.count < name.count, let inner = splitSignature(core) else { return nil }
             return (String(name.dropLast(core.count)) + inner.head, inner.result, inner.isAsync,
                     inner.isThrowing, inner.thrownType)
+        }
+        // Storage has a top-level ` : ` before its first arrow. Nearly no
+        // function name has those three bytes before the arrow at all, so
+        // look for them before paying for the nesting-aware search: this
+        // runs for every name, at every call site.
+        let colon: [UInt8] = [0x20, 0x3a, 0x20]
+        if name[..<arrow.lowerBound].utf8.indices.contains(where: { name.utf8[$0...].starts(with: colon) }),
+           isStorageEntityName(name) {
+            guard isSubscriptAccessorName(name) else { return nil }
+            if let accessor = subscriptAccessorKind(name), accessor != "getter" {
+                return subscriptSetterSignature(name, arrow: arrow, accessor: accessor)
+            }
         }
         var result = String(name[arrow.upperBound...])
         if let context = topLevelRange(of: " in ", in: result) {
@@ -322,17 +414,29 @@ extension DisassembledFunction {
     }
 
     /// The first occurrence of `needle` outside any `()`/`[]`/`<>` nesting. The
-    /// `>` of an arrow is not a closing angle (see `splitTopLevelArguments`).
+    /// `>` of an arrow is not a closing angle (see `splitTopLevelArguments`),
+    /// and neither is an angle in an operator's name: the demangler prints
+    /// one straight after its qualifier's dot, up to the space before its
+    /// fixity (`Swift.Comparable.< infix(A, A) -> Swift.Bool`), where the
+    /// `<` opened a nesting that never closed and hid the arrow.
     static func topLevelRange(of needle: String, in text: String) -> Range<String.Index>? {
         var depth = 0
         var previous: Character = " "
+        var inOperatorName = false
         var index = text.startIndex
         while index < text.endIndex {
             let character = text[index]
             if depth == 0, text[index...].hasPrefix(needle) {
                 return index..<text.index(index, offsetBy: needle.count)
             }
-            if character == "(" || character == "[" || character == "<" {
+            if character == " " {
+                inOperatorName = false
+            } else if previous == ".", character == "<" || character == ">" {
+                inOperatorName = true
+            }
+            if inOperatorName {
+                // no nesting inside an operator's name
+            } else if character == "(" || character == "[" || character == "<" {
                 depth += 1
             } else if character == ">" && previous == "-" {
                 // an arrow inside a nested function type
@@ -356,8 +460,31 @@ extension DisassembledFunction {
         let suffix = expression[range.upperBound...]
         let arguments = splitTopLevelArguments(expression[range])
             .map { strippingNestedPlumbing($0) }
-        let kept = strippingGenericPlumbing(arguments)
+        // Only a call has arguments to drop. A group nothing calls is an
+        // expression or a tuple, and what it holds is a value: the source
+        // metadata of a cast, `(type metadata for Any + 8)`, rendered `()`
+        // in `swift_dynamicCast(local_40, local_30, (), 0x4068, 6)`.
+        // A metadata accessor's arguments are its type's key arguments, not
+        // plumbing after formals: stripped, `Holder<T>`'s accessor read
+        // `type metadata accessor for GenExLib.Holder(0)`, the call a
+        // non-generic type's makes.
+        // Asked only when the strip would drop something: a substring search
+        // on every call group cost 0.4% of a whole-image `--structured`.
+        guard isCallGroup(after: prefix) else { return prefix + arguments.joined(separator: ", ") + suffix }
+        let stripped = strippingGenericPlumbing(arguments)
+        let kept = stripped.count < arguments.count && prefix.contains("type metadata accessor for ")
+            ? arguments : stripped
         return prefix + kept.joined(separator: ", ") + suffix
+    }
+
+    /// Whether the `(` that ends `prefix` opens a call's arguments: it
+    /// comes straight after a callee's last character (a name, or the `)`,
+    /// `]` or `>` that ends one, as in `init(_:)(…)` and `f<A>(…)`). After
+    /// nothing, a space or an operator it opens a parenthesised expression.
+    static func isCallGroup(after prefix: Substring) -> Bool {
+        // `prefix` ends with the group's own `(`.
+        guard let last = prefix.dropLast().last else { return false }
+        return last.isLetter || last.isNumber || "_)]>$`\"?!".contains(last)
     }
 
     /// Split an argument list on commas that sit at bracket/paren/angle depth zero
@@ -397,4 +524,54 @@ extension DisassembledFunction {
         return parts
     }
 
+}
+
+/// `splitSignature`'s results by name. The parse is a pure function of the
+/// name, so a cached answer is the answer, in any order and from any thread:
+/// functions are analysed across the cores, and each shard has its own lock.
+/// A shard that grows past its bound is emptied, which costs a reparse and
+/// changes nothing else.
+///
+/// A name that does not parse is cached as well: most names asked about
+/// are not Swift signatures, and each was parsed again on every lookup
+/// while the failure case was spelled `.none`, which an optional
+/// dictionary slot reads as "remove the key".
+final class SplitSignatureCache: @unchecked Sendable {
+    static let shared = SplitSignatureCache()
+
+    private enum Entry {
+        case unparsed
+        case parsed(DisassembledFunction.SplitSignature)
+    }
+
+    private final class Shard {
+        let lock = NSLock()
+        var entries: [String: Entry] = [:]
+    }
+
+    private static let shardCount = 64
+    private static let shardBound = 8192
+    private let shards = (0..<SplitSignatureCache.shardCount).map { _ in Shard() }
+
+    func value(
+        for name: String, parse: () -> DisassembledFunction.SplitSignature?
+    ) -> DisassembledFunction.SplitSignature? {
+        var hasher = Hasher()
+        hasher.combine(name)
+        let shard = shards[Int(UInt(bitPattern: hasher.finalize()) % UInt(Self.shardCount))]
+        shard.lock.lock()
+        if let entry = shard.entries[name] {
+            shard.lock.unlock()
+            if case .parsed(let value) = entry { return value }
+            return nil
+        }
+        shard.lock.unlock()
+        let value = parse()
+        shard.lock.lock()
+        if shard.entries.count >= Self.shardBound { shard.entries.removeAll(keepingCapacity: true) }
+        let entry: Entry = value.map(Entry.parsed) ?? .unparsed
+        shard.entries[name] = entry
+        shard.lock.unlock()
+        return value
+    }
 }

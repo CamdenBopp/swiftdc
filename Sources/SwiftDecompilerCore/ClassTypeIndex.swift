@@ -56,13 +56,21 @@ public struct ClassTypeIndex: Sendable {
     /// Full names proved to be a class by a descriptor or a nominal-kind node.
     private let qualifiedClassNames: Set<String>
     private let qualifiedNonClassNames: Set<String>
+    private let qualifiedConflicts: Set<String>
 
     public init(classNames: Set<String> = [], qualifiedClassNames: Set<String> = [],
                 qualifiedNonClassNames: Set<String> = []) {
         self.classNames = classNames
         self.qualifiedClassNames = qualifiedClassNames.subtracting(qualifiedNonClassNames)
         self.qualifiedNonClassNames = qualifiedNonClassNames
+        self.qualifiedConflicts = qualifiedClassNames.intersection(qualifiedNonClassNames)
     }
+
+    /// Whether a module-qualified `typeName` has evidence both ways: a
+    /// class by one record and a struct or enum by another. `isClass`
+    /// answers no for it, which is the safe side for a reference layout;
+    /// a claim that needs a value type must not take that for a yes.
+    public func hasConflictingKind(_ typeName: String) -> Bool { qualifiedConflicts.contains(typeName) }
 
     /// Whether `typeName` (possibly module-qualified, e.g. `Module.Ref`) names a
     /// class proved unambiguously by the index's evidence.
@@ -107,17 +115,17 @@ public struct ClassTypeIndex: Sendable {
         for type in UnrecordedTypes.all(in: machO) {
             switch type {
             case .class(let model):
-                if let name = try? model.descriptor.name(in: machO) { classes.insert(name) }
+                if let name = try? model.descriptor.name(in: machO.context) { classes.insert(name) }
                 if let qualified = FieldMapBuilder.qualifiedName(of: type, in: machO) {
                     qualifiedClasses.insert(qualified)
                 }
             case .struct(let model):
-                if let name = try? model.descriptor.name(in: machO) { nonClasses.insert(name) }
+                if let name = try? model.descriptor.name(in: machO.context) { nonClasses.insert(name) }
                 if let qualified = FieldMapBuilder.qualifiedName(of: type, in: machO) {
                     qualifiedNonClasses.insert(qualified)
                 }
             case .enum(let model):
-                if let name = try? model.descriptor.name(in: machO) { nonClasses.insert(name) }
+                if let name = try? model.descriptor.name(in: machO.context) { nonClasses.insert(name) }
                 if let qualified = FieldMapBuilder.qualifiedName(of: type, in: machO) {
                     qualifiedNonClasses.insert(qualified)
                 }

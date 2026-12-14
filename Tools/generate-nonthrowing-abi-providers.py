@@ -22,7 +22,7 @@ def declarations(paths):
     names = set()
     for path in paths:
         text = path.read_text()
-        names.update(re.findall(r"^([A-Za-z_][A-Za-z_0-9$]*) [vidfsx](?: [A-Za-z0-9.]*)?[ \t]*$", text, re.M))
+        names.update(re.findall(r"^([A-Za-z_][A-Za-z_0-9$]*) [vidfsxwuhHbBz](?: [A-Za-z0-9.]*)?[ \t]*$", text, re.M))
         names.update(re.findall(r'^\s*"([A-Za-z_][A-Za-z_0-9$]*)":\s*"[vidfsx] [A-Za-z0-9.]*"', text, re.M))
         # The fixed-arity runtime contracts predate the generated prototypes.
         # Join their exact switch labels to exports too; arity itself still

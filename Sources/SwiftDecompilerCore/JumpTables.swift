@@ -130,7 +130,23 @@ enum JumpTables {
         else { return nil }
         let tableAddress = UInt64(bitPattern: pageImmediate) &+ UInt64(lowImmediate)
         var limit: UInt64?
-        if let clamp = definition(of: indexRegister.key, before: load.index) {
+        // The register the guard compares: the index, or the word the index
+        // is a zero-extended copy of.
+        var guarded = indexRegister.key
+        var indexIsCopiedWord = false
+        if let copy = definition(of: indexRegister.key, before: load.index),
+           let source = zeroExtendedWordSource(of: copy.detail) {
+            // A 32-bit subject: `cmp wS, #k; b.hi default; mov wI, wS`. The
+            // copy clears the index's high half, so the index is the wS the
+            // guard bounded, whichever width the compare and the load read.
+            // Nothing in this block may write wS before the copy.
+            for earlier in block[..<copy.index] {
+                guard let detail = earlier.detail, earlier.controlFlow != .call, !writes(detail, source.key)
+                else { return nil }
+            }
+            guarded = source.key
+            indexIsCopiedWord = true
+        } else if let clamp = definition(of: indexRegister.key, before: load.index) {
             // The hardened bound: `cmp xS, #k; csel xI, xS, xzr, ls`, in this block.
             guard signedEntries, clamp.detail.id == AARCH64_INS_CSEL,
                   clamp.detail.conditionCode == AArch64CC_LS, clamp.detail.operands.count == 3,
@@ -175,17 +191,18 @@ enum JumpTables {
                 // `cmp xI, #k` (Capstone: `subs xzr, xI, #k` or its CMP alias).
                 let operands = detail.id == AARCH64_INS_SUBS ? Array(detail.operands.dropFirst()) : detail.operands
                 guard operands.count == 2, let compared = operands[0].operand.register,
-                      compared.key == indexRegister.key,
+                      compared.key == guarded,
                       let k = operands[1].shiftedImmediate, k >= 0,
-                      !writes(detail, indexRegister.key),
+                      !writes(detail, guarded),
                       // A 32-bit compare bounds only the low half: the load
-                      // must read only that half.
-                      compared.widthBits == 64 || loadUsesLow32
+                      // must read only that half, or the index must be that
+                      // half zero-extended.
+                      compared.widthBits == 64 || loadUsesLow32 || indexIsCopiedWord
                 else { return nil }
                 limit = UInt64(k)
                 break
             }
-            if detail.updatesFlags || writes(detail, indexRegister.key) { return nil }
+            if detail.updatesFlags || writes(detail, guarded) { return nil }
             if internalTargets.contains(insn.address) { return nil }
         }
         }
@@ -220,6 +237,15 @@ enum JumpTables {
     /// Whether `detail` writes the register with `key` (its first operand, the
     /// destination for every instruction this recognizer looks at, plus the
     /// second destination of a load pair).
+    /// The source of `mov wI, wS`: a 32-bit register move, which writes
+    /// the whole of xI with wS zero-extended.
+    private static func zeroExtendedWordSource(of detail: StructuredInsn) -> PhysReg? {
+        guard detail.id == AARCH64_INS_MOV, detail.operands.count == 2,
+              detail.operands[0].operand.register?.widthBits == 32
+        else { return nil }
+        return detail.operands[1].operand.register
+    }
+
     private static func writes(_ detail: StructuredInsn, _ key: String) -> Bool {
         switch detail.id {
         case AARCH64_INS_STR, AARCH64_INS_STUR, AARCH64_INS_STP, AARCH64_INS_STRB, AARCH64_INS_STRH,

@@ -690,7 +690,7 @@ private func callTarget(_ function: DisassembledFunction) throws -> UInt64 {
         let function = try #require(functions.first { $0.displayName.hasPrefix("Reconstruction.\(type).__allocating_init(") })
         let allocation = try #require(function.instructions.first { $0.callee == "swift_allocObject" })
         let binding = try #require(allocation.binding)
-        #expect(binding.expression == "swift_allocObject(?, 16, 7)")
+        #expect(binding.expression == "swift_allocObject(Self, 16, 7)")
         let initializer = try #require(function.instructions.first { $0.callee?.hasPrefix("Reconstruction.\(type).init(") == true })
         #expect(initializer.callSelf == binding.name)
         for text in [function.renderPseudo(), function.renderStructured()] {

@@ -8,7 +8,12 @@ import Demangling
 /// signature under `swiftc -O -emit-ir` (see the fixture's comments).
 private func clause(_ symbol: String) throws -> SpecializationClause {
     let name = try demangleAsNode(symbol).print(using: .default)
-    return DisassembledFunction.specializationClause(symbol: "_" + symbol, printedName: name)
+    // The signature and whether it is complete: the printed index of each
+    // parameter is checked by SpecializedNumberingTests.
+    guard case .proven(let layout) = DisassembledFunction.specializationClause(symbol: "_" + symbol, printedName: name) else {
+        return DisassembledFunction.specializationClause(symbol: "_" + symbol, printedName: name)
+    }
+    return .proven(SpecializedLayout(signature: layout.signature, isComplete: layout.isComplete))
 }
 
 private func proven(_ signature: String, isComplete: Bool = true) -> SpecializationClause {
@@ -332,7 +337,7 @@ func aClosurePropagatedTailCallIsAReturnIfPresent(path: String) async throws {
 @Test func anUnoptimizedCallKeepsItsMetatypeIfPresent() async throws {
     guard let functions = try await functions("Fixtures/Sample/libDroppedArgs.Onone.dylib") else { return }
     let text = try caller(functions, "useMeta")
-    #expect(text.contains("DroppedArgs.meta<A>(type metadata for Swift.Int8, arg0"), Comment(rawValue: text))
+    #expect(text.contains("DroppedArgs.meta<A>(Swift.Int8.self, arg0"), Comment(rawValue: text))
 }
 
 /// A folded address has no symbol, and a `Tt` clause is then invisible: the

@@ -31,19 +31,21 @@ private func line(after statement: String, in lines: [String]) -> String? {
 
 /// `s9`: `b C` ends the loop's normal exit and `b B` its else arm. The drain
 /// appended `loc_570: B()` right after `C()`, so C() read as continuing into
-/// B(). Both tail calls now end with `return`.
+/// B(). Both tail calls now end with a return. The callees are C functions
+/// nothing declares and `s9` has no signature, so the return says x0 is
+/// not known (`return // x0 = ?`), not that nothing is returned.
 @Test func tailCallSinkEndsWithReturnIfPresent() async throws {
     guard let lines = try await structuredLines("Fixtures/Sample/libTailCallSinks.dylib", "s9") else { return }
     let text = lines.joined(separator: "\n")
-    #expect(line(after: "C(", in: lines) == "return", "\(text)")
-    #expect(line(after: "B(", in: lines) == "return", "\(text)")
+    #expect(line(after: "C(", in: lines) == ControlFlowStructure.tailCallReturn, "\(text)")
+    #expect(line(after: "B(", in: lines) == ControlFlowStructure.tailCallReturn, "\(text)")
 }
 
 /// `v9`: the tail call's result is the function's result. With no signature
 /// the value is not claimed, but the path still visibly ends.
 @Test func valueTailCallSinkEndsWithReturnIfPresent() async throws {
     guard let lines = try await structuredLines("Fixtures/Sample/libTailCallSinks.dylib", "v9") else { return }
-    #expect(line(after: "Q(", in: lines) == "return", "\(lines.joined(separator: "\n"))")
+    #expect(line(after: "Q(", in: lines) == ControlFlowStructure.tailCallReturn, "\(lines.joined(separator: "\n"))")
 }
 
 /// `n9`: `bl abort` is the last instruction. A `return` there would claim
@@ -53,7 +55,7 @@ private func line(after statement: String, in lines: [String]) -> String? {
     guard let lines = try await structuredLines("Fixtures/Sample/libTailCallSinks.dylib", "n9") else { return }
     let text = lines.joined(separator: "\n")
     #expect(line(after: "abort(", in: lines) == ControlFlowStructure.noFallThrough, "\(text)")
-    #expect(line(after: "C(", in: lines) == "return", "\(text)")
+    #expect(line(after: "C(", in: lines) == ControlFlowStructure.tailCallReturn, "\(text)")
     // The abort path claims no return: C()'s is the only one.
     #expect(lines.filter { $0.hasPrefix("return") }.count == 1, "\(text)")
     // `t9`: `bl t9.cold.1` (B, then a trap) is the last instruction too.
@@ -69,7 +71,7 @@ private func line(after statement: String, in lines: [String]) -> String? {
     let jump = try #require(lines.firstIndex { $0.contains("indirect_jump(") }, "\(text)")
     #expect(jump + 1 == lines.count || !lines[jump + 1].hasPrefix("return"), "\(text)")
     #expect(!lines.contains(ControlFlowStructure.noFallThrough), "\(text)")
-    #expect(line(after: "C(", in: lines) == "return", "\(text)")
+    #expect(line(after: "C(", in: lines) == ControlFlowStructure.tailCallReturn, "\(text)")
 }
 
 /// The Swift -O shape: both tail calls (`b fb`, `b fc`) end with `return`.
@@ -152,7 +154,7 @@ private func tailCall(_ facts: Instruction.Facts = .init()) -> Instruction {
     let funclet = render(resume)
     #expect(line(after: "work(", in: funclet) == ControlFlowStructure.noFallThrough, "\(funclet)")
     let plain = render(nil)
-    #expect(line(after: "work(", in: plain) == "return", "\(plain)")
+    #expect(line(after: "work(", in: plain) == ControlFlowStructure.tailCallReturn, "\(plain)")
     let signed = render(nil, name: "M.f(Swift.Int) async -> ()")
     #expect(line(after: "work(", in: signed) == ControlFlowStructure.noFallThrough, "\(signed)")
 }

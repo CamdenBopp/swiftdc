@@ -9,7 +9,8 @@ import Testing
 /// same order and multiplicity (a conditional branch to the next instruction
 /// lists it twice; a jump table lists its cases once each).
 struct FunctionCFGTests {
-    /// `basicBlocks()` as it was at 13fe3d5, before `FunctionCFG`.
+    /// `basicBlocks()` as it was at 13fe3d5, before `FunctionCFG`, with the
+    /// no-return rule marked below.
     static func legacyBasicBlocks(_ function: DisassembledFunction) -> [BasicBlock] {
         let instructions = function.instructions, switchTargets = function.switchTargets
         guard !instructions.isEmpty else { return [] }
@@ -17,6 +18,11 @@ struct FunctionCFGTests {
         var leaders: Set<UInt64> = [instructions[0].address]
         for (index, insn) in instructions.enumerated() {
             if insn.isTrap, index + 1 < instructions.count {
+                leaders.insert(instructions[index + 1].address)
+            }
+            // Sprint E12-b, the one rule added since: a call proved never
+            // to return ends its block unless a trap follows it.
+            if insn.facts.neverReturns, index + 1 < instructions.count, !instructions[index + 1].isTrap {
                 leaders.insert(instructions[index + 1].address)
             }
             switch insn.controlFlow {
@@ -40,7 +46,7 @@ struct FunctionCFGTests {
             case .branch: return last.branchTarget.map { [$0] } ?? []
             case .conditionalBranch: return [last.branchTarget, next].compactMap { $0 }
             case .call, .sequential, .none:
-                if last.isTrap { return [] }
+                if last.isTrap || last.facts.neverReturns { return [] }
                 return next.map { [$0] } ?? []
             }
         }

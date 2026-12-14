@@ -157,6 +157,13 @@ struct OutlinedFragment: Sendable {
     ///   run first: those may only move values between registers below x19.
     /// - A `b` to one is the caller's return, the body an epilogue: loads
     ///   through sp and sp moved, nothing that writes a result register.
+    /// Whether an instruction only zeroes x21: `mov x21, #0` or `mov x21,
+    /// xzr`, the way a caller arms the error register before a call.
+    static func armsErrorRegister(_ insn: Instruction) -> Bool {
+        let text = insn.text.split(whereSeparator: { $0 == " " || $0 == "\t" || $0 == "," }).map(String.init)
+        return text.count == 3 && text[0] == "mov" && text[1] == "x21" && ["#0", "#0x0", "xzr"].contains(text[2])
+    }
+
     func plan(
         site: Instruction, reachedByCall: Bool, annotated: OutlinedFragment, name: String,
         isFragment: (UInt64) -> Bool
@@ -172,7 +179,12 @@ struct OutlinedFragment: Sendable {
             let keys = detail.readRegisterKeys.union(detail.writtenRegisterKeys)
             if detail.readRegisterKeys.contains("x30") { return .declined("link-register") }
             if reachedByCall, detail.writtenRegisterKeys.contains("x30") { return .declined("link-register") }
-            if keys.contains("x21") || keys.contains("x22") { return .declined("error-or-context-register") }
+            // Arming x21 (`mov x21, #0`) is the one use the tracer reads
+            // whole: the error check after the site is its proof now, and
+            // no pass reads that from the caller's text.
+            if keys.contains("x22") || (keys.contains("x21") && !Self.armsErrorRegister(insn)) {
+                return .declined("error-or-context-register")
+            }
         }
         if let target = terminator.branchTarget, isTailCall {
             if target == start || isFragment(target) { return .declined("chained") }
@@ -229,11 +241,17 @@ struct OutlinedFragment: Sendable {
             guard mnemonic == "b" else { return .declined("terminator") }
             let text = reachedByCall ? "bl" + terminator.text.dropFirst() : terminator.text
             let annotation = [terminator.annotation, note].compactMap { $0 }.joined(separator: "  ")
+            // The site calls the terminator's target, so that target's
+            // library binding is the site's: an access marker reached
+            // through `mov x2, #0; mov x3, #0; b swift_beginAccess` is the
+            // runtime's own.
+            var facts = origin
+            facts.namedABIContract = terminator.facts.namedABIContract
             let visible = Instruction(
                 address: site.address, text: text, annotation: annotation,
                 controlFlow: reachedByCall ? .call : .branch, branchTarget: terminator.branchTarget,
                 detail: reachedByCall ? site.detail : terminator.detail,
-                callee: .kept(terminator.callee), facts: origin)
+                callee: .kept(terminator.callee), facts: facts)
             return .inlined(Plan(visible: visible, prefix: body.map(rebased), prefixWrites: writes(body),
                                  kind: reachedByCall ? "call" : "tail-call"))
         }

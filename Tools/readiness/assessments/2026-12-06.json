@@ -1,0 +1,42 @@
+{
+  "schema": "swiftdc-engineering-assessment/1",
+  "date": "2026-12-06",
+  "source": "SwiftDC Readiness Update, December 6 2026, at dev dcaa08094cd75dfdf67148ff00fb42292e16704c",
+  "evidence": "engineering judgment; these percentages are not measured accuracy",
+  "capabilities": {
+    "Mach-O parsing": 96,
+    "Binary structure recovery": 94,
+    "Objective-C metadata": 95,
+    "Swift metadata": 89,
+    "Symbol recovery": 91,
+    "Stripped Swift function identification": 83,
+    "Function boundaries": 91,
+    "Cross-reference recovery": 84,
+    "ARM64 instruction decoding": 97,
+    "ARM64 semantic modeling": 85,
+    "Objective-C behavioral reconstruction": 83,
+    "C and mixed-language reconstruction": 68,
+    "Swift behavioral reconstruction": 73,
+    "Control-flow reconstruction": 82,
+    "Value propagation": 80,
+    "Aggregate ABI handling": 74,
+    "Witness dispatch": 78,
+    "Generic specialization": 74,
+    "ARC and ownership reconstruction": 62,
+    "Async/await reconstruction": 60,
+    "High-fidelity Swift source reconstruction": 56
+  },
+  "overall": {
+    "components": {
+      "binary_analysis": 94,
+      "practical_utility": 88,
+      "broad_swift_decompilation": 73
+    },
+    "weights": {
+      "binary_analysis": 0.30,
+      "practical_utility": 0.35,
+      "broad_swift_decompilation": 0.35
+    }
+  },
+  "practical_swift_abi_percent": 80
+}

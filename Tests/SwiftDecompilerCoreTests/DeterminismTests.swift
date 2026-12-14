@@ -76,6 +76,10 @@ private let cases: [(label: String, arguments: [String])] = [
     ("disasm listing resilient operator ABI", ["disasm", "Fixtures/Sample/libResilientOperator.O.dylib"]),
     ("disasm --json resilient operator ABI", ["disasm", "Fixtures/Sample/libResilientOperator.O.dylib", "--json"]),
     ("disasm --structured operator arity", ["disasm", "Fixtures/Sample/libOperatorArity.O.dylib", "--structured"]),
+    // Signature facts read from the mangled tree through a printed-name
+    // bridge filled while naming, then read by the parallel analysis.
+    ("disasm --structured tree signatures -Onone", ["disasm", "Fixtures/Sample/libEntitySignature.Onone.dylib", "--structured"]),
+    ("disasm --structured tree signatures -O", ["disasm", "Fixtures/Sample/libEntitySignature.O.dylib", "--structured"]),
     ("disasm --pseudo operator arity", ["disasm", "Fixtures/Sample/libOperatorArity.O.dylib", "--pseudo"]),
     ("disasm listing operator arity", ["disasm", "Fixtures/Sample/libOperatorArity.O.dylib"]),
     ("disasm --json operator arity", ["disasm", "Fixtures/Sample/libOperatorArity.O.dylib", "--json"]),

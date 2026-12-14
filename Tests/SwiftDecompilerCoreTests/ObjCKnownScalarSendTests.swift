@@ -189,7 +189,11 @@ private func analyzeKnownScalarSend(type: String = "d", aggregateTail: Bool = fa
     for (name, function) in cases {
         for output in [function.renderPseudo(), function.renderStructured()] {
             #expect(output.contains("return ?"), Comment(rawValue: "\(name)\n\(output)"))
-            #expect(output.components(separatedBy: " scale]").count == 2, Comment(rawValue: "\(name)\n\(output)"))
+            // A super send here has no objc_super pair (x0 is self), so it
+            // is no proven `super` send and stays the runtime call, once.
+            let send = name.hasPrefix("super") ? "$scale(" : " scale]"
+            #expect(output.components(separatedBy: send).count == 2, Comment(rawValue: "\(name)\n\(output)"))
+            #expect(!output.contains("[super "), Comment(rawValue: "\(name)\n\(output)"))
         }
     }
 }

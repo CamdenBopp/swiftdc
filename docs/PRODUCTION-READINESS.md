@@ -61,6 +61,12080 @@ The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 
 
+## 2026-12-07: a strong store to an own ivar of the super result adopts it
+
+**FIXED, Codex `objc-literals/strong-ivar` 01, extends sprint #124
+F07-b** (8340de5c). Under ARC, `if ((self = [super init])) _obj = o;
+return self;` writes the ivar with `objc_storeStrong(&result->_obj, o)`.
+The adoption consumer looked only at direct memory writes based on the
+super result, so it missed this call's write and the method read
+`let r0 = [super init]` … `objc_storeStrong((r0 + 16), arg0)` …
+`return r0`. Now a call that is bound to `objc_storeStrong` (a named ABI
+contract, so no same-name image function), whose x0 is exactly the
+super result plus an immediate that resolves to an own 8-byte ivar,
+proves the result is used as the object. Then the existing whole-path
+`forwardsObjCSuperResultAsSelf` proof (which itself requires a
+super-init candidate) adopts it: `self = [super init]`, `(self + 16)`,
+`return self`, and at -O1/-Os `if (self != 0)`.
+
+Blast radius, 40 structured lines in 5 files, all true:
+`-[SISub initWithObj:]` in libObjCSuperLocal.ARC at O0, O1 and Os, and
+`-[SDNonselfCaller initWithTarget:]` in libObjCNonselfOutgoing and its
+stripped copy, whose source is `if ((self = [super init])) { _target =
+target; } return self;` with `_target` at +8. The MRC images do not
+change. Cost: 10928.8G -> 10917.0G instructions (-0.11%) over 5,068
+renders.
+
+## 2026-12-07: a reabstraction thunk keeps its whole name at a call
+
+**FIXED, Codex `objc-literals/sprint102` 01, sprint #102 C05-a first
+behaviour** (2ad1f806). `strippedCallee` shortens a demangled callee
+at its first ` -> ` to drop the return clause. A reabstraction thunk's
+name is two function types, `from (A) -> B to (C) -> D`, so the cut
+landed inside the source type: every thunk read `reabstraction thunk
+helper from @callee_guaranteed (?, ?, ?)`, the arguments appended to
+half a type, and two different conversions read alike. A name that is a
+reabstraction thunk after any `merged ` and `partial apply forwarder
+for ` prefixes is now kept whole. The fixture `reabstractionname.swift`
+(-Onone; -O and -Osize inline the thunk) reads `… from @callee_guaranteed
+(@unowned Swift.Int) -> (@unowned Swift.Int) to @escaping
+@callee_guaranteed (@in_guaranteed Swift.Int) -> (@out Swift.Int)(?, ?,
+?)`. The arguments and the thunk's own body are untouched: its entry
+convention and the forwarder's context are still open on the sprint row.
+
+Blast radius, 32 lines per text view in 8 files, listing unchanged, all
+a thunk name made whole: libBlockFormal.Onone, libClosureContext,
+libF4.Onone, libReabstractionName.Onone, libTypedThrowsNever (the
+typed-error results now show, `@error @owned TypedThrowsNeverLib.ProbeError`),
+libX8EntryReabstract.Onone, sample.debug and libSwiftParserDiagnostics.
+That last one's forwarder rendered `… @callee_guaranteed ()` before and
+after: its zero-argument list is unchanged, only the name grew.
+libSwiftParser structured changes one line, also a forwarder's thunk
+name (rendered directly with both binaries, since the perf cache keeps
+only hashes). Cost: 10939.2G -> 10928.8G instructions (-0.10%) over
+5,068 renders; libSwiftSyntax structured +0.6%, libSwiftParser +0.5%,
+within budget.
+
+## 2026-12-07: a call to a one-buffer generic tuple function places its formals
+
+**FIXED, Codex `objc-literals/sprint101` 01, sprints #101 L05-b (call
+half) and #247 G02-f** (f2dcd39e). A function like `split<T>(_ t: T,
+_ k: Int) -> (T, Int)` returns its generic element through a buffer in
+x0 and its Int directly, so its formals start at x1 (GenCall.cpp,
+`expandIndirectResults`). The entry half landed earlier (d98fd71c,
+1f6e08cb). At a call, the `declared-count` layout read the formals from
+x0, saw the buffer where `t` should be, and declined:
+`Prov.split<A>(?, ?)`. Now a callee proven to take exactly one leading
+tuple-result buffer is laid out from its formals alone, starting at x1,
+when it has no typed throw, no formal on the stack and every formal fits
+in x1 to x7. `useSplit` in libTupleBuffer reads `TupleBuffer.split<A>(local_28,
+(arg0 + 1))`; the return stays `?`. Two-buffer and other tuple shapes
+stay declined.
+
+The first build cost +0.72% instructions over all renders and +1.4% on
+libSwiftSyntax with identical output. Forcing the detection to 0 removed
+it (libSwiftParser 314.95G against 314.86G), so the cost was the
+signature parse of every callee's name. A string precheck (`>(` and
+`->`) recovered a fifth of it. Requiring `-> (` before a non-`)`
+recovered more (+0.28%). Doing both in one pass over the UTF-8 bytes,
+before the split, removed it: libSwiftParser 314.933G against 314.928G,
+the same output (`/usr/bin/time -l swiftdc disasm libSwiftParser.dylib
+--structured`, release builds). The precheck also guards the existing
+callers of `returnsGenericTupleFromX0`, so the blast radius's cost
+budget ends below baseline: 10904.8G -> 10888.2G instructions (-0.15%)
+over 5,056 renders, libSwiftSyntax structured -0.3%. Computing the callee's layout name once
+instead of twice changed nothing measurable, and is kept as the simpler
+code.
+
+Blast radius, 40 lines per text view in 10 files, all checked true:
+libGenericCalls `split<A>(local_20, arg1)` (x1 = &w, x2 = n);
+libTupleBuffer `split<A>(local_28, (arg0 + 1))` (x1 = sp+8 holding k);
+the new libTupleCallClient fixture at -Onone, -O and -Osize, including
+`flip<A>(arg1, local_20)` for `flip(_ k: Int, _ t: T)` called as
+`flip(m, k)`, and `split<A>(sp, ?)` in an outlined tail where x1 is the
+caller's sp (at -Osize the Int is `x8 + 1` from an unknown x8, so it stays `?`); and the x8-entry oracles' `EntryResults.mixed<A>(local_1e0)`
+and `(buffer5)`, where x0 is the buffer, x1 = &a and x2 the metadata.
+Two old tests pinned the `?` render (`aGenericCallTakesItsDeclaredParametersIfPresent`,
+`aTupleResultOfAnotherShapeIsNotPlacedIfPresent`) and now expect the
+placed formals.
+
+## 2026-12-07: a stack block names its invoke at the call that receives it
+
+**FIXED, Codex `objc-literals/stack-blocks` 01, sprint #186 F11-b** (13d1ff6d).
+A block literal that captures is built in the caller's frame:
+isa (a bind to `__NSConcreteStackBlock`), flags and reserved, invoke,
+descriptor, then the captures. The frame address passed to
+`dispatch_async` or `_Block_copy` rendered as `local_48`. The tracer now
+snapshots the five header words at a call that receives a frame address
+(only what the ordinary frame model still proves there, so an overlapping
+store or an escape drops them), and the resolver names the block only
+when the image proves the class, a non-global flag word, an invoke at a
+function start and a read-only descriptor whose size covers the header
+and fits the frame. `libObjCStackBlocks` reads
+`dispatch_async(arg0, block(__sendStackBlock_block_invoke))` at O0, O1
+and Os. Blast radius, 42 structured lines in 13 files, all checked true:
+the new fixture; `-[CCLoader loadWithCompletionHandler:]` in
+ObjCAsyncCompletion and AsyncLoopCount (`dispatch_async(r0,
+block(__38-[CCLoader loadWithCompletionHandler:]_block_invoke))`, the
+header stored at sp+8 at 0x1cd4–0x1ce0 in the -O image); the Swift
+closure-to-block bridges in BlockFormal, F4 and ObjCAsyncCompletion
+(`_Block_copy(block(reabstraction thunk helper …))`); and
+`objc_retainBlock(block(__heap_block_invoke))` in RuntimeStatements.
+Instructions -0.01% in total. Suite 2,907.
+
+## 2026-12-07: a static dictionary of constant strings names its pairs
+
+**FIXED, Codex `objc-literals/dictionary-literals` 01** (839da75a).
+Clang emits `@{@"k": @"v"}` as a 40-byte `__objc_dictobj` record (a bind
+to CoreFoundation's `_OBJC_CLASS_$_NSConstantDictionary`, version 1, a
+count, and rebased pointers to a key table and a value table in
+`__objc_arraydata`). `libObjCStaticDictionary.{O0,O2,Os}.dylib` printed
+`[arg0 take:0x4230]` and `return // x0 = 0x42d0`; they read
+`@{@"k": @"v"}`, `@{@"a": @"x", @"b": @"y"}` and the three-pair literal in
+the compiler's (sorted) table order. The section lookups use the shared
+per-image cache. Codex's mutation table did not cover the key table's
+bounds check; a test that ends the data section between the two tables
+(`aStaticDictionaryNeedsItsKeyTableInsideTheDataSectionIfPresent`)
+now kills it. Blast radius: 30 structured lines, all true: the new
+fixture and `saDictionary` in the array fixture. Instructions -0.05% in
+total. Suite 2,904.
+
+## 2026-12-07: a static array of constant strings names its elements
+
+**FIXED, Codex `objc-literals/array-literals` 01** (3493c303).
+Clang emits `@[@"a", @"b"]` as a 24-byte `__objc_arrayobj` record (a
+bind to CoreFoundation's `_OBJC_CLASS_$_NSConstantArray`, a count, a
+rebased pointer into `__objc_arraydata`) over a table of `__cfstring`
+pointers. `libObjCStaticArray.{O0,O2,Os}.dylib` printed
+`[arg0 take:0x4098]`, `0x40b0` and `return // x0 = 0x40e0`; they read
+`@[@"a"]`, `@[@"a", @"b"]` and `x0 = @[@"a", @"b"]`. Only a whole record
+in `__DATA_CONST` with the exact class and library, a count of 1 to 64
+inside the table section, and fixed pointers to constant strings is
+named. The section lookups use a per-image cache of the sections by
+name (the double-literal cache, generalized), not a scan per lookup:
+instructions -0.00% in total. Blast radius: 18 structured lines, all in
+the new fixture. Suite 2,900.
+
+## 2026-12-07: a boxed Objective-C Double names its value
+
+**FIXED, Codex `objc-literals/double-literals` 01** (f5d702d3).
+Clang emits `@(3.5)` as a 16-byte record in `__DATA_CONST,__objc_doubleobj`:
+a bind to Foundation's `_OBJC_CLASS_$_NSConstantDoubleNumber`, then the
+IEEE-754 bits. `libObjCStaticDouble.{O0,O2,Os}.dylib` printed
+`[arg0 take:0x4010]` and `return // x0 = 0x4010`; they now read
+`[arg0 take:@(3.5)]`, `@(-2.25)`, `@(-0.0)` and `return // x0 = @(3.5)`.
+Only a whole record in a read-only section, with the exact Foundation
+bind and a plain finite payload, is named. Codex's patch scanned the
+section list on every name lookup (+1.3% instructions on
+libSwiftSyntax `disasm --structured`, which has no such section); the
+integrated version reads the sections of that name once per image, and
+measures -0.02% in total. Blast radius: 24 structured lines, all in the
+new fixture. Suite 2,897.
+
+## 2026-12-06: a result written on the success path survives a shared ret
+
+**FIXED, sprint #116 / O05-f** (86b7ed1b; reproduced by the sprint
+agent and on a fixture of my own). At -O a throwing function with an
+indirect result often sends the success path (which fills the buffer)
+and the throw path (which leaves it alone) to one epilogue `ret`. The
+join over both paths knew nothing of the buffer, so
+`libOutcomeResult.O.dylib`'s `pick`, `guarded` and `afterCheck` read
+`initializeWithCopy value witness for A(&result, arg0)` then `return
+?`. The merged-throw rewrite in `analyzeFunction` already took x0 and
+v0 from the normal paths alone; it never did so for the buffer.
+
+The tracer's per-predecessor replay of a shared `ret` now records the
+buffer along each path that touched it
+(`exitIndirectResultsByPredecessor`), and the rewrite adopts it when
+every normal path has one and all agree
+(`Disassembler.agreedResultBuffer`). A normal path that left the buffer
+alone, or two that disagree, keep the join. A throwing path never
+initializes the buffer and the caller reads it only on success.
+
+Blast radius against d52abb7e: 87 structured lines in 12 files. The new
+fixture's three `return result`, `RemoteClient.remote` and `keepValue`
+in `libResilientTypedError.dylib`, and the typed-throw fixtures whose
+success path stores a five-word struct: `TypedErrorBuffer.two`,
+`behindTwo` and `none`, `TypedErrorProbe.probeIndirect`,
+`TypedSelectForward.pickBig` and `TypedThrowTail.wideTail` now read
+`return Big(…)` with their stores folded, each true by its source
+(`Big(a: 5, b: 6, c: 7, d: 8, e: k &+ j)` reads `(arg1 + arg0)`).
+Instructions +0.08% in total.
+
+Not claimed: -Onone's two copy sites (`either`), the unresolved -Onone
+and -Osize exits (`sprint-116-onone` in issues.md).
+
+Verified: `OutcomeResultTests.swift` (three tests); `Tools/mutate.py`
+killed no adoption, keeping the throwing paths, any agreement, a missing
+path counted as agreeing, no record and no content gate. The agent's
+`hasResultContents` pre-check survived beside the content gate and was
+dropped. Suite: 2,892 tests.
+
+
+## 2026-12-06: several word payload cases take two registers too
+
+**FIXED, the footprint of sprint #117 / L06-d** (d52abb7e;
+reproduced by the sprint agent and on a fixture of my own). An enum
+with several payload cases, each one word scalar
+(`Either { first(UInt64); second(Int); neither }`), uses the
+multi-payload strategy: the payload area as one integer chunk and an
+extra tag byte, `{ i64, i8 }`, the same registers as the single-payload
+shape (IR checked at three levels: `(i64 %0, i8 %1, i64 %2)`). It had
+no footprint: in `libTwoPayloadEnum.O.dylib` `route(e, k)`'s empty arm
+read `mix(?, 3)` and `carry` read `route(?, ?)`.
+
+`wordAndTagPayloadEnums` now admits any number of payload cases when
+every one is a word scalar; the nine-byte size is still the proof.
+Only the footprint is claimed: the tag means a payload case's index
+here and empty-or-not in the single-payload strategy. A class payload
+beside a word one and narrow payloads (one register for the whole
+enum) are not claimed.
+
+Blast radius against b2eebd5c: 20 structured lines, all in the new
+fixture. Instructions +0.03% in total.
+
+Verified: `TwoPayloadEnumTests.swift` (two tests, with
+`WordTagEnumTests`); `Tools/mutate.py` killed one payload case only,
+any other payload beside a word one, and one word payload. Suite:
+2,889 tests.
+
+
+## 2026-12-06: a word-and-tag payload enum takes two registers
+
+**FIXED, the footprint of sprint #113 / L06-c** (b2eebd5c;
+reproduced by the sprint agent and on a fixture of my own). A
+single-payload enum whose payload is one word-sized scalar with no
+spare bits (`Tally { count(UInt64); missing }`) is nine bytes and
+lowers like `UInt64?`, `{ i64, i8 }`: the payload in one integer
+register, the tag byte in the next. It had no footprint, so it and
+every formal after it were unplaced: in `libWordTagEnum.O.dylib`
+`pickRoute(e, k)` read `mix(?, ?)` and `passOn` read `pick(?, ?)`.
+
+`EnumCaseIndex.wordAndTagPayloadEnums` collects the non-generic,
+non-resilient enums with one payload case whose payload is a standard
+word scalar and whose static layout is nine bytes; the entry walk and
+the call layout give them two integer registers, neither seeded. The
+agent's scan read the payload type from its mangled text only, and a
+`UInt64` payload is a symbolic reference into the standard library:
+its own example would have been missed. The scan now resolves the
+reference (`SymbolicDemangler`) and compares the name with a set of
+word scalars. The size is the proof: a class or raw pointer payload
+with extra inhabitants is eight bytes and is not claimed.
+
+Blast radius against 90d98d45: 64 structured lines in 6 files. The new
+fixture's placements, and in `libEnumFam.*` the calls `wtSPInt`,
+`wtSPPtr` and `sameSPInt`, whose enum argument is now the call that
+made it: `wtSPInt(mkSPInt(arg0, arg1))`, true by `bl mkSPInt; b
+wtSPInt` with x0 and w1 handed on. Instructions +0.01% in total.
+
+Not claimed: naming the case a tag test checks (`(w1 & 0xff) == 1`
+stays raw), two payload cases (sprint #117), a class payload.
+
+Verified: `WordTagEnumTests.swift` (five tests); `Tools/mutate.py`
+killed no entry placement, no call layout, one register at entry, an
+eight-byte size, no symbolic resolution, any symbolic name, any payload
+count, no repeated-name filter and no resilience check. The agent's
+slot decline survived its mutant and was dropped. Suite: 2,887 tests.
+
+
+## 2026-12-06: a generic system type's accessor names no non-generic type
+
+**FIXED, generic-metatype-cast-loses-arguments** (90d98d45; found by
+the sprint #114 agent, reproduced on a fixture of my own). SOUNDNESS.
+`t is Array<T>.Type` calls the Array accessor with the request and T
+(`mov x0, #0; mov x1, x2; bl $sSaMa`) and casts to its result. The
+display strip removed trailing metadata from every call as generic
+plumbing, and for an accessor that is its key arguments: the call read
+`type metadata accessor for Swift.Array(0)`, the call a non-generic
+type's accessor makes, and the cast rendered `(arg0 as?
+Swift.Array.Type)`, a type the program does not have. Likewise
+`Optional<T>.Type`.
+
+A metadata accessor's own arguments are no longer stripped
+(`Disassembler.swift`, the nested call render), and
+`swiftTypeName(fromMetadata:)` declines a system type the SDK table
+gives key arguments (`Pseudo.swift`). The cast stays the runtime call.
+The agent's third hunk, in the string-level fold, survived its mutant
+and was dropped.
+
+Blast radius against ee0a60b1: 16 structured lines in 5 files: the
+new fixture's six casts, now `swift_dynamicCastMetatype(arg0)`, and
+ten `swift_getTupleTypeMetadata2` calls in
+`libSwiftCompilerPluginMessageHandling.dylib` whose
+`Swift.Optional(255)` accessor shows its key argument. Listing-only
+lines in seven other files are nested accessors keeping theirs
+(`Swift.Array(0, type metadata for A)`, `Swift.CheckedContinuation(0,
+?, type metadata for Swift.Never, …)`). Instructions -0.05% in total.
+
+Not claimed: the declined cast still loses its target in the rendered
+call, as other declined casts already did (`runtime-cast-target-
+stripped` in issues.md).
+
+Verified: `GenericMetatypeCastTests.swift` (two tests);
+`Tools/mutate.py` killed reverting the accessor exemption, reverting
+the table guard, and `keys >= 0`. Suite: 2,882 tests.
+
+
+## 2026-12-06: an unread Optional payload is not a stale register
+
+**FIXED, optional-scalar-stale-payload** (ee0a60b1; found by the
+sprint #113 agent, reproduced on a fixture of my own). SOUNDNESS. A
+callee that tests an `Int?`'s tag and never reads its payload is passed
+poison there: at -O and -Osize LLVM's dead-argument pass has every
+caller in the module write only the tag (`mov w1, #0; mov x2, x0; b
+present`), and the payload register keeps an earlier value. The slot
+reader accepted any known payload under tag 0, so in
+`libOptionalUnreadPayload.O.dylib` `present(77, 22)` after a call read
+`present(r0, 22)`, `present(77, x &+ 1)` read `present(arg0, (arg0 +
+1))` and `present(y, x)` read `present(arg0, arg0)`.
+
+The Optional scalar slot now drops the payload when the in-image
+callee's `mayReadRegisters` lacks its register; the argument then reads
+`?`. `nil` needs only the tag and stays named; a callee that reads the
+payload, and a narrow payload that shares the tag's register, are
+unchanged. A plain unread `Int` formal is not affected: swiftc
+specializes it away (`<Arg[0] = Dead>`), and the render names that.
+
+Blast radius against de35facb: 6 structured lines in 2 files, all the
+new fixture at -O and -Osize. None in the swift-syntax dylibs.
+Instructions +0.02% in total.
+
+Verified: `OptionalUnreadPayloadTests.swift` (two tests);
+`Tools/mutate.py` killed no guard, the tag's register in place of the
+payload's, always unknown, and clearing the tag too. Suite: 2,880
+tests.
+
+
+## 2026-12-06: a spilled callee context does not hide an await join
+
+**FIXED, sprint #111 / A04-b** (de35facb; reproduced by the sprint
+agent and on a fixture of my own). At -O, a join of two awaits that
+keeps anything besides the first result across the first await
+(`diamondInt(c)` keeps c) has its first resume funclet spill the
+register it was entered with, the awaited callee's context, beside the
+result: `ldr x20, [x22]; stp x22, x0, [x20, #0x10]`.
+`AsyncContextEscapes.lowestOffset` read that store as the context
+pointer stored somewhere (`stored-context-pointer`), so the whole chain
+lost its slot seeds and both later resumes read `return ?`.
+
+`Disassembler.isCalleeContextSpill` proves the store is a spill: a
+context store, based on the own async context, not indexed, whose
+values include the callee context and are otherwise only values a slot
+may carry. Such stores join the header stores as exempt.
+
+Blast radius against 9ba98aab: 6 structured lines in 1 fixture file,
+the new one: `diamondInt`'s two resumes read `return ((awaited1 -
+awaited2) + 202)` and `((awaited1 - awaited3) + 202)`, `oneArmInt`'s
+`((awaited1 - awaited2) + 204)`, all true by the source and a native
+run. None in the swift-syntax dylibs. Instructions -0.04% in total.
+
+Not claimed: a Bool kept across the await (`strb`), whose resumes stay
+`?` (`await-join-kept-bool` in issues.md).
+
+Verified: `AwaitDiamondTests.swift` (two tests); `Tools/mutate.py`
+killed no exemption, any store kind, any base, an extended index, a
+register index, no callee context among the values, and any companion
+value. Suite: 2,878 tests.
+
+
+## 2026-12-06: a copied block's invoke names the block
+
+**FIXED, the invoke half of sprint #110 / C04-b** (cbc01b83;
+reproduced by the sprint agent and on fixtures of my own). Calling a
+block loads the word at +0x10 of the block (`Block_layout.invoke`) and
+calls it with the block itself in x0, ahead of the source arguments. In
+`libBlockFormal.O.dylib`, `bl _Block_copy; ldr x8, [x0, #0x10]; mov x1,
+x20; blr x8` read `indirect_call(?, recovered_args: [r0, arg1, …])`,
+though the tracer held `x8 = [r0 + 16]` with x0 the same result.
+
+`blockInvokeObject` proves the shape: a plain `blr`, its target loaded
+from +0x10 of the result of a `_Block_copy` bound to its library, and x0
+at the call that same result. The call carries a typed fact,
+`Facts.blockInvokeTarget`, beside the note `invoke=…`, and renders as
+the block called with the values after it: `r0(recovered_args: [arg1,
+…])`. `callArguments` keeps the block first. The invoke function itself
+is not named, and its result stays unresolved.
+
+Not claimed, each with a fixture control in `blockinvoke.c` or
+`blockinvoke_own.c`: the word at +0x18, another object in x0, an object
+`malloc` returned, a `_Block_copy` the image defines, and an
+authenticated `blraaz` on arm64e.
+
+Blast radius against 9c820012: 18 structured lines in 9 fixture files,
+each an `indirect_call(?, recovered_args: [<block>, …])` that became
+`<block>(recovered_args: […])`: the new fixtures and `libF4.*`
+`invokeBlock`'s `f(x)`. None in the swift-syntax dylibs. Instructions
++0.13% in total.
+
+Verified: `BlockInvokeTests.swift` (three tests); `Tools/mutate.py`
+killed any offset, any x0, any producer, an unbound `_Block_copy`, any
+`blr` form, no fact, and the block listed twice. An eighth mutant showed
+a conditional in the renderer guarded nothing, and it was removed.
+Suite: 2,876 tests.
+
+Left from the card, in issues.md (`sprint-106-declines`): a stored
+block read from a field, a stack block (#186) and an Optional of a
+block.
+
+
+## 2026-12-06: the formals after a block are placed
+
+**FIXED, the footprint half of sprint #110 / C04-b** (9c820012;
+reproduced by the sprint agent and on a fixture of my own). A
+`@convention(block)` formal is one object pointer in one integer
+register with no context word, and it had no footprint, so it and every
+formal after it were declined at the entry and at each call. In
+`libBlockFormal.O.dylib`, `callBlock(b, x, sentinel)` read `bfSink(…,
+?)`, and `useOwnedBlock` read `callBlock(?, ?, ?)` over `mov w1, #5; mov
+w2, #0x63`.
+
+`SwiftLowering.isBlockObject` claims a whole function type that starts
+`@convention(block) `, and its footprint is 1. An Optional of a block, a
+thin function and a tuple holding a block are not claimed. The block's
+own register is not seeded as the parameter, so `_Block_copy(?)` keeps
+its `?`.
+
+Renders at -Onone, -O and -Osize: `callBlock` reads `bfSink(…, arg2)`
+and its invoke `recovered_args: [r0, arg1, …]`; `passOnBlock` reads
+`callBlock(r0, …(arg1 + 1)…, (arg2 + 7))` (at -Osize, where the copy is
+outlined, `callBlock(_Block_copy(?), …)` with the same two values);
+`useOwnedBlock` reads `callBlock(r0, 5, 99)` and `useCapturingBlock`
+`callBlock(r1, 6, 98)`.
+
+Blast radius against 8de15f07: 49 structured lines in 6 fixture files,
+none in the swift-syntax dylibs. Besides the new fixture, `libF4.*`
+`invokeBlock(?, ?)` became `invokeBlock(r0, arg2)` and `invokeBlock(r0,
+arg0)`, the source's `invokeBlock(blk, c)` and `invokeBlock({…}, a)`,
+and its invoke's `recovered_args: [r0, …]` became `[r0, arg1, …]`.
+Instructions +0.01% in total.
+
+Verified: `BlockFormalTests.swift` (four tests) and
+`onlyAThickFunctionValueHasTheTwoWordFootprint`; `Tools/mutate.py`
+killed a two-word footprint, no footprint, a type that only mentions
+`@convention(block)`, any convention, and a non-function after the
+attribute. Suite: 2,873 tests.
+
+
+## 2026-12-06: `Float16?` is one integer register
+
+**FIXED, sprint #109 / L06-b** (8de15f07; reproduced by the sprint
+agent and on a fixture of my own). `Float16?` travels in one general
+register, the half's bits in 0-15 and the tag in 16-23, never in h0.
+`optionalScalarPayload(ofParameterType:)` listed the other fixed-width
+payloads and not Float16, so the formal had no footprint and it and
+everything after it were declined. In `libOptionalFloat16.O.dylib`,
+`callNil` read `takeH(?, ?)` over `mov w0, #0x10000; mov w1, #11`, and
+`beforeH(h, a, b)` read `ofSink(?, ?)`.
+
+Float16 is now a two-byte payload beside Int16 and UInt16. Renders at -O
+and -Osize: `takeH(nil, 11)`, `takeH(1.5, 22)`, `takeH(-2.0, 33)`,
+`takeH(Float16(bitPattern: 0x7e00), 44)` for a NaN, `twoH(nil, 1.5,
+55)`. At all three levels: `beforeH` reads `ofSink(arg2, arg1)`,
+`passOnH` reads `takeH(?, (arg1 + 100))` (the tag is not known there),
+`mixedH` reads `ofSink(arg2, ?)` behind a naked Float16 in h0, and a
+struct of a `Float16?` and an Int is placed (`ofSink(arg0.k, arg1)`,
+`return self.k`). At -Onone the constant payloads stay `?` (`takeH(?,
+11)`): payload and tag are stored apart. A `Float16??` is not claimed.
+
+Blast radius against 3dc2b79b: 60 structured lines, all in the three new
+fixture files. Instructions unchanged in total.
+
+Verified: `OptionalFloat16Tests.swift` (five tests); `Tools/mutate.py`
+killed Float16 left out of the table, a four-byte payload (which reads
+nil's 0x10000 as a value) and an eight-byte one (two registers). Suite:
+2,869 tests.
+
+Left, in issues.md: an Optional scalar result still reads `return ?`
+(`optional-scalar-result-declined`).
+
+
+## 2026-12-06: a C function pointer's register is the parameter
+
+**FIXED, part 2 of sprint #106 / C04-a** (3dc2b79b). Part 1 gave a
+`@convention(c)` formal its one register but did not seed it, so the
+pointer handed on read `?`: `passOnC(f, x, sentinel)` in
+`libCFunctionPointer.*` read `applyC(?, …)` where the code leaves x0
+untouched. The entry now seeds that register as the parameter, as it
+does an `inout`'s address.
+
+Renders at -Onone, -O and -Osize: `passOnC` reads `applyC(arg0, ((((arg1
+& 0xffffffff) + 1) << 32) >>ˢ 32), (arg2 + 7))`, and `forwardC` in
+`libThickFunction.*` reads `applyC(arg0, arg1, arg2)`, the source's
+`applyC(a, f, b)`.
+
+Blast radius against d31bce9a: 24 structured lines in 9 fixture files,
+none in the swift-syntax dylibs. Besides those two: `libF4.O` and
+`libF4.Osize` `invokeC`'s tail call `br x3` (x3 a copy of x0) reads
+`indirect_jump(arg0)` for `indirect_jump(?)`; `libResumeName.opt`'s
+initializers read `self.f = arg0`, `First.init(f:)(self: self, arg0)`
+and `First.__allocating_init(f:)(arg0)` where they read `…` and `?`.
+Instructions +0.02% in total.
+
+Verified: `aCallPlacesTheArgumentsAfterACFunctionPointerIfPresent` and
+`aCFunctionPointerIsNotAFunctionValueIfPresent`, both red under
+`Tools/mutate.py` with the seed removed. Suite: 2,864 tests.
+
+Left from the card, in issues.md (`sprint-106-declines`): the call
+through the pointer is still `indirect_call(?, …)`, and a block or an
+Optional of a C pointer is not placed.
+
+
+## 2026-12-06: a branch into a coroutine's resume half is not a call of its ramp
+
+**FIXED** (d31bce9a; found by the sprint #110 agent beside its card,
+reproduced on a fixture of my own). A symbol's `with unmangled suffix
+".resume.0"` names the resume half of a `modify` or `read` coroutine, a
+different function from the ramp. `strippedCallee` kept the suffix only
+in its accessor branch, after the cut at the signature's arrow. A
+property of function type has an arrow of its own (`f.modify :
+@convention(c) (Swift.Int32) -> Swift.Int32 with unmangled suffix
+".resume.0"`), and so does a subscript, so the cut took the suffix with
+it. In `libResumeName.opt.dylib`, `Second.g.modify`'s resume half is `b
+<First.f.modify's resume half>`, which ends an access, and it read
+`ResumeName.First.f.modify(…)`: a call of the ramp, which begins one.
+
+The suffix now comes off before any cut and goes back on after, for
+every name; the accessor-only copy of the rule is gone. The branch reads
+`ResumeName.First.f.modify with unmangled suffix ".resume.0"(…)`.
+
+Blast radius against a84d463b: 10 structured lines in 2 files. Besides
+the new fixture, `libSwiftIfConfig.dylib` had four calls that read
+`generic specialization <…> of Swift.Slice.subscript.read(…)` and are
+branches to the symbol's `.resume.0` or merged `.resume.0Tm` half: the
+same wrong callee, now spelled with its suffix. The plain listing does
+not move (it never shortened the name). Instructions +0.17% in total.
+
+Verified: `aCalleeKeepsItsUnmangledSuffix` and
+`aBranchIntoAResumeHalfIsNotACallOfTheRampIfPresent`
+(`ResumeNameTests.swift`), with the older pin in
+`anAccessorCallNamesItsPropertyNotItsTypeIfPresent`; `Tools/mutate.py`
+killed a name whose suffix is not split off and one whose suffix is not
+put back. Suite: 2,864 tests.
+
+
+## 2026-12-06: a thunk two functions share is a way into a resume funclet
+
+**FIXED** (a84d463b; a hole in acab77e6, found by the sprint #111
+agent and reproduced on a fixture of my own). When three async functions
+end in the same code, swiftc -O keeps one last resume funclet and gives
+the other two one thunk: two symbols at one address, `b <the kept
+funclet>`. That thunk has two owners, so it is an orphan in no chain, and
+`AsyncFuncletIndex.branchedInto` scanned only the chains. In
+`libSharedResumeThree.opt.dylib`, `tailA`'s last funclet read `return
+((awaited1 - awaited3) + 0x1388)`, with `awaited1` bound to `srtLate()`.
+Entered from `ownTail` the slot holds `srtEarly()`'s result: the function
+returns 5006 where the render gives 5016.
+
+The scan now covers the orphans too, and the kept funclet reads `return
+?`. Blast radius against a0166f38: that one line, in the new fixture
+only; instructions -0.03% in total.
+
+Verified: `aResumeFuncletASharedThunkBranchesIntoNamesNoAwaitIfPresent`
+(the render, the entry seeds and the slot probes) and
+`anOrphanFuncletsBranchIsAWayIntoAResumeFunclet`; `Tools/mutate.py`
+killed a scan of the chains only and a scan of the orphans only. Suite:
+2,862 tests.
+
+
+## 2026-12-06: the formals after a C function pointer are placed
+
+**FIXED, part 1 of sprint #106 / C04-a** (a0166f38; reproduced by the
+sprint agent and on a fixture of my own). A `@convention(c)` function
+pointer is one pointer in one integer register with no context word, and
+`integerRegisterFootprint(ofParameterType:)` gave it no footprint, so it
+and every formal after it were declined at the entry and at each call. In
+`libCFunctionPointer.O.dylib`, `applyC(f, x, sentinel)` read
+`cfpSink(…, ?)` with sentinel in x2, and `useOwnedC` read `applyC(?, ?,
+?)` over `mov w1, #5; mov w2, #0x63`.
+
+`SwiftLowering.isCFunctionPointer` claims a whole function type that
+starts `@convention(c) `, and its footprint is 1. A block, a thin Swift
+function, an Optional of a C pointer and a tuple holding one are not
+claimed. The pointer's own register is not yet the parameter (part 2), so
+a pointer handed on still reads `?`.
+
+Renders, the same at -Onone, -O and -Osize: `applyC` reads `cfpSink(…,
+arg2)`; `passOnC` reads `applyC(?, ((((arg1 & 0xffffffff) + 1) << 32)
+>>ˢ 32), (arg2 + 7))`; `useOwnedC` reads `applyC(@objc closure #1 …, 5,
+99)`.
+
+Blast radius (`Tools/blast-radius.sh … --real --perf` against acab77e6):
+48 structured lines in 9 fixture files, none in the swift-syntax dylibs.
+Besides the new fixture: `libF4.*` `invokeC(?, ?, ?)` became
+`invokeC(@objc closure #1 …, arg0, arg1)` and `invokeC(@objc F4.twoArg,
+arg1, arg2)`, which is the source (`invokeC({…}, a, b)`, `invokeC(twoArg,
+b, c)`), and its body's `recovered_args: […]` became `[arg1, arg2, …]`;
+`libThickFunction.*` `applyC(arg0, ?, ?)` became `applyC(arg0, ?, arg2)`
+and `applyC`'s `return ?` became `return (/* unresolved call */ ? + (5 *
+arg2))`, the source's `f(a) &+ b &* 5`. Cost: instructions +0.03% in
+total.
+
+Verified: `CFunctionPointerTests.swift` (four tests) and
+`ThickFunctionArgumentTests.swift`; `Tools/mutate.py` killed a two-word
+footprint, no footprint, a type that only mentions `@convention(c)`, any
+convention, and a non-function after the attribute. A sixth mutant, a
+whitespace trim, survived and the trim was removed. Suite: 2,860 tests.
+
+
+## 2026-12-06: a resume funclet another function branches into names no await
+
+**FIXED** (acab77e6; found by the sprint #107 agent beside its card,
+reproduced on a fixture of my own). Two async functions that end in the
+same code keep one last resume funclet at -O, and the other function's
+is a thunk: in `libSharedResume.opt.dylib`, `tailOfSecond`'s last
+funclet is `b <tailOfFirst's last funclet>`. The kept funclet read
+`return ((awaited3 + 0x1388) + awaited2)`, with `awaited2` bound to
+`early()` in `tailOfFirst`. Entered from `tailOfSecond`, that slot holds
+`late()`'s result and x0 is another await's, and `tailOfSecond` never
+calls `early()`.
+
+`asyncChainSlots` seeded each funclet from its own chain's transfers,
+and the entry convention seeded x0 from its own chain's await, without
+asking whether anything else branches there.
+`AsyncFuncletIndex.branchedInto` now holds every funclet another
+funclet's branch lands on. Such a funclet, and the funclets after it
+(`funcletsReachedFromElsewhere`), take no slot seeds from the chain, and
+its entry seeds no awaited register. The shared funclet reads `return
+?`; `tailAlone`, whose last funclet nothing else reaches, keeps `return
+((awaited2 + 0x1b58) + awaited1)`.
+
+Blast radius (`Tools/blast-radius.sh --real --perf`, 1,208 inputs): the
+new fixture's one line. No other fixture and no toolchain dylib has a
+funclet thunk. Cost: instructions +0.03% in total, footprint +0.33%.
+
+Left: the shared funclet's header still says it is entered when its own
+chain's await returns, and names no second way in
+(`shared-resume-funclet-header` in issues.md).
+
+## 2026-12-06: a C callee whose callers read x1 is not its first register
+
+**FIXED** (faff4969; card L10-c, found by the sprint #105 agent,
+reproduced on a fixture of my own). A C function returning a struct of
+two longs has no signature, and its x0 printed as its whole result:
+`_cpair_first` in `libCPairResult.O1.dylib` (`bl _cpair_make; add x0,
+x0, x19`) read `let r0 = cpair_make(arg0)` and `x0 = (r0 + arg1)` for
+`cpair_make(n).a + m`, at -O0, -O1 and -Os.
+
+The image's callers already say which result registers they read after
+each call (`CalleeRegisterSummary.resultReads`). A callee some caller
+reads x1 after returns something there
+(`CalleeRegisterSummary.secondWordResults`, carried as
+`CalleeRegisterFacts.callersReadSecondWord`), and each call to it, when
+it is named by a plain C symbol, joins the multi-word result sites: x0
+alone reads `?`, and the call is a statement with no name bound to it.
+`_cpair_first` now reads `cpair_make(arg0)` and `x0 = (? + arg1)`.
+
+The rule first covered every callee with no signature. That changed 631
+structured lines in 37 inputs: an outlined fragment's x0, a runtime
+helper's result (`_swift_implicitisolationactor_to_executor_cast`), and
+a String getter whose two words then no longer paired
+(`Swift.String.count.getter(self.label, ?)` in `sample.debug` lost its
+receiver). Those have their own readings, so the rule is held to
+`isUndeclaredCSymbol`, and `sample.debug` is pinned.
+
+Blast radius (`Tools/blast-radius.sh --real --perf`, 1,207 inputs): the
+new fixture's three images only. Cost: instructions -0.00% in total,
+footprint -0.81%.
+
+Left: a caller that hands x1 straight to its next call (`sink2(p.a,
+p.b)`) is no explicit read, so an image whose only callers do that
+still prints the first member as the call; a stripped callee (`sub_…`)
+and a Swift callee with no signature are not covered
+(`two-word-result-other-callees` in issues.md).
+
+## 2026-12-06: a generic struct of several fields is not its first register
+
+**FIXED** (6210a574; found by the sprint #105 agent beside its card,
+reproduced, reduced and fixed by the integrator). A specialization that
+returns a generic struct of two fields hands back one field in each of
+x0 and x1. `firstOfGenericPair` in `libGenericTwoField.O.dylib`
+(`bl makeGenericPair<Int>; add x0, x0, x19`) read `return (generic
+specialization <Swift.Int> of GenericTwoField.makeGenericPair<…>(arg0) +
+arg1)` for `makeGenericPair(n).a &+ m`: the first field as the whole
+call, at -O and -Osize.
+
+`callResultBank` answered `.unknown` for any result type that holds a
+generic parameter, since the printed `GenericPair<A, A>` has no layout,
+and the tracer takes x0 of an unknown bank for the whole result. It now
+answers `.notOneRegister` when the type is a generic struct of this
+image, named with its arguments, whose field records count more than one
+(`isGenericStructOfSeveralFields`). The word alone reads `?`: `return (?
++ arg1)`. A generic struct of one field keeps its register
+(`valueOfGenericOne` is unchanged).
+
+Blast radius (`Tools/blast-radius.sh --real --perf`, 1,203 inputs): the
+new fixture's two images only, `firstOfGenericPair` at -O and -Osize. No
+other fixture and no toolchain dylib has such a call. Cost: instructions
+-0.01% in total, footprint +0.38%.
+
+Left: a one-field generic struct whose argument is two words
+(`generic-one-field-wide-argument` in issues.md), and naming the fields
+from the specialization's substitutions.
+
+## 2026-12-06: a @frozen struct of a library-evolution module is read directly
+
+**FIXED** (8bfe09ea; sprint #97, L05-a; reproduced and proposed by a
+read-only agent, built, bounded and verified by the integrator). In an
+image built with library evolution every exported struct was treated as
+possibly resilient, because no symbol marks `@frozen`. So
+`takeFixed(FrozenKit.Fixed, Swift.Int)`, whose frozen argument arrives
+in x0, read `return ?` at -Onone, -O and -Osize, like its resilient twin
+`takeSame`, whose argument arrives by address.
+
+The value witness tables tell them apart. Swift 6.4 sets the
+addressable-for-dependencies flag (0x02000000) in the table of every
+resilient type, because it computes the flag at the minimal expansion,
+and never lends such a type a runtime table. An exported struct with a
+borrowed table (`_$sBi64_WV` for one Int), or a complete table of its
+own with the flag clear, is `@frozen` (`frozenStructs`,
+LibraryEvolutionEvidence.swift). Three bounds keep a resilient struct
+from being read as frozen:
+
+- the module must show the flag set in one of its own tables, so a
+  compiler that never sets it proves nothing;
+- an incomplete table, or two records of one name, proves nothing;
+- only an image whose `__objc_imageinfo` stamp is Swift 6.4 is asked
+  (`witnessFlagsAreMeasured`). The proof is how one compiler computes
+  one flag; a later one gets a version added only after it is measured.
+
+`takeFixed` now reads `return (arg0.n - (3 * arg1))` at -Onone and
+`return ((arg1 - (arg1 << 2)) + arg0.n)` at -O and -Osize, and the
+-Onone `Fixed.n.getter` `return self.n`. `takeSame` stays `return ?`.
+
+Blast radius against 2639b4be's binary: those four lines in the three
+`libFrozenKit` images, and `ReceiverKitResilient.FrozenOne.sum`, which
+reads `return (self.a + arg0)` (`a &+ k` in receiverkit.swift). No
+toolchain dylib changed. Cost -0.06% instructions. On four dyld cache
+images (Observation, Core, _RegexParser, SwiftUI) no record is read at
+all: their slots are not chained fixups.
+
+Open: `makeFixed(Swift.Int) -> FrozenKit.Fixed` still reads `return ?`
+at -O.
+
+Verified: `aFrozenStructOfAResilientModuleIsReadDirectlyIfPresent` and
+`theWitnessTablesTellAFrozenStructFromAResilientOneIfPresent` at three
+levels, `anImageOfAnUnmeasuredCompilerProvesNoFrozenStructIfPresent`
+(the fixture's stamp patched to 6.5),
+`aMetadataSymbolWithoutItsKindWordIsNoRecordIfPresent`,
+`aDyldCacheImageHasNoMetadataRecords`,
+`onlySwiftSixPointFourIsAMeasuredCompiler`,
+`aStructIsFrozenOnlyWhereItsModuleMarksResilientTables`. Fourteen
+mutations killed: the stamp unchecked, any Swift 6, any minor 4, every
+own table marking its module, the module not needing a mark, a borrowed
+table proving nothing, an incomplete and a marked table accepted, two
+records of one name accepted, enum and unexported records counted, the
+metadata kind unchecked, the flags read one word early, the field map
+ignoring the proof. Three guards no test could kill were removed.
+Suite 2,847 passed.
+
+## 2026-12-06: an untyped C exit names the fixed object its register loads
+
+**FIXED** (2639b4be; delivered by Codex as `objc-literals/return-yes`
+01, integrated unchanged; the repository blast radius is the
+integrator's). A C function with no signature ends `return // x0 = …`,
+what the register holds at `ret`. `isCallFreeValue` refused a `.loaded`
+there, so `_flReturnYes` in `libObjCLiteralBoolean.Os` and the legacy
+build, `adrp x0; ldr x0, [x0, #0x28]; ret` over the GOT slot bound to
+`___kCFBooleanTrue`, read `x0 = ?`. A sanitized exit keeps a load only
+where the resolver names it (an immutable loader-owned slot), and that
+load is now admitted: `x0 = @YES`, `x0 = @NO`. The comment says what x0
+holds, not what the function returns.
+
+Blast radius against 2376c61a's binary, 13 images, 23 exits in the
+structured view, each checked:
+
+- the four literal fixtures: `@YES`, `@NO`, `kCFTypeArrayCallBacks`,
+  and `__kCFBooleanTrue` for the same-named symbol of another library,
+  never `@YES`;
+- `libEmuImage` and `.opcodes`: `_emu_image_bound` reads `x0 = getpid`
+  and `_emu_image_two_imports` `x0 = (getpid ^ getuid)`, the bound
+  pointers the fixture returns;
+- `libAsyncWitness.stripped` and the toolchain's
+  CompilerPluginMessageHandling, IfConfig and ParserDiagnostics, plain
+  and stripped: `_swiftEmptyArrayStorage`, `_swiftEmptySetSingleton`
+  and two protocol witness tables;
+- one body changes shape: `sub_2364c` in the stripped
+  CompilerPluginMessageHandling had two `return // x0 = ?` and now has
+  one labelled `return // x0 = ((r0 == 0) ? _swiftEmptyArrayStorage :
+  r1)` reached by `goto`. The disassembly agrees: `cbz x0` loads the
+  empty storage into x20, the other arm keeps `sub_351ec`'s result
+  there, and both meet at `mov x0, x20`.
+
+Cost +0.04% instructions.
+
+Verified: `aBoxedBooleanFixedLoadNamesTheUnknownCReturnRegisterIfPresent`
+(both -Os images, both views). Codex's one mutation rerun on dev,
+killed: `.loaded` removed from the filter. Suite 2,840 passed.
+
+## 2026-12-06: a by-value self's Int32 entry field is returned narrow
+
+**FIXED** (2376c61a; delivered by Codex as
+`arc-snapshot-other-fields` 02, integrated unchanged; depends on
+ad4765b2). `SnapshotNarrow.add(_:)` (`part &+ bias`, both Int32)
+returns across its deinit's call. The tracer proved the expression over
+the entry snapshot, and the narrow return check declined it: it knew
+`.selfFieldValue` as a typed atom and not `.entrySelfFieldValue`.
+`integerScalarValue` now takes the atom's type and known low bits for
+an entry snapshot, through the whole-field type proof of the field it
+snapshots. In `libARCSnapshotOther` at -Onone, -O and -Osize `return ?`
+reads `let entry_self_0 = self.part` then `return ((((entry_self_0 &
+0xffffffff) + (arg0 & 0xffffffff)) << 32) >>ˢ 32)`: the 32-bit sum,
+sign-extended, as `add w0, w19, w20` computes.
+
+Blast radius against ad4765b2's binary: one `return ?` becomes two
+lines in each of the three images, per text view. No other image
+changed. Cost -0.01% instructions.
+
+Verified: `otherScalarValueSelfFieldsKeepTheirEntryValuesIfPresent` at
+three levels. Codex's three mutations rerun on dev, all killed: the
+entry snapshot's atom type, its low-bit proof and its field-type lookup
+each removed. Suite 2,838 passed.
+
+## 2026-12-06: a by-value self's Double and Bool fields keep their entry values
+
+**FIXED** (ad4765b2; delivered by Codex as
+`arc-snapshot-other-fields` 01, integrated unchanged; follows bdbebf51).
+A consuming method of a noncopyable struct computes from a field and
+returns across the call its deinit makes. `entrySnapshotBindings` kept an
+entry value only for a struct whose fields are all word integers, so in
+`libARCSnapshotOther` at -Onone, -O and -Osize
+`SnapshotDouble.adjusted(_:)` (`rate + bias`) and `SnapshotBool.read()`
+(`flag`) rendered `return ?`. It now also takes the existing
+`mixedScalarFieldBanksInRegisters` proof (a nonresilient struct, one
+recognized scalar per register), and binds an offset only where the
+entry convention seeded that field. They read `let entry_self_8 =
+self.rate` then `return (arg0 + entry_self_8)`, and `let entry_self_0 =
+self.flag` then `return (entry_self_0 & 1)`.
+
+Blast radius against 9ac22ee2's binary: two `return ?` become four
+lines in each of the three images, per text view. No other image
+changed. Cost -0.01% instructions.
+
+Verified: `otherScalarValueSelfFieldsKeepTheirEntryValuesIfPresent` at
+three levels, `onlySeparatelySeededScalarStructFieldsGetEntryBindings`.
+Codex's five mutations rerun on dev, all killed: the mixed path
+dropped, an unseeded field bound, a class map, packed fields and a
+resilient map accepted. Suite 2,838 passed.
+
+## 2026-12-06: a merged generic specialization is seeded from its first original
+
+**FIXED** (9ac22ee2; sprint #98, C07-d, second of two behaviours;
+reproduced and proposed by a read-only agent, built and verified by the
+integrator). Function merging keeps the first original's body under its
+symbol plus `Tm`, with that function's parameters and then one for each
+constant the originals differed in. `merged generic specialization
+<Swift.Double> of MergedSpec.scaleA<A where A: MergedSpec.Scalable>(A,
+Swift.Int) -> Swift.Int` prints the unspecialized list, which seeded
+nothing, so in `libMergedSpec.opt` its five calls read
+`Double.scaled(?)`. Its registers are those of `scaleA(Swift.Double,
+Swift.Int)`: the Double in d0, the Int in x0, and the appended constant
+in x1 (part 1). The body now reads
+`scaled((scaled(arg2) ^ arg1))`, `scaled((arg1 + (arg1 << 1)))`,
+`scaled((arg1 + 7))` and `scaled((arg1 - 11))`, as the source computes.
+At -Osize the first call reads `scaled(arg2)`; the rest go through an
+outlined fragment and are unchanged.
+
+`mergedSpecializationSignature` answers only for the body's own entry,
+only where the clause drops and reorders nothing, and not for a local
+function, whose captures follow its formals. The first version without
+that last condition changed a real function: in the toolchain's
+libSwiftIfConfig a merged specialization of the local `tryApply #1`
+lost its true `swift_getAtKeyPath(local_70, arg0)`. A call to a merged
+body is laid out as before.
+
+Blast radius against f776a721's binary: the body in `libMergedSpec.opt`
+(nine lines) and one line in `.size`, per text view. No toolchain dylib
+changed. Cost +0.11% instructions.
+
+Verified: `aMergedSpecializationReadsItsFirstOriginalsFormalsIfPresent`,
+`aMergedSpecializationReadsItsConstantAtOsizeIfPresent`,
+`onlyAMergeOverOneWholeGenericSpecializationHasASignature`. Six
+mutations killed: the `merged` prefix unchecked, a renumbering layout
+accepted, a local function accepted, the printed name unchecked on the
+first answer and from the memo, `layoutName` ignoring the list. Three
+guards no test could kill were removed. Suite 2,836 passed.
+
+## 2026-12-06: a float's extension member takes its formals only
+
+**FIXED** (f776a721; `float-receiver-stale-argument`, found while
+building sprint #98 part 2). A member an extension adds to `Double`,
+`Float` or `Float16` takes `self` in a v register after its float
+formals, and nothing of it in a general register. The layout for an
+extension's member knew only a one-word integer receiver, so the call
+fell to the positional layout and showed whatever later register still
+held a value. In `libFloatSelf` at -Onone, -O and -Osize, `x.scaled(k)`
+made by `mov x0, x1; b` read `Swift.Double.scaled(arg2, arg2)`,
+`x.mixed(y, k)` read `mixed(arg3, arg3)` and `x.pair(k, n)` read
+`pair(arg2, arg1, arg3)`.
+
+The `extension-float-receiver` layout takes each formal from its own
+bank in order: `scaled(arg2)`, `mixed(arg1, arg3)`, `pair(arg2, arg1)`.
+It needs every formal to be a one-register scalar; `tagged(Swift.String,
+Swift.Int)` is left as found. A mutating member takes the address of
+`self` in x20 and was already laid out (`bump(self: local_28, arg2)`).
+
+Blast radius against ec3b9b09's binary: the six lines in each of the
+three `libFloatSelf` images, and in a not yet tracked reduction of a
+merged specialization seven `Double.scaled()` that now read
+`scaled(?)`, the formal those calls pass. No toolchain dylib changed.
+Cost -0.04% instructions.
+
+Verified: `aFloatsExtensionMemberTakesItsFormalsOnlyIfPresent` at three
+levels, `onlyAStandardFloatReceiverIsOneFloatRegister`. Eight mutations
+killed: any receiver (by the Int and two-word receiver tests), each of
+the three float names removed, any formal class, the general bank not
+advanced, a float formal read from the general bank, the branch off.
+Suite 2,833 passed.
+
+## 2026-12-06: a merged body's appended word beside a float formal
+
+**FIXED in part** (ec3b9b09; sprint #98, C07-d, first of two
+behaviours; reproduced and proposed by a read-only agent, built and
+verified by the integrator). Function merging appends its new
+parameters after every original one, each with the type of the constant
+it replaces, so an appended word is the next general register after the
+general formals whatever v registers the formals took. `merged closure
+#1 (Swift.Double, Swift.Int) -> Swift.Int` in `libMergedClosure.opt` and
+`.size` reads its constant in x1, and rendered `blend(arg0, ?)` because
+`mergedInputEntry` placed an appended word only after all-general
+formals. It now reads `blend(arg0, arg2)`.
+
+An appended float constant lands in the next v register, and then the
+order between it and an appended word is not in the registers. So
+beside a float formal the body must be unable to read any v register
+past its formals' (`mayReadFloatArguments`, closed over calls, 0xff for
+an unknown target). `libMergedFloatConst.opt`, whose closures differ in
+a Double and an Int constant, keeps `mixf(arg0, ?, arg1)` and
+`blend(arg0, ?)`.
+
+Blast radius against 993413a8's binary: the one line in each of
+`libMergedClosure.opt` and `.size`, in every view (four lines per text
+view, 12 JSON). Cost +0.01% instructions.
+
+Open, the second behaviour: a merged generic specialization
+(`merged generic specialization <Swift.Double> of scaleA`) gets no
+entry seeds at all, so its calls lose their arguments.
+
+Verified: `aMergedClosuresInputIsPlacedOnlyAfterGeneralFormalsIfPresent`,
+`aMergedEntryAppendsOnlyBodyProvenWords` (ten new cases),
+`anAppendedFloatConstantLeavesTheAppendedWordUnnamedIfPresent`. Nine
+mutations killed: the float mask ignored, the call site passing no
+mask, the mask shifted one short, the word numbered by its register,
+proven counted against the formal count, a gap in either bank, a formal
+short, any formal indices. Suite 2,831 passed.
+
+## 2026-12-06: a generic result filled by its own copy witness is returned
+
+**FIXED** (993413a8; sprint #96, O05-a; reproduced and proposed by a
+read-only agent, built and verified by the integrator). At -Onone a
+function that returns a bare generic parameter fills its result buffer
+with one `initializeWithCopy` through that parameter's witness table,
+and the `ret` read `return ?`: the witness call took the result pointer
+and poisoned the buffer like any call. `duplicate<A>(A) -> A` in
+`libCopyResult.Onone.dylib`:
+
+    initializeWithCopy value witness for A(&result, arg0)
+    return ?
+
+now ends `return result`. The storage is named, not the source: the
+source can change after the copy.
+
+The tracer accepts the call only where the target is `[[M - 8] + 0x10]`
+of a generic parameter's metadata `M`, x2 is that same `M`, x0 is the
+whole incoming result pointer, no other argument is a result pointer,
+and the buffer holds nothing yet (`IndirectResultExit.copyInitialized`).
+A later store or call through the pointer poisons as before. The
+renderer prints the return only where the witness is the declared
+result type's own (`copyWitnessCoversResult`).
+
+Blast radius against ed3d3fbe's binary: 22 returns in ten images, each
+`return ?` to `return result` in every view (44 lines per text view, 88
+JSON). Every one is a function whose result type is the witness's type
+and whose witness destination is `&result`: `generic` in both
+`libX8EntryResults.Onone` builds, `Indirect.identity`, four `GenericSelf`
+methods, `GenericResult.copy`, `second` and `marked`, `GenExLib.gId`,
+`DroppedArgs.genericResult`, seven `ClassFulfill` functions, and
+`ClassArchetype.identityAny` and `secondOfTwo`. Three older tests pinned
+`return ?` for three of these and were updated. Cost -0.04%
+instructions.
+
+Open: a copy into a local buffer (`localRound`, `box`, `one`), the
+caller's read of the buffer (`callDuplicate`, O05-f), and
+`twice<A>(A) -> (A, A)`.
+
+Verified: `aResultFilledByItsOwnCopyWitnessIsReturnedIfPresent`,
+`aCopyWitnessFillsTheResultOnlyThroughItsOwnTypeIntoTheWholeEmptyBuffer`
+(seven hand-assembled variants),
+`onlyTheResultTypesOwnCopyWitnessCoversTheResult`,
+`aCopyWitnessForAnotherTypeLeavesTheReturnDeclinedIfPresent`
+(`copyresult_other.s`). 15 mutations killed: x0 escaping, the buffer not
+filled, any metadata operand, another witness slot, a buffer with
+contents, a field as destination, a result pointer as source, metadata
+of any kind, stack arguments escaping, the frame kept across the
+witness, the exit not recorded, any witness type, the type check
+skipped, the render off. Three guards no test could kill were removed
+as redundant. Suite 2,830 passed.
+
+## 2026-12-05: a thin clone reads its self after the formals
+
+**FIXED** (ed3d3fbe; sprint #94, C07-c; reproduced and proposed by a
+read-only agent, built and verified by the integrator). Function
+signature optimization that re-owns a class method's `self` makes the
+clone thin: `self` is an ordinary argument after the formals and x20 is
+the caller's. `function signature specialization <Arg[1] = Owned To
+Guaranteed> of ThinSelf.Node.scaled(Swift.Int) -> Swift.Int` in
+`libThinSelf.O.dylib` takes `n` in x0 and the object in x1 (`mov x19,
+x1; ldr x8, [x19, #0x10]`), and with x1 unseeded read `return ?`. It
+now reads `return ((arg0 - self.weight) + (self.weight << 3))`, which is
+`weight &* 7 &+ n`.
+
+`thinRetainedSelfEntry` seeds self only where the name proves it: one
+signature specialization whose clause is ownership changes alone, one of
+them on the argument right after the formals and none past it; a
+non-throwing method whose `Arg[n]` count its formals; a type that is a
+class by metadata; every formal placed in one register; and a body that
+reads the next general register. A `Dead` or `Exploded` argument, a
+struct's self and a throwing method keep the decline.
+
+Blast radius against 6bd51a2f's binary: only the new fixture, nine lines
+in `--structured` and `--pseudo`, 34 in the listing, 44 in JSON. Four
+clones gain their source bodies: `scaled`, `total` (`self.weight + 19`),
+`two` (`(arg0 - arg1) + self.weight`) and `Open.open` (`arg0 +
+(self.level * 13)`, where an unresolved indirect call was). No clone in
+the swift-syntax dylibs or any other fixture changes. Cost +0.13%
+instructions.
+
+Open: the Double-formal clone `mixed` gets its self in x0 and still ends
+`return ?`, a float conversion the tracer does not follow.
+
+Verified: `aThinCloneReadsItsSelfAfterTheFormalsIfPresent`,
+`aCloneWhoseSelfIsNotOneRetainedObjectNamesNoSelfIfPresent`,
+`aThinSelfNeedsEveryLinkOfItsProof` (ten cases of the proof on a
+hand-built function). 14 mutations killed: self in x20, self at the
+formal count, any type, a Dead allowed, any clause, self not re-owned,
+a change past self, a throwing method, an unread register, the
+no-formals arm, a formal short of the count, no field map, no self
+type, the entry never taken. Two guards no test could kill were
+removed as redundant. Suite 2,826 passed.
+
+## 2026-12-05: an awaited Int beside a buffered typed error is named
+
+**FIXED in part** (6bd51a2f; sprint #95, E09-b, first of three
+behaviours; reproduced and proposed by a read-only agent, built and
+verified by the integrator). `useLarge` in `libIndirectTypedAwait`
+awaits `largeAsync(_:) async throws(LargeError) -> Int`, whose five-word
+error goes through a buffer. The resume read `if (x20 == 0) {
+onValue(?) }` and the await bound nothing, at -Onone and -O, because
+`awaitedTypedThrowingCallee` admitted only an error of one integer
+register. An error of more than four registers
+(`typedErrorDirectRegisterLimit`, clang's
+`shouldReturnTypedErrorIndirectly`) shares no register with the result:
+x0 is the result where the callee returned and nothing where it threw.
+It now reads `let awaited1 = await largeAsync(?)`, `if (error == nil) {
+onValue(awaited1) }`, and `onError(?)` on the thrown edge.
+
+Still declined: the error's fields on the thrown edge (`onError(?)`),
+a by-address success result (`useBig`, `useTag`; sprint #87), and all
+of it at -Osize, where the suspension is outlined.
+
+Blast radius against cbeca137's binary: only the new fixture at -Onone
+and -O, 14 lines in `--structured`, 10 in `--pseudo`, 14 in the
+listing, 26 in JSON. Cost +0.03% instructions.
+
+Verified:
+`anIndirectTypedErrorAwaitNamesItsResultOnTheReturnEdgeOnlyIfPresent`,
+`anAwaitWhoseResultIsNotX0AloneBindsNoNameIfPresent` (a four-word
+error, a Double result, two indirect results). Five mutations killed:
+the limit met counting as passed, a limit of five, a limit of one, no
+indirect error, any result register. Suite 2,823 passed.
+
+## 2026-12-05: a helper that calls NSLog takes only what it reads
+
+**FIXED** for NSLog (cbeca137; issues.md c-callee-unproven-tail,
+delivered by Codex and verified by the integrator on dev). `consume(id)`
+in `objc_super_local.m` is `NSLog(@"%@", value)`, and every call to it
+printed `consume(?, …)`: the callee summary let the helper inherit each
+incoming register NSLog might read. On Darwin arm64 the variadic part of
+NSLog goes on the stack, so the import reads one register, its format.
+`summaryRegisterArity` gives the two-level Foundation import of `_NSLog`
+that one input; an in-image or other-library namesake gets nothing.
+
+Blast radius against 78f36bd8's binary: ten images, 154 lines in
+`--structured`, 150 in `--pseudo`, 174 in the listing, 531 in JSON
+(`libObjCSuperLocal` in five builds, `libObjCSuperInitializer` in two,
+`libObjCDirectEntry` at -O0 and -O1, `libLateIMP`). Every change is a
+helper call that gains its proven arguments, and with them the value it
+was passed. Read against the sources: `consume([super description])`,
+`consume(r0)` after `let r0 = passthrough(self)` in `initAliased` (the
+alias, with `return r1` for the super result), `consume(self)` in
+`initKeeping:` (the original receiver), `consume((arg0 ? r0 : self))` in
+`initMaybe:`, `touch(local_18)` for `touch(&self)`,
+`lateimp_record(arg0, arg1)`, `objcdirectentry_record(arg0)`. A super
+send whose result the helper takes becomes a binding or the argument
+itself, and later bindings renumber. Cost +0.01% instructions.
+
+Other variadic imports keep the unproven tail: the entry in issues.md
+stays open for them.
+
+Verified:
+`aFoundationNSLogCallDoesNotBorrowTheHelpersUnusedRegistersIfPresent`
+(six images), `onlyTheFoundationNSLogImportHasOneSummaryRegisterInput`,
+`foundationNSLogSummaryAgreesAcrossWholeImageAndSelectedStreaming`.
+Codex's eight mutations were run again here and all killed: the
+contract off, an import at another target, another symbol, another
+library, the fixed input erased, and the import map left out of each of
+the three summary paths. Suite 2,821 passed.
+
+## 2026-12-05: a float result of a proven super send is kept
+
+**FIXED** (78f36bd8; issues.md s17-4, delivered by Codex and verified
+by the integrator on dev). `-[CSScaleChild fromSuper]` in
+`libObjCSuperScale` returns `[super scale] + 1.0`, and printed the send
+as a bare statement with `return (? + 1.0)` at -O0, -O2 and -Os. The
+selector-wide SDK table says some `scale` returns a float aggregate, so
+the result was withheld; a self send had an escape for a class that
+declares one float, a super send had none. It now reads `return ([super
+scale] + 1.0)`.
+
+The escape needs the superclass proven at the call: a bound
+`objc_msgSendSuper2` whose x0 is a frame header, the header's first
+word `self`, its second loaded from the `__objc_superrefs` slot of this
+method's one class object, and every indexed `scale` of that immediate
+superclass returning one float. An unindexed superclass, another class
+or an aggregate-returning superclass keeps the decline.
+
+Blast radius against 00f09eaf's binary: only the three new
+`libObjCSuperScale` images, nine lines in `--structured` and `--pseudo`,
+six in the listing, 15 in JSON. Cost +0.14% instructions.
+
+Verified: `aProvenSuperScalarResultSurvivesSDKSelectorVetoIfPresent`,
+`superScalarProofRequiresBoundHeaderAndExactClassSlot`,
+`anAggregateOrUnindexedSuperclassDoesNotNameAWholeScalarIfPresent`;
+the native -O2 build prints 5.5. Codex's 15 mutations were run again
+here and all killed: an unbound or wrong messenger, a header off the
+frame, another receiver, an unproven or raw superref slot, a duplicate
+class object, each header word forgotten, an unproven or aggregate
+superclass, the escape itself, a class method looked up. Suite 2,818
+passed.
+
+## 2026-12-05: an imported-async send reads as an await
+
+**FIXED** (00f09eaf; sprint #229, U02-b, delivered by Codex as its
+async 03 and verified by the integrator on dev). The send that starts
+an `await` of an Objective-C completion-handler method printed as an
+ordinary statement: `[? fetch:5 completion:block(…)]` in `awaitFetch`,
+`libObjCAsyncCompletion.O.dylib`. It now reads `await [? fetch:5
+completion:block(…)]`.
+
+The send is an await only where the path proves all of it: the block's
+captured task comes from the one bound `swift_continuation_init` on the
+path, the send is the only one, and the path ends in a bound
+`swift_continuation_await` on that init's context. The result is read
+from the continuation's buffer, so the await binds no name. -Onone and
+-Osize sends and ordinary callbacks keep their plain statement.
+
+Blast radius against 21f3d7ee's binary: nine sends gain `await` in two
+-O images, 18 lines in each text view and 36 in JSON. Six are in
+`libObjCAsyncCompletion.O` (`awaitName`, `awaitLoad`, `awaitFetch`,
+`awaitEarly`, and `run:` and `scale:`, whose block argument is still
+`?`), three in `libAsyncLoopCount.O` (`oneFetch`, and both copies of the
+send in `loopFetch`). Each is an `await` in its source. The listing
+gains the `await=` note on the same nine calls. Cost -0.10%
+instructions.
+
+Verified: the twelve declarations of `ObjCAsyncCompletionTests.swift`,
+among them `aProvenCompletionSendIsAnAwaitIfPresent` and
+`completionAwaitNeedsOneMatchingInitAndSend` (a wrong runtime entry, no init or two, another context, no
+context, no send or two, a mismatched capture, no await site). Codex's
+15 mutations were run again here on dev and all were killed. Suite
+2,815 passed.
+
+## 2026-12-05: an imported-async send names its completion block
+
+**FIXED** (21f3d7ee; sprint #228, U02-a, delivered by Codex as its
+async 02 and verified by the integrator on dev). An `await` of an
+Objective-C completion-handler method is a send whose last argument is
+a block the compiler builds in the async context, and the argument
+printed `?`: `[? fetch:5 completion:?]` in `awaitFetch`,
+`libObjCAsyncCompletion.O.dylib`. It now reads `[? fetch:5
+completion:block(invoke: @objc completion handler block implementation
+for … (@unowned Swift.Int) -> () with result type Swift.Int)]`.
+
+`AsyncFuncletIndex.completionSends` records a send only where a block in
+the funclet's own async context has a completion-handler thunk in its
+invoke word, the call is a bound `objc_msgSend` or selector stub, and
+one path carries the block's address to one register. The renderer
+places the block by matching that register's traced value, never by
+keyword or position alone: in the slot that holds the value, in the one
+unknown slot when the selector's arity matches the layout, or appended
+when the layout stopped one short of the selector and the register is
+the next one. Anything ambiguous stays `?`.
+
+Recovered: `awaitName`, `awaitLoad`, `awaitFetch` and `awaitEarly` at
+-O; `awaitName` and `awaitLoad` at -Onone. Nothing at -Osize, and
+`run:` and `scale:` stay `?`. No `await` is claimed here: that is
+sprint #229.
+
+Blast radius against 535b4c66's binary: six lines in each text view, in
+`libObjCAsyncCompletion` at -O and -Onone, each a `?` replaced by the
+block; 43 JSON lines in the same two images. Cost +0.59% instructions
+over 4,708 renders, about +1% on libSwiftSyntax, within budget.
+
+Verified: the ten declarations of `ObjCAsyncCompletionTests.swift`.
+Codex's 27 mutations were run again here on dev and all were killed
+(the thunk test, the bound-send test, the unique-path join, a foreign
+async context, conflicting block records, each placement rule and its
+arity and register guards). Suite 2,813 passed.
+
+## 2026-12-05: a global block literal names its invoke function
+
+**FIXED** (535b4c66; sprint #183, F11-a. Codex delivered the first
+patch and the fixture; the integrator reduced the proof and added three
+controls). A block that captures nothing is a constant in the image,
+and its address printed as a number: `dispatch_async(?, 0x4050)` in
+`libObjCGlobalBlocks.O2.dylib`, `[? enumerateObjectsUsingBlock:0x4070]`.
+It now reads `dispatch_async(?, block(__pass_dispatch_block_invoke))`,
+and `block(sub_838)` in the stripped image.
+
+`ReferenceResolver.globalBlockInvoke(at:)` names the invoke only where
+the image proves a global block at that exact address: the isa word is a
+chained bind of `__NSConcreteGlobalBlock` from libSystem, the flags word
+is plain bytes with `BLOCK_IS_GLOBAL` set, the invoke word is a fixed
+pointer to a function start, and the descriptor is a fixed pointer whose
+size word is at least a block header's 32 bytes. Anything short of that
+keeps the address. A stack block is sprint #186.
+
+Blast radius against efecd5db's binary: only the eight new
+`libObjCGlobalBlocks` images change, 56 lines in each of `--structured`
+and `--pseudo`, 60 in the listing, 176 in JSON. Every changed line is an
+address replaced by `block(<invoke>)` in a positive function. The
+controls print their address as before. Cost +0.08% instructions over
+4,708 renders.
+
+Verified: `fixedGlobalBlockHeadersNameTheirInvokeIfPresent` (eight
+images; eleven functions keep their address, among them a look-alike isa,
+an invoke in data, an invoke past a function start, flags without the
+global bit, flags under a fixup, a short descriptor, a writable literal,
+a writable descriptor, an interior address, the stack block class),
+`globalBlockInvokeRequiresAFunctionStartIfPresent`,
+`anotherLibrarysBlockClassSymbolNamesNoBlockIfPresent`. Sixteen
+mutations killed, one per proof: the isa bind, any library, any symbol
+of libSystem, the global flag, the fixup overlap, invoke and descriptor
+swapped each way, the function-start test, each storage test, each
+source of the descriptor size, its bound, and the render itself. Suite
+2,806 passed.
+
+## 2026-12-05: an async header states a funclet total only where it is proven
+
+**FIXED** (efecd5db; issues.md async-header-undercount, found by the
+generated fixtures of 2026-12-05 and minimised by the checker).
+`asyncHeaderLine` printed the length of the recovered chain as the
+function's count: `// async function: 1 resume funclet(s): resume #1
+@0xdd8` for `loopFetch` in `libAsyncLoopCount.Onone.dylib`, a loop over
+an awaited Objective-C completion-handler method, where the symbol table
+has three (`…TY0_`, `…TQ1_`, `…TY2_`). The other two printed below it as
+funclets whose parent was not recovered. The chain is what the handoff
+scan found, and nothing said it was all of them.
+
+`AsyncFuncletInfo.chainIsWhole` is the proof: the image has the hint
+sections, which declare every resume funclet, and none of them is
+without a parent. A parentless one belongs to some chain that stops
+short of it, and nothing says which, so one in the image withholds the
+total from every header of that image. Without the proof the header
+reads `1 resume funclet(s) recovered, more may exist: resume #1 @0xdd8`.
+JSON carries `"chainIsWhole": true` where it is proven and nothing
+otherwise.
+
+Blast radius against b630af8f's binary: 36 headers in 14 images gain
+`recovered, more may exist` and nothing else changes in the three text
+views (`libAsyncLoopCount.Onone`, `libObjCAsyncCompletion` at -O and
+-Osize, six `libAsyncIsolation` variants and their three -Osize oracles,
+`libNonsendingPrefix.concurrent.size`, `libHopReal`,
+`libClassProtoWitness`, the outlined-context oracle). Each of those
+images has a declared resume funclet with no parent. JSON: 1,255 added
+`"chainIsWhole" : true` lines in 102 files. Cost -0.01% instructions.
+
+This withholds a false total; it recovers no funclet. The missed
+resumes at -Onone (the continuation's resume address stored through a
+reloaded context) stay with sprints #228 and #229, and the -Osize ones
+with OSIZEASYNC.
+
+Verified: `aStatedResumeFuncletCountIsTheSymbolTablesIfPresent` (every
+stated count against the `TQn_`/`TYn_` symbols, seven images),
+`aChainThatStopsShortStatesNoTotalIfPresent`,
+`aChainIsWholeOnlyWhereEveryDeclaredResumeHasAParent`. Seven mutations
+killed: every chain whole, orphans ignored, hint sections ignored, the
+header ignoring the proof, the header always hedging, the JSON always
+claiming, the JSON never claiming. Suite 2,803 passed.
+
+## 2026-12-07: more imported String methods show their receiver
+
+**FIXED in part** (d0633153; issues.md receiver-other-imports).
+An imported nonmutating String method takes its receiver's two words
+after its formals. Only `hasPrefix` was marked (d6db18e3), so
+`s.lowercased()` read `Swift.String.lowercased()`, a call of nothing,
+and `s.hasSuffix(t)` read `hasSuffix(?)`, at -Onone, -O and -Osize
+(stringreceiverlabel.swift).
+
+The import's mark is now a table of libswiftCore String methods with
+their formal word counts, each checked as nonmutating against the
+standard library source (a mutating method takes `self` by address in
+x20, and its mangling does not say so): `hasPrefix` and `hasSuffix` (2),
+`lowercased` and `uppercased` (0). They read `lowercased(self: ?)`,
+`hasSuffix(self: ?, ?)`. A library other than libswiftCore exporting
+the same symbol is not marked.
+
+Blast radius against 96cdfba5's binary: only libStringReceiverLabel at
+three levels, 18 structured lines, those calls. Cost +0.04%
+instructions over 5,072 renders.
+
+Left in receiver-other-imports: an in-image String extension method
+(`appending2`), `Array.contains` at -Onone, and an in-image two-word
+struct's receiver `(?, ?)` at -Onone.
+
+Verified: `anImportedStringMethodsReceiverIsLabelledIfPresent` (three
+levels), `onlyLibswiftCoresStringMethodsTakeTheReceiverAfterTheFormals`.
+Five mutations killed by Tools/mutate.py: each table entry dropped, the
+formal count ignored (the old fixed two), the library not checked. Suite
+2,922 passed (SWIFTDC_REQUIRE_FIXTURES=1).
+
+## 2026-12-07: an outlined copy into the result is its assignment
+
+**FIXED in part** (c2efde87; sprint #112, O05-e). A getter that
+returns a non-trivial field copies it with an outlined helper
+(`outlined init with copy of T`), and the render was that bare call:
+`outlined init with copy of OutlinedCopy.W2(&self.w, &result, …)`, at
+-Onone, -O and -Osize (outlinedcopy.swift).
+
+The four copy helpers (`init`/`assign` `with copy`/`with take`) are
+now recognised from the demangler's node kind, never from the printed
+name. A call to one reads `result = self.w` (`consume` for a take) only
+when its source is a field of self whose declared type is the helper's
+type, and its destination is the indirect result whose return type is
+the helper's type. The narrow form is on purpose: `&self.w` is also the
+address of `w`'s first member, so a helper of that member's type
+(`First.C.firstE()`) stays a call. Argument pointers, frame locals,
+destroys and merged helpers stay calls.
+
+Blast radius against d0633153's binary: 34 structured lines in 10
+files, each `outlined init with copy of T(&self.f, &result, …)` becoming
+`result = self.f` with T the field's declared type: libOutlinedCopy at
+three levels (`w`), libHiddenStore -O and -Onone (`ao`, `any`),
+libInterfaceFacts and its -Onone copy (existential fields `composed`,
+`two`, `nested`, `constant`, `mutable`, and `copied`), libReceiverKit,
+libReceiverKitResilient (`e`) and libRethrowCleanup.opt (`store`).
+Cost -0.04% instructions over 5,084 renders.
+
+Left: copies into a frame local or through an argument pointer, and
+the merged `Tm` helpers.
+
+Verified: `anOutlinedCopyBetweenStorageOfItsTypeIsAnAssignmentIfPresent`
+(three levels, including the first-member decline),
+`onlyTheFourCopyHelpersAreOutlinedCopies`. Six mutations killed by
+Tools/mutate.py: the assignment never noted, the field type not
+checked, the result type not checked, the demangler tree not checked, a
+take read as a copy, a destroy accepted. ExitFactTests' statement
+oracle learned the `result = self.f` note. Suite 2,924 passed
+(SWIFTDC_REQUIRE_FIXTURES=1).
+
+
+## 2026-12-07: a nested metadata accessor keeps its key arguments
+
+**FIXED** (45fec9a5; follows 90d98d45, sprint #114). 90d98d45 kept
+a metadata accessor's key arguments where a call value is rendered, but
+the structured and pseudo string fold (`strippingNestedPlumbing`)
+stripped them again as trailing plumbing. A generic system type's
+accessor then read with its request alone, the call a non-generic
+type's makes: `type metadata accessor for Swift.Optional(255)` for
+`Optional<LRUCache._Node>` (lib_CompilerSwiftCompilerPluginMessageHandling
+pseudo) and `type metadata accessor for Swift.Array(0)` inside
+`SyntaxCollection.insert(contentsOf:at:)` (lib_CompilerSwiftSyntax,
+whole image). `swiftTypeName(fromMetadata:)` reads that shape as a
+plain type. The fold now keeps an accessor call's arguments.
+
+Blast radius against 765a78cf's binary: 4 pseudo lines in 2 files
+(the swift-syntax plugin library and its stripped copy), each
+`Swift.Optional(255)` becoming `Swift.Optional(255, type metadata
+accessor for …)`, and 4 lines of whole-image libSwiftSyntax
+`--structured`, `Swift.Array(0)` and `Swift.EmptyCollection(0)` gaining
+their key. The accessor test runs only when the strip would drop an
+argument: a substring search on every call group measured +0.06 to
++0.09% instructions on libSwiftSyntax `--structured`, the lazy test
++0.02% (alternating runs). Blast-radius total +0.08% over 5,096
+renders.
+
+Verified: `aNestedMetadataAccessorKeepsItsKeyArguments`, killed by
+Tools/mutate.py with the accessor test removed. Suite 2,925 passed
+(SWIFTDC_REQUIRE_FIXTURES=1).
+
+## 2026-12-07: an in-image generic accessor call takes its key arguments
+
+**FIXED** (6ac8528a; sprint #114, G08-a). A generic type's metadata
+accessor takes the request, then its descriptor's key arguments: up to
+three in x1..x3, past three one pointer to them all (IRGen
+`NumDirectGenericTypeMetadataAccessFunctionArgs`). An accessor in the
+image has no signature and its body is a thunk that reads none of
+them, so every call was laid out from the body: `type metadata accessor
+for Repro.S2  args(…)`, and at -Onone a one-key accessor `(?, ?, ?, ?)`
+(accessorkeys.swift).
+
+`MetadataSymbolizer.accessorKeyCounts` reads `NumKeyArguments` from each
+descriptor and keys it by the accessor's address; an address two
+descriptors claim with different counts, or a non-generic one claims,
+gets no layout. A call bound to such an address takes 1 + n arguments
+for n <= 3, two past that: `args(0, type metadata for B, type metadata
+for A)` for `S2<U, T>`, `(0, type metadata for A, ?)` for `SP<A: P>`
+(the witness table unknown), `(0, local_30)` for four keys. A pack's
+length and pointer are key arguments like any other (`VQ<A, each T>`
+takes four words).
+
+Blast radius against 45fec9a5's binary: 438 listing lines in 23
+files, each an accessor call gaining its keys, and 34 structured lines
+in 8 files where an accessor call is a value: `GenExLib.Holder(…)` to
+`Holder(0, type metadata for A)`, `CastTargets.Shelf(?, ?, ?, ?)` to
+`Shelf(0, ?)`, `ConfiguredRegionVisitor(…)` and
+`PluginProviderMessageHandler(…)` (a parameter and its conformance) to
+`(0, ?, ?)`, `LRUCache._Node(…)` (two parameters, one conformance) to
+`(0, ?, ?, ?)`. Whole-image libSwiftParser gains
+`EitherTokenSpecSet(0, local_60)` (four keys, by pointer). The
+private-type name these lines already lost is issues.md
+private-type-callee-name-cut. Cost -0.02% instructions over 5,096
+renders.
+
+The structured view still drops a generic accessor value passed for a
+metatype formal (`sink()`): issues.md
+metatype-argument-dropped-from-call.
+
+Verified: `aGenericMetadataAccessorTakesItsDescriptorsKeyArgumentsIfPresent`
+(three levels), `anAccessorClaimedWithTwoKeyCountsHasNoLayout`,
+`aNestedGenericAccessorValueKeepsItsKeysIfPresent`. Five mutations
+killed by Tools/mutate.py: the layout never applied, three keys passed
+by pointer, four keys passed directly, non-generic accessors laid out,
+conflicting counts kept. Suite 2,928 passed (SWIFTDC_REQUIRE_FIXTURES=1).
+
+## 2026-12-07: a private type's name keeps its discriminator at a call
+
+**FIXED** (431e21ff; issues.md private-type-callee-name-cut, found
+in sprint #114's blast radius). A private type's demangled name ends in
+its discriminator group, `PrivateTypeName.Cache.(Node in _5AAF…)`.
+`strippedCallee` took any trailing group for a parameter list, so a
+call's callee lost it: `type metadata accessor for
+PrivateTypeName.Cache.(0, ?, ?, ?)` read as Cache's own accessor, a
+private class's as `PrivateTypeName.()`, and a value witness of a
+private `CodingKeys` as `ChkstkWitness.Message.(arg0, ?)`, at -Onone,
+-O and -Osize (privatetypename.swift). A group right after a `.` is now
+never a parameter list.
+
+Blast radius against cac0ce62's binary: 120 changed lines in each of
+structured and pseudo (21 files) and 106 listing lines (19 files),
+every one differing only by the restored `(Name in _…)` or `(unknown
+context at $…)` group (checked by script): libPrivateTypeName at three
+levels, LocalTypes and its named, stripped and pair variants,
+ResultIdentity's eight builds, ChkstkWitness and WitnessNaming (value
+witnesses of private coding keys), and four swift-syntax libraries;
+whole-image libSwiftParser gains the group in 6 lines. Cost -0.01%
+instructions over 5,108 renders.
+
+Verified: `aPrivateTypesAccessorValueKeepsItsWholeNameIfPresent` (three
+levels, structured and pseudo), `aDiscriminatorGroupIsNoParameterList`;
+the check removed, Tools/mutate.py saw both red. Suite 2,930 passed
+(SWIFTDC_REQUIRE_FIXTURES=1).
+
+## 2026-12-07: a masked compare of an enum's tag lists its cases
+
+**FIXED** (54768992; issues.md enum-tag-bit-test, found while fixing
+s08-1). A switch over cases whose tags differ only in low bits lowers to
+a masked compare: `case .w8, .w9` of a ten-case enum is `and w8, w0,
+#0xfe; cmp w8, #8`, which read `((arg0 & 254) == 8)`, a number a reader
+takes for a value (enumstore.swift `topTwo`, -O and -Osize). A masked
+equality compare of a no-payload enum's tag now lists the cases whose
+tag passes, as the ordered compares do (`enumTagSet`, which
+`enumTagRange` now shares): `((arg0 == EnumStore.Wide.w8) || (arg0 ==
+EnumStore.Wide.w9))`, its negation with `!=` and `&&`, more than four
+terms keeping the number. The same compare of a UInt8 keeps its number.
+
+Blast radius against 29df6309's binary: 22 structured lines in 6
+files. libEnumStore -O and -Osize: `topTwo`, and the new `notTopTwo`
+and `midFour`, as above. ResilientSelf.Onone, libSwiftIfConfig and its
+stripped copy, and libSwiftParserDiagnostics: a `& 1` test of a
+two-case enum read `self != .little` and now reads `self == .big`
+(Endianness, ResilientSelf.Fixed and StaticTokenWarning each have
+exactly two cases, checked with `swiftdc dump`), the same set. Cost
+-0.01% instructions over 5,108 renders.
+
+Verified: `aMaskedTagCompareListsItsCasesIfPresent` (-O, -Osize).
+Four mutations killed by Tools/mutate.py: the listing never applied,
+the negation ignored, the literal ignored, the mask ignored. A
+low-byte mask guard was dropped: no compiler output reaches it, and the
+existing enum test already reads `(x & 0xFFFF_FFFF)` as the tag. Suite
+2,931 passed (SWIFTDC_REQUIRE_FIXTURES=1).
+
+## 2026-12-08: a word-and-tag enum's tag test names its cases
+
+**FIXED** (087b501c; sprints #113 and #117, the tag-naming
+remainders). A payload enum whose payloads are word scalars with no
+spare bits is nine bytes, lowered `{ i64, i8 }`: one payload case
+(`Tally { count(UInt64); missing }`, `Int?`'s shape) or several, each a
+word (`Either { first(UInt64); second(Int); neither }`, the multi-payload
+extra tag byte). The footprints landed in b2eebd5c and d52abb7e, but a
+case test of the tag byte read as a number: `if ((w1 & 0xff) == 1)` at
+-Onone, and at -O the select it feeds was `mix(arg1, ?)`
+(wordtagenum.swift `pickRoute`). The entry now seeds the tag register as
+the value's byte 8, and an equality compare of that byte, masked to
+0xFF, against a constant names the cases whose encoding fixes the byte
+to it (`PayloadEnumCaseIndex.casesByFixedByte`, nil when any case leaves
+a bit free). The shorter list is named: `(arg0 == WordTagEnum.Tally.missing)`,
+`(arg0 != WordTagEnum.Wide.big)` when `Wide.none` and `Wide.other`
+share tag 1; a value no case holds, or more than four names, keeps the
+number. An unmasked compare is declined: the bits above the byte are not
+the enum's.
+
+Blast radius against cbf501dc's binary: 104 structured lines in 14
+files, every one a tag test now named. libWordTagEnum and
+libTwoPayloadEnum at three levels (`route`'s -Onone `subs w8, w8, #1;
+b.eq` after a reload of w1 is `== .second`, checked in the listing);
+libWordEnum `wideThen`, `return ?` to `((arg0 == WordEnum.Wide.unsigned)
+? (arg1 + 4) : (arg1 * 11))`, true to the source; libReconstruction
+-O and -Osize (and stripped) `isPing`, `return ?` to `return (arg0 ==
+Reconstruction.Msg.ping)` (`tag == 1`, and ping is Msg's only empty
+case) and the synthesized `==`'s tests to `== Msg.data`;
+libMangledTypes (and stripped) `Choice { a, b(Int) }`'s `!= 1` to
+`== Choice.b`. Selects that were `return ?` now bind their arms
+(`let r0 = …`). Two tests asserted the old declines and now assert the
+names: `declinesPayloadEnumEqualityNamingIfPresent` (still declines at
+-Onone, where `==` is a call) and `aFormalAfterAOneWordPayloadEnumIsSeededIfPresent`.
+Cost +0.20% instructions over 5,108 renders, footprint -0.29%.
+
+Verified: `aWordAndTagEnumsTagTestNamesItsCasesIfPresent`,
+`aTwoPayloadEnumsTagTestNamesItsCaseIfPresent` (three levels),
+`aTagByteTestNamesTheShorterListOfCases`,
+`aByteACaseLeavesPartlyFreeListsNoCases`. Eleven mutations killed by
+Tools/mutate.py: the rule never applied, the tag register not seeded,
+the negation ignored, the no-payload type filter, always the admitted
+list, always the excluded list, all-or-none not declined, no cap on
+names, the joins swapped, a partly free byte accepted, a missing byte
+skipped. Suite 2,934 passed (SWIFTDC_REQUIRE_FIXTURES=1).
+
+## 2026-12-08: a stack-promoted object's release stays a statement
+
+**FIXED** (4029ef87; sprint #144, O02-b). Pseudocode hides
+retain/release as runtime bookkeeping, but the last release of an object
+runs its deinit, and a deinit can have effects. The compiler promotes an
+object to the stack (`swift_initStackObject`) only when it does not
+escape, so when the deinit is not inlined its effects happen in the
+`swift_release` that ends the object's life. Hidden, they vanished:
+stackrelease.swift `scoped()` at -O read `note(1)`,
+`swift_initStackObject(…)`, `touch()`, `note(3)`, the deinit's `note(2)`
+gone. A `swift_release` whose argument is the result of libswiftCore's
+own `swift_initStackObject` in the same function now stays, in place,
+and binds the object: `let r0 = swift_initStackObject(…)` …
+`swift_release(r0)`. A same-named function from another library proves
+nothing (its binding is checked through the import, since the provider
+table built from C declarations does not list this entry point). A heap
+object's release stays hidden: the caller cannot prove it is the last
+(issues.md sprint-144-heap-release).
+
+Blast radius against 087b501c's binary: 48 structured lines in 9 files,
+each a stack object's release now shown and checked in address order
+against the listing. libStackRelease -O and -Osize and
+libStackReleaseCore (new). libThinSelf -O `drive`: a release of r0
+after `Wrap.eaten`. libCallerFrameAlias -Osize
+`entryPointerReferenceOracle`: the PointerBox release after the call
+that uses it. libImportedReceiver -O and -Osize `spanningFieldOracle`:
+the stack arrays' releases (0x1fd8, 0x2048, 0x2090). libOrderedReceiver
+-O and -Osize `drive`: `swift_release(r8)` after `Linked.held(…, r8,
+…)`. The rest is binding numbers shifted by the new `let r0`. Cost
++0.07% instructions over 5,132 renders.
+
+Verified: `aStackObjectsReleaseStaysAStatementIfPresent` (-O, -Osize),
+`otherReleasesStayHiddenIfPresent` (three levels),
+`onlyLibswiftCoresStackObjectKeepsItsReleasesIfPresent` (a retain and
+two releases of the real entry point's object, a heap control, a fake
+provider). Six mutations killed by Tools/mutate.py: Pseudo hides it
+anyway, enrichment treats it as noise, the fact never set, any callee
+taken for a release, any import taken for the entry point, any library
+taken for its provider. A redundant control-flow guard that survived
+was removed. Suite 2,938 passed (SWIFTDC_REQUIRE_FIXTURES=1).
+
+## 2026-12-08: a SIMD2<Float> formal takes one vector register
+
+**FIXED** (5f7a97f9; sprint #121, L09-a). A `SIMD2<Float>` is one
+`<2 x float>` and travels whole in d0 (GenType.cpp's vector lowering;
+measured, `afterFloat(_: SIMD2<Float>, _: Float)` multiplies `s1` by
+lane 0 of v0). `SwiftLowering` had no case for it, so it was
+`.unknown`: the entry seeded nothing and a call placed nothing after it.
+simdtwo.swift `afterD(v, d)` read `return ?` for `d * 2.0`, and
+`callScale` read `scale(?, ?)` for `scale(SIMD2(3, 5), k + 1)`. A new
+lowering, `.oneVector`, takes one floating-point register and seeds no
+value: no lane is the vector, so a lane read stays `?`, and the vector
+is never a scalar result. At a call it renders `?`. Only
+`Swift.SIMD2<Swift.Float>` is listed; SIMD4, SIMD3 (#125) and
+SIMD2<Double> still decline, as does a struct holding a vector. Sites
+that only count registers (a tuple result, a by-value self after the
+formals, a result's general registers) decline for it.
+
+Blast radius against 4029ef87's binary: 20 structured lines, all in the
+new libSIMDTwo at three levels, each the formal after the vector now
+placed (`return (arg1 * 2.0)`, `scale(?, (arg0 + 1))`, `afterD(?, (arg0
++ 1.0))`, -O's dead-vector clones called with `arg1`). No other fixture
+or library has a SIMD2<Float> formal. Cost +0.03% instructions over
+5,144 renders.
+
+Verified: `theFormalsAfterASIMD2FloatArePlacedIfPresent`,
+`aSIMD2FloatIsNeverAScalarIfPresent` (three levels),
+`aSIMD2FloatLowersToOneVectorRegister`. Six mutations killed by
+Tools/mutate.py: not classified, classified as a scalar float, the
+entry counting two registers, the entry not placing it, the call
+counting two registers, the call not placing it. Suite 2,941 passed
+(SWIFTDC_REQUIRE_FIXTURES=1).
+
+## 2026-12-08: a register a call wrote is no incoming register in a condition
+
+**FIXED** (59fde19d; issues.md hidden-accessor-state-x1, found by
+the sprint #118 agent). The text path's branch conditions walk back to
+a register's definition. At a call it resolved x0 (the result, bound or
+inlined) but returned any other register x1-x17 by its name, and that
+name reads as the value the function was handed. A type metadata
+completion function requests each field's metadata and tests the state
+the accessor returns in x1 (`cmp x1, #0x3f; b.hi`); the accessor is
+hidden as generic plumbing, so libAccessorKeys -O `S3`'s completion read
+`if (x1 >ᵁ 0x3f)` three times, three tests of three calls printed alike,
+the later ones in the else of the identical first. Such a register is
+now `?`: `if (? >ᵁ 0x3f)`.
+
+Blast radius against 5f7a97f9's binary: 1,566 structured lines (783
+pairs) in 86 files, structured only (the other views do not use this
+walk). Checked by script: every pair differs only by `x1`-`x17` or
+`w1`-`w17` tokens turned `?`, each a register the walk reached at a
+call. One pair reads differently: libLoopRegs `lr_call`, `} while (x1 !=
+0)` to `} while (? != 1)`, where `subs x1, x1, #1; b.ne` decrements the
+x1 `lr_ext` left: the old line named the decremented value as the
+incoming x1. The whole-image libSwiftSyntax and libSwiftParser
+structured renders differ for the same reason. Cost -0.04%
+instructions over 5,144 renders.
+
+Verified: `aStateACallLeftInX1IsNoIncomingRegisterIfPresent` (-O,
+-Osize); returning the name again, Tools/mutate.py saw it red. Suite
+2,942 passed (SWIFTDC_REQUIRE_FIXTURES=1).
+
+## 2026-12-08: every one-register SIMD vector places the formals after it
+
+**FIXED** (fce91b43; sprint #121's remainder, L09-a, and the
+placement half of #125). The `.oneVector` lowering listed only
+`SIMD2<Float>`. Measured in IR, SIMD3<Float> and SIMD4<Float> are
+`<4 x float>`, SIMD2<Double> `<2 x double>` and SIMD4<Int32> `<4 x
+i32>`: each one q register. SIMD8<Float> and SIMD3<Double> take two.
+The four one-register types are now listed; the two-register ones stay
+`.unknown`. simdtwo.swift `triple`, `wide`, `pairD` and `ints` (`d *
+3.0` … `6.0` after the vector) read `return ?` and now read `return
+(arg1 * 3.0)` and so on, and -Osize's outlined `OUTLINED_FUNCTION_0(3.0,
+?)` reads `(3.0, arg1)`. SIMD3's padding lane is no source lane, and no
+lane is named: the vector itself still seeds nothing.
+
+Blast radius against 59fde19d's binary: 32 structured lines in 4 files.
+Three are libSIMDTwo at three levels (the four new functions and `four`,
+`return (5 * arg1)` at -Onone, `(arg1 + (arg1 << 2))` at -O). The fourth
+is libStructArgs `callSIMD`, `fSIMD(?, ?)` to `fSIMD(?, arg0)`: the
+caller loads the SIMD4 constant into q0 and leaves its own k in x0
+(`ldr q0, …; b fSIMD`), so k is arg0. ABISourceLoweringTests pinned the
+old decline and now pins `arg0`. Cost -0.01% instructions over 5,156
+renders.
+
+Verified: `theFormalsAfterAOneRegisterVectorArePlacedIfPresent` (three
+levels), `aSIMD2FloatIsNeverAScalarIfPresent` (now with the SIMD8<Float>
+and SIMD3<Double> controls `eight` and `threeD`),
+`aSIMD2FloatLowersToOneVectorRegister`. Six mutations killed by
+Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
+added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
+`callSIMD` expectation failed, then updated and its file rerun green.
+
+## 2026-12-13: sprints 222 and 223 parked
+
+RECORD (docs). Owner decision, 2026-12-13. On closed-await-hop-oracle
+(57b1fdc7) `useInt` renders `sink(?, "sink")` for `sink(await
+intResult(value) &+ 2)`. The chain is declined because the awaited
+callee holds the Parent link to the caller's context and is not a leaf
+(`swiftdc disasm … -f useInt --probe <file>`: `stored-context-pointer`,
+`unproved-transfer-effect`). Carrying the slot would rest on the Swift
+async convention that a callee does not write through that link, which
+the image does not prove. Both rows stay parked until a contract can be
+checked from the binary; ABI-SPRINTS.md rows 222 and 223 hold the
+evidence.
+
+## 2026-12-13: a C++ virtual call names its declared member
+
+FIXED (completeness), `87689172`. Sprint 238's remainder.
+
+Symptom: `callSecondPlus(BaseB const*)` in libCxxLifeUse (`b->second()
++ 1`) is `ldr x8, [x0]; ldr x8, [x8]; blr x8` and rendered
+`/* unresolved call @ 0x9b0 */ indirect_call(?, recovered_args: […])`.
+e3afd991 named the member for the `br` form only.
+
+Change: at a `blr`, `cxxVirtualMember` (the same proof: the first
+argument's class from the function's own name, its vtable and type info
+in the image) gives a `virtual=` note and the `virtualCallTarget` fact,
+and the call renders `indirect_call(virtual BaseB::second() const,
+recovered_args: […])`. The member's parameters are not laid out, so the
+values stay recovered, and the result is still `return // x0 = ?`.
+
+Blast radius (`--real --perf` against 16d429ce): the one call in each of
+libCxxLifeUse.O and .Onone, per view. Cost: +0.17% instructions, +0.21%
+footprint.
+
+OPEN (issues.md `cxx-virtual-call-result`): the call's result
+(`second() + 1`) and its `this` argument.
+
+Verified: CxxVirtualMemberTests, three mutations in mut67 each killed
+(no target recorded; a jump given a call target; the call rendered
+unresolved). Suite: 3,166 passed.
+
+## 2026-12-13: an imported C symbol's address is spelled `&name`
+
+FIXED (soundness), `16d429ce`. Lead filed from the 2026-12-13 re-score.
+
+Symptom: boundaddress.c (libBoundAddress.dylib, clang -O2).
+`return &extValue` is `adrp; ldr x0, [got]; ret` and rendered
+`return // x0 = extValue`; `*out = &extValue` rendered
+`mem64[arg0] = extValue`. Both read as the variable's value. The value
+itself (`return extValue`, a second load) renders `x0 = ?`.
+
+Mechanism: `loadedName(at:)` names a bound slot's contents by the bound
+symbol, and the value renderer printed that name bare. 233e9c48 fixed
+only the zero test.
+
+Change: a load from a slot the loader owns, bound to a symbol no
+demangler reads (`bindsACSymbolAddress`, `hasCName`), renders `&name`.
+A class, a boxed boolean, a selector and a Swift symbol (`type metadata
+for …`, which says what object it is) are unchanged. An import carries
+no type, so a function gets `&` too: `keep(&puts)`, true and equal to
+`keep(puts)`. The zero test adds no second `&`.
+
+Blast radius (`--real --perf` against e84bdde7): 318 lines in 35 images
+per view. By symbol: `&_swiftEmptyArrayStorage` 293 (the empty array's
+buffer is that object's address), `&_NSConcreteStackBlock` 7 (a block's
+isa), `&kCFTypeArrayCallBacks` 6, `&getpid` and `&getuid` 6,
+`&__NSDictionary0__struct` and `&__NSArray0__struct` 6,
+`&_swiftEmptySetSingleton` 2, `&__kCFBooleanTrue` 2 (the impostor bound
+from a library that is not CoreFoundation), `&extValue` 3, and one each
+of `&puts`, `&swift_release`, `&swift_bridgeObjectRelease`. Two tests
+pinned the bare names (`keep(puts)`, `take:__kCFBooleanTrue`) and now
+pin the `&` form. Cost: -0.01% instructions, -0.18% footprint.
+
+OPEN: a Swift variable's symbol (`Module.global : Swift.Int`) still
+renders bare, issues.md `bound-swift-variable-address`. Not reproduced.
+
+Verified: BoundAddressTests (4 tests) with WeakAddressTests. Five
+mutations in mut66 and mut66b each killed: the address spelled bare;
+every bound name given `&` (survived the first table, killed by a class
+control); a second `&` at the zero test; a demangled symbol counted as
+C; a rewritable slot counted. Suite: 3,165 passed (the full run failed
+only the two tests above before their expectations were updated).
+
+## 2026-12-13: sprint 214, a `yield_many` coroutine says what it yields
+
+FIXED in part (completeness), `e84bdde7`.
+
+Symptom: an authored SIL `yield_many` coroutine (yieldmany.sil,
+libYieldMany.dylib, -O) yields 11 at its ramp and 29 at its first
+continuation. Each returns the next continuation in x0 and the yield in
+x1. The ramp rendered `return // x0 = yieldTwice.resume.0` and the
+continuation `return // x0 = (((arg1 & 1) != 0) ? 0 :
+yieldTwice.resume.1)`: neither yield was said.
+
+Change: `continuationYield`. Where x0 at a signatureless function's
+return is the address of a function named `<root>.resume.<n>`, with
+`<root>` the function's own symbol less its own `.resume.<n>`, or a
+choice between such an address and null, the exit adds `, x1 = <value>`.
+Not where x1 is unknown or is still the argument the function was
+entered with (a ramp's first parameter, a continuation's abort flag):
+`yieldNothing`, which yields no value, gains nothing.
+
+Blast radius (`--real --perf` against ca87e7d5): the two exits of
+libYieldMany in each view. Cost: +0.08% instructions, +0.69% footprint.
+
+OPEN: the caller side of the card (one activation whose continuation is
+replaced at each resume). The compiler rejects `begin_apply` of a
+`yield_many` function ("expected SIL type to be a yield_once
+coroutine"), so no caller can be built from SIL; issues.md
+`yield-many-caller`. A yield of the ramp's own first argument is left
+unsaid by the rule above.
+
+Verified: YieldManyTests (2 tests). Thirteen mutations in mut65 and
+mut65b each killed; two survived the first table (a name of the same
+root with no suffix; a suffix that is no number) and were killed after
+a case was added for each. Suite: 3,161 passed.
+
+## 2026-12-13: a call's leftover x0 is a result where another return writes one
+
+FIXED (soundness), `ca87e7d5`. Lead from the 2026-12-13 re-score.
+
+Symptom: `weak_call` in libWeakAddress.dylib (`return weakFunction ?
+weakFunction(x) : -1`) is `bl weakFunction; ret` on one path and
+`mov w0, #-1; ret` on the other. It rendered `weakFunction(…)` then a
+bare `return`, beside `return // x0 = 0xffffffff`: one exit proved the
+function returns a value and the other read as returning none.
+
+Mechanism: a signatureless function's return is annotated only where
+the function wrote x0 after its last call (`resultsWritten`). A call's
+result left in x0 is skipped as no evidence of a result, which is right
+when it is the only evidence and wrong beside a return that has it.
+
+Change: `leftoverResultExits` lists the returns whose x0 is a call's
+result in a function where some return has x0 written by the function;
+each reads `return // x0 = ?`. No return writing x0 (`call_store`:
+`bl; str; ret`) claims nothing, as before.
+
+Blast radius (`--real --perf` against 233e9c48): 1,269 exits in 139
+images go from `return` to `return // x0 = ?` in the structured view
+(1,227 in pseudo and JSON, 300 odd `ret` lines in the listing). By
+function kind: 431 lazy protocol witness table accessors and 238 base
+witness table accessors (the slow path: `bl swift_getWitnessTable; str;
+ret` beside the cached `ldr x0; ret`), 229 unnamed `sub_` functions of
+the same shape in stripped images, 35 metadata instantiation functions,
+and about 250 in the Go runtime. Two lazy accessors of a local type
+(`Badge #1 in badgeHash`) go from `return ?` to `return // x0 = ?`,
+matching their other exit. Cost: +0.06% instructions, -0.40% footprint.
+
+Verified: WeakAddressTests (the two tests above), five mutations in
+mut64 each killed: no leftover marked; a leftover counted with no
+written return; the written return listed too; any x0 a leftover; the
+exits unordered. Suite: 3,159 passed.
+
+## 2026-12-13: re-score at 233e9c48
+
+RECORD (validation). `Tools/ghidra-compare/scores/2026-12-13/`: 31 code
+commits after 852d82be, 444 changed renders, 160 scored rows examined,
+45 function-builds changed score, none down. swiftdc interface 1768 /
+60 / 773 to 1768 / 43 / 790 (correct / wrong / declined); body 1030 /
+1111 / 205 / 255 to 1056 / 1113 / 184 / 248. One wrong render found
+(`weakRead`, the entry below) and fixed before the tables were written.
+Command: `Tools/ghidra-compare/tally.py Tools/ghidra-compare/scores/2026-12-13`.
+
+## 2026-12-13: a weak import's null test says it tests the address
+
+FIXED (soundness), `233e9c48`. Found by the 30-commit re-score.
+
+Symptom: the scoring corpus's `weakRead` (globals, cglob_O2 and
+cglob_Os; truth `&weakExt ? weakExt : -1`) is `adrp; ldr x8, [got];
+cbz x8` and rendered `if (weakExt == 0)`. That reads as a test of the
+variable's value. The slot holds the symbol's address, null when the
+weak import was not found. Before ba201848 (zero tests name the value
+the tracer has) it read `if (x8 == 0)`, raw and true; the suite did not
+pin it and 13 code commits carried it.
+
+Mechanism: `loadedName(at:)` names a bound slot's contents by the bound
+symbol. For a function that is its address by C's own rule; for a class
+it is the class object; for a variable the name means its value.
+
+Change: where a zero test's operand is a load from a slot the loader
+owns and binds to a symbol (`bindsASymbolAddress`, with
+`namesAnAddress` excluding a class and a boxed boolean), the operand
+renders with `&`: `if (&weakValue == 0)`, and `if (&weakFunction == 0)`
+for a weak function, which says the same as the bare name. Reproduced
+on weakaddress.c (libWeakAddress.dylib), which also holds a pointer
+variable that starts bound to the same symbol in writable memory: not
+a bound address.
+
+Blast radius (`--real --perf` against e3afd991): the two tests in
+libWeakAddress, structured view only. In the scoring corpus: `weakRead`
+at two builds, and `__initializeAvailabilityCheck`'s
+`&_availability_version_check != 0` at six. Cost: -0.01% instructions,
++0.36% footprint.
+
+OPEN, filed in issues.md: a bound symbol's address passed as an
+argument still renders by its bare name (`bound-address-as-argument`),
+and `weak_call` ends in a bare `return` after `weakFunction(…)`
+(`c-call-result-exit-bare`).
+
+Verified: WeakAddressTests (3 tests), five mutations in mut63 each
+killed (the name without `&`; a rewritable slot; a slot that binds
+nothing; a class; a boxed boolean), four of them after the rule became
+a pure function with its own test. Suite: 3,157 passed.
+
+## 2026-12-13: sprint 238, a C++ vtable jump names its declared member
+
+FIXED (completeness), `e3afd991`.
+
+Symptom: `callSecond(BaseB const*)` (libCxxLifeUse, cxxlife.cpp at -O1)
+is `ldr x8, [x0]; ldr x1, [x8]; br x1` and rendered
+`/* unresolved indirect branch */ indirect_jump(?)`. The tracer had the
+target as a load through the first word of the first argument's object,
+which has no rendering as a value.
+
+Change: `Disassembler.cxxVirtualMember` names the member where four
+things hold. The target is word k of the table the first argument's
+first word points at. The function is a free C++ function whose first
+parameter is a pointer to a plainly named class
+(`ItaniumName.firstParameterClass`; a member function is declined, since
+its name does not say whether it is static). The image defines that
+class's `_ZTV` and `_ZTI`, and the table's second word is the type info
+(a class with a virtual base has an offset there). No other symbol
+begins at or before the word read. The word's function must demangle to
+a member of that class. The render is the declared member, `virtual
+BaseB::second() const`: an object of a derived class keeps the base's
+members at the base's offsets, so the declaration is proven and the
+override that runs is not.
+
+The card's `this` adjustment already shows, in the thunk:
+`Both::second((arg0 - 16))`.
+
+Blast radius (`--real --perf` against 87c98094): four jumps, two in each
+of libCxxLifeUse.O and .Onone (`callSecond`, and `destroyB`'s
+`virtual BaseB::~BaseB()`, a control added with this change), in all
+four views. `callTable` (a struct with no vtable) and `callSlot` (a
+pointer to no class) keep `indirect_jump(?)`. Cost: -0.00%
+instructions, -0.20% footprint.
+
+OPEN: the same dispatch as a `blr` (`callSecondPlus`) renders
+`indirect_call(?, recovered_args: […])`: issues.md
+`cxx-virtual-call-through-blr`.
+
+Verified: CxxVirtualMemberTests (6 tests), 14 mutations in mut62 each
+killed, one (an unaligned word) after a case was added for it. Suite:
+3,154 passed.
+
+## 2026-12-13: sprint 234 step 1, a C++ call says where its result is built
+
+FIXED (completeness), `87c98094`.
+
+Symptom: `CxxLifeUse.owned` (libCxxLifeUse, -O and -Onone) is
+`add x8, sp, #8; bl makeOwned` and rendered `makeOwned(arg0)`. `Owned`
+has a nontrivial destructor, so it is returned by address, and the
+callee's own body shows it (`Owned::Owned(&result, arg0)`). The call
+read the same as `makePair(arg0)`, whose two longs come back in x0 and
+x1.
+
+Change (Disassembler.swift): `cxxResultDestination` gives the frame
+address in x8 at a call of a C++ function whose callee convention is
+`.indirect`, which `calleeResultConventions` sets only for an in-image
+callee whose body reads the x8 it was entered with. The call's argument
+list then leads with `result: local_28`.
+
+Blast radius (`--real --perf` against 0a9edc7b): the one call in each
+of libCxxLifeUse.O and .Onone, in all four views (4 text lines per
+view, 10 JSON). Cost: +0.06% instructions, +0.31% footprint.
+
+Verified: CxxResultDestinationTests, four mutations in mut61 each
+killed (any callee; a callee that does not read x8; any x8; the
+destination not shown). Suite: 3,149 passed.
+
+## 2026-12-13: sprint 233 step 2, a constructed slot is read back
+
+FIXED (completeness), `0a9edc7b`.
+
+Symptom: `CxxLifeUse.construct` (libCxxLifeUse.O, `Made(x).n`) is
+`bl Made::Made; ldr x0, [sp, #8]; ret` and rendered
+`Made::Made(local_18, arg0)` then `return ?`. The constructor wrote the
+slot through the address it was given, so the tracer has no value for
+it.
+
+Change: the tracer records each whole-word load from a frame slot
+(`frameWordReads`). `frameWordExits` (Disassembler.swift) accepts a
+`ret` where, in its own block, a complete C++ constructor
+(`ItaniumName.isCompleteConstructor`, the `C1` variant) was called with
+a frame address first, x0 was then loaded whole from a slot at or above
+that address, and no other call or store lies between the constructor
+and the `ret`. A function with a proven one-integer result then renders
+`return mem64[local_18]`: a read of the slot, which cannot have changed
+since the constructor returned.
+
+DEAD END for now, the broad rule: any `ret` whose x0 is a fresh
+whole-word frame load. Measured: 553 exits in 163 images go from
+`return ?` to `return mem64[local_N]` (19 of them `frame_N`, the
+caller's frame). Every one is a true read. It failed 16 tests, 338
+issues, that pin `return ?` as their proof that a stack word is
+declined (StackLifetimeTests, UnknownCalleeStoreTests,
+FrameMayReachTests, CallerFrameAliasTests, FrameEscapeTests and eleven
+more). Not adopted without the owner's word on what those guards
+should pin: issues.md `raw-slot-read-at-exit`.
+
+Blast radius (`--real --perf` against 00098456): the one exit, in all
+four views of libCxxLifeUse.O. Cost: +0.04% instructions, -0.26%
+footprint. The fixture gained `Tiny` (a four-byte field) and `refill`
+(an ordinary callee given the slot) as controls.
+
+Verified: FrameWordExitTests (6 tests), 15 mutations across mut60b and
+mut60c each killed, after three survivors were given a direct test of
+the constructor check. Suite: 3,147 passed.
+
+## 2026-12-13: sprint 233 step 1, a first argument put back in x0 is shown
+
+FIXED (completeness), `00098456`.
+
+Symptom: `__ZN5OwnedC2El` (`Owned::Owned(long)`, libCxxLifeUse.O) ends
+`mov x0, x19; ret`: the Apple arm64 C++ ABI returns the object from a
+constructor. It rendered `return // x0 = ?`, though `swiftdc lab` shows
+the tracer has `exit x0=arg0`.
+
+Mechanism: the unproven-result rule drops an exit equal to the first
+argument, because an x0 nobody touched is no evidence of a result. It
+did so even where `resultsWritten` says the function wrote x0 after its
+last call on every path, and the fallback then printed `x0 = ?`.
+
+Change (Disassembler.swift): `.argument(0)` is kept as the unproven
+result when the function wrote x0, and not d0, after its last call.
+Where it wrote d0 too, `x0 = ?, d0 = ?` stays.
+
+Blast radius (`--real --perf` against 367af525): 1,040 exits in 163
+images go from `return // x0 = ?` to `return // x0 = arg0`, in all four
+views (2,080 pseudo and listing lines, 4,156 JSON). In the fixtures:
+625 copy, take and assign value witnesses and their merged forms, which
+return their destination; 42 `__swift_memcpyN_M` helpers; 30 unnamed
+functions; 8 C++ constructors and the rest block copy helpers and C
+functions that return their first argument. In libAccessorKeys.O two
+functions gain a `goto` each: two exits that both read `x0 = ?` were
+one shared return, and now differ. Cost: -0.05% instructions, -0.35%
+footprint.
+
+Verified: RewrittenArgumentResultTests, three mutations in mut59 each
+killed (rewritten argument dropped; untouched argument shown; a float
+beside it dropped). Suite: 3,141 passed.
+
+## 2026-12-13: a tail call returns a result of several registers
+
+FIXED (soundness), `367af525`.
+
+Symptom: three String rows scored WRONG in the Ghidra comparison. A
+`-> Swift.String` function whose body is `b String.init(repeating:count:)`
+rendered `Swift.String.init(repeating:count:)("ab", 3)` and nothing
+else, in both views: a call whose result is dropped. Reduced to
+`Fixtures/Sample/tailvalue.swift` (`rep`, `maybe`).
+
+Mechanism: `scalarTailReturnSites` (Disassembler.swift) makes a tail
+call the return only for a caller whose result is one proven register
+(`swiftReturnRegister`). A String is two words, so the site was never a
+return.
+
+Change: the rule also accepts a caller whose result is `.direct` under
+`SwiftLowering` (in registers, more than one) when the callee declares
+exactly that result type. No register is read: the branch hands every
+result register on. The one-register rule's other guards (ordinary
+heads, synchronous, non-throwing) apply unchanged.
+
+A renderer-level version was measured first and dropped: it bypassed
+those guards and changed 927 lines in 68 images, many for merged
+functions and closures the existing rule declines on purpose.
+
+Blast radius (`--real --perf` against 92c54b73): 86 structured, 82
+pseudo, 82 listing and 164 JSON lines in 21 images; in whole-image
+libSwiftSyntax 3 calls and in libSwiftParser 1. Every one is a tail
+call gaining `return`, and where the structured view had `return ?`
+after it that line goes. By callee: String initializers and
+`uppercased`/`lowercased`/`_uncheckedFromUTF8`, `init(rawValue:)` of
+no-payload enums returning an Optional (and their dead-argument
+specializations), a `String` property getter, and a function returning
+a closure. Cost: +0.01% instructions, +0.58% footprint.
+
+Verified: TailCallResultTests, four mutations in mut58 each killed
+(several registers not forwarded; any lowering forwarded; a void result
+forwarded; a different result type forwarded). Two guards an earlier
+draft carried (an incoming indirect result, a narrow-integer exclusion)
+could not be reached and were removed. Suite: 3,139 tests, one failure,
+`accessorClassificationMemoryStaysFlatAsAccessorsGrowIfPresent`, a
+memory-growth ceiling that passes when run alone.
+
+## 2026-12-13: a tail call's exit does not say the function returns nothing
+
+FIXED (soundness), `92c54b73`.
+
+Symptom: eight rows scored WRONG in the Ghidra comparison, C switch
+functions at -O2 and -Os. Each arm is `return ext(9)`, lowered to
+`b ext`, and the structured view printed `ext(…)` then a bare `return`:
+a reader takes the function to return nothing. Reduced to
+`Fixtures/Sample/tailresult.c` (`tr_pick`, `tr_length`, `tr_drop`).
+
+Mechanism: a tail-call block has no `ret` and so no exit fact.
+`sinkTerminator` gave it the valueless return, which is the bare
+`return` whenever the function has no signature to say it returns a
+value.
+
+Change: `exitAfterTailCall` (Structurer.swift) renders
+`return // x0 = ?` when the function has no signature, the call is
+visible in the view, and `resultMayBeAValue` holds for the callee: an
+SDK prototype with a result, or a C symbol of no known arity that
+nothing declares. A void prototype keeps the plain `return`. The flat
+`--pseudo` view prints no return after a tail call and is unchanged.
+
+Two wider rules were measured and dropped. Any tail call: dozens of
+fixtures, including exits after `swift_release` in an outlined consume
+helper. Any undeclared callee, hidden ones included: a destroy witness
+gained the comment after a call the view does not show.
+
+Blast radius (`Tools/blast-radius.sh … --real --perf`): 124 structured
+lines in 27 images, each a bare `return` after a visible tail call
+becoming `return // x0 = ?`; pseudo, listing and JSON unchanged. By
+callee: 46 libc and syscall wrappers with a declared result in the Go
+and emulator images (`open`, `read`, `mmap`, `memcpy`, `strlen`, …), 28
+`gcWriteBarrier` (Go), 25 local `__swift_getEnumTagSinglePayload` and
+`__swift_storeEnumTagSinglePayload` helpers in value witnesses, and 25
+undeclared C functions in fixtures (`sink`, `C`, `tr_ext`, …). The store
+helper returns nothing in fact; nothing in the image says so, and `?`
+claims nothing. Cost: -0.01% instructions, -0.22% footprint.
+
+Verified: TailCallResultTests (5 tests) and SinkTerminatorTests, nine
+mutations in mut57c each killed (bare return restored; signature
+ignored; any callee; hidden call; prototype not consulted; void
+prototype counted; known arity ignored; any name a C symbol; signature
+always known). An earlier table found the separate prototype-nil check
+redundant, and it was removed. Suite: 3,137 passed.
+
+## 2026-12-13: a fully specialized callee with no formals takes only its receiver
+
+**FIXED** (22fcb17b). Soundness. Two rows scored WRONG in the Ghidra
+comparison (collections, -Osize) printed the caller's own registers as a
+callee's arguments: `Array<Int>._customRemoveLast(self: arg0, arg0)` and
+`_makeUniqueAndReserveCapacityIfNotUnique(self: arg0, arg0, arg1)`.
+Reproduced on libNoFormalsForward.size (new fixture,
+noformalsforward.swift).
+
+The no-parameters rule asks the callee's body as well as its signature,
+because a generic function takes metadata its list omits. These bodies
+read no argument register, but they call on with x1 up unwritten, so
+`hasOpaqueInputTransfer` was true, the rule declined, and the site fell
+to the positional layout. A fully specialized generic
+(`generic specialization <`, not a merged, partial or
+signature-specialized one) has no metadata to take, so where the site
+also has its receiver the transfer has nothing to forward
+(`takesOnlyItsReceiver`). Without the receiver the rule still declines:
+a value in x0 may be it.
+
+Blast radius against 2d02e701: 11 structured, 9 pseudo, 10 listing and
+31 JSON lines in libNoFormalsForward.size and
+libSwiftCompilerPluginMessageHandling, plus 2 and 10 structured lines in
+whole-image libSwiftSyntax and libSwiftParser. Every one is a method
+with no formals losing a stale register: `_customRemoveLast(self: arg0,
+arg0)`, `_NativeDictionary.copy(self: local_b0, r0)`,
+`LazyMapSequence.Iterator.next(self: local_98, ?)`,
+`atBindingDeclarationWithoutVarKeyword(self: local_5c8, r1)`. Where the
+dropped value was a bound call result with no other use, its `let`
+folds into the condition that reads it. Cost +0.09% instructions.
+
+Filed: merged-specialization-call-arguments,
+no-formals-residual-stale-register.
+
+Verified: NoFormalsTests. 5 mutations killed (mut56, mut56b); two
+survived the fixture alone until the condition had its own test of each
+half. Suite 3,132 passed.
+
+## 2026-12-13: sprint 237 step 1, a C++ call takes the registers its declaration proves
+
+**FIXED** (2d02e701). Completeness. libCxxLifeUse (new fixture:
+cxxlife/, cxxlifeuse.swift, -Onone and -O): `CxxLifeUse.owned` rendered
+`Owned::~Owned()` although the call passes the slot's address in x0
+(`swiftdc lab`: `call x0=sp-0x28`, layout `body-reads(0)`). The
+destructor's body never reads `this`, so the body-read floor was zero.
+libLandingPadLoop had the same for imported callees: `g()` and `h()`
+for `extern void g(int)`, and `k(…)`.
+
+`ItaniumName.integerArity(of:)` reads the count from the declaration the
+C++ runtime's demangler gives, where every parameter is an integer, a
+pointer or a reference by its spelling and whether a `this` precedes
+them is known: none for a free function, one for a member its
+declaration qualifies (`const`, `&`), one for a complete constructor or
+destructor (`C1`, `D1`, `D0`). `knownLanguageArity` consults it. It
+declines a class by value, a floating-point value, a variadic list, a
+function pointer, more than eight registers, a base-object constructor
+or destructor (`C2`, `D2`: a VTT pointer may follow) and an unqualified
+nested name, which is a static member, a namespace's function or an
+instance method.
+
+Blast radius against 9581f791: 50 lines in each text view and 171 in
+JSON, in libCxxLifeUse.{O,Onone} and libLandingPadLoop only: seven
+destructor calls gain their object, six `operator delete()` become
+`operator delete(?)`, and twelve calls of `g`, `h` and `k` take one
+argument. Cost -0.05% instructions.
+
+Open: issues.md `cxx-cleanup-responsibility`.
+
+Verified: ItaniumNameTests. 15 mutations killed (mut55, mut55b); one
+survived until a constructor of a template whose argument has a scope
+was pinned. Suite 3,128 passed.
+
+## 2026-12-13: sprint 232 step 2, a C++ function's header says what it declares
+
+**FIXED** (9581f791). Completeness. A function whose symbol is a C++
+mangling printed only the symbol: `__ZNK7Counter4plusEl {`.
+`cxxDeclarationLine()` adds a header note from the same demangler,
+`// C++: Counter::plus(long) const`, in the listing, `--pseudo` and
+`--structured`. The header keeps the symbol, which is the function's
+name for `-f` and `xrefs`; the display name is not changed, so nothing
+reads a C++ declaration as a Swift signature.
+
+Blast radius against 5952d2ad: 12 added lines in each text view, all
+the note, in libCxxMemberUse.{O,Onone} and libLandingPadLoop; nothing
+removed, JSON unchanged. Cost +0.08% instructions.
+
+The sprint's remainder is issues.md `cxx-interop-remainder`: the
+imported struct's layout is not in the image, so the Swift caller's
+entry convention stays declined.
+
+Verified: ItaniumNameTests. 2 mutations killed (mut54): the note left
+out, the linker's underscore kept. Suite 3,124 passed.
+
+## 2026-12-13: sprint 232 step 1, a C++ callee is named by its declaration
+
+**FIXED** (5952d2ad). Completeness. New fixture: Swift calling a C++
+struct's member, mutating member, static member and a free function
+through C++ interop (Fixtures/Sample/cxxmember/, cxxmemberuse.swift,
+libCxxMemberUse.{Onone,O}). The calls rendered their Itanium symbols:
+`return _ZNK7Counter4plusEl(local_18, ?)`, `_Z9freeTwicel(arg0)`.
+Nothing demangled a `_Z` name.
+
+`ItaniumName` asks the C++ runtime's own demangler (`__cxa_demangle`,
+found with `dlsym`), and `strippedCallee` names a call by the
+declaration without its parameter list: `Counter::plus`. Presentation
+only. The analysis keeps the symbol, which is what proves a callee's
+arity (`isItaniumFreeFunctionTakingNothing`), and the arguments are the
+ones it had. No receiver is implied: the mangling does not say whether a
+nested name is a static member. A special name (`vtable for X`, a
+thunk), a variable, a template function (its demangling leads with a
+return type) and an operator spelled with a bracket keep their symbols.
+Two overloads display the same name, as two Swift overloads do.
+
+Blast radius against d1bb5b7a: 66 lines in `--structured` and
+`--pseudo` and 78 in JSON, in the two new images and
+libLandingPadLoop (`_Z1gi(arg0)` to `g(arg0)`, `_ZSt9terminatev()` to
+`std::terminate()`, 33 lines each way, every removed line a `_Z` call);
+12 listing lines in the new images, the `return` and `let` notes. No
+argument changes. Cost -0.01% instructions. One expectation moved
+(KnownArityTests: `std::terminate()`).
+
+Open (in_flight.md): C++ function headers, the listing's `→` note and
+JSON's callee name still print the symbol; the imported struct's entry
+convention; the C++ member body's `return ?`.
+
+Verified: ItaniumNameTests (3 tests). 12 mutations killed (mut52,
+mut53): the call name unused, a rejected name returned, qualifiers kept,
+one qualifier only, a name without parameters called, the first group
+taken for the parameters, an empty name, any name plain, a space in
+brackets ending the name, no operator space, unbalanced brackets. A
+status check that no test could tell from the null result was removed.
+Suite 3,124: 3,123 passed and the one moved expectation, rerun green
+after its update with KnownArityTests and ItaniumNameTests.
+
+## 2026-12-12: sprint 231 step 1, a block's extended signature is part of its argument
+
+**FIXED** (d1bb5b7a). Completeness. New fixture exportedasync.swift
+(libExportedAsync.{Onone,O,Osize}): `@objc` async methods, exported
+with a completion handler. `-[Exporter load:completionHandler:]`
+rendered `_Block_copy(?)` and `mem64[x0 + 0x10] = x22`; `swiftdc lab`
+showed `entry objc seeds: x0=self` and no argument.
+
+The method's type encoding is
+`v32@0:8q16@?<v@?@"NSString"@"NSError">24`: the block's own result and
+parameters follow `@?`. `ObjCArgumentABI`'s parser took `@?` and then
+failed on `<`, so `parameterTypes` was nil and `objcArgumentLocations`
+seeded nothing. Any method with such an encoding lost every argument;
+swiftc writes one for each `@objc` method that takes a block, and clang
+for protocol methods.
+
+`Parser.blockSignature()` skips the signature to the `>` that closes
+it, counting nested `<` (a block that takes a block, a
+protocol-qualified `@"<P>"`). A signature that never closes is no
+encoding.
+
+Blast radius against 9f2d1820: 30 lines in `--structured` and
+`--pseudo`, 36 in the listing, 90 in JSON, all in the three new
+libExportedAsync images: nine `_Block_copy(?)` become `_Block_copy(arg1)`
+or `(arg0)`, six stores of a register become `= arg0`. No other fixture
+and neither swift-syntax dylib has such an encoding. Cost -0.01%
+instructions.
+
+Still open in the sprint (in_flight.md): the task closure's call of the
+block renders `indirect_call(?, …)`.
+
+Verified: ExportedAsyncTests (the encodings, and the thunk at three
+levels). 4 mutations killed (mut51): the signature not skipped, an
+unclosed one accepted, ending at the first `>`, running off the end
+accepted. Two survived until the test had an unclosed signature in last
+position. Suite 3,121 passed.
+
+## 2026-12-12: the signature cache stores a failed parse
+
+**FIXED** (9f2d1820). Speed. Found by a review run of Codex's on
+843cd2f8, the commit that added `SplitSignatureCache`, and confirmed
+here by reading the code and by test.
+
+The cache stored a result with `shard.entries[name] =
+value.map(Entry.parsed) ?? .none`. Its own enum had a case `none` for
+"parsed, no signature", but the assigned slot is `Entry?`, so `.none`
+is `Optional.none`, and assigning that removes the key. A name that is
+no Swift signature (a C symbol, `sub_…`, a runtime entry) was never
+cached and was parsed again on every lookup. Output was never
+affected: the parse is a pure function of the name.
+
+The case is now `unparsed` and the entry is built in a typed local.
+
+Measured with the blast radius against ba201848, same fixtures, every
+view byte-identical: instructions 11,538.6G to 10,860.4G (-5.88%) over
+5,612 renders, footprint -0.34%. Whole-image libSwiftSyntax
+`--structured` 890.6G to 752.0G (-15.6%), `xrefs --unreferenced`
+802.7G to 672.4G (-16.2%); libSwiftParser -4.1% and -4.2%. The largest
+fixture gain is libChkstkWitness, -18.2%.
+
+Verified: SplitSignatureCacheTests (2 tests): a failing name is parsed
+once in three lookups. 2 mutations killed (mut50): the original
+expression's behaviour (the optional assigned as it is, 3 parses), and
+nothing stored. Suite 3,119 passed.
+
+## 2026-12-12: sprint 230 step 2, a zero test names the value the tracer has
+
+**FIXED** (ba201848). Completeness. A `cbz`/`cbnz` is rendered by
+the structurer's text substitution, which stops at a call and at a
+width change. In libObjCAsyncFlag.O the completion blocks keep the flag
+and the error in callee-saved registers across the call that projects
+the continuation, and read `if (w22 == 0)` and `if (x19 == 0)` although
+the tracer has `(arg1 & 0xffffffff) == 0` and `arg3 == 0` (`swiftdc
+lab`). A zero test is not baked as a `cond:` note (`isTruthinessTest`),
+so the tracer's value was never used.
+
+`Facts.zeroTestOperand` carries the tracer's operand of a zero test,
+rendered, and the structurer's `cbz`/`cbnz` condition prefers it. Not
+set for a constant (`if (0 != 0)`), a call's result (the structurer
+inlines or binds those; issues.md
+`zero-test-of-call-result-prints-register`), or a value that renders
+with an unknown part or a select. The fact has no note: an instruction
+with nothing else to add is rebuilt for it.
+
+Blast radius against 2e402f50: 7,358 structured lines in 460 inputs,
+3,679 conditions; no other view changes. 3,121 are a narrow test of a
+formal (`if (w1 == 0)` to `if ((arg1 & 0xffffffff) == 0)`, mostly value
+witnesses), 460 a whole formal (`if (x0 == 0)` to `if (arg0 == 0)`),
+26 `self`, 31 a field or slot of `self` or a formal, the rest
+arithmetic on formals (`(arg0 >>ᵁ 62) != 0`, `(arg1 - arg0) == 0`).
+Read individually: `ErrorEdge.narrow`, a hand-made `cbnz w21` after a
+throwing call, reads `if ((error & 0xffffffff) != 0)` for `if (w21 !=
+0)`, the low word of that call's error and no `error != nil`; four Go
+lines read `&result` for x8 (issues.md
+`entry-x8-named-result-without-a-signature`). Cost +0.20%
+instructions, +0.88% footprint over 5,612 renders.
+
+Eight expectations moved and were checked against their fixture
+sources: the x21 tests (cx21.s: `h`, `b`, and the argument reloaded
+from its frame slot), the terminal-call body, a value witness's `cbz
+w1`, the exported thunk's null test of its error pointer.
+
+Verified: ObjCAsyncFlagTests (6 tests) and the four updated files. 11
+mutations killed (mut48, mut49): the fact not set, not carried without
+a note, ignored by `cbz`, by `cbnz`, by both; a constant named, an
+unknown named, any comparison read, zero on the left unread, a select
+named, a call's result named. The last survived twice until the pin
+named the right function. Suite 3,117 passed.
+
+## 2026-12-12: sprint 230 step 1, a completion handler block names its formals
+
+**FIXED** (2e402f50). Completeness. The block the compiler
+implements for an imported-async completion handler (`@objc completion
+handler block implementation for … with result type …`) had no entry
+convention (`swiftdc lab`: `entry none`). In libObjCAsyncFlag.O, whose
+two handlers carry a success flag of opposite senses, the bodies read
+`if (bit 0 of w22 clear)`, `mem64[x8] = x21`, `mem64[x1] = x19`: which
+formal decides the outcome, and which is resumed with, could not be
+read.
+
+The implementation is entered by the C block convention: the block in
+x0, then the block's formals. `completionBlockRegisters(ofThunk:)`
+reads the formals from the demangled name and seeds x0… where every
+formal is `Bool`, an integer, or an optional of an imported type (a
+pointer). A floating-point formal, a non-optional imported type (it may
+be a struct), any other spelling, or more than seven formals declines
+the whole entry.
+
+Blast radius against b35e85af: 34 structured lines in the thunks of
+libObjCAsyncFlag, libObjCAsyncCompletion (three levels each) and
+libAsyncLoopCount.O, every one a register or `?` becoming a formal:
+`mem64[x8] = arg2`, `mem64[x1] = arg3`, `if ((arg1 & 1) == 0)`,
+`_unconditionallyBridgeFromObjectiveC(arg1)`, `swift_errorRetain(arg3)`.
+The listing adds the block's captures as `(arg0 + 32)`. Cost +0.03%
+instructions, -0.01% footprint over 5,612 renders.
+
+Still raw: `if (w22 == 0)` and `if (x19 == 0)`, zero tests of a copy
+kept across a call (step 2, in_flight.md). -Onone tests a frame reload.
+
+Verified: ObjCAsyncFlagTests (3 tests). 12 mutations killed (mut45b,
+mut46): the entry not seeded, a non-thunk name, text before the
+formals, the block not counted, eight formals accepted, seven refused,
+any convention, any type, any optional, a generic imported optional, an
+optional cut short, an empty list as one formal. Three survived first
+and got a negative; a fourth showed the nesting count changed nothing,
+and it was removed. Suite 3,114 passed.
+
+## 2026-12-12: sprint 226, an async replacement's record names its code
+
+**FIXED** (b35e85af). Completeness. `DynReplAsync.fetchReplaced`, an
+async replacement, had no `// replaces` note and no JSON `replaces`.
+The replacement field of an async declaration's record is the
+replacement's async function pointer record (`…Tu`: relative code,
+context size), not code, so the table keyed by that field never
+matched a function.
+
+For a record whose key declaration is async, the field is read as an
+async function pointer and the record is keyed by the code it names; a
+field that is no such record names nothing. A header had room for one
+note (async, else replacement, else layout); it now prints the async
+note and the replacement note together.
+
+The yielding accessors in the same fixture are yield-once coroutines
+whose records hold code: they had their notes before.
+
+Blast radius against 0a285fd7: the note on `fetchReplaced` in
+libDynReplAsync at -O and -Onone, one line per view. Cost -0.01%
+instructions, -0.16% footprint over 5,596 renders.
+
+Verified: DynamicReplacementRecordTests. 9 mutations killed (mut44):
+keyed by the pointer's address, every record read as a pointer, the
+resolver keying by the field, the replacement note dropped beside an
+async note, the notes swapped, each of the three views dropping or
+truncating the notes, a record with no address declining another's.
+Suite 3,111 passed.
+
+## 2026-12-12: sprint 224, a dynamic function's jump is its replacement
+
+**FIXED** (0a285fd7). Completeness. A `dynamic` function's entry is
+`adrp/add x0, <its link entry>; adrp/add x1, <its own code>; bl
+swift_getFunctionReplacement; cbz x0, <body>; … br x1`. The jump
+rendered `indirect_jump(r0)`. At -O the entry is inlined into a caller
+(`DynReplBase.caller`), where it rendered `/* unresolved call @ 0x5c0
+*/ indirect_call(?, recovered_args: [arg0, …])` and the result was `?`.
+
+The non-null result is the replacement F has now, entered with F's
+arguments. The call is resolved to F for its argument layout, with
+`Facts.currentReplacement`, when the entry is the one named for the
+function the second argument is and F is a plain free function.
+`Facts.calleeRole` gives the printed prefix for this and the previous
+implementation; the statement, the exits and bindings, a call inlined
+into a branch condition, the listing and the JSON annotation all carry
+it. Bare, the call reads as F calling itself.
+
+Blast radius against ca0ba466: libDynReplBase and libDynReplSame at -O
+and -Onone, 22 structured lines. Each `indirect_jump(r0)` becomes
+`return replacement of F(arg0)`; `caller` at -O binds `let r1 =
+replacement of DynReplBase.value(arg0)` and returns `(((r0 == 0) ?
+(arg0 + 1) : r1) << 1)`; the hand-written `_branchOnReplacement` reads
+`if (!replacement of DynReplSame.same(arg0))`. Cost +0.11%
+instructions, +0.38% footprint over 5,588 renders.
+
+Declined, each pinned in libDynReplSame: a method's entry, a throwing
+function's, another function's link entry with this one's code
+(`_mismatchedEntry`), the pair handed to `strcmp` (`_askAnother`).
+
+Verified: DynamicReplacementRecordTests (12 tests) and
+DynamicReplacementLinkEntryTests. 9 mutations killed (mut42, mut43):
+the jump not resolved, the fact not set, any function as the lookup,
+the entry not required to be the function's own, a method resolved, no
+role for a replacement, the role dropped from an exit or binding, from
+a call in a condition, from the statement. The condition one survived
+first and got `_branchOnReplacement`. Suite 3,109 passed.
+
+## 2026-12-12: sprint 225, a replacement thunk's jump is the previous implementation
+
+**FIXED** (ca0ba466). Completeness. A replacement calls the
+declaration it replaced through a thunk: `adrp/add x0, <its link entry>;
+bl swift_getOrigOfReplaceable; mov x1, x0; … br x1`. It rendered
+`indirect_jump(swift_getOrigOfReplaceable(&dynamically replaceable
+variable for DynReplProvider.replacedValue(Swift.Int) -> Swift.Int))`.
+
+The image's record for that link entry names the replaced declaration
+F, and the runtime's result is the implementation F had when the
+replacement was enabled (`DynamicReplacementDescriptor::enableReplacement`
+copies the root's implementation into the entry). The jump is resolved
+to F for its argument layout, with `Facts.previousImplementation` set;
+the pseudocode, the listing and the JSON statement and annotation print
+`previous implementation of F`. Bare, it would read as a call to F's
+entry, which runs the replacement again. Only where F is a plain free
+function (`Module.name(…)`, not async, not throwing): a method takes a
+receiver its formals do not name.
+
+Blast radius against d536f8c9: the six thunks of plain functions in
+libDynReplProvider and libDynReplSame, at -O and -Onone (12 lines in
+each text view, 42 in JSON). Cost +0.09% instructions, -0.57%
+footprint over 5,588 renders. `xrefs` on the replaced function is
+unchanged.
+
+One expectation in DynamicReplacementLinkEntryTests pinned the old
+render and is updated; the link entry stays pinned on the method's
+thunk, which is not resolved.
+
+Verified: DynamicReplacementRecordTests (10 tests) and
+DynamicReplacementLinkEntryTests. 16 mutations killed (mut39 to mut41):
+the jump not resolved, the fact not set, any function as the lookup, a
+method resolved, the role dropped from the pseudocode, the listing and
+the JSON annotation, the two tables swapped (twice), and the six parts
+of the plain-function test. Two survived the first pass and got a
+test: dynreplraw.s hands a link entry to `getenv`, and a `merged` name.
+Suite 3,107 passed.
+
+## 2026-12-12: the replaced declaration in JSON output
+
+**FIXED** (d536f8c9). Completeness. 8ed6fe95 printed `// replaces F`
+in the three text views and left `--json` without it. A function's JSON
+record now has `replaces`, absent for any function that is no
+replacement.
+
+Blast radius against 8ed6fe95: 6 added JSON lines in the four
+replacement fixture images, none in the text views. Cost +0.01%
+instructions, +1.52% footprint in total over 5,588 renders, with no
+input over its budget.
+
+The footprint figure is measurement variation, not this change
+(checked 2026-12-12). 27 renders gained more than 5 MB and none lost
+that much, and they include listing views, which the commit does not
+touch. Each had been cached about 50 MB low by the two runs before:
+`disasm goProgram --json` read 305 MB against babb831c, 256 and 250 MB
+in the next two runs, and 301 MB here. One binary measured twice on one
+input gave 138 and 109 MB (65cb4894, the libSwiftParserDiagnostics
+listing). Six back-to-back runs of goProgram `--json` gave 304 to 306 MB
+with d536f8c9 and 260 to 305 MB with 8ed6fe95. The total is within 0.5%
+of the babb831c run's 50,035 MB. What puts a run in the low mode is not
+known.
+
+Verified: aReplacementSaysWhichDeclarationItReplacesIfPresent, seen red
+with the field set to nil (mut38). Suite 3,103 passed.
+
+## 2026-12-12: sprint 225 in part, a dynamic replacement names what it replaces
+
+**FIXED** (8ed6fe95). Completeness. dynreplprovider.swift's
+`@_dynamicReplacement(for: value(_:)) public func replacedValue` rendered
+as an ordinary function: the attribute is in no symbol, and no view
+said which declaration it replaces.
+
+The image's `__swift5_replace` section says so: a list of scopes, each
+with descriptors of four relative words (the replaced function's key,
+the replacement's code, its link entry, flags;
+`DynamicReplacementDescriptor` in swift/include/swift/ABI/Metadata.h).
+`DynamicReplacementRecords` reads them as the runtime does, and the
+function a code pointer names gets `// replaces F  [dynamic replacement
+record]` under its header. F is the demangled key symbol: the import a
+pointer slot binds (another image) or the symbol at the key (the same
+image). Declined: a count past the section, an unreadable word, a word
+outside `__TEXT`, a key with no key symbol, two records that disagree.
+
+Blast radius against 65cb4894: 6 added lines in each of the structured,
+pseudo and listing views, in libDynReplProvider and the new
+libDynReplSame at -O and -Onone, all the note. JSON unchanged. Cost
++0.06% instructions, -0.27% footprint over 5,588 renders.
+
+Verified: DynamicReplacementRecordTests, 7 tests. 19 mutations killed
+(mut37): the indirect bit, key direct or indirect, each bound, each
+pointer field, the key symbol tests, disagreement and unnamed records,
+the segment and width checks, the analysis hook, the note, and each of
+the two key naming paths. "The header size is not checked" died by a
+trap, not an expectation. Suite 3,103 passed.
+
+## 2026-12-12: a send's receiver in a C function with no signature
+
+**FIXED** (65cb4894). Completeness, `signatureless-c-send-receiver-unknown`.
+selxrefs.m's `long viaStub(SX *o) { return [o ping:1] + 2; }` at -O1 is
+`mov w2, #1; bl _objc_msgSend$ping:` and rendered `[? ping:1]`.
+
+A function with no signature is seeded from the registers its own
+instructions read before writing (`provenArgumentReads`). Here only the
+messenger reads x0, and a call counted as an unproved read. Now a call
+to a selector stub of the image, or to the symbol stub of libobjc's
+`_objc_msgSend`, proves a read of x0 when x0 is still unwritten
+(`Disassembler.messageSendTargets`, by binding: the summary runs before
+callees are named). Not `objc_msgSendSuper2`, whose x0 points at a pair.
+
+Blast radius against babb831c: 200 structured lines in 27 fixture
+images, each checked against its source. All but four pairs are a
+receiver going from `?` to `arg0`. The four: `firstValue(…)` and
+`secondValue(…)` became `firstValue(?, …)` (the callee now proves one
+argument and the caller cannot name it; filed as
+`forwarded-first-argument-unknown`), and objcnilbuffer.s's local
+`_objc_msgSend_stret` prints `objc_msgSend(arg0)` for `objc_msgSend()`.
+Terminal.app (arm64e, 64,314 structured lines): 4 lines, two receivers
+named and two `(…)` to `(?, …)`. Cost +0.08% instructions, -0.14%
+footprint over 5,580 renders; Terminal 153G to 155G instructions.
+
+Eleven expectations in four test files pinned the old `[? …]` and
+`firstValue(…)` renders and were updated.
+
+Verified: SendReceiverTests, 3 tests, through `disassemble(path:)`,
+`disassemble(machO:)`, `disassembleStreaming`, `analyzeEachFunction` and
+a filtered run, on arm64 and arm64e. Nine mutations killed (mut36): a
+send proves no read, selector stubs left out, the symbol stub left out,
+any libobjc import, a namesake in any library, the super messenger, and
+each of the three places the summary is built switched off. Suite 3,096
+tests: 3,085 passed, the 11 old expectations failed, then passed updated.
+
+## 2026-12-12: the capacity of a native Dictionary or Set parameter
+
+**FIXED** (babb831c). Completeness, from the dictionary and set count
+remainders. `dictCapacity(_ d: [Int: Int]) -> Int { d.capacity &+ 2 }` at
+-O is `ldr x8, [x0, #0x18]; add x0, x8, #2` and rendered `return ?`.
+
+`Dictionary.capacity` and `Set.capacity` return `_storage._capacity` as it
+is (`_NativeDictionary.capacity`, `_NativeSet.capacity`), the word after
+the count. The two storage maps now have `capacity` at 24. The array map
+does not: its second word is the capacity shifted left with a flag.
+
+Blast radius against bdfaa67b: `dictCapacity` and `setCapacity` at -O and
+-Osize, `return ?` to `return (arg0.capacity + 2)` (8 structured lines in
+4 files). Cost -0.03% instructions, -0.15% footprint over 5,580 renders.
+
+Verified: DictionaryCountTests, SetCountTests, ArrayCountTests and
+ValueElementCountTests, 15 tests. Six mutations killed (mut35): the
+capacity not named, at the scale word, and called the count, for each of
+the two. Suite 3,093 passed.
+
+## 2026-12-12: collection counts for struct and enum elements of the image
+
+**FIXED** (bdfaa67b). Completeness, from the three count remainders.
+`countPoints(_ points: [VEPoint]) -> Int { points.count &+ 1 }` at -O
+rendered `return ?`: sprints 219 to 221 admitted only a fixed list of
+standard element types.
+
+`ClassParameterFieldIndex.isValueElement` also admits a name the image's
+type index proves a struct or enum (a descriptor or a nominal-kind node
+in a mangled signature, so `Optional<VEPoint>` and `VEBox<Int>` count).
+A name with class evidence and value evidence both is declined:
+`ClassTypeIndex` resolves that conflict to "not a class", which is the
+safe side for a reference layout and the unsafe side here, so it now
+records the conflict (`hasConflictingKind`).
+
+Blast radius against 47bf82ab: the new fixture only, at -O and -Osize
+(6 functions each, 24 structured lines). Cost -0.01% instructions,
+-0.03% footprint over 5,580 renders.
+
+Verified: ValueElementCountTests, 3 tests. Six mutations killed (mut34):
+image value types not admitted, a name also a class admitted, anything
+not a class admitted, and the array, dictionary and set rules each
+ignoring the image. Suite 3,093 passed.
+
+## 2026-12-12: sprint 224 in part, a dynamic function's link entry is named
+
+**FIXED in part** (47bf82ab). Completeness. A `dynamic` function's
+entry asks the runtime for a replacement through its link entry, the
+symbol `…TX`, and a replacement's thunk asks for the implementation it
+replaced through its own. Both passed it as a bare address:
+`swift_getFunctionReplacement(0x8000, Base.value(Swift.Int) -> Swift.Int)`,
+`indirect_jump(swift_getOrigOfReplaceable(0x8000))`.
+
+`DataSymbolNames.variableName` now names a `…TX` symbol that demangles as
+"dynamically replaceable variable for …" by that whole text. Nothing
+about the target changes: the jump and the call through the lookup's
+result stay indirect, and the original body is still only the arm with no
+replacement.
+
+Blast radius against f783b3aa, 34 structured lines in 7 files, every one
+the address becoming the name: the new fixture's four images and
+libDynamicReplace at -O, -Osize and -Onone. Cost -0.01% instructions,
++0.31% footprint over 5,572 renders.
+
+Open: issues.md `dynamic-replacement-call-signature`; sprints 225 to 227.
+
+Verified: DynamicReplacementLinkEntryTests, 3 tests. Mutations (mut33):
+the branch removed and the name-prefix check removed were each seen red.
+Taking the replacement key (`…Tx`) for a link entry survived: the prefix
+check rejects it, so the suffix test only saves demangling every symbol.
+Suite 3,090 passed.
+
+## 2026-12-12: sprint 221, the count of a native Set parameter
+
+**FIXED in part** (f783b3aa). Completeness. `setCountPlus(_ s:
+Set<Int>) -> Int { s.count &+ 1 }` at -O is `ldr x8, [x0, #0x10]; add
+x0, x8, #1` and rendered `return ?`.
+
+A set whose element can never be a class is always native
+(`Set._Variant.guaranteedNative`, SetVariant.swift), so the parameter's
+one word is `__RawSetStorage`: a heap header, then `_count`, `_capacity`
+(SetStorage.swift). A free function's parameter of type `Swift.Set<E>`
+with `E` in the list of standard value types has a field map with
+`count` at 16, by the set's own rule and constants.
+
+Blast radius against 1f82231d: the new fixture only, at -O and -Osize
+(3 functions each, 12 structured lines). Cost -0.01% instructions,
++0.16% footprint over 5,556 renders. -Onone calls the getter and is
+unchanged.
+
+Open (issues.md `set-count-remainder`).
+
+Verified: SetCountTests, 4 tests. Six mutations killed (mut32): no set
+map, the capacity word as the count, both words as the count, any
+element native, any generic type a set, a cut-off type a set. Suite
+3,087 passed.
+
+## 2026-12-12: sprint 220, the count of a native Dictionary parameter
+
+**FIXED in part** (1f82231d). Completeness. `dictCountPlus(_ d: [Int:
+Int]) -> Int { d.count &+ 1 }` at -O is `ldr x8, [x0, #0x10]; add x0,
+x8, #1` and rendered `return ?`.
+
+A dictionary whose key or value can never be a class is always native
+(`Dictionary._Variant.guaranteedNative`, DictionaryVariant.swift), so the
+parameter's one word is `__RawDictionaryStorage`: a heap header, then
+`_count`, `_capacity`, `_scale` (DictionaryStorage.swift). A free
+function's parameter of type `Swift.Dictionary<K, V>` with `K` or `V` in
+the list of standard value types has a field map with `count` at 16.
+This is the dictionary's own rule with its own constants; the array rule
+does not apply to it.
+
+Blast radius against 73859de2, 22 structured lines in 4 files, all
+explained: the new fixture at -O and -Osize (4 functions each);
+libStructArgs `fDict(_ d: [String: Int], _ k: Int)`, `return ?` to
+`return (arg0.count - arg1)` (source `d.count &- k`);
+libClosureCollections `takeDictionary` and `takeNested`, `return ?` to
+`return (arg0.count * arg1)` and `return (arg0.count ^ arg1)`, as their
+sources read. Cost 0.00% instructions, -0.06% footprint over 5,544
+renders. -Onone calls the getter and is unchanged.
+
+Open (issues.md `dictionary-count-remainder`).
+
+Verified: DictionaryCountTests, 4 tests. Nine mutations killed (mut31):
+no dictionary map, the capacity word as the count, both words as the
+count, any dictionary native, any argument count, only the key or only
+the value proving it, any generic type a dictionary, a member of a
+dictionary type a dictionary. Suite 3,083 passed.
+
+## 2026-12-12: sprint 219, the count of a native Array parameter
+
+**FIXED in part** (73859de2). Completeness. `countPlus(_ a: [Int]) ->
+Int { a.count &+ 1 }` at -O is `ldr x8, [x0, #0x10]; add x0, x8, #1` and
+rendered `return ?`.
+
+An `Array` whose element is never a class or Objective-C existential
+always has native storage (`_ArrayBuffer._isNative`,
+stdlib/public/core/ArrayBuffer.swift), so the parameter's one word is the
+storage object: a heap header, then `_SwiftArrayBodyStorage { count;
+_capacityAndFlags }` (SwiftShims/GlobalObjects.h). A free function's
+parameter of type `Swift.Array<E>`, for `E` in a fixed list of standard
+value types, now has a field map with `count` at 16, through the path
+class parameters already use. Nothing else is a field: the next word is
+the capacity shifted with a flag.
+
+Blast radius against fd6b63c3, all explained: the new fixture at -O and
+-Osize (4 functions each); libStructArgs `fArr(_ xs: [Int], _ k: Int)`,
+`return ?` to `return (arg0.count + arg1)` (source `xs.count &+ k`);
+libSwiftParserDiagnostics `formatDescriptions(Swift.Array<Swift.String>)`,
+`if (x8 == 2)` to `if (arg0.count == 2)`. 20 structured lines in 4 files.
+Cost -0.04% instructions, +0.54% footprint over 5,532 renders.
+-Onone calls the getter and is unchanged.
+
+Open (issues.md `array-count-remainder`).
+
+Verified: ArrayCountTests, 4 tests. Six mutations killed (mut30): no
+array map, the capacity word as the count, both words as the count, any
+element native, any generic type an array, a cut-off type an array.
+Suite 3,079 passed.
+
+## 2026-12-12: sprint 217, who refers to a string literal
+
+**FIXED in part** (d65f1a18). Completeness. No `xrefs` mode answered
+who refers to a string. `xrefs --string <exact text>` reads the image's
+C string sections for the strings that are exactly the text (the same
+text at two addresses is two strings), the fixups for the data slots
+that hold one, and each function's tracer results for the sites: the
+address formed, the address in an argument register at a call or tail
+call, a load at the first byte, and a load of a holding slot. A
+`__cfstring` record whose third word is such a slot and whose length is
+the string's is a constant string object, and the sites that form its
+address or pass it are listed too.
+
+A text that is no string says so with the count of strings read and up
+to five strings that contain it; an image with no C string section says
+that instead.
+
+The object step was added after the first real run: Terminal.app
+(arm64e) `--string '%@'` listed one `__cfstring` slot and no use. With
+it: 27 sites pass the object to a call. 9.1 s, 61 MB.
+
+Blast radius against 45f35a74: 0 lines in every view (no render path
+changed). Cost +0.04% instructions, -0.14% footprint over 5,520 renders;
+libGenExUse.Osize `--structured` read +9.1% (4.1G to 4.5G), the same
+input family that read +3.2% in the previous run with no render change.
+
+Open (issues.md `string-xrefs-remainder`): Swift string literals, an
+address inside a string, a pointer loaded from a slot and then used.
+
+Verified: StringXrefsTests, 7 tests. 25 mutations killed (mut28, mut29):
+a store counted as a read, any slot reference counted as a load, prefix
+match, argument sites dropped (calls, tail calls, all), every rebased
+slot indexed, the containing list uncapped or repeating, sites, slots
+and objects of every string under each, the no-section message, any
+string's address kept, the three option checks, a slot at any word or
+below the section taken as an object, a record of any length, the
+length's low byte only, object sites dropped, an object argument listed
+as formed. Suite 3,075 passed.
+
+## 2026-12-12: super sends in xrefs --selector
+
+**FIXED** (45f35a74). Completeness, from issues.md
+`selector-xrefs-remainder`. `[super ping:a]` is a call to
+`objc_msgSendSuper2` with the selref in x1, and sprint 216 listed it as a
+selref load only. It is now a send marked `(super)`. Terminal.app,
+`xrefs --selector init`: 8 sends to 69 (61 super), 61 loads unchanged.
+Blast radius against b71d177c: 0 lines in every view. Cost -0.03%
+instructions, +0.01% footprint over 5,516 renders; libGenExUse.O
+`--pseudo` read +3.2% (3.7G to 3.8G) with no render path changed.
+
+The fixture gained `-[SY ping:]` (selxrefsold.m).
+
+Verified: SelectorXrefsTests and AuthSelectorStubTests, 8 tests. Three
+mutations killed (mut27): the super messenger removed, a super send read
+as a selref send, super sends left out of the report. Suite 3,069 passed.
+
+## 2026-12-12: arm64e selector stubs were not recognised
+
+**FIXED** (b71d177c). Completeness, found by the empty-result rule:
+`xrefs --selector count` on Terminal.app (arm64e) listed 0 sends for a
+selector with a selref. An arm64e selector stub is
+
+    adrp x1; ldr x1, [x1, #selref]
+    adrp x17; add x17, x17, #slot; ldr x16, [x17]; braa x16, x17
+
+and `ObjCSelectors.stubNames` knew only `b <objc_msgSend stub>` and
+`adrp x16; ldr x16; br x16`. Every stub send in an arm64e image was a
+call to an unnamed address in every view: `sub_880(recovered_args: [?, ?,
+1, …])` for `[o ping:1]`.
+
+The recogniser now accepts the authenticated tail where x16 is loaded
+from a slot bound to libobjc's objc_msgSend and x17 is that slot's
+address (it is the jump's discriminator), and the jump is `braa x16,
+x17`.
+
+Terminal.app `disasm --structured`, before and after: calls to an
+unnamed `sub_` 16,367 to 545; lines 68,415 to 64,314. `xrefs --selector
+count`: 0 sends to 223. Blast radius against f87e56f6: the new fixture
+only (8 structured lines). Cost +0.01% instructions, -0.35% footprint
+over 5,516 renders. No blast-radius input is arm64e with selector stubs,
+which is how this went unseen.
+
+Fixture libSelXrefs.arm64e: the sprint 216 sources built for arm64e, plus
+selxrefsauth.s with three stubs that open like a selector stub and do
+not send (the slot is puts', x17 is not the slot's address, the jump is
+`braa x17, x16`).
+
+Verified: AuthSelectorStubTests, 2 tests. Mutations, each seen red
+(mut26): the shape removed; the messenger-slot check removed; the x17
+check removed; the jump's operand check removed. A fifth mutant survived
+(the jump's control-flow check, which `braa` already implies) and that
+check was removed. Suite 3,069 passed.
+
+## 2026-12-12: sprint 216 (X02), who sends a selector
+
+**FIXED in part** (f87e56f6). Completeness. `xrefs -f 'objc_msgSend$ping:'`
+lists the callers of a selector's stub and nothing else: a send that loads
+the selref and calls `objc_msgSend` is not found, and nothing says who
+only refers to a selector. `xrefs --selector <name>` takes one exact
+selector name and lists:
+
+- sends: a call or tail call to the selector's stub, and a call or tail
+  call to `objc_msgSend` where the tracer has the selector's selref
+  loaded in x1;
+- selref loads: every plain load of the selref, a selref send's own load
+  included.
+
+`__objc_selrefs` and the stubs are the oracle for which selectors exist.
+A selector with a selref and no site is reported as existing (a method the
+image defines has a selref, since its method list names it through one).
+An unknown name, an inexact name (with up to five selectors containing
+it) and an image with no selector references each have their own message.
+The query streams the image and keeps only the named selector's sites.
+
+Fixture libSelXrefs (selxrefs.m with stubs, selxrefsold.m built
+`-fno-objc-msgsend-selector-stubs`, selxrefsraw.s): `ping:` is sent at
+three sites (stub, selref, selref tail call) and loaded at four, of which
+`reference` returns the SEL and `unknownDispatcher` calls `blr x2`.
+
+Blast radius against 852d82be: 0 lines in every view. Cost -0.03%
+instructions, +0.10% footprint over 5,512 renders. Terminal.app (arm64e,
+299K instructions): 8.4 s, 59 MB.
+
+Not covered, and said in the report's footer: sends through
+`objc_msgSendSuper2`, a selector formed by address (dyld cache images), a
+selector that reaches x1 through memory (issues.md
+`selector-xrefs-remainder`). The Terminal run also showed that arm64e
+selector stubs are not recognised at all, so its stub sends are missing
+from this report and unnamed in `disasm`; that is in_flight.md
+`arm64e-selector-stubs-unnamed`, fixed next.
+
+Verified: SelectorXrefsTests, 6 tests. 15 mutations killed (mut25): any
+reference counted as a load; each of the three selector filters removed;
+the render's own selector filter removed; selref sends removed (the
+"callee text only" mutation of the card); any dispatcher accepted as the
+messenger; tail sends dropped; every load counted as a send; stub sends
+removed; an unknown selector read as matched; an empty image read as an
+unknown name; and the three option checks. Suite 3,067 passed.
+
+## 2026-12-12: a call's leftover x0 commented where the function returns in d0
+
+**FIXED** (852d82be). Soundness, found by the 2026-12-12 Ghidra
+re-score. `big_fp` (frames corpus, f2_O0 and f2_pat0: `double big_fp(double
+a, double b) { char buf[70000]; sink(buf, 1); return a + b + buf[5]; }`)
+read `return // d0 = ?` at 73a8eaaf and `return // x0 = local_11198` at
+44baa409. `sink` is in the image and provably leaves x0 alone, so x0 at
+the `ret` still holds the buffer the function passed, and the comment for
+a spelled x0 outranks the one for written registers. The statement about
+x0 is true, but it stands where the result is and hides that the function
+wrote d0. The change landed between 73a8eaaf and 2c043353 and was not
+bisected further.
+
+`unprovenResults` now skips a return where `resultRegistersWritten` says
+the function wrote d0 after its last call and did not write x0, so the
+written-register comment shows. Where no d0 was written the leftover x0
+is still shown (`vr_alloc`'s `return // x0 = buffer0`,
+`terminal_mark(2); return // x0 = 2`), and where both were written the
+known x0 is kept.
+
+A first attempt commented x0 only where the function wrote it after its
+last call. DEAD END: it failed five tests that pin the leftover x0 as
+intended (StackBufferReturnTests, TerminalCallTests,
+KeyPathOperatorReturnTests) and moved 671 structured lines in 66 files.
+
+Blast radius against 44baa409: 4 structured and 4 pseudo lines in the
+two new fixture images; the listing and JSON also change in
+libObjCDirectEntry.O0, where `-[DEBox half:]` (returns a double:
+`scvtf d0, x0; fdiv`) read `return // x0 = ((arg0 != 0) ? r0 : arg0)`
+and now reads `return // d0 = ?`. Cost +0.03% instructions, -0.49%
+footprint over 5,508 renders.
+
+Verified: StaleResultRegisterTests (4 tests, -O0 and -O1), three
+mutations killed (the guard removed; the guard without its d0 condition,
+which also turns the five pinned tests red; the guard without its x0
+condition). Suite 3,061 passed.
+
+## 2026-12-12: a bare page base named as the variable that starts the page
+
+**FIXED** (44baa409). Soundness, introduced by sprint 215 (b59afa95) and
+found the next day while reading the scoring rubric's rule on "the
+address of an unrelated symbol". `adrp` yields a page base. Where a
+variable starts the page, sprint 215 named that base as the variable:
+
+    _passPage:  adrp x1, _gCounter@PAGE ; b _usePage
+    _usePage:   str x0, [x1, #0x10]              ; gPair[1]
+
+rendered `usePage(?, &gCounter)`. Nothing there forms gCounter's
+address. `globalVariableAddress` (Disassembler.swift) now names an
+address only where an `add` in the function forms it
+(`FunctionAnalysis.dataReferences`, kind address, from sprint 218). A
+store at exactly a variable's address keeps its name: the access is the
+proof.
+
+Blast radius against 5d9fedb3 (5,500 renders): 10 lines in 3 files per
+view. The fixture's two functions, in both copies, and
+`FixedPoint.unsettled` (fixpoint_order.s), whose source says it returns
+"the page of _fixpoint_target": `return &fixpoint_target` went back to
+`return 0x4000`. Every other `&name` of sprint 215 is formed by an add
+and stays. Cost -0.01% instructions, +0.59% footprint.
+
+**OPEN**: issues.md `formed-address-check-is-per-function` (latent).
+
+Verified: `aBarePageBaseIsNotAVariablesAddressIfPresent`, seen red under
+two mutations (Tools/mutate.py: named without its formation; a load or
+store counted as a formation, killed by `_storeAndPassPage`). Suite
+3,057 passed (SWIFTDC_REQUIRE_FIXTURES=1).
+
+## 2026-12-11: sprint 218, `xrefs --data` for a global's readers and writers
+
+**FIXED in part** (5d9fedb3). `xrefs -f _gCounter` answered "No function
+matched" for a global that exists (item 1 of the cross-reference list
+below, its data-symbol part). `swiftdc xrefs <binary> --data gCounter`
+now prints
+
+    gCounter  0x4000  (_gCounter)
+      writes (1):
+        0x464  _writeCounter
+      reads (1):
+        0x4bc  _readCounter
+      addresses taken (1):
+        0x470  _addressOfCounter
+
+The tracer records, per instruction, the constant addresses it loads
+from or stores to (base a proven address, no index, one entry per word
+of an `stp`/`ldp`) and the address an `adrp`+`add` forms
+(`FunctionAnalysis.dataReferences`). `DataCrossReferences` takes the
+symbols of `__data`, `__bss` and `__common` from the symbol table, runs
+the tracer on each streamed function and keeps only the sites at the
+matched addresses, so nothing of the image is retained.
+
+Diagnostics: a name that matches nothing reports how many symbols were
+searched; an image whose table names none says that; a matched symbol
+with no proven access is printed with zero counts, and the last line
+says a list is not proof of no access. Two symbols on one word name
+each other. `--data` beside `-f` or `--unreferenced` is refused.
+
+Measured (release, libSwiftSyntax, `--data g`, 30,709 lines, 7,413
+sites): 53 s, 213 MB peak footprint. Blast radius against b59afa95
+(5,500 renders): no line changed in any view; cost +0.04% instructions,
++0.12% footprint.
+
+**OPEN**: issues.md `global-data-symbol-remainder`; `--selector` and
+`--string` (sprints 216, 217).
+
+Verified: DataXrefsTests (11 tests, 14 cases), seen red under 21
+mutations (Tools/mutate.py): a store, a load or an address formation not
+recorded, a load recorded as a write, a pair's second word dropped, the
+word size ignored, the add's offset ignored, references never stored,
+match by name only or symbol only, needle case kept, one message for
+two causes, a shared address not said, kinds merged, symbols merged,
+sites unsorted, symbols unsorted, other targets kept, and the three
+command checks (`--data` beside another query, a blank name, `--data`
+alone refused). `operands.count == 3` against `>= 3` is equivalent (a
+bounds guard). Two survivors were removed: a sort made unnecessary by
+walking instructions in order, and an empty-set guard. Suite 3,056
+passed (SWIFTDC_REQUIRE_FIXTURES=1).
+
+## 2026-12-11: sprint 215, a global variable's address named by its symbol
+
+**FIXED in part** (b59afa95). `_writeCounter` (Fixtures/Sample/globaldata.c,
+`gCounter = v`, -O1) rendered `mem64[0x4000] = arg0`, and
+`_addressOfCounter` returned `0x4000`: `ReferenceResolver.name(at:)`
+knows functions, strings and ObjC data, and no defined data symbol.
+
+`DataSymbolNames` (Disassembler.swift, built on first use) maps an
+address in `__data`, `__bss` or `__common` to its one symbol when that
+symbol is a variable: a C name without its underscore, or a Swift
+`…vp` global by its demangled name without the type. `renderAddress`
+falls back to `&name`. A store whose constant address is exactly a
+variable's names it in both store renderers (`globalStoreAddress`);
+when the base is a variable's address and the store lands elsewhere,
+the base stays a number, because `&gCounter + 0x10` is `gPair[1]`.
+
+The name is the storage's. Nothing reads the variable's initial bytes:
+`_readCounter` still returns `?`.
+
+Stays raw, each pinned: a store 8 bytes into `gPair`, an indexed store,
+a word with two symbols, a dotted label (`_gTable.cold`), a symbol in
+`__DATA,__custom`, a static the stripped copy lost, a const in
+`__TEXT`. In the Swift fixture only `total` is named; the class's
+metadata and caches in the same section are not.
+
+Blast radius against 7f810722 (5,500 renders): 1,860 lines in 198
+files in each of structured and pseudo, 2,602 in the listing, 5,314 in
+JSON. In structured, 930 lines changed one for one, each a raw address
+becoming `&name`: 837 store addresses, the rest call arguments and
+returns. Checked against source: `longjmp(&jb, …)` (NarrowPass, whose
+test expected `0x8000` and was updated), `objc_msgSendSuper(&storedPair,
+@selector(mark))` (objc_super_pair.m), `&metaRW`. The largest groups are
+the oracle fixtures' effect counters (`&main.observations` 383,
+`&main.count` 94). Cost +0.04% instructions, +0.30% footprint.
+
+**OPEN**: issues.md `global-data-symbol-remainder`.
+
+Verified: GlobalDataTests (7 tests, 15 cases). Fourteen mutations
+killed by Tools/mutate.py: an aliased word named, a dotted label, a
+`$` symbol, a double underscore, a bare underscore, no underscore, any
+Swift symbol a variable, any section, an interior store, an indexed
+store, the base named off the variable, the address value not named,
+and each store renderer not naming. Three guards survived and were
+removed as unneeded (empty section, empty name, no sections). Suite:
+3,045 tests, 2 issues, both the NarrowPass expectation of the old raw
+address; updated and rerun green.
+
+## 2026-12-11: sprint 210, a yielding accessor dispatched through a vtable record
+
+**FIXED in part** (7f810722). `bumpNode(_:)` (Fixtures/Sample/corodesc.swift,
+`node.value &+= 5` on an open class with a `yielding mutate`) rendered
+its ramp call as `indirect_call(?, recovered_args: […])`. A
+callee-allocated coroutine's vtable slot holds a coro function pointer
+record, `{ i32 code relative to the record, i32 frame size }`, not code:
+
+    ldr x8, [x0] ; ldr x12, [x8, #0x98]   ; the slot: the record
+    ldr w8, [x12, #4]                      ; frame size
+    ldrsw x8, [x12] ; add x8, x8, x12      ; the ramp
+    blr x8
+
+VTableIndex already left such a slot out of `methods`, because its
+value is no code. It now records the ramp the record leads to in
+`coroutineRamps`, for a descriptor whose flags have the record bit on a
+coroutine kind (`holdsCoroutineRecord`; the same bit on a method marks
+an async record). The tracer carries the idiom in two unary operators,
+`relativeWord` and `descriptorCode`, which only a call target reads
+(sanitized to unknown, rendered `?` anywhere else). `resolve` names a
+`descriptorCode` of self's slot or of a class-typed argument's.
+
+The call reads `CoroDesc.Node.value.yielding_mutate : Swift.Int(self:
+arg0, ?, …)`. At -O sprint 213's rule then names the completion; at
+-Onone the completion stays unresolved.
+
+Stays unresolved, each pinned (corodescfake.s, hand-written): the idiom
+on `poke()`'s slot (code) and on `later()`'s (an async record), the
+word added to self, the word called alone, the word at +8. The word
+plus self passed to a call renders `log(?)`, and an ordinary `ldrsw`
+of a stack slot keeps its value (`log(7)`).
+
+Blast radius against 2c043353 (5,488 renders): 30 lines in 4 files in
+each of structured, pseudo and listing, 85 in JSON. 15 unresolved
+calls became 11 named ramp calls and 4 resume lines: the new fixture
+(including its own accessors' `n.yielding_mutate` dispatches) and
+CoroAccessors.opt, where `Box.value`'s accessors call
+`Box.stored.yielding_mutate`. In its stripped twin the same two calls
+take the metadata label `CoroAccessors.Box.modify` (issues.md
+`stripped-coroutine-label-reads-recursive`). Cost -0.03% instructions,
++0.14% footprint.
+
+**OPEN**: issues.md `coroutine-record-dispatch-remainder`.
+
+Verified: CoroDescTests (7 tests, 21 cases). Nine mutations killed by
+Tools/mutate.py: the word never tracked, the word added to anything,
+the word of any base, the word at any displacement, the dispatch never
+resolved, the record bit not required, the coroutine kind not required,
+the ramp never indexed, self's slot not resolved. Three survived the
+first round: two got `wordAtEight` and `frameWord`, and the third
+showed two lines unneeded, which were removed. Suite 3,038 passed
+(SWIFTDC_REQUIRE_FIXTURES=1).
+
+## 2026-12-11: sprint 213, a caller's completion of a yielding accessor
+
+**FIXED** (2c043353). `bumpThrowing(_:)` (Fixtures/Sample/corofinish.swift,
+`try mayThrow(&cell.value)` through a `yielding mutate`) rendered both
+ends of its access as `indirect_call(?, recovered_args: [buffer0, …])`.
+A `yield_once_2` continuation takes the frame its ramp took and the
+allocator in x23, and no abort flag, so the caller completes it whether
+the consumer returned or threw:
+
+    adrp x23, …; add x23, x23, …        ; the allocator
+    mov x0, x22 ; bl Cell.value.yielding_mutate
+    …
+    cbz x21, 1f ; blr x20 ; b 2f ; 1: blr x20
+
+The tracer records x23 at a call when it is an address
+(`coroutineAllocators`). `coroutineCompletion(at:)` sets
+`facts.coroutineCompletion` (note `complete=`) when the register called
+is the x0 of a call to a `.yielding_borrow` or `.yielding_mutate` ramp,
+x0 is the frame that call took, and x23 holds the same address at both.
+It renders `resume CoroFinish.Cell.value.yielding_mutate()`.
+
+Stays unresolved, each pinned (corofinishfake.s, hand-written): another
+frame, x23 never set, x23 changed before the continuation, a legacy
+ramp completed with no flag, and a yielding ramp completed the legacy
+way with x1 = 0.
+
+Blast radius against fd42f012 (5,480 renders): 26 lines in 4 files in
+each of structured, pseudo and listing, 52 in JSON: 13 unresolved
+indirect calls became resume lines, 9 in the new fixture and 4 in
+CoroYield (`C.pick.yielding_borrow`, `C.pick.yielding_mutate`,
+`G.value.yielding_mutate`). Cost +0.12% instructions, -0.26% footprint.
+
+Verified: CoroFinishTests (3 tests, 14 cases). Nine mutations killed by
+Tools/mutate.py: never naming it, x23 not recorded, any frame, the
+allocator not compared, the allocator not required, any producer name,
+the note read as a callee name, the type kept in the name, the legacy
+rule taking a yielding ramp. The last survived the first round and got
+`_yielding_with_flag`. Suite 3,031 passed (SWIFTDC_REQUIRE_FIXTURES=1).
+
+## 2026-12-11: sprint 212, a caller's abort of a coroutine access
+
+**FIXED** (fd42f012). `bumpThrowing(_:)` (Fixtures/Sample/cororesume.swift,
+`try mayThrow(&cell.value)`) ends its access twice: with a false abort
+flag where `mayThrow` returned, and with `mov w1, #1` on the arm the
+error test selects (IRGen's `abort_apply`). The second rendered
+`indirect_call(?, recovered_args: [local_40, 1, …])`.
+
+`coroutineResume(at:)` now accepts the constant 1 as well as 0 and
+carries which in `facts.coroutineResumeAborts` (note `resume-abort=`).
+The error arm renders `resume CoroResume.Cell.value.modify(abort:
+true)`. A flag of 2 (`_wide_flag`, hand-written) names nothing.
+
+Blast radius against 73c73fc4 (5,472 renders): 4 lines in 2 files in
+each of structured, pseudo and listing, 8 in JSON: the two abort arms
+of the fixture. No toolchain library aborts a legacy access with a
+proven buffer. Cost +0.06% instructions, +0.18% footprint.
+
+Verified: CoroResumeTests (4 tests, 19 cases). Six mutations killed by
+Tools/mutate.py in one round: abort never named, any constant flag,
+abort read as normal, normal read as abort, the abort fact not
+carried, the abort note read as a callee name. Suite 3,028 passed
+(SWIFTDC_REQUIRE_FIXTURES=1).
+
+## 2026-12-11: sprint 211, a caller's normal completion of a coroutine access
+
+**FIXED in part** (73c73fc4). `bump(_:)` (Fixtures/Sample/cororesume.swift,
+`cell.value &+= 5` through an `@inline(never) _modify`) rendered its
+second half as `/* unresolved call */ indirect_call(?, recovered_args:
+[local_40, 0, …])`. IRGen ends a `yield_once` access by calling the
+continuation the ramp returned, with the caller's frame buffer and the
+abort flag:
+
+    add x0, sp, #0x18 ; bl Cell.value.modify   ; x0 out: continuation
+    …
+    add x0, sp, #0x18 ; mov w1, #0 ; blr x8
+
+`coroutineResume(at:)` sets `facts.coroutineResume` (note `resume=`)
+when the register called is the x0 of a call to a `.read` or `.modify`
+ramp, x0 at the `blr` equals the buffer that call took, and x1 is the
+constant 0. It renders `resume CoroResume.Cell.value.modify(abort:
+false)`. Two accesses held at once (`bumpTwo`) each match their own
+call site and buffer, innermost first.
+
+Stays unresolved, each pinned (cororesumefake.s, hand-written):
+another buffer, a flag from the caller's argument, a getter's result, a
+`.resume.0` funclet's result, `blraaz`, a buffer nothing proves, and
+the abort arm of `bumpThrowing` (sprint 212).
+
+Blast radius against c439b9ef (5,472 renders): 98 lines in 17 files in
+each of structured, pseudo and listing, 196 in JSON: 49 unresolved
+indirect calls became resume lines and nothing else moved. 20 are in
+the new fixture; the rest are the same shape in CoroutineRamp,
+ReadYield, MultiYield, DistributedLocal, Reconstruction, StrippedFold,
+RuntimeIvars, KeyPathHelper and the toolchain's SwiftIfConfig and
+SwiftParserDiagnostics (`Swift.Slice.subscript.read`, the
+`Collection.subscript.read` dispatch thunk, `Array.subscript.modify`).
+Cost +0.12% instructions, +1.14% footprint.
+
+**OPEN**: issues.md `coroutine-yield-scope`.
+
+Verified: CoroResumeTests (4 tests, 17 cases). Eight mutations killed
+by Tools/mutate.py: never naming it, any buffer, any flag, any
+producer name, an authenticated call, an unknown buffer, a `.resume`
+producer, and the note read as a callee name (killed by
+`calleeFactsMatchTheirAnnotationsOnTheFixturesIfPresent`, which failed
+the first full suite when that line was removed). Two survived the
+first round and got `_unknown_frame` and `_funclet_result`. Suite 3,028
+passed (SWIFTDC_REQUIRE_FIXTURES=1).
+
+## 2026-12-11: sprint 209, a `_read` ramp names a two-word yield
+
+**FIXED in part** (c439b9ef). `Holder.pair.read : (Swift.Int,
+Swift.Int)` (Fixtures/Sample/multiyield.swift) rendered `yield ?`. Each
+piece of a yield follows the continuation in order:
+
+    ldr x2, [x20, #0x20]      ; self.c
+    adrp x0, …; add x0, x0, …
+    mov x1, x19               ; self.a, loaded earlier
+    ret
+
+The tracer records x2 at a return (`exitSecondYieldValues`) and
+`scalarReadYield` renders `yield (self.a, self.c)` when the type is a
+tuple of two whole integer words and both registers hold self-field
+loads. One unproved piece declines the whole yield, so no piece is
+shown beside a guess for the other.
+
+Stays `yield ?`, each pinned: three words (`triple`), a call's result
+as the second piece (`halfComputed`) or the first (`firstComputed`), a
+pointer in x2 (`intAndPointer`), a Double in d0 (`intAndReal`), a
+struct of Int, Double, Int (`mixed`) and a five-word struct by address
+(`wide`).
+
+Blast radius against 347d0ab6 (5,464 renders): 4 lines in 2 files in
+each of structured, pseudo and listing, 8 in JSON: the two `yield ?`
+to `yield (self.a, self.c)` lines of the new fixture. Cost -0.04%
+instructions, +0.43% footprint.
+
+**OPEN**: issues.md `multi-piece-yield-remainder`.
+
+Verified: MultiYieldTests (2 tests, 16 cases). Seven mutations killed
+by Tools/mutate.py in one round: x2 not captured, a tuple never
+qualifying, three elements qualifying, any element types, the second
+piece unchecked, the pieces swapped, a tuple yielding its first piece
+alone. Suite 3,024 passed (SWIFTDC_REQUIRE_FIXTURES=1).
+
+## 2026-12-11: sprint 208, a `_read` ramp names its scalar yield
+
+**FIXED in part** (347d0ab6). `Counter.borrowed.read : Swift.Int`
+(Fixtures/Sample/readyield.swift, `_read { yield count }` on a class)
+rendered `yield ?`. The ramp returns its continuation in x0 and the
+yield after it, direct in x1 for one integer word:
+
+    ldr x1, [x20, #0x10]     ; self.count
+    adrp x0, …; add x0, x0, …
+    ret
+
+`scalarReadYield` names the yield when the accessor is a `.read` whose
+type is one whole integer word (`wordSizedIntegers`), x0 at the `ret`
+is a code address, and x1 is a value loaded from a field of self. It
+now reads `yield self.count` at -Onone and -O.
+
+Stays `yield ?`, each pinned: a call's result (`scaled`), a Double in
+d0 (`ratio`), a Bool (`flag`), a String (`label`), a struct's field
+that arrives in an argument register (`Pair.borrowed`), an Int read
+through a pointer and the modify ramp whose x1 is that pointer
+(`slot`), and a hand-written function with a read accessor's name that
+returns 5 in x0 (readyieldfake.s).
+
+Blast radius against 1d7ac222 (5,456 renders): 4 lines in 2 files in
+each of structured, pseudo and listing, 8 in JSON: the two `yield ?`
+to `yield self.count` lines in the new fixture. No other fixture or
+toolchain library has the shape. Cost +0.14% instructions, -0.41%
+footprint.
+
+**OPEN**: the struct ramp, issues.md `read-yield-struct-self`.
+
+Verified: ReadYieldTests (2 tests, 18 cases). Six mutations killed by
+Tools/mutate.py: the ramp never naming its yield, any yield type, x0
+not required to be the continuation, any proven x1, x0 taken as the
+yield, any accessor suffix. Two survived the first round and got the
+String, pointer-read and pointer-modify cases. Suite 3,022 passed
+(SWIFTDC_REQUIRE_FIXTURES=1).
+
+## 2026-12-11: sprint 207, a distributed method's implementation and thunk
+
+**Checked, holds**, on 6ebc715e, no code change
+(Fixtures/Sample/distributedlocal.swift, -Onone and -O). The local
+implementation `Greeter.greet(Int) -> Int` and `distributed thunk
+Greeter.greet(Int) async throws -> Int` are separate functions. A
+caller isolated to the actor renders `let r0 = Greeter.greet(self:
+self, arg0)`; a caller outside renders `await distributed thunk
+Greeter.greet(?)`; the thunk renders `if (bit 0 of
+swift_distributed_actor_is_remote(?) clear) { await hop_to_executor(?)
+… }`, the implementation call on that path and `RemoteCallTarget.init(
+"$s…TE")` with `await …remoteCall<…>` on the other. Nothing collapses
+the thunk into the method or claims network behaviour. Arguments are
+declined: issues.md `distributed-thunk-arguments`.
+
+Verified: DistributedLocalTests (one test, two images), pins on a
+render that already held.
+
+## 2026-12-11: sprint 206, an exported throwing method's error translation
+
+**Checked, holds at -O; OPEN (completeness) at -Onone**, on 1bb9f31d,
+no code change. The @objc thunk of a throwing Swift method
+(Fixtures/Sample/exportedthrows.swift) renders at -O:
+
+    if (arg0 != 0) {
+        let r0 = swift_allocError(…)
+        swift_willThrow(r0)
+        if (x20 == 0) {
+            swift_errorRelease(r0)
+        } else {
+            let r1 = Foundation._convertErrorToNSError(r0)
+            swift_errorRelease(r0)
+            mem64[arg1] = r1
+        }
+    }
+    return !arg0
+
+The store through the error parameter is the bridged error, on the
+failure edge only, under the pointer's null test, and the BOOL result
+is YES unless it failed (`eor w0, w19, #1`). The object-returning thunk
+ends `return ?`. At -Onone the store is a call
+(`AutoreleasingUnsafeMutablePointer.pointee.setter(?)`) and nothing is
+claimed. Remainder in issues.md `exported-throws-onone-setter`.
+
+Verified: ExportedThrowsThunkTests (two tests, four cases), pins on a
+render that already held.
+
+## 2026-12-11: sprint 204, an imported NSError convention stays declined
+
+**OPEN (completeness), checked sound** on 1d7ac222. An Objective-C
+method imported as throwing (Fixtures/Sample/foreignerror.swift:
+`perform:error:` by BOOL, `produce:error:` by nil result) is called
+with the address of a zeroed stack slot as its error parameter; the
+caller tests the method's own result and on failure loads the slot,
+bridges it and throws. Rendered, -O:
+
+    [arg0 perform:arg1 error:local_30]
+    if (w8 == 0) {
+        let r0 = Foundation._convertNSErrorToError(?)
+        swift_willThrow(r0)
+    }
+    … machine_return() /* unresolved Swift success/error exit */
+
+Every line is true: the send names its error slot, the bridged value
+is `?` because nothing proves what the callee stored through the
+pointer, and no path returns a value. -Onone ends the failure edge in
+`throw r1`. `inspect:` (`NS_SWIFT_NOTHROW`, an `NSError **` that is
+data) has no bridge and returns the send's result. No code changed;
+what is left is in issues.md `foreign-error-slot-value`.
+
+Verified: ForeignErrorImportTests (two tests, six cases across -Onone
+and -O), pins on a render that already held.
+
+## 2026-12-11: a key path equality operator's tail-call arm returns a value
+
+**FIXED** (1d7ac222; issues.md keypath-equality-tail-call-return,
+reproduced on 948e1c3f). `key path index equality operator for
+(Swift.String)` (Fixtures/Sample/keypathstringindex.swift, -O and
+-Osize) compares the two strings' words and ends its unequal arm in `b
+_stringCompareWithSmolCheck`, whose Bool is the operator's result. It
+rendered
+
+    Swift._stringCompareWithSmolCheck(_:_:expecting:)(?, ?, 0)
+    return
+
+a void return beside the equal arm's `return // x0 = 1`.
+`keyPathOperatorReturnsAValue` (49648bcf) reached the enrichment's exit
+values but not the structurer's `returnsValue`, which decides how an
+unclassified exit reads. The structurer now takes it too, and the arm
+reads `return ?`.
+
+Left out on purpose: the other signatureless helpers (value witnesses,
+lazy witness table accessors). With them included the mutation "only
+key path operators" survived: no fixture has one ending an arm in a
+tail call. Filed as `signatureless-helper-tail-call-return`.
+
+Blast radius against 948e1c3f (5,424 renders): structured 4 lines in 2
+files, the two `return` to `return ?` lines in the new fixture; pseudo,
+listing and JSON unchanged. Cost 0.00%.
+
+Verified: `aKeyPathEqualityTailCallArmReturnsAValueIfPresent` (-O and
+-Osize), seen red with the clause removed and with key path operators
+left out of the set (Tools/mutate.py). Suite 3,015 passed
+(SWIFTDC_REQUIRE_FIXTURES=1).
+
+## 2026-12-11: nothing follows a call to a body that never returns
+
+**FIXED** (948e1c3f; the remainder of the entry below).
+`noreturn_cold` (Fixtures/Sample/cnoreturn.c, clang -O2) rendered
+
+    noreturn_cold.cold.2()
+    loc_5b8:
+    noreturn_cold.cold.1()
+
+clang outlines each `puts(…); abort()` arm into a `.cold.N` function and
+lays the two `bl`s side by side with no trap between them.
+
+`CalleeRegisterSummary.terminalTargets` reads how a body leaves: nil
+when it has a `ret`, an indirect branch, an end that runs into what
+follows, or a use of its return address as a value; otherwise the
+targets of its branches out of itself and of the call it ends on (empty
+for a body that only traps or loops). `CalleeRegisterFacts.finish`
+closes that to a least fixpoint: a body never returns when every target
+is the system's own no-return function (`systemFunctionNeverReturns`,
+the same proof as ded70b70) or a body already proved. A cycle of bodies
+that only reach each other proves nothing. A direct `bl` to a proved
+body sets `facts.neverReturns`, except where the compiler's own trap
+follows it: that block already ends at the trap (5a6510a3's rule).
+
+**DEAD END, recorded**: without the return-address rule the first
+measurement changed 311,750 structured lines, nearly all in the Go
+fixtures. `runtime.morestack` has no `ret` and ends on `bl
+runtime.newstack; udf`, yet its caller resumes: it stores x30 in the
+goroutine (`str x30, [x28, #0x40]`) and the scheduler branches there.
+"No return instruction" does not prove "does not resume the caller"
+for a body that hands its return address away. Only `stp/str/ldp/ldr`
+of x30 against `[sp` is taken as the frame's own save.
+
+Blast radius against ded70b70 (5,416 renders): structured 725 lines in
+15 files, pseudo 121, listing 10, JSON 309. As multisets of lines:
+
+- new `// no fall-through` lines after a call to a proved body: the
+  `.cold` outlines of the oracle programs' `main` (sprint-native 22,
+  receiver-native 18, emu-oracle 11, the x8-entry programs 2 to 3),
+  libCNoReturn 4, and 11 in each Go program after `runtime.abort`,
+  `notok`, `runtime.switchToCrashStack0` and cgo's `.cold` outlines,
+  with the arms they end reordered and tests inverted;
+- `-[SDWidget init]` (sample.debug): `return sample.Widget.init()`
+  became `sample.Widget.init()`, `// no fall-through`, and the
+  unreachable `return ?` under a label. `Widget.init()` ends in
+  `_assertionFailure(…)` and `brk` and has no return;
+- two `superDecoder` witnesses in
+  libSwiftCompilerPluginMessageHandling (and 2 lines in its stripped
+  copy): the same, their callee is `fatalError`.
+
+Cost +0.84% instructions in total, +0.04% footprint, within budget.
+`CalleeRegisterSummary` grew 8 bytes to 176 (one optional array per
+function).
+
+Open still: `objc_exception_throw`, `__cxa_throw`, `_Unwind_Resume`
+(the landing-pad edge), and the unreachable code a cut leaves is
+printed under a label (`noreturn-arm-structuring`).
+
+Verified: CNoReturnTests (10 tests). 19 mutations killed by
+Tools/mutate.py: the call site ignoring the proof, the trap exemption,
+the fixpoint trusting any terminal body, running one round, ignoring
+the external proof, trusting a spelling, each of the three prepasses
+dropping the external proof, a return, an indirect branch, a branch
+out and a running-on end each not counting, the three summary rebuilds
+losing the targets, and the return-address rule (ignored, the frame
+save counted, any store counted as the frame's). Six survived the
+first round and got tests (a chain whose caller comes first, the
+`analyzeEachFunction` prepass, a mid-body return, the rebuilds). Suite
+3,014 passed (SWIFTDC_REQUIRE_FIXTURES=1).
+
+## 2026-12-11: nothing follows a system C call that never returns
+
+**FIXED in part** (ded70b70; the 2026-11-29 "OPEN (soundness),
+measured" entry below, reproduced on a3e63abf). clang puts no trap
+after a call to a function declared never to return, so the block laid
+out next is another arm's. `noreturn_three` (Fixtures/Sample/cnoreturn.c,
+-O2: 3 aborts, 4 exits with 2, 5 calls `_exit(3)`) rendered
+
+    _exit(3)
+    loc_5ec:
+    noreturn_three.cold.1()
+    loc_5f0:
+    abort()
+
+three exits read as one path. 5a6510a3 cut that edge for the Swift
+runtime's no-return entries only.
+
+`SDKCNeverReturns.names` lists what the macOS SDK 27.0 headers declare
+`__dead2` (stdlib.h, unistd.h, assert.h, setjmp.h, err.h, pthread.h,
+dispatch/dispatch.h, read by preprocessing and keeping each declaration
+with the attribute: `_Exit`, `__assert_rtn`, `_exit`, `_longjmp`,
+`abort`, `dispatch_main`, `err`, `errc`, `errx`, `exit`, `longjmp`,
+`pthread_exit`, `quick_exit`, `siglongjmp`, `verr`, `verrc`, `verrx`)
+plus `__stack_chk_fail`, which has no header. Both sites that set
+`facts.neverReturns` consult it under the same `namedABIContract`
+proof as the runtime names: a `bl` to the import and a `blr` through
+its slot. The same object linked against a library whose `abort`,
+`exit` and `_exit` return (libCNoReturnShadow) keeps every edge.
+
+Blast radius against a3e63abf (5,416 renders): structured 885 lines in
+29 files, pseudo 99, listing 4, JSON 214. Compared as multisets of
+lines, with labels normalised, the structured diff holds only:
+
+- 95 new `// no fall-through` lines, each after `__stack_chk_fail()`,
+  `__assert_rtn(…)`, `abort()` or `exit(…)`, with the rest of the
+  function moved into the `else` arm and the test inverted (`if (x8 !=
+  0) { __stack_chk_fail() } return ?` became `if … { __stack_chk_fail()
+  // no fall-through } else { return ? }`);
+- `merged ….take_S1(?, ?, ?, …)` twice became `take_S1(arg0.a, arg1,
+  sub_1d94, 0x4010)` and `(arg0.k, arg1, sub_1d94, 0x4818)`
+  (libStructLowering): the tail call's registers no longer join the
+  failed stack check's state. The listing agrees.
+- 4 `trap()` lines after `__stack_chk_fail()` in libSwiftOperators
+  (and its stripped copy) are replaced by `// no fall-through`: the
+  `brk` there is never reached.
+- 6 `break` and 2 loop `goto`s in the -O0 oracle programs' `main`
+  became `goto loc_…`, and their `__assert_rtn` arms moved to labelled
+  blocks at the end. True, and harder to read: filed as
+  `noreturn-arm-structuring`.
+
+Cost +0.02% instructions, +0.06% footprint.
+
+**OPEN**: an in-image function that never returns. `noreturn_cold`
+still renders `noreturn_cold.cold.2()` running into `loc_…:
+noreturn_cold.cold.1()`: each `.cold` outline ends in `abort()` and
+nothing carries that to its callers. Also open: `objc_exception_throw`,
+`__cxa_throw` and `_Unwind_Resume`, left out until the landing-pad edge
+is modelled.
+
+Verified: CNoReturnTests (4 tests). Six mutations killed by
+Tools/mutate.py: each site's SDK set dropped, each site trusting the
+spelling without the proof, `_exit` removed from the set, an unwinding
+entry added. Suite 3,008 passed (SWIFTDC_REQUIRE_FIXTURES=1).
+
+## 2026-12-11: the open gaps are indexed in one place
+
+[GAPS.md](GAPS.md) reads issues.md, ABI-SPRINTS.md, this file's OPEN and
+DEAD END entries, the 2026-12-08 graded scores and the readiness report
+together, ranks what most limits production use, and maps each family
+to the research in
+[research/literature-2026-12.md](research/literature-2026-12.md). Two
+wrong renders were reproduced while compiling it (the key path equality
+tail call and the C no-return fall-through of the 2026-11-29 entry
+below, now filed as `c-noreturn-falls-through`), and two measurement
+defects were found: `tally.py` counts 8 table-header lines as scored
+rows, and the committed readiness report predates two stripped-name
+fixes. Six OPEN headings in this file are superseded by later entries;
+GAPS.md lists them.
+
+## 2026-12-11: a key path thunk helper is not laid out as its subscript
+
+**FIXED** (a3e63abf; reported by the sprint #200 agent, reproduced on
+fb96c2b3 with `Fixtures/Sample/keypathhelper.swift`). `key path setter
+for KeyPathHelper.G.subscript(KeyPathHelper.Pair) -> A : KeyPathHelper.G<A>`
+prints the subscript's type, not the helper's own. The entity reader
+gave the helper no kind of its own, so `splitSignature` fell back to
+the text and read the subscript's `(Pair) -> A`: the -O setter rendered
+`mem64[arg0.y] = x20`, taking the base address in x1 for a typed `self`
+whose field `y` it named, and every helper ended `return ?` though a
+helper returns nothing (it writes through the address in x0).
+
+`SwiftEntitySignature.read(entity:)` now reads
+`keyPathGetterThunkHelper` and `keyPathSetterThunkHelper` as an entity
+that declares no call signature. The setter renders `mem64[x19] = x20`
+and both helpers end in a bare `return`. The helper's real arguments
+(the value's or new value's address, the base's address, the index
+packet and its size) are not seeded: that stays open in ABI-SPRINTS row
+203.
+
+Blast radius against bfddc50e (`Tools/blast-radius.sh --real --perf`,
+5,404 renders): structured 12 lines in 5 files, pseudo 9, listing 16,
+JSON 18. Every changed line is in a key path getter or setter helper:
+libKeyPathHelper (-Onone and -O, the new fixture), libKeyPathOps (-Onone
+and -O: `key path getter for Root.subscript(Int)` loses `return ?`) and
+one helper in libSwiftCompilerPluginMessageHandling
+(`LRUCache.subscript.setter(buffer0, buffer1)` loses `return ?`). Cost
+-0.31% instructions, +1.03% footprint in total, within budget.
+
+Verified: `aKeyPathSubscriptHelperIsNotReadAsTheSubscriptIfPresent`
+(-Onone and -O). Two mutations killed by Tools/mutate.py: each helper
+kind dropped from the case. Suite 3,004 run
+(SWIFTDC_REQUIRE_FIXTURES=1): only `treeAndTextAuditIfPresent` failed,
+on the new class `tree-nil:other` (the tree declines where the text
+still splits). The audit now admits that class and asserts every name
+in it is a key path getter or setter helper; its file rerun green.
+
+## 2026-12-09: a nullary selector's send takes no argument
+
+**FIXED** (bfddc50e; reproduced by the sprint #202 agent in Clang
+output). A send with no signature for its selector was laid out
+positionally, so a stale x2 showed as an argument even when the
+selector has no colon: `[super init]` inside `-[… initWithLimit:]`
+noted `args(local_20, @selector(init), arg0)` at -O2, -Os and -O0
+(libObjCSuperInitializer 0x954, 0x95c, 0x984), and a raw super call
+returned `objc_msgSendSuper2(local_20, @selector(mark), arg0) + 8`.
+issues.md said only hand-built code reached this; ordinary Clang ARC
+output does. A non-variadic selector with no colon now lays out the
+receiver and `_cmd` only, a trailing unknown left off as a positional
+list leaves it.
+
+Blast radius against 6db07b18's binary: structured and pseudo change
+one line (the `mark` return); the listing changes 2,767 lines in 34
+files, each an argument list shortened from its end (checked
+mechanically): stub sends lose a trailing `?` for the x1 the stub
+loads (`[self owner] args(self)`), and nullary sends lose a stale
+argument (`$copy args(arg0)` for `args(arg0, ?, arg0)`, 41 super
+sends). The cost budget flagged libGenExUse.O at +10.8% against a
+cached baseline; three alternating runs of both binaries gave medians
+3.790G and 3.797G instructions (+0.2%), and the same input moved -10%
+on 6db07b18's run: that input is noisy, not slower.
+
+Verified: `aNullarySelectorSendTakesNoArgumentIfPresent`,
+`aNullaryStubSendListsOnlyItsReceiverIfPresent`. Two mutations killed
+(positional layout kept, trailing unknown kept). Suite 3,003 passed
+(SWIFTDC_REQUIRE_FIXTURES=1).
+
+## 2026-12-09: a register a writeback moved is not named
+
+**FIXED** (6db07b18; found by the sprint #201 agent). A pre- or
+post-indexed access moves its base register (`str x8, [x21, #0x10]!`),
+but a later statement named the register as if it had not moved:
+libCoroAccessors.opt `make` read `mem64[x21 + 0x10] = 1; mem64[x21] =
+arg0`, which says arg0 went to the object's isa; both stores hit
+r0 + 0x10. The two memory-statement renderers now give `?` for a
+register at any instruction a writeback of it reaches with no other
+write in between (`writebackMovedSites`, over the CFG). A call ends the
+move only for a caller-saved register. A first try that declined such
+a register everywhere in the function moved 5,372 lines and blanked
+stores no writeback reaches; it was replaced before commit.
+
+Blast radius against fb96c2b3's binary: 36 files, 1,866 structured
+lines, every changed line a register name becoming `?` in a memory
+statement (933 pairs, checked mechanically); 1,512 of the lines are the
+Go fixtures. The Swift ones are the same shape as `make`: allocating
+initializers (F6.Watched, FieldStore.Chain), async context stores and
+swift-syntax loops. One test had pinned a wrong render:
+AwaitedMixedTests expected `mem64[x9 + 0x8] = awaited1.y` after `str
+d0, [x9, #0x10]!`, where y is at the old x9 + 0x18. Cost +0.05%
+instructions.
+
+Verified: `aRegisterMovedByWritebackIsNotNamedIfPresent`,
+`theWritebackAccessKeepsItsBaseIfPresent`,
+`aRegisterNoWritebackReachesKeepsItsNameIfPresent` (writeback.s, the
+CoroAccessors and ImportedReceiver fixtures). Six mutations killed:
+either renderer naming the register, a call ending a callee-saved move,
+a redefinition not ending it, every writeback register declined
+everywhere, a writeback reaching itself. Suite 3,001 passed
+(SWIFTDC_REQUIRE_FIXTURES=1).
+
+## 2026-12-09: a yielding accessor's ramp yields
+
+**FIXED** (fb96c2b3; found by the sprint #201 agent). A `yielding
+borrow` / `yielding mutate` accessor (yield_once_2) yields at every
+`ret` of its ramp: x0 is the `.resume.N` continuation and x1 the
+yielded storage. Its names demangle as `….yielding_borrow` /
+`….yielding_mutate`, which `isCoroutineRamp` did not match, so each
+yield read as the accessor's end: `return` after the branch at -Onone
+(libCoroYield.Onone `C.pick.yielding_mutate`), and `if (x23 == 0) {
+return } else { return }` for every ramp built with
+`-enable-arm64-corocc`, which splits a normal from a popless `ret` on
+the allocator. Both suffixes are now ramps.
+
+Blast radius against 49648bcf's binary: 3 files (libCoroAccessors.opt
+and the two new libCoroYield builds), 53 structured lines: 17 `return`
+and 7 "no statement recovered" lines become 29 `yield ?`. Cost -0.20%
+instructions.
+
+Verified: `aYieldingAccessorRampYieldsAtEachReturnIfPresent`
+(coroyield.swift, -Onone and corocc -O) and
+`onlyACoroutineAccessorsRampIsARamp`. Two mutations killed (both
+suffixes removed; `yielding_borrow` alone removed). Suite 2,998 passed
+(SWIFTDC_REQUIRE_FIXTURES=1).
+
+## 2026-12-09: a helper returns a call's result left in x0
+
+**FIXED** (49648bcf; found by the sprint #199 agent). A key path's
+index hash operator returns an Int, but its mangling prints no
+signature. At -Onone it calls the hashValue witness with `bl` and
+returns with `ret` (libKeyPathOps 0x92c), and rendered only the call,
+so it read as void. Two rules hid it: the hash operator was not in
+`keyPathOperatorReturnsAValue` (it ends in a tail call at -O and -Osize
+only), and a call's result left in x0 at a `ret` proved no result
+(`isLeftoverResult`). The second rule now exempts a helper whose
+runtime contract returns a value (`signaturelessSwiftHelperReturnsAValue`).
+That also moves the `getEnumTag` and `getEnumTagSinglePayload` value
+witnesses that `bl` a runtime or value-witness call and return its
+result (the tag, by the value witness ABI).
+
+Blast radius against ce8052d4's binary: 21 files, 147 structured lines,
+all in those three kinds of function (96 getEnumTagSinglePayload, 48
+getEnumTag, 3 hash operator lines; checked mechanically), each a call
+becoming `let rN = …` plus `return // x0 = rN`. Cost +0.03%
+instructions.
+
+Verified: `aKeyPathHashOperatorReturnsItsWitnessResultIfPresent`,
+`onlyTheKeyPathIndexOperatorsQualify`. Two mutations killed (hash
+operator not admitted, leftover rule applied to helpers). Suite 2,997
+passed (SWIFTDC_REQUIRE_FIXTURES=1).
+
+## 2026-12-09: a specialization header claims only what its clause proves
+
+**FIXED** (ce8052d4; found by the sprint #199 agent). A closure-
+propagated specialization prints `// arguments are numbered as it
+takes them: …`, which reads as a full signature. It was not one in two
+ways. The list stopped at the first capture the clause cannot place
+(`isComplete` false) and printed as if whole: -O `takeFn` specialized
+for `caps` read `takeFn(Swift.Int, Swift.Int)` but also takes a Double
+in d0 (`fcvtzs x9, d0`). And a capture prints by address like one by
+value: -O `run1` specialized for `capVar` read `run1(Swift.Int)` but
+takes the address of the captured `var` (`ldr x8, [x0]`, `str x9,
+[x0]`). The line now shows a capture's type as `?` and ends a cut list
+in `…`: `takeFn(?, ?, …)`, `run1(?)`. Analysis still reads the
+unmarked signature, so seeding is unchanged.
+
+Blast radius against 33bf90f0's binary: 13 files, 68 lines in each
+text view, every one this header line (checked mechanically); 5 lists
+gain `…` (Repro.use and ClosureContext.invoke among them), the rest
+show captures as `?`. JSON unchanged. Cost +0.06% instructions.
+
+Verified: `aSpecializationHeaderClaimsOnlyWhatTheClauseProvesIfPresent`
+(specheader.swift, -O). Three mutations killed: captures keep their
+type, a cut list not marked, the header printing the analysis
+signature. Suite 2,996 passed (SWIFTDC_REQUIRE_FIXTURES=1).
+
+## 2026-12-09: a stripped class's vtable init slot is named __allocating_init
+
+**FIXED** (33bf90f0; found by Tools/readiness/measure.py `stripped`).
+With Swift symbols stripped, MetadataSymbolizer named a class's vtable
+init slot `T.init`, but a vtable holds only the allocating entry point
+(SILVTableVisitor.h: the initializing entry "never need[s] dynamic
+dispatch"), and the plain `init` is another function: libAccessTwin
+0x8bc is `Meter.__allocating_init()`, `Meter.init()` is 0x8e0. The slot
+is now `T.__allocating_init`. MetadataNameOracleTests accepted either
+spelling for an `init` label, which hid it; it now requires
+`__allocating_init(`.
+
+Measured with the readiness tool over 1,197 fixture images: wrong
+stripped names 762 to 182 (the rest were the tool's own grading, since
+fixed, and one identical-code fold it documents). Blast radius against
+a72d29aa's binary: 12 stripped files, 296 lines over the four views,
+every one the rename (checked mechanically). Cost +0.04% instructions.
+
+Verified: `metadataNamesAgreeWithTheUnstrippedSymbolsIfPresent`, red
+before the fix; two mutations killed (the slot labelled `init`, an
+allocating init spelled static). Suite 2,995 passed
+(SWIFTDC_REQUIRE_FIXTURES=1).
+
+## 2026-12-09: readiness percentages are measured, not estimated
+
+`Tools/readiness/measure.py <swiftdc>` (c974ed6f) scores each capability of the
+readiness report from independent oracles over the fixture corpus (the
+linker's tables, Apple's demangler, llvm-objdump, native execution) or
+from the committed per-function grade tables, labelled `graded`. A
+capability with no metric prints as unmeasured. Method and caveats:
+[READINESS-MEASUREMENT.md](READINESS-MEASUREMENT.md). First run, at
+a4ab45d7: overall 71.9% over 17 of 21 capabilities, against the
+2026-12-08 report's judged 85%; stripped identification 18.2% against a
+judged 83%. It found stripped-allocating-init-named-init (issues.md).
+
+## 2026-12-09: a lazy witness table accessor shows what it returns
+
+**FIXED** (a72d29aa; found by the sprint #196 agent). A lazy
+protocol witness table accessor returns the witness table, but three
+things kept the signatureless-result comment off it: it is a Swift
+symbol, its conformance clause (`Swift.Int64 : Swift.BinaryInteger`)
+made `signatureKnown` read the name as an accessor's ` : Type`, and
+callers that read x0 vetoed the comment. -Onone `$ss5Int64VABSzsWl`
+(`ldr x0, [sp, #8]; ret`) rendered a bare `return`, which reads as
+void; 222 such returns over the fixtures. A helper whose runtime
+contract returns a value (value witnesses, the key path equality
+operator, now the lazy accessor: `signaturelessSwiftHelperReturnsAValue`)
+skips all three checks and reads `return // x0 = ?`.
+
+Blast radius against dada0198's binary: 199 files, 992 functions, every
+one a lazy accessor (973) or a value witness (19). The value witnesses
+lose the caller veto too: `return ?` and the goto-shared tails become
+`return // x0 = ?`, and libLocalTypes' getEnumTagSinglePayload shows
+`x0 = 0` on its `w1 == 0` path (`mov w8, #-1; add w0, w8, #1`, true).
+One lazy accessor reads `x0 = 0`: the hand-written render_order.s
+(`mov x0, #0; ret`). Cost -0.05% instructions over 5,380 renders.
+
+Verified: `aLazyWitnessTableAccessorShowsItReturnsAValueIfPresent`,
+`theSignaturelessHelpersAreTheValueReturningOnes`. Four mutations
+killed: the accessor not a helper, a helper still needing no
+signature, a helper still vetoed by caller evidence, the merged prefix
+ignored. A fifth (also widening `writesUnprovenResult`) survived and that
+change was removed. Suite 2,995 passed (SWIFTDC_REQUIRE_FIXTURES=1).
+
+## 2026-12-09: interface prints a function's value generic parameter as a value
+
+**FIXED** (dada0198; found by the sprint #184 agent). A value marker
+in a generic signature's mangling has two children, the parameter and
+its value type, each wrapped in a `type` node. MachOSwiftSection's
+printer read the value type as the parameter node's second child, found
+none, and printed every function's value parameter as a type parameter:
+`interface` showed `func vn<A>(_: V<A>)` for `vn<let N: Int>`. The fork
+(CamdenBopp/MachOSwiftSection 0833d029 on
+`swiftdc-interim/0.26.0-interface`) reads the marker's second child, and
+the pin moves to it: `func vn<let A: Swift.Int>`, and `tn<A, let B:
+Swift.Int>` keeps the `let` Apple's demangler drops for a value
+parameter after a type parameter.
+
+Blast radius against e79907c1's binary: the four decompiler views
+unchanged over 5,376 renders; `interface` over the fixture dylibs
+changes only valuegenerics.swift's three declarations. Cost +0.10%
+instructions.
+
+Verified: `aFunctionsValueGenericParameterPrintsAsAValueIfPresent`, red
+with the fork's value type read from the parameter node (checked with
+`swift package edit` before the push). Suite 2,993 passed
+(SWIFTDC_REQUIRE_FIXTURES=1).
+
+## 2026-12-09: a key path's index equality operator shows its result
+
+**FIXED** (e79907c1; found by the sprint #191 agent). A key path
+with an index gets an equality operator that returns a Bool, but its
+mangling prints no signature, so the signatureless-result comment left
+it out like any Swift symbol: -Onone `key path index equality operator
+for (Swift.Int)` rendered `==` and a bare `return`, which reads as void,
+and -O "no statement recovered from 5 instructions" (`ldr; ldr; cmp;
+cset eq; ret`). It now joins the comment beside the value witnesses
+(`keyPathOperatorReturnsAValue`): `return // x0 = ((r0 & 1) != 0)` and
+`return // x0 = ?`. The hash operator ends in a tail call to `hashValue`,
+which already renders as its result; the getters and setters return
+nothing.
+
+Blast radius against cec057a0's binary: only libKeyPathOps (-Onone and
+-O), 6 structured lines. Cost -0.01% instructions over 5,376 renders.
+
+Verified: `aKeyPathEqualityOperatorShowsItsResultIfPresent` (both
+levels), `onlyTheEqualityOperatorQualifies`. Three mutations killed:
+the rule off, the `merged` prefix ignored, every key path helper
+admitted. Suite 2,992 passed (SWIFTDC_REQUIRE_FIXTURES=1).
+
+## 2026-12-09: a body floor that may read more ends in an unknown tail
+
+**FIXED** (cec057a0; found by the sprint #193 agent). The
+`body-floor` layout extends a short positional list to the registers a
+Swift callee's body proves it reads, and rendered the result as exact.
+A reabstraction thunk (`mov x20, x2; blr x1`) proves x0 to x2 and
+passes x0 and d0 on through the opaque call, so its forwarder rendered
+`TR(?, ?, ?)`, three arguments where the thunk takes four (Int, Double,
+function, context). A floor whose callee may read a further register
+through an opaque call (`argumentCount > provenArgumentCount`, as
+`body-reads` already treats it) now ends in `…`.
+
+Blast radius against 52bd9183's binary: 22 files, 47 structured lines,
+each a list gaining `, …` (reabstraction thunk forwarders, LRUCache
+subscript setters, specializations and merged bodies in the toolchain
+dylibs); checked mechanically that no other text changed. Cost -0.01%
+instructions over 5,368 renders. A floating-point or stack argument
+beyond the floor is not yet covered (issues.md body-floor-float-and-stack-tail).
+
+Verified: `aBodyFloorWithAPossibleFurtherReadEndsInAnUnknownTailIfPresent`
+(blockthunk.swift); mutations killed: the rule off (that test) and the
+tail always added (`aCalleeThatReadsItsSelfIsNotShownTakingNothingIfPresent`).
+Suite 2,990 run (SWIFTDC_REQUIRE_FIXTURES=1): 3 issues, the two tests
+that pinned the exact lists (`aReabstractionForwarderNamesItsTargetIfPresent`,
+the evolution `merged ….pick(arg0, ?)`), updated to the tail; their
+files reran green.
+
+## 2026-12-09: a partial-apply forwarder takes only its closure's formals
+
+**FIXED** (52bd9183; found by the sprint #187 agent). A call to a
+partial-apply forwarder was laid out from its name, which ends with the
+enclosing function's signature. -Osize `callIt<T: P>(_ t: T) { make(t)()
+}` is `bl make; mov x20, x1; bl <forwarder>`, and the forwarder begins
+`ldp x0, x1, [x20, #0x10]`, overwriting x0 unread. It rendered `partial
+apply forwarder for closure #1 in make…(make(arg0))`, `make`'s result
+passed as an argument the closure does not take.
+
+A forwarder takes the closure's formals and nothing else: the captures
+and the generic bindings come from the context in x20. A forwarder
+(merged or not) whose closure's own signature lists no formals now takes
+no argument (`forwardedFunctionName`, strategy `forwarder-no-formals`).
+A closure with formals keeps its layout: `makeAdd(t)(5)` still reads
+`forwarder(5)`.
+
+Blast radius against 1d347d5f's binary: only libForwarderFormals (3
+structured lines: the call and `make(arg0)` on its own line). Cost
++0.09% instructions over 5,360 renders.
+
+Verified: `aForwarderOfAClosureWithNoFormalsTakesNoArgumentIfPresent`,
+`theForwardedNameDropsEitherPrefix`. Four mutations killed by
+Tools/mutate.py: the rule off, the formals unchecked, the `merged`
+prefix ignored, the whole name parsed. Suite 2,989 passed
+(SWIFTDC_REQUIRE_FIXTURES=1).
+
+## 2026-12-09: a value witness that returns a value shows what x0 holds
+
+**FIXED** (1d347d5f; issues.md s14-1, reproduced by the sprint #181
+agent). 36ba8db3's comment on a signatureless return (`return // x0 =
+…`) leaves out every Swift symbol, since a mangling names what it is.
+A value witness's mangling prints no signature, so its return read as
+void: `getEnumTagSinglePayload value witness for PO.Pair` (`add w0, w8,
+#1; ret` and `mov w0, #0; ret`) rendered a bare `return` on every path.
+Stripped, the same witness had the comment.
+
+The seven witnesses whose runtime signature returns a value
+(include/swift/ABI/ValueWitness.def: `initializeBufferWithCopyOfBuffer`,
+the four copy and take witnesses, `getEnumTag`,
+`getEnumTagSinglePayload`, merged or not) now keep it
+(`valueWitnessReturnsAValue`). The four that return nothing keep their
+bare `return`. The comment's other exclusions (x0 still the first
+argument, a call's result) are unchanged, so a copy witness returning
+its destination in x0 says nothing.
+
+Blast radius against 6c526475's binary: 350 files, 7,638 structured
+lines, all a bare `return` in one of the seven witnesses becoming
+`return // x0 = ?` (3,225) or `= 0` (557), plus 43 `// no statement
+recovered` lines that now read `return // d0 = ?` and the labels a
+repeated return now shares. Counted from the full renders, only those
+seven witness kinds changed; every other function's comment count is
+identical. Pseudo 3,213, listing 5,354, JSON 5,445 lines. Cost +0.01%
+instructions over 5,356 renders.
+
+Verified: `aValueWitnessThatReturnsAValueShowsItIfPresent`,
+`onlyTheValueWitnessesThatReturnSomethingQualify`. Four mutations killed
+by Tools/mutate.py: the exclusion kept, a void witness admitted, the
+`merged` prefix ignored, the suffix unchecked. Suite 2,987 run
+(SWIFTDC_REQUIRE_FIXTURES=1): 14 issues, all in
+`aFunctionWithASignatureGetsNoRegisterNoteIfPresent`, on value witnesses of libF4 the fix covers; it now exempts them,
+and its file reran green.
+
+## 2026-12-09: a vtable call through a fieldless class parameter is named
+
+**FIXED** (6c526475; found by the sprint #179 agent's sync control). A
+call through a vtable slot of a class parameter (`ldr x8, [x0]; ldr x8,
+[x8, #slot]; blr x8`, self in x20) is named by the slot when the
+parameter's declared class is proven, through `classArguments`. That
+list kept a parameter only when its class had a field map, which a class
+with no stored property lacks. `callEmpty(_ b: Empty, _ x: Int) {
+b.work(x) }` read `indirect_call(?, recovered_args: [arg1, …])` at
+-Onone and -O, while `callStored`, the same shape over a class with a
+field, read `return EmptyClass.Stored.work(self: arg0, arg1)`.
+
+`ClassParameterFieldIndex.isClassParameter` keeps the type by the same
+proof a field map's entry needs (a qualified class name of this image,
+not laid out by the runtime), with no map. Field naming still needs the
+map (`classArgumentFieldMaps`). A library-evolution class still
+declines. Checked against the listing: `callOther` loads slot 0x60,
+Empty's `other`, and `callEmpty` 0x58, `work`.
+
+Blast radius against d17b147f's binary: only libEmptyClassDispatch
+(-Onone and -O, 12 structured lines). Cost +0.01% instructions over
+5,352 renders.
+
+Verified: `aVTableCallThroughAFieldlessClassParameterIsNamedIfPresent`,
+`aRuntimeLaidOutFieldlessClassStillDeclinesIfPresent`,
+`aClassParameterNeedsNoFieldMapButTheSameProof`. Three mutations killed
+by Tools/mutate.py: no type without a map, a runtime-laid-out class
+admitted, an unproven class admitted. A value-type check survived
+(`ClassTypeIndex` already removes value types from its class set) and
+was removed. Suite 2,985 passed (SWIFTDC_REQUIRE_FIXTURES=1).
+
+## 2026-12-09: a store through an `mrs` destination names the system register
+
+**FIXED** (d17b147f; found by the sprint #174 agent). The tracer does
+not model `mrs`, so a register it writes holds an unknown value, and a
+store through it printed the raw register name. Where a condition above
+had bound that name to another value, the render was false: the iOS 12
+`swift_getOrigOfReplaceable50` shim (`cbz x8` on a GOT slot, then `mrs
+x8, TPIDRRO_EL0; ldr/orr/str [x8, #0x330]`) read `if (x8 == 0) {
+mem64[x8 + 0x330] = x9 }`, a store near address 0. sysregstore.s
+reduces it; its leaf `tlsarg` read `if (x0 == 0) { mem64[x0 + 0x18] =
+0 }`.
+
+A store whose base, index or value register was last written by an
+`mrs` in the same block now names the system register
+(`systemRegisterLastWriting`, in both the full and the leaf store
+renderers): `mem64[TPIDRRO_EL0 + 0x18] = 0`. Capstone marks no access on
+an `mrs` operand, so the destination comes from the instruction text. Any
+other write of the register, or a block start, ends the search with the
+raw name kept. Functions with no `mrs` skip the search.
+
+Blast radius against bebd6d76's binary: only libSysRegStore.dylib, its
+three stores (6 lines in each text view, 12 in JSON). Cost -0.02%
+instructions over 5,336 renders; a first version that searched in every
+function cost +0.56% and was not kept.
+
+Verified: `aStoreThroughAnMrsDestinationNamesTheSystemRegisterIfPresent`,
+`onlyAnMrsInTheSameBlockNamesARegistersSource`. Five mutations killed by
+Tools/mutate.py: full path ignoring the source, leaf path ignoring it,
+block start ignored, a later write ignored, another register's `mrs`
+accepted. Suite 2,982 passed (SWIFTDC_REQUIRE_FIXTURES=1).
+
+## 2026-12-08: undecided caller evidence keeps what x0 holds at a return
+
+**FIXED** (bebd6d76; found by the sprint #175 agent). 36ba8db3 gave a
+signatureless function's return a comment saying what x0 holds
+(`return // x0 = 42`), except where the image has evidence about the
+result, on the ground that `callerProvenResults` decides those. It does
+not decide one common case. A caller that returns right after the call
+with x21 untouched counts as reading x21, a possible forwarded Swift
+error, and that read keeps `callerProvenResults` from proving x0. The
+function then rendered a bare `return`, which reads as void. clang -O1
+`pick2(int *p, int n)`, whose caller is `bl pick2; add w0, w0, #1; ret`
+(reads {x0, x21}), rendered `return` on both paths; the same function
+with no caller rendered `return // x0 = ?`. `csum`, a va_list sum
+called by `ccall` (reads {x21}), did the same.
+
+A function whose callers read x21 and at most x0 besides, and whose own
+body leaves x21 alone (so it cannot throw), now keeps the comment
+(`undecidedLoneResults`, `resultEvidenceLeavesX0Open`). A caller reading
+x1, v0 or v1 still disproves a lone x0 result, and a body that writes
+x21 still declines.
+
+Blast radius against 5c98a757's binary: 3,286 structured lines in 96
+files, nearly all a bare `return` becoming `return // x0 = …` or
+`return // x0 = ?`. 1,336 lines are the Go fixtures (not a target);
+286 are swift-syntax, 280 of them stripped functions and the rest
+`__swift_instantiateConcreteTypeFromMangledName`, whose cached path
+returns the metadata in x0 (true by the listing); 228 are C and ObjC
+fixtures, among them 45 `// no statement recovered` lines that now read
+`return // d0 = ?`. Pseudo 1,625, listing 2,828 and JSON 3,023 lines
+move the same way. CallArityTests pinned `_thrower` and `_fwd`
+(caller_proven.s, neither touches x21) as showing no return at all; each
+now reads `return // x0 = 3` / `// x0 = 4`, a comment, never a returned
+value. Cost +0.04% instructions over 5,332 renders.
+
+Verified: `undecidedCallerEvidenceKeepsTheReturnsX0IfPresent`,
+`onlyReadsOfX0AndAForwardedX21LeaveTheResultOpen`, and the updated
+`aResultItsCallersReadIsReturnedIfPresent`. Six mutations killed by
+Tools/mutate.py: eligibility ignoring the fact, the fact never set, x21
+not required, the subset unchecked, the body's x21 ignored, x0-only
+reads. Suite 2,980 run (SWIFTDC_REQUIRE_FIXTURES=1): only the two
+CallArityTests expectations failed, then updated and the file rerun
+green.
+
+## 2026-12-08: blanking every formal a callee's may-read mask excludes
+
+**DEAD END** (measured on 9c35e451). For unread-formal-stale-argument
+(-Osize `km(r0, arg0)` where km's body `add x0, x1, #7; ret` never reads
+the metatype's x0), every word of a formal whose register the in-image
+callee's `mayReadRegisters` excludes was made unknown, not only an
+optional's payload. The enforcing suite failed with 153 issues in 18
+tests, and the blast radius moved 377 structured lines in 50 fixtures,
+nearly all true arguments turned to `?`: libAsyncCallEffects'
+`observe(7)` became `observe(?)`, though `observe` is a bare `ret` that
+hands x0 back as its result. The mask counts reads, not uses: a register
+returned or forwarded unread is used. A sound version needs a must-write
+fact (the callee writes the register on every path before any read,
+call or exit). Reverted; issues.md keeps the item open.
+
+## 2026-12-08: a back-deployment thunk takes its function's arguments
+
+**FIXED** (5c98a757; sprint #166, M08-a). A call to a
+`@backDeployed` function from a client built for an older OS goes, at
+-Onone, to a back-deployment thunk (`…Twb`) emitted with the function's
+own type. swiftdc's signature layout declined the wrapper name
+(`back deployment thunk for M.f(…)`), the call fell to the positional
+layout, and the caller's live registers became arguments:
+backdeploy.swift's `useTick(a, b)` read `back deployment thunk for
+BackDeployLib.tick(arg0, arg1)` though `tick()` takes nothing, and
+`useBump(p, x)` read `bump(arg0, arg1)` for `bump(_:)`'s one pointer.
+-O and -Osize inline the thunk into an OS-version test.
+
+The argument layout now reads a back-deployment thunk's or fallback's
+entity signature (`backDeployedEntity` strips the two prefixes). A
+fallback body's own `return ?` is left open (issues.md).
+
+Blast radius against 53f3cf30's binary: 4 structured lines in 1 file,
+libBackDeploy.Onone (the new fixture), the two calls above. Pseudo 4,
+listing 8 and JSON 19 lines move the same way. No other fixture or
+swift-syntax render moved. Cost +0.19% instructions over 5,328 renders,
+within budget.
+
+Verified: `aBackDeploymentThunkTakesItsFunctionsArgumentsIfPresent`.
+Four mutations killed by Tools/mutate.py: the entity unused for layout,
+the thunk prefix dropped, the fallback prefix dropped (the test's
+`backDeployedEntity` check), any name read as an entity. Suite 2,978
+passed (SWIFTDC_REQUIRE_FIXTURES=1).
+
+## 2026-12-08: a concrete or class-bound extension's Self takes no metadata register
+
+**FIXED** (53f3cf30; found by the 2026-12-08 Ghidra re-score at
+73a8eaaf). 17dbfc33 let a method of a constrained extension of a generic
+struct take Self's metadata after its formals, as a method of the struct
+itself does. That holds only while Self stays address-only. A same-type
+requirement (`extension Wrap where T == Int`) makes Self the concrete,
+loadable Wrap<Int>, passed directly with no metadata, and a class-bound
+one (`T: AnyObject`, a class-only protocol, a superclass) makes Wrap<T>
+one pointer, passed directly with its metadata after it. packs g2 -O
+`double()` read `return (type metadata for Self << 1)` for `self.v << 1`
+(`cmn x0, x8; b.mi; lsl x0, x0, #1` at 0xc44), which the re-score scored
+WRONG/WRONG.
+
+Self's metadata is now seeded only when every requirement of the
+extension is a conformance to a protocol proven not class-bound: an
+in-image descriptor with the `Any` class constraint, or a standard
+library protocol (`plainStructMethodProtocols` replaces
+`isPlainMethodOfStruct`). A same-type, layout or superclass requirement
+declines.
+
+Blast radius against 99af3934's binary: 22 structured lines in 3 files,
+all libSameTypeExt (the new fixture): `double`, `plus` and the
+class-bound `same` methods read `?` where they read `type metadata for
+Self` at three levels, and at -O and -Osize the folded class-bound body's
+caller reads `sub_a6c(arg0, ?)` where it dropped self.v. Pseudo 22,
+listing 34 and JSON 78 lines move the same way. No other fixture or
+swift-syntax render moved. Cost -0.09% instructions over 5,328 renders.
+packs g2 -O `double()` now ends `return ?`.
+
+Verified: `aConcreteOrClassBoundExtensionsSelfIsNoMetadataIfPresent`
+(three levels, with the in-image `Q` and stdlib `Equatable` controls),
+`onlyAConformanceRequirementLeavesAStructMethodPlain`, and the updated
+GenericSelfTests. Seven mutations killed by Tools/mutate.py: protocols
+unchecked, stdlib not opaque, in-image never opaque, same-type allowed,
+layout allowed, a superclass read as a protocol, the extension signature
+ignored. Suite 2,977 passed (SWIFTDC_REQUIRE_FIXTURES=1).
+
+## 2026-12-08: a call to a dynamic member keeps its receiver
+
+**FIXED** (9227fd24; sprint #170, M08-b). A `dynamic` member's entry
+calls `swift_getFunctionReplacement` and branches to whatever it
+returns (`br x0`) with the caller's registers. When no replacement is
+installed the original body runs, and when that body ignores self the
+receiver gate dropped self at every call: it keeps a receiver only on a
+positive entry read of x20 in the callee's summary. `callerHolder(_ h:
+Holder) -> Int { h.value() }` read `return DynRepl.Holder.value()`, but
+with a replacement that reads `self.x` installed the program prints 40
+and 90 where the original prints 17 17. The same held for a mutating
+method and a getter, at -Onone and -Osize; -O inlines the thunk and
+declines.
+
+`CalleeRegisterFacts` now records whether a callee calls
+`swift_getFunctionReplacement` (or its `50` variant), and the receiver
+gate does not trust such a body's missing x20 read. The control
+`Plain.value()`, not `dynamic`, still drops its unread receiver.
+
+Blast radius against 73a8eaaf's binary: 6 structured lines in 2 files,
+all libDynamicReplace (the new fixture) at -Onone and -Osize, each a
+caller gaining `self: arg0`. Pseudo 12, listing 24 and JSON 36 lines
+move the same way. No other fixture or swift-syntax render moved. Cost
++0.02% instructions over 5,316 renders.
+
+Verified: `aReplaceableMembersCallKeepsItsReceiverIfPresent` (three
+dynamic members at two levels, and the non-dynamic control). Four
+mutations killed by Tools/mutate.py: the gate ignoring the flag, the
+flag never set, no lookup name matching, every callee a lookup (the
+control's `seventeen()` call kills it). Suite 2,975 passed
+(SWIFTDC_REQUIRE_FIXTURES=1).
+
+## 2026-12-08: a coroutine ramp's exit is a yield, not a return
+
+**FIXED** (73a8eaaf; sprint #158, M06-a). A `yield_once` accessor
+(`_read`, `_modify`, `read`, `modify`) is split into a ramp and resume
+funclets. The ramp's `ret` hands back x0, the resume funclet, and x1,
+the yielded value: the accessor has not finished. swiftdc read it as a
+return. -O `Pair.pick.read` read `self.hits += 1; return`, which also
+erased its `if flag` (the two arms differ only in x0 and x1); -Onone
+`Holder.v.modify`, whose property is not a stored field, read `return`;
+and in a stripped image, where the resume funclet has no name, the
+exit read `return // x0 = sub_a2c`. Only a `_modify` whose x1 the field
+map names (`yield &self.count`) was right.
+
+A ramp is now recognised from its name: a `.read`, `.modify`, `.read2`
+or `.modify2` accessor that is not a `.resume` funclet, a witness for one
+included. Its `ret` notes no exit and carries a `yield ?` statement when
+nothing better is proven, and the structurer counts a yield as the
+function's exit, so no bare `return` follows it. One explicit `_modify`
+whose yielded field disagrees with its property name, which declined to
+`no statement recovered`, now reads `yield ?`: that test expected no
+yield at all and was updated. At -Osize a ramp that leaves by a tail
+branch to an outlined epilogue still ends on that call (issues.md).
+
+Blast radius against 511c464c's binary: 480 structured lines in 108 files, all in ramps: 272 `yield ?` added, 182 `// no statement recovered` lines, 12 `return // x0 = sub_…` exits in stripped images and 9 bare `return` lines replaced (CoroutineRamp, CoroAccessors, Reconstruction, swift-syntax's `subscript.read` witnesses). Pseudo 470, listing 552 and JSON 593 lines move the same way. Cost +0.15% instructions over 5,316 renders, within budget.
+
+Verified: `aCoroutineRampsExitIsAYieldIfPresent` (three levels, the
+structured and flat views and the listing), `onlyACoroutineAccessorsRampIsARamp`
+and `aStrippedRampsExitIsNoReturnIfPresent`. Tools/mutate.py killed
+eight mutations: no function a ramp, the `.read` suffix dropped, resume
+funclets not excluded, the yield note off, a yield not counted as an
+exit, the valueless ramp return kept, a field yield followed by a second
+note, and a ramp's `ret` keeping its exit.
+
+## 2026-12-08: a resilient struct is recognised by its value witness flag
+
+**FIXED** (511c464c; sprint #159, G06-b, provider side). A
+library-evolution module whose public struct keeps every stored property
+private, and that has no public enum, class or protocol, defines none
+of the symbols `LibraryEvolutionEvidence` looked for, so its public
+structs were read from registers by field. Its `Payload` arrives by
+address, and `use(_ p: Payload, _ n: Int) { n &* 5 }` read `return (5 *
+arg0.b)` at -Onone and `return (arg0.b + (arg0.b << 2))` at -O and
+-Osize, where x1 is n. The readiness document recorded the case as
+undetectable. It is not: the value witness table's flags word is
+`0x02000007` in each evolution build and `0x00000007` in the plain one,
+because Swift 6.4 sets the addressable-for-dependencies flag in a
+resilient type's table (8bfe09ea measured this for `@frozen`). A plain
+build sets it too, on a type holding a String: the first version of this
+fix took any flagged table as evidence and turned libThrowForward
+(`Reader { limit: Int, name: String }`, 0x02010007), libInterfaceFacts,
+libAccessorKeys and sample.debug into evolution images, and the suite
+lost three true renders. Only a trivially destroyable type's flagged
+table is evidence now (`.resilientWitnessTable`), from any compiler:
+what else flags such a type (an imported C struct, an InlineArray, the
+attribute) costs declines only. `use` and
+`useSum` read `return ?` at all three levels; the plain build still
+reads `return (arg1 + (arg1 << 2))`. The client side (`Prov.use(?, ?)`,
+the 42 after the pointer) stays decline only.
+
+Blast radius against 67b6116e's binary: 9 structured lines, all in the new fixture. Cost +0.05% instructions over 5,288 renders; emu-oracle takes +7% with unchanged output, the metadata-record walk now done for an image without other evidence, within budget.
+
+Verified: `aResilientStructWithNoOtherEvolutionSymbolIsNotReadFromRegistersIfPresent`
+(three levels and the plain twin),
+`aResilientWitnessFlagIsEvidenceUnderAnyStampIfPresent` (the stamp
+patched to 6.5), and libResilient's evidence set now including the new
+kind. Tools/mutate.py killed five mutations: the evidence off, the flag
+ignored, any trivially destroyable table taken as evidence, the 6.4
+stamp required, and the trivially-destroyable check dropped.
+Suite 2,971 passed (SWIFTDC_REQUIRE_FIXTURES=1).
+
+## 2026-12-08: each table of a protocol composition names its own protocol
+
+**FIXED** (67b6116e; sprint #142, G05-a). An `any A & B` container
+holds three buffer words, the metadata at +0x18, and then one witness
+table per protocol at +0x20, +0x28, … in the order the mangling prints
+the members, which is canonical and not the source's: `any Zed & Alpha`
+prints `Alpha & Zed`, so Alpha's table is at +0x20 and Zed's at +0x28.
+The reproduction agent found every composition call unresolved at all
+three levels. The resolver now splits a composition's printed type on
+` & ` and takes each member's opaque protocol descriptor
+(`opaqueExistentialTables`); one member that is not an opaque protocol
+of this image (class-bound, `@objc`, imported) leaves the whole list
+unknown. The entry takes such a composition as one register, and the
+tracer follows a table word from +0x20 to +0x5f of an argument and a
+word loaded through it (`existentialTableWords`). The witness call names
+the table's own protocol: -O `za` reads `let r0 = ExistComp.Zed
+requirement 0 (method) witness for arg0()`, `return (ExistComp.Alpha
+requirement 0 (method) witness for arg0() + (r0 + (r0 << 1)))`, which
+the listing confirms (+0x28 feeds zz, times 3). `antP(any AAKit.Ant & P)`
+keeps Ant's table at +0x20; Ant's descriptor is in another image, so
+neither call is named.
+
+Blast radius against f60a3a56's binary: 76 structured lines in 6 files.
+libExistComp (three levels) is the new fixture. libGenExLib (three
+levels) now names `eComp2`'s and `eComp3`'s calls: `Shape4 requirement
+0` (r0), `Shape4 requirement 3` (r3), `Tagged requirement 1` (tag) and
+`Named requirement 1` (named), as genexlib.swift's source says. The
+toolchain's libSwiftSyntax changes 4 lines: in
+`Syntax.startLocation(converter:afterLeadingTrivia:)` x20 is now known
+as `[arg0 + 40]` (`ldr x20, [x21, #0x28]`, the converter's line table),
+so `SourceLineTable.physicalLineAndColumn(for:)(?)` reads `(self: ?, ?)`:
+self was omitted and is now shown as unknown. Cost -0.04% instructions
+over 5,288 renders; libGenExUse.Osize's pseudo view takes +7.8% with an
+unchanged output, within budget.
+
+Verified: `aCompositionsTablesNameTheirOwnProtocolsIfPresent` (-Onone,
+-O), `aClassBoundCompositionNamesNoRequirementIfPresent` and
+`aCompositionWithAnImportedMemberNamesNoRequirementIfPresent` (three
+levels). Tools/mutate.py killed six mutations: the first table always,
+the tables reversed, an unknown member skipped (killed only once antP
+was added), the entry taking one protocol only, the handed table
+unchecked, and the tracer following +0x20 only. Suite 2,969 passed
+(SWIFTDC_REQUIRE_FIXTURES=1).
+
+## 2026-12-08: a merged body's witness call names no requirement
+
+**FIXED** (f60a3a56; merged-body-type-names, found while building
+sprint #142). LLVM's function merging keeps one body for identical
+functions and names it after one original (`merged useP`, a `Tm`
+symbol), but every other original enters it as well. In
+mergedwitness.swift (-O) `useR(any R)` is `b useP` and `useP(any P)` is
+`b merged useP`, so the body calls word 1 of whichever table it is
+handed. Its argument type came from its printed parameters, and it read
+`return MergedWitness.P requirement 0 (method) witness for arg0()`,
+false on the path from useR, which calls `R.r`. A merged body
+(`Disassembler.isMergedBody`) now gives no argument type to
+annotateIndirectControlFlowTargets, and the call reads `indirect_call(?,
+…)`. `useQ`, a body of its own, still names `Q requirement 0`.
+
+Blast radius against 3b1f0317's binary: 3 structured lines, all in the
+new fixture; no other fixture or toolchain dylib changed. Cost -0.13%
+instructions over 5,272 renders.
+
+Verified: `aMergedBodysWitnessCallNamesNoRequirementIfPresent`,
+`onlyAMergedSymbolIsAMergedBody`. Tools/mutate.py killed both
+mutations: the gate off, and every function treated as merged. Suite
+2,966 passed (SWIFTDC_REQUIRE_FIXTURES=1).
+
+## 2026-12-08: a resilient super call names its method
+
+**FIXED** (3b1f0317; sprint #136, F04-b). A super call into a class
+built with library evolution cannot use a vtable offset. It calls
+`type metadata accessor for Base`, loads the method's descriptor, asks
+`method lookup function for Base`, and calls what that returns with
+self in x20 (IRGenSIL.cpp, super_method on a resilient class). The
+reproduction agent found every descriptor right and the call itself
+`indirect_call(?, …)` at all three levels. The lookup on Base's own
+metadata with one of Base's descriptors returns the implementation
+Base's vtable holds, which is the declared method: `lookedUpClassMethod`
+(Disassembler.swift) now names the call after the descriptor, and it
+takes self in x20 then the formals, as a witness call does. On
+superclient.swift (-Onone, -O, -Osize) `Derived.f` reads `let r0 =
+SuperKit.Base.f(self: self)`, `return (r0 + 1)`, and `Derived.g` reads
+`SuperKit.Base.g(self: self, arg0)`, as the non-resilient build already
+did. In superneg.s, hand-assembled, Other's metadata, Other's
+descriptor or Other's lookup leaves the call unresolved.
+
+Blast radius against adea5765's binary: 38 structured lines in 7
+files. Five are the new fixtures. libLayoutSound's `Derived.value()`
+now reads `return (LayoutSoundBase.Base.value(self: self) + 7)`, the
+source's `super.value() &+ 7`; LayoutSoundTests pinned the old decline
+and now pins this. libSwiftOperators (and its stripped copy) names a
+resilient `super.visit` as `CompilerSwiftSyntax.SyntaxRewriter.visit(self:
+self, ?)` (`?` in the stripped copy): the descriptor is SyntaxRewriter's
+own, and the struct argument, passed by address, declines where it read
+`local_80`. Cost +0.05% instructions over 5,232 renders.
+
+Verified: `aResilientSuperCallNamesItsDescriptorsMethodIfPresent` (three
+levels), `aMethodLookupOfAnotherClassNamesNothingIfPresent`. Tools/mutate.py
+killed five mutations: the resolution off, the self layout off, the
+metadata owner unchecked (before and after folding the accessor check
+into one comparison), the descriptor owner unchecked. Removing the
+`method lookup function` name check survives: the one other name with
+the same length and owner, the metadata accessor, takes one argument
+and fails the two-argument check. Suite 2,964 run
+(SWIFTDC_REQUIRE_FIXTURES=1): only the LayoutSound expectation failed,
+then updated and its file rerun green.
+
+## 2026-12-08: the copy witness's returned pointer is the result buffer
+
+**FIXED** (adea5765, soundness half of sprint #134, G04-b). The
+copy witness `initializeWithCopy(dest, src, T)` returns `dest`. When
+the tracer proved the copy filled the caller's indirect result, it kept
+x0 as an opaque call result, so a later call that received the
+returned pointer looked like it received an unrelated value. The
+reproduction agent's hand-written probe `dupAndUse` (copy into x8, then
+`bl sinkPtr` with the witness's x0) rendered `sinkPtr(initializeWithCopy
+value witness for A(&result, arg0))` and then `return result`, which is
+unproven: the sink may write the result. After a proven copy into the
+result, x0 is now `.indirectResultPointer` (ValueTracking.swift). On
+copyresult_escape.s, my own hand-assembled reduction, `handOn` reads
+`initializeWithCopy value witness for A(&result, arg0)`,
+`CopyEscape.sink(&result)`, `return ?`. The control `keep` passes nil
+and still reads `return result`.
+
+Open: at -Onone a spilled x8 destination is lost
+(`initializeWithCopy(?, buffer1)`), and the agent's `copyLocal` ends
+`return ?`; see issues.md sprint-134-spilled-destination.
+
+Blast radius against 17dbfc33's binary: only libCopyResultEscape
+changed (5 structured lines in `handOn`, as above); no other fixture,
+swift-syntax dylib or perf input moved. Cost +0.01% instructions over
+5,208 renders.
+
+Verified: `aCopyWitnessesReturnedResultPointerEscapesIntoACallIfPresent`,
+red under Tools/mutate.py with the new assignment disabled. Suite
+2,962 passed (SWIFTDC_REQUIRE_FIXTURES=1).
+
+## 2026-12-08: an ObjC send's spilled HFA is guarded
+
+**FIXED** (b9437ff3, tests only; sprint #133, L10-b). The
+reproduction agent found the rule already right on 8dd656eb, with
+nothing pinning it. objchfaspill.m (-O1, -O2): with v0-v6 taken, `struct
+H { double a, b; }` goes whole to [sp], the double after it to [sp,
+#16], and the long to x2; clang never writes d7. `-[HFASpill selfH7]`
+reads `[self a0:1.5 … a6:7.5 h:? n:10 d:11.5]`; the controls `selfM7`
+(`{double; long}` in x2/x3, d in d7) and `selfF6` (H in d6/d7, d on
+the stack) read `n:10 d:11.5` too. No source change.
+
+Verified: `anHFAThatDoesNotFitSpillsWholeIfPresent`; four mutations
+killed by Tools/mutate.py (the final double into a freed v register,
+the HFA split at v7, a misplaced stack slot, the GP bank spilled with
+the FP bank). Suite 2,961 passed (SWIFTDC_REQUIRE_FIXTURES=1).
+
+## 2026-12-08: a constrained extension's method names calls through its tables
+
+**FIXED** (17dbfc33; sprint #130, G03-c). A method of a constrained
+extension of a generic struct received no seeds but `self`, so a call
+through its extension's witness table rendered `/* unresolved call */`.
+On condwitness.swift (-Onone, -O), `extension Wrap: P where T: Q`'s
+witness thunk loads T's Q table from word -1 of its P table (`ldur x1,
+[x1, #-8]`) and tail calls the extension's `p()`, which takes Wrap<T>'s
+metadata in x0 and the Q table in x1 and calls `ldr x8, [x1, #8]; blr
+x8`. Such a method now counts as a plain struct method for Self's
+metadata (after the formals), and the extension's conformance tables
+are seeded right after it, in signature order, read from the
+extension's signature. The mangling leaves that signature's parameter
+count out when the parameters are the extended type's own (`Pair<T,
+U> … where T: Q, U: R` mangles `…R_rlE`), which is accepted.
+`x.q() + 31` reads `CondWitness.Q requirement 0 (method) witness for
+A(self: self, …)`, and Pair's two calls name Q for A and R for B.
+Declined: a struct with requirements of its own (its metadata fulfils
+them, so only some tables are passed), a class extension (Self comes
+from the isa), and a table past x7.
+
+Blast radius against 8dd656eb's binary: 42 structured lines in 5
+files. libCondWitness at two levels is the new fixture. libGenericSelf
+at three levels: `Holder<A where A: Equatable>.same(_:)`'s `==` now
+reads `infix(self: type metadata for A, ?, ?)` for `infix(self: ?, ?,
+?)`; the thunk's self (x20) is `ldr x2, [x21, #0x10]`, A's metadata out
+of Self's in x1, true by the listing. GenericSelfTests pinned that
+method as declined, and now pins x1. No other fixture changed; the
+swift-syntax renders are the same. Cost -0.01% instructions over 5,204
+renders.
+
+Verified: `anExtensionMethodsConditionalTableNamesItsRequirementIfPresent`
+(Wrap.p, Wrap.plus with a formal first, Pair.p),
+`otherConditionalLayoutsNameNothingIfPresent` (Boxed, Holder, seven
+formals, a result through x8),
+`aGenericStructsMethodReceivesItsMetadataAfterItsFormalsIfPresent`.
+Nine mutations killed by Tools/mutate.py: no tables, tables from the
+metadata register, reversed order, the extension refused, its signature
+unread, the count required, the tracer ignoring the seed, no metadata
+required, and no x7 bound. Suite 2,960 passed
+(SWIFTDC_REQUIRE_FIXTURES=1).
+
+## 2026-12-08: class-method super through metaclasses is guarded
+
+**FIXED** (500a05bb, tests only; sprint #132, F07-d). The
+behaviour shipped with #128 (4af7218c): a class method's super pair is
+proven only by its owner's metaclass superref, an instance method's only
+by its class superref. Checked on objc_super_meta.m (-O2): `+[MetaSub
+viaSuper]` and `-[MetaSub viaSuper]` read `[super tag] + 1` and `+ 2`,
+and build.sh's patched copies, `+swappedClass` loading the class
+superref and `-swappedInstance` the metaclass's, read
+`objc_msgSendSuper2(local_20, @selector(tag))`. No source change.
+
+Verified: `aClassMethodsSuperSearchesThroughTheMetaclassIfPresent`;
+three mutations killed by Tools/mutate.py (the class object as a class
+method's search class, the metaclass for every method, either superref
+accepted). Suite 2,958 passed (SWIFTDC_REQUIRE_FIXTURES=1).
+
+## 2026-12-08: a call through an inherited witness table names its requirement
+
+**FIXED** (4e4d58ee; sprint #126, G03-b). A requirement of a base
+protocol called on a generic value rendered `/* unresolved call */
+indirect_call`: `x.one()` on `T: Child`, where `Child: Base`, loads T's
+Base table from word 1 of its Child table and calls through that
+(`ldr x1, [x2, #8]; ldr x9, [x1, #8]; blr x9`). The tracer now keeps a
+load from a generic witness table at a non-zero word as
+`.loadedFrom(table, word)`, up to three hops. The resolver maps a
+base-protocol word to its protocol: the k-th base-protocol requirement
+record is the k-th table-taking `Self` entry of the requirement
+signature, whose protocol pointer it follows. The order is canonical,
+not source order: `Both: Other, Base` keeps Base at word 1. The call
+reads `InheritedWitness.Base requirement 0 (method) witness for
+A(self: arg0, …)`. Declined: a word that is no base-protocol record,
+an indirect (imported) or ObjC protocol pointer, a signature whose
+table-taking `Self` entries disagree in number with the base words, and
+an associated type's conformance (it comes from
+swift_getAssociatedConformanceWitness). An associated type's signature
+entry is skipped by comparing its subject's bytes with `x`: its mangled
+name holds a symbolic reference and is no C string.
+
+Blast radius against 4af7218c's binary: 92 structured lines in 4 files,
+all the new fixtures (inheritedwitness.swift at three levels and the
+patched copy). No other fixture changed, and the libSwiftSyntax and
+libSwiftParser whole-image renders are the same. Cost +0.00%
+instructions over 5,184 renders.
+
+Verified: `aCallThroughABaseProtocolsTableNamesItsRequirementIfPresent`
+(callOne, callTwo, callOwn, bothOne, bothOther, grandOne, secondTwo,
+stockedOne, flaggedOne; -Osize outlines four of them),
+`anAssociatedConformanceIsNoBaseTableIfPresent`,
+`aLoadThroughAMethodWordNamesNothingIfPresent`,
+`aSignatureThatDisagreesWithTheBaseWordsNamesNothingIfPresent` (both
+patched), `anImportedBaseProtocolNamesNothingIfPresent`,
+`aWitnessTablePathIsBaseWordsFromAGenericTable`,
+`onlyADirectProtocolPointerIsFollowed`. 12 mutations killed by
+Tools/mutate.py. Suite 2,957 passed (SWIFTDC_REQUIRE_FIXTURES=1).
+
+## 2026-12-08: `super` is printed only for a proven objc_super pair
+
+**FIXED** (4af7218c; sprint #128, F07-c, a soundness defect).
+`Pseudo.swift` printed `[super sel]` for every objc_msgSendSuper and
+objc_msgSendSuper2 call, whatever the pair held. On my fixture
+objc_super_pair.m (-O0, -O2, -Os) a legacy `{self, Sub}` pair (which
+runs Sub's own method), a Super2 `{self, Base}` pair (the grand-super's
+method), `{other, Root}` and a plain C function all read `[super mark]`.
+A call now carries a `provesObjCSuperSend` fact, set only when the call
+is objc_msgSendSuper2, the pair's receiver is `self`, and its class word
+is the owner's own superref (the metaclass's in a class method) or the
+result of the owner's own Swift type metadata accessor (how Swift builds
+the pair). Any other pair renders as the call it is:
+`objc_msgSendSuper(local_30, @selector(mark))`.
+
+Still declined, by design: a `swift_getObjectType(self)` pair (a final
+or generic class, where the dynamic type need not be the owner), Swift
+pairs at -Onone the tracer does not see, allocating inits with the init
+inlined (the receiver is the new object, not `self`), a class with a
+custom `@objc(Name)` whose entry cannot be tied to its Swift type, a
+stripped function with no owner name, and a receiver adopted from an
+earlier `[super init…]` result.
+
+Blast radius against fce91b43's binary: 128 structured lines (the same
+in pseudo) in 26 files. The new SuperPair fixtures account for their
+own lines. Every other line is a `[super init]` or `[super dealloc]`
+turned into its raw call in one of the declines above: DestroyingDeinit,
+IsaMask, ObjCThunkReturn, RetainRegister and RuntimeArity
+(getObjectType pairs and inlined allocating inits), InterfaceFacts (an
+inlined allocating init and stripped `sub_1740`), Sample and
+sample.release (an inlined allocating init and `-[SDWidget
+initWithLabel:]`), SwiftErrorProbe (`-[SEValidator init]`),
+ObjCSuperInitializer (`[super description]` after the receiver was
+adopted) and ObjCSuperLocal (`initAliased`). The listing and JSON
+change the same statements. Cost -0.00% instructions over 5,172
+renders, footprint +0.71%.
+
+Verified: `clangsSuperPairIsASuperSendIfPresent`,
+`anyOtherSuperPairIsNoSuperSendIfPresent`, `aSuperSendNeedsItsProof`,
+`aSuperPairNeedsSelfAndTheOwnersSuperrefIfPresent` (the hand-patched
+otherReceiver and otherSlot), `swiftsSuperPairIsASuperSendIfPresent`,
+`aSwiftClassIsOnlyItsOwnAccessorsType` and
+`anObjCEntryOfASwiftClassIsASuperSendIfPresent`. 17 mutations killed by
+Tools/mutate.py. Suite 2,950 passed (SWIFTDC_REQUIRE_FIXTURES=1).
+
+## 2026-12-07: a call to another function's closure names its owner
+
+**FIXED** (96cdfba5; sweep item s07-2, the own-name form).
+A closure callee rendered as its bare `closure #N`, the signature and
+owner cut off. In libSwiftParserDiagnostics, `closure #1 (TokenSyntax)
+-> Swift.Bool in ParseDiagnosticsGenerator.visit(TupleTypeElementSyntax)`
+is one `b` to the body merged under `visit(FunctionParameterSyntax)`'s
+closure #1 and read `merged closure #1 (?)`, its own name: a reader sees
+recursion. In libMergedClosure, second()'s closure read the same of
+first()'s.
+
+A call or branch to a closure that is not the caller's own now names
+the owner: `merged closure #1 in
+CompilerSwiftParserDiagnostics.ParseDiagnosticsGenerator.visit(CompilerSwiftSyntax.FunctionParameterSyntax)(?)`,
+`merged closure #1 in MergedClosure.first()(arg0, arg1, 2002)`. The
+owner is its name up to its signature's arrow, without effects or an
+accessor's property type, and a closure in a closure keeps the chain. A
+closure of the caller or of the caller's own closure chain (its
+closures, a forwarder's, a sibling's) keeps the short name. The owner is
+a typed fact (`Facts.closureOwner`) the statement, condition and binding
+renderers read.
+
+Blast radius against 85dc9495's binary: 464 structured lines in 45
+files, every one a foreign closure now named with its owner. Most are
+the default-argument closures of `precondition` and `fatalError` in
+-Onone fixtures (`let r0 = implicit closure #1 in default argument 1 of
+Swift.precondition(…)()`), then merged closures in libMergedClosure and
+libSwiftParserDiagnostics, forwarders of another function's closure,
+and stdlib specializations. Listing changes only in `let r0 = …` notes.
+Cost -0.13% instructions over 5,072 renders; libSwiftSyntax +0.2%. A
+first version paid 0.8% on libSwiftSyntax `xrefs` for `String.contains`
+on every callee; a byte scan replaced it.
+
+Verified: `aForeignClosureCalleeKeepsItsOwner`,
+`aForeignClosureInAConditionKeepsItsOwnerIfPresent` (new assembly
+fixture foreignclosure.s), `aForeignClosuresBoundResultKeepsItsOwnerIfPresent`,
+`aMergedClosureReadsItsAppendedConstantIfPresent`. Eight mutations
+killed by Tools/mutate.py. Suite 2,920 passed (SWIFTDC_REQUIRE_FIXTURES=1).
+
+## 2026-12-07: an ordered compare of enum tags lists its cases
+
+**FIXED in part** (85dc9495; sweep item s08-1, the ordered compares).
+A switch over the leading cases of a no-payload enum lowers to an
+unsigned compare of the tag: `Ship.firstTwo()` (`case .five, .one` of
+`Odd: Int { five = 5, one = 1, nine = 9, two = 2 }`) is `cmp w8, #2;
+cset lo` and read `self.odd <ᵁ 2`, raw value under 2 to a reader, so
+`.one` alone. `belowTop`, `atMostHigh` and `atLeastHigh` read
+`<ᵁ 3` and `>ᵁ 1` the same way, at -O and -Osize.
+
+An unsigned compare of an enum operand (an enum argument, enum self, or
+a field declared an enum) with a constant now lists the cases it
+admits, or the cases it excludes when fewer: `((self.odd ==
+EnumStore.Odd.five) || (self.odd == EnumStore.Odd.one))`,
+`(self.level != EnumStore.Level.top)`, `((arg0 ==
+EnumStore.Level.high) || (arg0 == EnumStore.Level.top))`. That needs no
+`Comparable` conformance. More than four terms either way keeps the
+number (`lowHalf` over ten cases stays `arg0 <ᵁ 5`); a `UInt8` field
+stays `<ᵁ 3`.
+
+Blast radius against e6dfa6a9's binary, four views: `libEnumStore` at
+-O and -Osize, 16 structured lines, the four functions above. One line
+in libSwiftSyntax (perf input): `RawTokenKind.isPunctuation.getter`'s
+`self <ᵁ 48` reads `self != .stringSegment && self != .unknown && self
+!= .wildcard`, the three cases of 51 at tags 48 to 50 (checked against
+`swiftdc interface`). Cost +0.01% instructions over 5,068 renders.
+
+Left open in s08-1: the global store. Found in passing: a two-case
+switch lowered to a bit test of the tag (`(arg0 & 254) == 8`), filed as
+enum-tag-bit-test in issues.md.
+
+Verified: `anOrderedTagCompareListsItsCasesIfPresent` (-O, -Osize).
+Four mutations killed by Tools/mutate.py: the tag range omitted, the
+complement never chosen, the four-term bound dropped, greater-than
+treated as less. Suite 2,917 passed (SWIFTDC_REQUIRE_FIXTURES=1).
+
+## 2026-12-07: an enum field compared with a tag reads as its case
+
+**FIXED in part** (e6dfa6a9; sweep item s08-1, the equality compares).
+`Ship.isSouth()` (`dir == .south`) is `ldrb w8, [x20, #0x10]; cmp w8,
+#2; cset eq` and read `(self.dir & 255) == 2`, raw value 2 to a reader,
+`.east`, at -Onone, -O and -Osize; `argShipIs` read
+`(arg0.dir & 0xffffffff) == 2`. The compare named a case only when the
+other side was an enum argument or an enum self.
+
+An operand that is a whole field of self or of a class argument, whose
+record names a no-payload enum this image indexes, now carries that
+enum, so the tag side names its case and the mask goes:
+`self.dir == EnumStore.Dir.south`, `arg0.dir == EnumStore.Dir.west`,
+`(self.dir != EnumStore.Dir.west) ? …`, `self.odd ==
+EnumStore.Odd.five` (raw value 5, tag 0). Controls keep their numbers:
+`(self.byte & 255) == 2` and the `Optional<Dir>` compares.
+
+Blast radius against e9565e16's binary, four views: only
+`libEnumStore` at three levels, 42 structured lines, each one of the
+above. Two ordered compares lose only their mask, `self.level <ᵁ 3`
+and `self.odd <ᵁ 2`: the tag stays a number there, as for an enum
+argument (`arg0 <ᵁ 3`), and stays open. Cost -0.14% instructions over
+5,068 renders. libSwiftParser `--structured` showed +21% footprint in
+the blast run with identical output; three alternating runs gave
+medians 79 MB before and 78 MB after.
+
+Left open in s08-1: ordered compares and the global store.
+
+Verified: `anEnumFieldComparedWithATagNamesTheCaseIfPresent` (three
+levels). Three mutations killed by Tools/mutate.py: the self field
+omitted, the argument field omitted, the indexed-enum check dropped.
+Suite 2,916 passed (SWIFTDC_REQUIRE_FIXTURES=1).
+
+## 2026-12-07: a tag stored through a class argument reads as its case
+
+**FIXED in part** (e9565e16; sweep item s08-1, the argument store).
+`argShipSet(_ s: Ship) { s.dir = .south }` in `libEnumStore` stores tag
+2 through x0 and read `arg0.dir = 2`, raw value 2 to a reader, `.east`,
+at -Onone, -O and -Osize. The class-argument store path named the field
+but rendered the value as a number; the self-field path already named
+the case (b630af8f).
+
+`classArgumentField` now returns the argument's field map with the
+field, and a store to a field whose record names a no-payload enum this
+image indexes renders the case of that tag, or a select of cases:
+`arg0.dir = EnumStore.Dir.south`, `arg0.dir = (!arg1 ?
+EnumStore.Dir.west : EnumStore.Dir.east)`. Controls through the same
+argument keep their numbers at three levels: `arg0.maybe = 2`
+(`Optional<Dir>`), `arg0.byte = 2`, `arg0.count = 2`.
+
+Blast radius against 9f8472a2's binary, four views: only `libEnumStore`
+at its three levels changes, 12 lines in each text view (24 in JSON),
+each `argShipSet` or `argShipChoose` naming its cases. Cost -0.02%
+instructions over 5,068 renders, footprint +0.46%.
+
+Left open in s08-1: a store to a global (`mem8[0x8430] = 2`; the global
+is not named either) and enum fields in equality and ordered compares.
+
+Verified: `aTagStoredToAnArgumentsEnumFieldIsItsCaseIfPresent` (three
+levels). Mutations by Tools/mutate.py: the constant case omitted, the
+select of cases omitted. Suite 2,915 passed (SWIFTDC_REQUIRE_FIXTURES=1).
+
+## 2026-12-05: a tag stored to an enum field reads as its case
+
+**FIXED in part** (b630af8f; sweep item s08-1, stores; from the enum
+agent's diff).
+A no-payload enum's value is its case's tag, the declaration index, not
+its raw value. `dir = .south` of `enum Dir: Int { case north = 1, east,
+south, west }` is `mov w8, #2; strb w8, [x20, #0x10]`, and
+`Ship.turnSouth()` in `libEnumStore.O.dylib` read `self.dir = 2`, which
+a reader takes for raw value 2, `.east`. Misleading rather than false,
+and it is filed under soundness for that reason.
+
+A store to a field whose record names a no-payload enum this image
+indexes now renders the case of that tag, or a select of cases:
+`self.dir = EnumStore.Dir.south`, `self.level = EnumStore.Level.high`,
+`self.dir = (!arg0 ? EnumStore.Dir.west : EnumStore.Dir.east)`. The
+diff carried four more conditions; no test failed without any of them
+(an earlier branch already renders a store that spans several fields,
+and the case lookup itself declines a type it does not index), and they
+were removed.
+
+Controls, each pinned at three levels: an `Int` field beside the enum
+keeps `self.count = 2`; an `Optional<Dir>` keeps `self.maybe = 2` and
+`self.maybe = 4`; a `UInt8` keeps `self.byte = 2`; four enum fields
+zeroed by one 32-bit store stay `self.{a, b, c, d} = 0` at -O and
+-Osize.
+
+Blast radius against 55394b88's binary, four views: only `libEnumStore` at its three levels changes, 72 lines in each text view. Every changed line is a store of a tag to an enum field that now names its case (0 to `Dir.north`, `Level.low` or `Odd.five`, whose raw value is 5; 1, 2, 3 to `east`, `south`, `west`; 2 to `Level.high`; the select). Cost +0.05% instructions over 4,656 renders.
+
+Left open in s08-1: a store through a class argument (`arg0.dir = 2`
+in `argShipSet`), a store to a global (`mem8[0x8238] = 2`), and enum
+fields in equality and ordered compares.
+
+Verified: `aTagStoredToAnEnumFieldIsItsCaseIfPresent`. Two mutations
+killed: the constant case omitted, the select of cases omitted. The two were run again on the final code, after
+the last redundant condition was removed. Suite 2,800 passed.
+
+## 2026-12-05: an operator's `<` or `>` is no angle bracket
+
+**FIXED** (55394b88; found while adding a fixture with a `Comparable`
+enum, where the tree-and-text audit failed with `text-nil:function`).
+`topLevelRange(of:in:)` counts `<` and `>` as nesting, and the demangler
+prints an operator's name bare: in `static Swift.Comparable.< infix(A, A)
+-> Swift.Bool` the `<` opened a nesting that never closed, which hid the
+arrow, and in `.> infix` the `>` closed one that never opened. Every
+`<`, `>`, `<=`, `>=` and `..<` function had no signature, so a call to
+one printed its whole printed name as the callee with no arguments:
+`return (static (extension in Swift):Swift.Comparable.<= infix(A, A) ->
+Swift.Bool() & 1)` in `libEnumStore.Onone.dylib`.
+
+An angle straight after a qualifier's dot now starts an operator's name,
+which runs to the next space and nests nothing.
+
+Blast radius against 7536b471's binary, four views, five files
+(`libEnumStore` at three levels, `libSwiftIfConfig` and its stripped
+copy), 40 lines in the structured view:
+
+- A call to one of these operators prints its arguments: `Comparable.<=
+  infix(?, ?)`, and `VersionTuple.< infix(arg0, arg1)` where the result
+  type was part of the name.
+- A dispatch thunk reads `(self: 0x8110, ?, ?)` where it read `(self:
+  0x8110, local_29, local_2a, 0x8110)`. The two operands are generic and
+  passed by address; they decline as `Equatable.==`'s already do.
+- The three specializations for `EnumStore.Level` lose a true `return
+  ((arg1 & 255) >=ᵁ (arg0 & 255))` to `return ?`, and their tail call
+  reads `infix(…)`. With no signature the body was read by raw
+  register, which happened to be right; with `(A, A) -> Bool` the
+  operands are generic and nothing substitutes `Level` for `A`. Filed as
+  specialization-substitution in issues.md.
+- Four protocol witnesses read `return ?` where they read `// no
+  statement recovered from 5 instructions`.
+
+Cost: +0.42% instructions and +0.52% footprint in total over 4,656
+renders; whole-image libSwiftSyntax +1.3% instructions, within budget.
+More names now have a signature to analyse.
+
+Verified: `anOperatorNamesAngleIsNoNesting` (nine names) and
+`treeAndTextAuditIfPresent`. Four mutations killed: an opening angle
+after a dot nests, a closing angle after a dot closes, an operator's
+name never ends, any angle starts an operator's name. Suite 2,799
+passed.
+## 2026-12-05: a block header's address survives its pre-indexed store
+
+**FIXED, no render change yet** (c9683b93; first of three toward
+sprints #228 and #229, delivered by Codex).
+An await of an imported Objective-C async method builds its completion
+block in the async frame. At -O the header store is pre-indexed through
+a copy of the context: `mov x3, x22; str x8, [x3, #0x50]!`, and x3 is
+then the block passed to `objc_msgSend$fetch:completion:`. The tracer
+forgot a register after such a store, so the block's address was
+unknown at the send (`awaitFetch` in `libObjCAsyncCompletion.O.dylib`,
+`[? fetch:5 completion:?]`).
+
+A pre-indexed store through a register that holds the async context now
+leaves it holding the context plus the step, when the step is positive
+and the register is one of x0 to x7. The limit is deliberate: the same
+rule on x20 made `AwaitResults.stringResult` (`str x8, [x20, #0x10]!`,
+an indirect result buffer) lose its `return ?` to an unresolved
+indirect jump, and that control is pinned.
+
+Blast radius against 932ec681's binary, four views: no line changed in
+any fixture or swift-syntax image. The fact is not rendered until the
+next change reads it. Cost: -0.03% instructions over 4,644 renders.
+
+Verified: `preindexedBlockHeaderKeepsExactAsyncContextOffset`,
+`preindexedResultBufferKeepsAsyncReturnIfPresent` and
+`aPreindexedStoreBelowTheContextNamesNoAddress`. Four mutations killed:
+the address forgotten, the register limit dropped, a negative step
+accepted, the offset wrong. Suite 2,798 passed.
+
+## 2026-12-05: the same local at -O0, stored as two words
+
+**FIXED in part** (932ec681; issues.md `escaped-local-store`, toward
+sprint #245; after Codex's 02.patch).
+At -O0 the pair is two stores, one after the other: `bl
+objc_msgSend$pairFrom:; mov x8, x1; add x2, sp, #8; str x0, [sp, #8];
+str x8, [sp, #0x10]; bl objc_msgSend$take:`. The rule of the entry
+below saw one `stp` only, and `-[FWBox localSend:]` in
+`libObjCPairForward.O0.dylib` still read the two sends unjoined.
+
+A send's first member stored at a slot and its second stored by the
+next instruction at the word after it are one local, printed at the
+second store: `let r0 = [self pairFrom:arg0]`, `let local_38 = r0`.
+The same limits apply (no branch in the body, no write before the very
+next call, which takes the slot's address), through one shared scan.
+
+The delivery could not kill its adjacent-slot guard, because no
+compiler stores the members apart. `objcpairgap.s` is hand-edited
+assembly for that: `gapped:` puts the second member one word further
+on, and `narrow:` stores both members as 32-bit words. Neither prints a
+local. Two width checks and a store-kind check were removed: the
+narrow control passes without them, since the tracer already tells a
+narrowed member from a whole one.
+
+Blast radius against b15624f2's binary, four views: 1 file, 3
+structured lines, all in `localSend:` at -O0. The new assembly fixture
+renders the same with both binaries. No swift-syntax line moved. Cost:
++0.01% instructions over 4,628 renders.
+
+Verified: `aPairStoredAsTwoWordsIntoAnEscapedLocalIsShownIfPresent` and
+`membersStoredApartOrNarrowedFillNoLocalIfPresent`. Seven mutations
+killed: the rule omitted, members one word apart accepted, the consumer
+check skipped, branches allowed, two stores that are no whole result
+accepted, the high slot taken as the local, a write before the call
+ignored. Suite 2,795 passed.
+
+## 2026-12-05: a pair result stored to a local the next call takes
+
+**FIXED in part** (b15624f2; issues.md `escaped-local-store`, toward
+sprint #245; delivered by Codex).
+`FWPair p = [self pairFrom:x]; [self take:&p];` is `bl
+objc_msgSend$pairFrom:; stp x0, x1, [sp]; mov x2, sp; bl
+objc_msgSend$take:` at -O1 and -Os. No frame store is printed, so
+`-[FWBox localSend:]` read `[self pairFrom:arg0]` and `[self
+take:local_30]` with nothing joining them.
+
+A frame store of a send's whole two-word result is now printed when the
+very next call takes that slot's exact address: `let r0 = [self
+pairFrom:arg0]`, `let local_30 = r0`, `[self take:local_30]`. Only in a
+body with no branch, and only when nothing is written between the store
+and the call.
+
+Against the delivery, six conditions were removed because no test
+failed without them (the send before the store, the private-frame
+range, the `objc_msgSend$` consumer, a five-instruction window, the
+store's shape, a second proof of the result) and two controls were
+added. The fact-against-note test needed the new note's shape
+(`let local_30 = r0`); the first suite run failed on that alone.
+
+Controls, each pinned at -O1 and -Os: the members crossed
+(`localCrossed:`), one member changed (`localBumped:`), another local's
+address passed (`localOther:`), a body with a branch
+(`localBranch:flag:`), an ivar written in between
+(`localStoreBetween:`), another send in between (`localLater:`).
+
+Blast radius against 4ee87465's binary, four views: 2 files, 6
+structured lines, all in `localSend:` at -O1 and -Os. No swift-syntax
+line moved. Cost: -0.03% instructions over 4,624 renders.
+
+Left open in `escaped-local-store`: the two `str` of -O0 (Codex's
+02.patch, next), a one-word result or a computed value stored to an
+escaping local, and a C call as the consumer (`fwConsume(…)` has no
+proven arguments).
+
+Verified: `aWholePairSendStoredIntoAnEscapedLocalIsShownIfPresent`. Six
+mutations killed: the statement omitted, any frame address taken as the
+slot, a body with branches allowed, a write in between ignored, any
+later call taken for the next, a store that is no whole result
+accepted. Suite 2,793 passed.
+
+## 2026-12-05: a boxed BOOL argument reads @YES or @NO
+
+**FIXED** (014cf0c0; part of sweep item s17-5, delivered by Codex).
+`@YES` and `@NO` are the CoreFoundation objects `__kCFBooleanTrue` and
+`__kCFBooleanFalse`, loaded from a GOT slot. `flPassYes` in
+`libObjCLiteralBoolean.Os.dylib` read `[? take:__kCFBooleanTrue]`.
+
+`ReferenceResolver.loadedName(at:)` now names a slot bound to exactly
+`___kCFBooleanTrue` or `___kCFBooleanFalse` from Foundation or
+CoreFoundation as `@YES` or `@NO`, under the guard it already had: the
+slot is one the program cannot rewrite. The delivery put the rule
+beside `loadedName` with a second copy of that guard, which no test
+could reach; it is inside `loadedName` instead.
+
+Controls, each pinned: the pointer variable `kCFBooleanTrue` (a second
+load) stays `?`; another Foundation bind keeps its name
+(`kCFTypeArrayCallBacks`); a writable global initialised to the same
+object stays `?`; and `___kCFBooleanTrue` bound from a library that is
+not CoreFoundation (`objcliteralboolean_other.m`) keeps the symbol
+name. Fixture at -O0, -Os and -Os for macOS 11 (the older bind
+encoding).
+
+Blast radius against bdbebf51's binary, four views: 3 files, 12
+structured lines, all the six `take:` arguments of the new fixture. No
+other fixture and no swift-syntax line moved. Cost: +0.14% instructions
+over 4,624 renders.
+
+A returned `@YES` still reads `return ?`, and the other constant object
+classes are untouched: both stay open in s17-5.
+
+Verified: `aBoxedBooleanArgumentUsesExactObjectBindIfPresent` and
+`aSameNamedBindFromAnotherLibraryIsNoBoxedBooleanIfPresent`. Five
+mutations killed: the rule removed, the two values swapped, any other
+bind taken as `@YES`, the name taken from any library, and a writable
+slot named. Suite 2,792 passed.
+
+## 2026-12-05: a by-value self's entry fields survive a call
+
+**FIXED** (bdbebf51; sweep item s06-1, delivered by Codex).
+A call forgot every register that held a field of `self`, because the
+call may write the field and the name `self.a` would then mean the new
+value. For a `self` passed by value in registers the word is still the
+entry value, and forgetting it lost the result of any method that
+computes from its fields after a call: `SnapshotLedger.total(_:)`
+(`madd x19, x2, x1, x0` around the deinit's release) read `return ?`.
+
+Each whole-word integer field the entry seeds in a register now gets a
+binding, `let entry_self_0 = self.first`, printed at the top of the
+function when something uses it. At a call, a register holding such a
+field keeps its word under that name, and a value built from a field
+with no binding is forgotten as before. The name `self.first` is still
+never carried across a call. A value-self entry seeds no pointer to
+self, so a field value in such a function is always an entry seed,
+never something stored later. Metatype and enum entries of the same
+convention seed no field and bind nothing.
+
+`arc_value_self_snapshot.swift` at -Onone, -O and -Osize, with an
+oracle that runs it (`total=17; difference=-1; changed=12;
+branched=(7,7)`): `total` reads `return (arg0 + (entry_self_8 *
+entry_self_0))`, `difference` `return (entry_self_0 - entry_self_8)`,
+`branched` the sum on both paths, and `changed`, which replaces
+`first` and returns the old value plus the new, `return (entry_self_0
++ arg0)`.
+
+Blast radius against 55f2441e's binary, all four views: 8 files, 75
+structured lines. Three are the new fixture. `F4.Scale.makeMixer()` at
+three levels now names its two captures (`mem64[x0 + 0x10] =
+entry_self_0`, where it printed `x20`); `LazyWitnessCache.Key.hashValue`
+reads `Hasher._combine(self: local_68, entry_self_0)` for `?`;
+`SelfRole.Tiny.read()` reads `return entry_self_0` for `return ?`. Each
+was checked against its source. No swift-syntax line moved. Cost: +0.42%
+instructions over 4,604 renders, footprint -0.06%.
+
+The listing carries the binding as an `entry-snapshot=` note on the
+first instruction and JSON as `entrySnapshotBindings`.
+
+Verified: `consumingValueSelfSnapshotsSurviveDeinitWithoutClaimingCurrentFieldIfPresent`,
+`aConsumingMethodReturnsItsEntryFieldsIfPresent` and
+`onlyASeededWordFieldKeepsItsEntryValue`. Nine mutations killed: no
+snapshot at calls, no snapshot equivalence at joins, no pseudo
+bindings, no structured bindings, no listing and JSON notes, a field
+outside the bound offsets frozen, the current field name kept across
+the call, bindings without a seeded register, bindings for any layout.
+The first run left two of these alive; the guards test was written to
+kill them. Suite 2,790 passed.
+
+## 2026-12-05: a bound objc_storeStrong writes its frame slot
+
+**FIXED** (55f2441e; sprint #124, and the nullary half of #120).
+Under ARC at -O0 every strong local is written by
+`objc_storeStrong(&local, value)`. The tracer took the call as opaque:
+the local's address escaped, the frame's facts were lost, and nothing
+read back from a strong local was known. `-[SISub initWithN:]` read
+`objc_storeStrong(local_18, [super init])`, `mem64[x9 + 0x8] = arg0`,
+`return ?`, and a C function's `[o take:3 and:4]` read
+`[? take:3 and:4]`. A call bound to the imported `objc_storeStrong`
+whose x0 is one exact frame address now stores its x1 at that word and
+keeps the address private. The release it ends with can run a `dealloc`,
+so a slot that an earlier escaped address reaches holds nothing
+afterwards. The word it releases counts as a read of a call's result
+when that is what the slot held, which lets the adoption proof through.
+Now `self = [super init]`, `self->_x = arg0`, `return self` for
+`initWithN:` at ARC -O0 and for `-[SDFactory initWithLimit:]`. A
+non-nullary super send at ARC -O0 (`initWithX:`, `initViaLocal:`) still
+declines, because its stack arguments are not proven; its result is
+bound and returned (`let r0 = [super initWithX:?] … return r0`). Blast
+radius against 47c7ce3b: 190 structured lines in 16 files, all ARC -O0
+Objective-C fixtures: receivers and arguments reloaded from strong
+locals are named (`[arg0 mix:5 with:9]`, `NSLog(@"%@", arg0)`,
+`[arg0 performSelector:arg1 withObject:arg2 afterDelay:?]`), and
+results stored to a strong local are returned. No toolchain line moved.
+Instructions -0.11%. Pins in six test files moved from `[? …]` to the
+proven receiver.
+
+## 2026-12-05: a reload of the super result adopts it at MRC -O0
+
+**FIXED** (47c7ce3b; toward sprint #120). At -O0 without ARC the
+result of `[super init]` is stored over the frame's `self` local and
+read back for the nil test, the ivar store and the return. The adoption
+proof rejected any read of a slot that once held the receiver, so
+`-[SISub initWithN:]` read `let r0 = [super init]`,
+`mem64[x9 + 0x8] = arg0`, `return r0` (objc_super_local.m, after
+88dea7e9). The tracer now records each `ldr` or `ldur` into one x register
+that delivered a call's result, and the proof accepts such a load from
+the former self slot: it read no receiver byte. Which call it was is
+not kept, because the proof already requires this send's result at the
+return and at each rebinding. Now `self = [super init]`,
+`self->_x = arg0`, `return self` for `initWithX:`, `initWithN:`,
+`initWithObj:` and `initViaLocal:` at MRC -O0. Eleven controls do not
+adopt, among them a slot rewritten by another call's result
+(`initAliased`) and a slot that still holds the receiver on one path
+(`initMaybe:`). ARC -O0 is unchanged. Blast radius against 88dea7e9: 24
+structured lines in libObjCSuperLocal.MRC.O0, nothing else.
+Instructions +0.13%.
+
+## 2026-12-05: a bound objc_msgSendSuper2 borrows its header
+
+**FIXED** (88dea7e9; prerequisite of sprints #120 and #124). At -O0
+a super send passes the address of an `objc_super` header on the frame
+in x0. The tracer treated that as an escape of the frame, so the next
+call or store forgot every local above the header: `-[SISub
+initWithN:]` read `mem64[x9 + 0x8] = x8` and `return ?`, and
+`initDescribing` (which returns `self` untouched) read `return ?`
+(objc_super_local.m, ARC and MRC). The bound `objc_msgSendSuper2` loads
+the receiver and the class from the header and keeps no copy of its
+address, so its x0 is now borrowed for the call. Only the imported
+function has that contract and only its x0: an in-image function of the
+same name, and a frame address in any other argument, still escape.
+Now `mem64[x9 + 0x8] = arg0`, `return self` in `initDescribing`, and at
+MRC -O0 `let r0 = [super init] … return r0`. No `self = [super …]` is
+adopted by this change. Blast radius against 697be608: 94 structured
+lines in 4 files, all -O0 Objective-C fixtures, plus one listing line in
+libDestroyingDeinit (`objc_release args(r0)` for a result reloaded from
+its spill). Instructions +0.01%.
+`Tools/blast-radius.sh <697be608> <new> <out> --real --perf`.
+
+## 2026-12-05: a tuple element in its own register is named
+
+**FIXED** (697be608; sprint #93, element names). After the placement
+fix a formal's register that held one element of a tuple field had no
+name: `first(_ t: T, _ k: Int)` returns `t.pair.0 &+ k &+ 101` and read
+`return ?` (tuplefield.swift, three levels).
+`SwiftLowering.tupleElementLeaf` finds the element that starts at an
+offset of a tuple field, by label or position, and
+`directReceiverRegisters(namingTupleElements:)` gives the entry such an
+offset only for a register that is exactly that element.
+`argumentFieldName` prints it: `return ((arg0.pair.0 + arg1) + 101)`,
+`note(arg0.pair.1)`, `sink(arg0.pair.a)`, `arg0.nest.1.1`. A register
+holding two elements (`(Int32, Int32)` in x0) stays `?`, and a receiver
+is not asked, because its renderer would print the whole field
+(issues.md, tuple-receiver-element). Blast radius against ae1f61d6: 44
+structured lines in 6 files, the fixture and `intsThenS_WithTuple` in
+libStructFamily at three levels; no toolchain line moved. Instructions
+-0.09%. `Tools/blast-radius.sh <ae1f61d6> <new> <out> --real --perf`.
+
+## 2026-12-05: a struct with a tuple field is placed in its registers
+
+**FIXED** (ae1f61d6; sprint #93, placement). A struct with a stored
+tuple field had no direct layout, so it and every formal after it were
+unseeded: `halves(_ h: H, _ k: Int)` returns `k &* 5` and read
+`return ?` at -Onone, -O and -Osize (tuplefield.swift).
+`SwiftLowering.collectScalars` had no tuple case and looked the tuple
+up as a struct. `SwiftLowering.tupleStorage` now derives a tuple's
+storage from its printed type: each element at the next multiple of its
+alignment, a nested tuple at its own alignment and counted by its size.
+Only the fourteen fixed-size standard-library scalars and tuples of
+them qualify, to depth 8. The field's bytes and offset in the image
+must agree with the derived size and alignment, or nothing is placed.
+`halves` now reads `return (5 * arg1)`, `packedNest`
+`return ((arg0.k + arg1) + 111)`, a caller `first(?, 9)` where it read
+`first(?, ?)`, and three -Onone getters of a scalar stored after a tuple
+read `return self.k`. A tuple's own elements are not named yet (`first`
+still returns `?`), and a tuple with an Optional, a reference, a String,
+a closure or a generic element stays unplaced. Blast radius against
+d6db18e3: 36 structured lines in 4 files, the new fixture and one getter
+in libStructFamily.Onone; no toolchain line moved. Instructions +0.03%.
+`Tools/blast-radius.sh <d6db18e3> <new> <out> --real --perf`.
+
+## 2026-12-05: an imported String method labels its receiver
+
+**FIXED** (d6db18e3; s09-1). `"prefix-literal-long".hasPrefix(s)`
+read `Swift.String.hasPrefix(?, "prefix-literal-long")` and
+`s.hasPrefix("pre")` read `hasPrefix("pre", ?)` at -Onone, -O and -Osize
+(stringreceiverlabel.swift): the receiver was listed after the formal
+with no label, so nothing said which side was `self`. Sweep item s09-1.
+The values were right; the role was missing.
+
+An imported `String.hasPrefix` takes its formal in x0 and x1 and its
+receiver in x2 and x3. `enrichCallArguments` appended the receiver to
+the argument list (`following`). It is now the site's `self`, and
+`renderSelf` prints its two words as one String where they are a
+literal, a stored String of self or one call's whole result; any other
+pair prints as its words. Only sites bound to the libswiftCore import
+are marked, so an in-image two-word struct keeps `self: (a, b)`.
+
+Blast radius against 3ad66554 (`Tools/blast-radius.sh --real --perf`):
+92 lines in the structured and pseudo views, 120 in the listing and 321
+in JSON, in 10 files. Every one is a `hasPrefix` call whose last
+argument became `self:`. In the new fixture, libImportedReceiver (three
+levels), libStringHighReceiver and libTfSelf; in the toolchain,
+`hasPrefix(self: ?, "TARGET_OS_")` in libSwiftIfConfig and its stripped
+twin. A receiver that is a call's result is now bound first (`let r0 =
+High.makeString(3)` then `hasPrefix(self: r0, "-")`) where it was
+spelled inside the argument list. Instructions +0.04% in total.
+
+Still open (issues.md, receiver-other-imports): `hasSuffix` and
+`lowercased()` show no receiver, and an in-image String extension method
+prints `()`.
+
+Verified: `anImportedStringReceiverIsLabelledIfPresent` (three levels),
+with the pins in `ImportedReceiverTests` and `StringArityTests` moved to
+the labelled form. `Tools/mutate.py work/s09/mutants.json`: ten mutants
+each seen red, among them the receiver not set as `self`, the site not
+marked, the mark not checked (a Pair whose words spell the small string
+"pre" printed as `"pre"`), and the literal, field and call-result
+spellings each dropped. Two render sites nothing reaches with a String
+receiver were left as they were. Suite: 2,774 tests.
+
+## 2026-12-05: "no suspension point" is printed only on proof
+
+**FIXED** (3ad66554; OSIZEASYNC, the soundness half). An async
+function whose resume chain was not recovered printed `// async
+function: no suspension point` above a body that awaits. All eight
+entries of libTypedAwaitEdge.Osize.dylib did (the suspension is in an
+outlined body), and so did `AsyncIsolation.outer`, `hiddenCaller`,
+`literalCaller`, `longOuter` and `boxOuter` in
+libAsyncIsolation.O.concurrent.dylib (a resume funclet shared by code
+folding). Sweep item OSIZEASYNC (s04-1, s03-1).
+
+`asyncHeaderLine` read an empty list of recovered resumes as absence.
+`AsyncFuncletIndex` now proves absence on its own: from the entry, every
+reachable exit must be a 64-bit load of ResumeParent from the unchanged
+entry context followed by `br`. An unknown exit, a tail call out of the
+body, an unresolved call, a trap, a reachable fallthrough, a replaced or
+aliased context and a write to the context header each decline. Without
+the proof the header reads `// async function: suspension points, if
+any, were not recovered`. JSON carries `suspendsNowhere: true` for a
+proof and no key otherwise. Chain recovery is unchanged.
+
+Blast radius against b84ab11d (`Tools/blast-radius.sh --real --perf`):
+157 header lines in each text view, in 26 async fixture files, and
+nothing else. JSON: 137 added `suspendsNowhere` keys and no other
+change. The 157 are the false claims this fixes plus true leaves the
+proof cannot reach: a 96-image census counts 81 of those (46 at -Onone,
+where the context is reloaded from a stack slot, and 35 optimized or
+assembly leaves behind the alias guards). They read "if any" now, which
+is a decline; recovering them is OPEN in issues.md
+(async-absence-proof-reach). Instructions +0.08% in total.
+
+Verified: `AsyncSuspensionAbsenceTests` (six tests). `Tools/mutate.py
+work/osz/mutants.json`: 13 mutants, each seen red: missing recovery
+rendered as absence, the proof dropped when metadata is attached,
+context replacement allowed, the wrong header word loaded, a branch past
+the return-target load, unresolved calls trusted, a header overwrite,
+context aliases, reachable fallthrough, an outlined callee that replaces
+the context, a trap before the return, stack-saved aliases, and the JSON
+key dropped. Suite: 2,773 tests.
+
+## 2026-12-05: a rotated inner loop that ends at the outer exit leaves the outer loop
+
+**FIXED** (b84ab11d). An inner `while` whose false path is the
+enclosing loop's exit fell off the end of the outer body, which repeats
+the outer loop where the graph leaves it
+(`rotatedInnerLoopLeavesEnclosingStop`).
+
+After a rotated `while`, the walk resumes at the loop's exit without
+going through `edge()` or the exit check at the top of the walk. When
+that exit is the enclosing loop's stop, the walk now emits the loop exit
+statement.
+
+Blast radius against the stage before (`Tools/blast-radius.sh --real
+--perf`): no line changes in any fixture or toolchain dylib, in any
+view.
+
+Verified: `rotatedInnerLoopLeavesEnclosingStop`, seen red with the hunk
+removed. Suite: 2,767 tests.
+
+## 2026-12-05: detached code stays out of a loop body
+
+**FIXED** (00945ded). A block the entry never reaches, which branches
+into a loop, was pulled into that loop's body. After rotation removed
+the body's `continue` the block ran on every iteration
+(`unreachablePredecessorStaysOutsideRotatedLoop`: block 3 inside `while
+(c0)`).
+
+The reverse predecessor walk that builds a loop body followed every
+predecessor. It now follows only blocks the entry DFS coloured. Detached
+code is still emitted, after the function's reachable body.
+
+Blast radius against stage 04: 3,474 lines in the structured view of 9
+files, none in the other views. In Swift: one closure specialization in
+libSwiftIfConfig and three generic specializations in
+libSwiftParserDiagnostics, with their stripped twins. Each has an
+unresolved indirect branch, and the blocks only that branch reaches now
+print after the body with labels and gotos where they were nested in a
+reachable loop. Also `_main` in emu-oracle and three runtime functions
+in each Go fixture. The same three checks hold as for the side-entry
+change: same statements, every goto labelled, no duplicate label.
+Instructions +0.05% in total.
+
+Verified: `unreachablePredecessorStaysOutsideRotatedLoop`, seen red with
+`color[p] != 0` removed. Suite: 2,766 tests.
+
+## 2026-12-05: a switch arm that leaves its loop says so
+
+**FIXED** (2622f89c). A switch arm whose target is the merge block
+printed nothing, and the switch's own `break` followed. When that merge
+is outside the enclosing loop the render stayed in the loop and repeated
+it (`switchMergeStillLeavesItsLoop`).
+
+An arm equal to the merge was dropped before `edge()` saw it. Every arm
+now goes through `edge()`, which spells a transfer out of the enclosing
+loop; an ordinary merge arm still comes back empty. The patch also adds
+a deterministic corpus of 512 generated graphs, each rendered and
+compared with its CFG by the interpreter.
+
+Blast radius against the stage before (`Tools/blast-radius.sh --real
+--perf`): no line changes in any fixture or toolchain dylib, in any
+view.
+
+Verified: `switchMergeStillLeavesItsLoop`, seen red with the arm dropped
+again. Suite: 2,765 tests.
+
+## 2026-12-05: a jump table is not a loop test
+
+**FIXED** (5ec12143). A loop whose header ends in an indirect jump
+with two distinct targets became `do { … } while (br x16)`: the case
+selection was gone and the branch text stood as a Boolean
+(`jumpTableHeaderIsNotABooleanLoopTest`).
+
+Loop rotation accepted any header with two successors. It now requires
+`DisassembledFunction.isTwoWayTest`, a real conditional branch. A table
+with two targets stays a switch.
+
+Blast radius against the stage before (`Tools/blast-radius.sh --real
+--perf`): no line changes in any fixture or toolchain dylib, in any
+view.
+
+Verified: `jumpTableHeaderIsNotABooleanLoopTest`, seen red with the
+guard removed. Suite: 2,763 tests.
+
+## 2026-12-05: a loop label is defined once at the depth fallback
+
+**FIXED** (43305f94). A nested loop reached at the recursion depth
+limit defined its label twice (`loc_120:` in
+`depthFallbackKeepsLoopLabelsUnique`, at `maxDepth` 1), so a `goto
+loc_120` had two targets.
+
+A loop that is not rotated is emitted by a recursive call on its own
+header. At the depth limit that call defers the header without visiting
+it, and the drain then defines the label again. The wrapper is now made
+only below the limit; at the limit the block keeps its explicit edges.
+
+Blast radius against the stage before (`Tools/blast-radius.sh --real
+--perf`): no line changes in any fixture or toolchain dylib, in any
+view. No fixture reaches the depth limit with a nested loop.
+
+Verified: `depthFallbackKeepsLoopLabelsUnique`, seen red with `depth <
+maxDepth` removed. Suite: 2,762 tests.
+
+## 2026-12-05: a side-entry cycle is not folded into a loop
+
+**FIXED** (a8ddcf48). A cycle entered below its proposed header was
+folded into a natural loop. In the reduced graph
+(`sideEntryCycleDoesNotInventLoop`) the fold put the join both paths
+share inside the loop body, so the render repeated `visit_1` forever
+where the graph visits 0, 1, 2, 3 and returns.
+
+`ControlFlowStructure` took every DFS back edge as a natural loop. The
+reverse predecessor walk from the latch then reaches the function entry
+without crossing the header, which means the header does not dominate
+its latch. A loop whose body holds block 0 and whose header is not block
+0 is now skipped, and its cycle keeps its labels and gotos. An enclosing
+natural loop still folds.
+
+Blast radius against b53d65a4 (`Tools/blast-radius.sh --real --perf`):
+38,632 lines in the structured view of 11 files, none in the other
+views. 36,712 are in the four Go fixtures (about 245 cycles; Go is not a
+target). In Swift: `SideEntry.rsum` in libSideEntry.opt (36 lines, both
+`while (true)` become `loc_3a0:  // loop header` with `goto loc_3a0  //
+loop`), and five functions in libSwiftCompilerPluginMessageHandling,
+libSwiftIfConfig and libSwiftParserDiagnostics with their stripped twins
+(10 loops). In every changed file the statements other than control
+syntax are the same multiset before and after, every goto has its label,
+and no label is defined twice. Instructions -0.06% in total.
+
+Verified: `sideEntryCycleDoesNotInventLoop`, seen red with the guard
+removed (the render visited block 1 forty times and never returned).
+`SideEntryLoopTests` now checks that every goto in `rsum` has a label
+instead of requiring `while (true)`. The interpreter that judges these
+graphs is checked against hand-written output first
+(`controlFlowTraceOracleChecksItsOwnTransfers`). Suite: 2,761 tests.
+
+## 2026-12-05: sprint F05-c, a two-long struct passed to a typed send is its two members
+
+**FIXED** (b53d65a4; sprint #92, and the `passOn:` part of sprint
+F08-e's remainder). `[self take:(Pair){3, 4} tail:9]` is `mov w2, #3;
+mov w3, #4; mov w4, #9; b objc_msgSend$take:tail:`. It rendered `[self
+take:? tail:9]` at -O0, -O1 and -Os (fixture objcpairargument.m,
+`-[F5Typed sendSelf]`): the declaration placed the tail, and the struct
+itself had no value. The card's tail and its declines had landed
+earlier (7ed69918, ffd5fdbf, f0167590).
+
+`ObjCArgumentABI.Placement.aggregate` now records the x registers a
+struct passed by value takes. `twoWordRegisterArguments` names the
+arguments that are a struct of exactly two 64-bit integers in two
+registers, and `enrichCallArguments` makes each the pair of those two
+registers, in declaration order. One unknown register declines the
+pair. The pair prints as `.aggregate` always has:
+
+    [self take:(3, 4) tail:9]
+    [self take:(arg0, (arg0 + 1)) tail:9]
+    [self->_typed take:(7, 8) tail:13]
+    let r0 = [self pair]
+    [self take:(r0.x0, r0.x1) tail:9]
+
+Still declined, each pinned: a member loaded from memory the trace does
+not hold, the method's own struct parameter handed on, an HFA, two ints
+in one word, a pointer member, a pair that spilled to the stack, a
+receiver of no proven class, and a selector two declarations disagree
+on.
+
+Blast radius against 5e31d9ba (`Tools/blast-radius.sh --real --perf`):
+74 lines in each of the three text views, in 13 fixture files and no
+toolchain dylib. Every one is a `?` that became the pair: the new
+fixture's six senders at three levels, `ctake:` in its clash build,
+`passOn:` and `sendResult` binding their send (`let r0 = …`), and
+`span:(3, 4) count:5` for `NSMakeRange(3, 4)` in objc_aggregate_args.m
+and objc_untyped_struct.m. Cost: instructions +0.02% in total,
+footprint +0.27%.
+
+Verified: `ObjCPairArgumentTests` (four tests), with the pinned renders
+in `ObjCAggregateArgumentTests` and `ObjCUntypedStructTests` updated.
+`Tools/mutate.py work/s92/mutants.json`: the shape check off, the range
+taken after the register advance, the low register twice, the two
+crossed and the hunk off were each killed. Two guards whose mutants
+survived were removed as redundant (a register count beside the shape
+check, and a stack test beside the register range). Suite: 2,758 tests.
+
+## 2026-12-04: a two-word message result stored through a pointer
+
+**FIXED** (5e31d9ba; remainder of sprint F08-e). `*out = [self
+pairFrom:x]` is `bl objc_msgSend$pairFrom:; stp x0, x1, [x19]` at -O1
+and -Os and `str q0, [x8]` at -O0. It rendered the bare send and then
+`mem64[arg1] = x0; mem64[arg1 + 0x8] = x1`, or `mem128[arg1] = q0` at
+-O0: raw registers, with nothing tying the store to the send (fixture
+objcpairforward.m, `keep:into:`).
+
+A result stored to a raw address is bound to a name only when its
+callee's Swift signature says which register holds it, which no
+Objective-C send has. `wholeTwoWordSendStored` recognises one store
+that writes both members of one send in order, as a pair of words or
+packed in one vector, and such a send is now bound too. The store
+prints once, 16 bytes at the first word's address:
+
+```
+let r0 = [self pairFrom:arg0]
+mem128[arg1] = r0                    // keep:into:
+mem128[arg2 + (arg1 << 4)] = r0      // out[i] = …
+mem128[arg1 + 0x10] = r0             // out[1] = …
+```
+
+The members crossed, one member changed and one member alone
+(`keepCrossed:into:`, `keepBumped:into:`, `keepTail:into:`) keep their
+raw stores.
+
+Measured with `Tools/blast-radius.sh <5ec81188> <new> <out> --real
+--perf`: three files, the fixture at -O0, -O1 and -Os, 36 lines in each
+of the structured, pseudo and listing views and 72 in JSON: those three
+methods at each level. No other fixture and no swift-syntax dylib
+changed. Cost +0.19% instructions (every function's raw stores are
+looked at once more), -0.36% footprint. Mutations: 9 run, 7 killed; the
+two survivors were guards the callers already apply (the store's kind
+and a `self` base) and were removed. Enforcing suite: 2,754 tests.
+
+**OPEN** (issues.md, pair-result-remainder): a local struct handed on by
+address, and a pair passed by value (sprint #92).
+
+## 2026-12-04: a two-word message result stored into an ivar at -O0
+
+**FIXED** (5ec81188; remainder of sprint F08-e). `_kept = [self
+pairFrom:x]` at -O0 spills both members to adjacent slots and moves them
+as one vector: `str x0, [sp, #8]; str x1, [sp, #0x10]; ldur q0, [sp,
+#8]; str q0, [x8, #0x10]`. It rendered `self->_kept = …` where -O1 and
+-Os, which store with `stp x0, x1`, already named the send (fixture
+objcpairforward.m, `keep:`, `keepTwice:`, `keepAndReturn:`).
+
+The tracer already carries the vector as an aggregate of its two words.
+The field store now reads a one-register 16-byte store whose two lanes
+are the first and second member of one send, in order, into an ivar of
+two longs, as that send: `self->_kept = r0`. Crossed lanes, a changed
+member (`keepBumped:`), a two-double send and a field that is not two
+longs stay `= …`.
+
+Measured with `Tools/blast-radius.sh <459287d8> <new> <out> --real
+--perf`: one file, the fixture at -O0, eight lines in each of the
+structured, pseudo and listing views and 16 in JSON: the four stores of
+those three methods. Cost -0.03% instructions, +0.09% footprint.
+Mutations: 4 run, 4 killed. Enforcing suite: 2,753 tests.
+
+## 2026-12-04: sprint F08-e, a two-word message result handed on whole
+
+**FIXED** (459287d8; sprint F08-e, queue row 245). `- (FWPair)forward:(long)x
+{ return [self pairFrom:x + 6]; }` hands both words of the send's result
+straight on: at -O0 `bl objc_msgSend$pairFrom:` then x0 and x1 through a
+slot to `ret`, at -O1 and -Os `add x2, x2, #6; b objc_msgSend$pairFrom:`.
+It rendered the bare send and `return ?` at -O0 and no return at all at
+-O1 and -Os (fixtures objcpairforward.m and objcpairresult.m). A store
+of the pair, `stp x0, x1, [x19, #0x10]`, rendered `self->_kept = …`.
+
+F08-a already gives the tracer each member (`.resultField` of the send's
+`.callResult`). `wholeTwoWordSend` recognises the first member beside the
+second, in that order, of one send. Three readers use it: a `ret` of a
+method whose own result is two longs returns the send
+(`twoWordSendReturn`, which also counts the use and marks the send
+printed); a tail send from such a method to a send proven to return two
+integer words is `return <send>`; and a paired store of both members
+into an ivar whose encoding is two longs is `path = <send>`
+(`ObjCArgumentABI.withoutMemberNames` strips the ivar's quoted member
+names first). The render:
+
+```
+return [self pairFrom:(arg0 + 6)]            // forward:, every level
+return [self->_peer pairFrom:arg0]           // forwardPeer:
+let r0 = [self pairFrom:arg0] … return r0    // forwardAfter:
+let r0 = [self pairFrom:arg0]                // keep:, -O1 and -Os
+self->_kept = r0
+```
+
+A member changed, the members crossed, one member twice, the members of
+two sends, a two-double send, a three-word send, an `id` or inherited
+receiver, two implementations that disagree and a field that is not two
+longs all stay declined.
+
+Measured with `Tools/blast-radius.sh <22586876> <new> <out> --real
+--perf`: five files (structured and pseudo 45 lines, listing 42, JSON
+87): the new fixture at three levels (`forward:`, `forwardPeer:`,
+`forwardAfter:`, `keep:`, `keepTwice:`, `keepAndReturn:`) and
+libObjCPairResult at -O0 and -O1 (`forward:`). No other fixture and no
+swift-syntax dylib changed. Cost +0.03% instructions, +0.33% footprint.
+Mutations: 14 written, 12 killed. The two survivors were checks no
+input reached (that the site is a two-word site, which the member
+values already imply, and an exclusion of two-double sends in the
+shared helper, whose members never arrive in x0 and x1) and were
+removed; the tail-send arm keeps its own two checks, both killed.
+Enforcing suite: 2,753 tests.
+
+**OPEN** (issues.md, pair-result-remainder). A pair stored through a
+pointer (`*out = [self pairFrom:x]` prints `mem64[arg1] = x0;
+mem64[arg1 + 0x8] = x1`), a store at -O0 (through q0, `= …`), a local
+struct handed on by address, and a pair passed by value (sprint #92).
+The members' declared names and an inherited or `id` receiver are
+unread, as in F08-a.
+
+## 2026-12-04: a send before a selector-stub send is printed
+
+**FIXED** (22586876; found by the sprint #245 agent). `- (long)dropThenOne:(long)x
+{ [self pairFrom:x]; return [self oneFrom:x]; }` at -O1 and -Os is `bl
+objc_msgSend$pairFrom:` then `b objc_msgSend$oneFrom:`, and rendered
+only `return [self oneFrom:arg0]`: the first send was not printed at all
+(fixture objcpairforward.m). `mixed:`, `localSend:` and `passOn:` lost
+their `[self pairFrom:arg0]` the same way. -O0 was right.
+
+`pairFrom:` returns two longs, so after it x1 holds the result's second
+member. The loop that decides which call results are already printed
+inside a later call's arguments keeps the receiver, the `_cmd` slot and
+one argument per colon. x1 is the `_cmd` slot, and for a selector stub
+(`objc_msgSend$sel`) the stub loads x1 itself, so whatever x1 held is no
+argument and prints nowhere. The stale member there counted as a use of
+the first send, which was then marked printed. The slot is now blank for
+a selector-stub callee.
+
+Measured with `Tools/blast-radius.sh <585e8219> <new> <out> --real
+--perf`: two files, the new fixture at -O1 and -Os, eight lines in the
+structured, pseudo and JSON views and none in the listing. Each is a
+`[self pairFrom:arg0]` that was missing. No other fixture and no
+swift-syntax dylib changed. Cost -0.04% instructions, -0.42% footprint.
+Mutations: 4 run, 4 killed. Enforcing suite: 2,749 tests.
+
+**OPEN.** `passOn:` still prints `[self takePair:?]` for a pair passed
+by value (sprint #92).
+
+## 2026-12-04: a call to an in-image C variadic ends in `…`
+
+**FIXED** (585e8219; sweep item s16-1). On Apple arm64 every variadic
+argument goes on the stack. `vsum(3, 10, 20, 30)` stores 10, 20 and 30
+at `[sp]`, `[sp, #8]` and `[sp, #16]` and passes 3 in w0, and it printed
+`vsum(3)` at -O0, -O2 and -Os: a complete call missing three arguments
+(fixture vastartcallee.c). `logv("x=%d y=%ld\n", a, b)` and `vfirst(1,
+42)` printed complete at -O0, and `vdsum(2, 1.5, 2.5)` and
+`vsent(9, 4, 5, 0)` at every level.
+
+A signatureless callee's call ends in `…` when its body reads the
+incoming stack (`CalleeRegisterFacts.readsIncomingStack`), which means a
+direct load at or above the entry sp. `va_start` loads nothing there: it
+makes the address (`add x8, sp, #0x10; str x8, [sp, #8]` in a 16-byte
+frame) and every read goes through the saved pointer. The summary
+already records such an address as `frameReachPoints`, which the tracer
+uses to mark the caller's slot escaped. `mayTakeStackArguments` is the
+direct load or any such point, and the body-reads layout in
+`enrichCallArguments` now asks it. The render is `vsum(3, …)`: how many
+words the body takes through the address is not proven, so none is
+named.
+
+Measured with `Tools/blast-radius.sh <bb53f307> <new> <out> --real
+--perf`: 37 files in each view (structured and pseudo 286 lines, listing
+368, JSON 1,149). Every changed statement gains a trailing `…` and
+nothing else. Three files are the new fixture. 105 of the 143 changed
+statements are calls to `OUTLINED_FUNCTION_n` in -Osize images: an
+outlined fragment runs on its caller's sp, so `add x1, sp, #0x8` in it
+is the address of a slot in the caller's frame, and
+`OUTLINED_FUNCTION_0(arg0)` did take more than x0 (checked in
+libNarrowIntegerReturnPaths.Paths.Osize: the fragment passes `sp + 8`,
+the caller's access buffer, to `swift_beginAccess`). The rest are
+hand-written fixture callees that address their caller's frame by
+design (`system_error_return_gp_alias_leaf`,
+`negative_plan_caller_frame_address`, `entry_pointer_copy_body`,
+`smudge_fragment`) and eight Go runtime calls. Two pinned tests in
+NarrowIntegerReturnTests held `OUTLINED_FUNCTION_0(arg0)` and now hold
+`OUTLINED_FUNCTION_0(arg0, …)`. No swift-syntax dylib changed. Cost
+-0.02% instructions, +0.60% footprint. Mutations: 5 run, 4 killed. The
+survivor was a second reader, at a call site the tracer recorded
+nothing for, that no input reached; it was removed. Enforcing suite:
+2,747 tests.
+
+**OPEN.** The stacked values are not named (`vsum(3, 10, 20, 30)`): the
+site holds them, but a `va_arg` loop does not prove how many the callee
+consumes. A body whose frame scan gives up still renders its calls
+complete. `_vsum`'s own body renders an empty loop and a bare `return`
+(issues.md, va-arg-body).
+
+## 2026-12-04: an await issued from its own resume funclet is an await
+
+**FIXED** (bb53f307; sweep item s03-2). `while i < n { s &+= await
+g(i); i &+= 1 }` at -O rotates the loop: the entry awaits for the first
+lap, and every later lap's await is issued by the resume funclet, which
+stores its own start as the callee context's resume pointer (`adrp x8;
+add x8, x8, #<own start>; stp x22, x8, [x0]`) and tail-branches to `g`.
+The funclet printed a bare `AwaitSelfResume.g(?)` followed by `// no
+fall-through`: a suspension read as a plain call (fixture
+awaitselfresume.swift, `sumLoop`, -O).
+
+`AsyncFuncletIndex.isResumeCandidate` refused any address equal to the
+funclet storing it, to keep a function that materialises its own start
+from reading as its own continuation. With the hint sections present
+that guard is not needed: the candidate must be a declared resume
+funclet, and a declared resume funclet can be its own continuation. The
+guard now applies only without hints, where a funclet's own start is
+any self-reference. The render:
+
+```
+(1) await resume partial function for AwaitSelfResume.sumLoop(Swift.Int) async -> Swift.Int {
+    // resume #1 of the async function @0x5ac: entered when one of several awaits returns
+    if (x20 != x24) {
+        await AwaitSelfResume.g(?)
+```
+
+Measured with `Tools/blast-radius.sh <8d5e1d96> <new> <out> --real
+--perf`: two files in each view (structured, pseudo and listing 8 lines
+each, JSON 15). One is the new fixture at -O. The other is
+async-isolation-Onone-nonsending-oracle, where resume #14 of
+`Oracle.main` (0x100002634) stores 0x100002634 at `[x22, #8]` and
+branches to `floatOnly`: its `AsyncIsolation.floatOnly(?)` is now
+`await AsyncIsolation.floatOnly(?)`, which the disassembly confirms. No
+swift-syntax dylib changed. Cost +0.02% instructions, -0.25% footprint.
+Mutations: 2 run, 2 killed (the self-resume rejected again; a bare
+self-reference admitted without hints). Enforcing suite: 2,745 tests.
+
+**OPEN.** The entry's await in `sumLoop` was `let awaited1 = await
+AwaitSelfResume.g(?)` and is now unnamed: two awaits resume into one
+funclet, and a result is named only when one does. The header says so
+("entered when one of several awaits returns"). Both awaits call the
+same function with the same result type, so a name could be proven;
+recorded in issues.md as await-shared-resume-name.
+
+## 2026-12-04: a typed-throws await names its result on the return edge
+
+**FIXED** (8d5e1d96; sprint E09-a, queue row 91). An awaited callee
+declared `async throws(Code) -> Int` resumes its caller with x0 holding
+the Int or the error's one word, and x20 saying which. cb9cbb58 declined
+to name x0 at all, because both outcomes share it, so
+`do { onValue(try await codeAsync(x)) } catch { onError(error.raw &+
+1000) }` read `if (x20 == 0) { onValue(?) } else { onError(?) }`
+(fixture typedawaitedge.swift, `useCode`, `nonisolated(nonsending)` so
+no executor hop follows the await).
+
+The resume funclet separates the outcomes itself: it opens on `cbz x20`
+or `cbnz x20`. `ValueTracer.awaitOutcomeBranch` finds that branch: a
+64-bit `cbz`/`cbnz` of x20 closing the straight line from the funclet's
+first instruction, with no write of x20 and no branch landing in the
+line. Only then does `asyncConvention` seed x0 as the awaited result and
+x20 as a flag (`AbstractValue.awaitThrew`, probe leaf `await-threw`),
+and the tracer's error edge, which already drops a typed call's result
+on the thrown edge of `cbnz x21`, drops the awaited result and every
+copy of it on the thrown edge here. `awaitedTypedThrowingCallee` admits
+a callee whose result is one integer register and whose error is a
+struct this image lays out as one integer register; a Double result, a
+two-word error, a float error, a closure and an error whose layout is
+not in the image are declined. The render:
+
+```
+let awaited1 = await TypedAwaitEdge.codeAsync(?)
+…
+if (error == nil) {
+    TypedAwaitEdge.onValue(awaited1)
+} else {
+    TypedAwaitEdge.onError(?)
+}
+```
+
+at -Onone and -O. Measured with `Tools/blast-radius.sh <a55c8620> <new>
+<out> --real --perf`: three files in each view (structured 16 lines,
+pseudo 12, listing 18, JSON 31). Two are the new fixture at -Onone and
+-O. The third is libTypedThrowsAwait.opt, whose await is now bound
+(`let awaited1 = await …codeAsync(?)`) and whose `cbz x20` gains `cond:
+error == nil`; both of its continuations sit behind an executor hop and
+still read `onValue(?)` and `onError(?)`. No swift-syntax dylib changed.
+Cost +0.03% instructions, +0.53% footprint. Mutations: 25 run, 20
+killed; the five survivors were guards nothing could distinguish (the
+register-kind check, the executor-hop check, the untyped-error name
+list, and an exemption for a branch landing on the first instruction,
+which was also the unsafe direction) and were removed, and a `tbz x20`
+case was added for the fifth. Enforcing suite: 2,742 tests.
+
+**OPEN.** The error's word on the thrown edge is `?` (sprint E03-c, row
+241). A typed await followed by an executor hop names nothing after the
+hop: the value crosses in a context slot. At -Osize the fixture's
+entries lose their suspension to an outlined body (OSIZEASYNC), so
+nothing is named there.
+
+## 2026-12-04: a copied hidden call result is not its register
+
+**FIXED** (a55c8620). At -Onone a lazy protocol witness table
+accessor still read `if (x8 == 0) { mem64[cache] = x8 }`: the x8 tested
+is the cache and the x8 stored is `swift_getWitnessTable`'s result,
+copied by `mov x8, x0` before `stlr x8, [x9]` (sweep item LAZYWT;
+fixture lazywitnesscache.swift, now built at -Onone too). 9eac4af9
+declined the store when the hidden call wrote the stored register
+itself, which is the -O shape. `callLastWriting` now follows a
+whole-register copy (`mov xD, xS`, 64-bit, from a register a call does
+not preserve) back to the call, through more than one copy. Half a
+register, a constant, `sp`, `xzr`, a vector lane and arithmetic end the
+search as before. The store reads `mem64[cache] = ?`.
+
+Measured with `Tools/blast-radius.sh <e034006e> <new> <out> --real
+--perf`: structured, pseudo and listing 85 files and 640 lines each,
+JSON 85 and 1,280. 271 lazy witness accessors (`mem64[cache] = x8` to
+`= ?`), 47 `___swift_instantiateConcreteTypeFromMangledNameV2` bodies
+(`mem64[arg0] = x8` to `= ?`), and two stores in `Oracle.main` of
+x8-entry-Onone-resilient-oracle, `mov x5, x0; stur x5` and `mov x4, x1;
+stur x4` after hidden runtime calls. No swift-syntax dylib changed.
+Cost -0.00% instructions, -0.68% footprint. Mutations: 5 of 5 killed; a
+sixth guard nothing could kill was removed. Enforcing suite: 2,737
+tests.
+
+**OPEN.** The accessor's condition still reads `if (x8 == 0)`, a raw
+register, where the analysis knows `[cache] != 0`.
+
+## 2026-12-04: a no-payload enum method reads its own tag
+
+**FIXED** (e034006e). A nonmutating method or getter of a no-payload
+enum never had its `self` seeded, so at -O and -Osize the whole body
+was lost: `Mode.scale(_ a: Int) -> Int { self == .one ? a * 5 : a + 9 }`
+read `return ?`, and at -Onone `return ((? != EnumSelf.Mode.one) ? …)`
+(the enum part of the ENTRY family; fixture enumself.swift, -Onone, -O
+and -Osize). Such a method takes its formals first and then the tag in
+the next integer register (`tst w1, #0xff` with a in x0). The entry now
+seeds scalar formals and that register, and the tag names the case it
+is compared with: `return ((self == EnumSelf.Mode.one) ? (arg0 + (arg0
+<< 2)) : (arg0 + 9))`.
+
+The name does not say `mutating`, and a mutating method takes the
+value's address in x20. The placement is taken only when the body reads
+the register before writing it and reads nothing through x20. A
+one-case enum, a resilient enum, a setter, an async method and a formal
+that is not one scalar register all decline.
+
+Measured with `Tools/blast-radius.sh <8b3a460f> <new> <out> --real
+--perf`: structured 22 files and 74 lines, pseudo 22 and 72, listing 22
+and 116, JSON 22 and 183. Every line is a `?` that became a value in a
+method or getter of a no-payload enum, each checked against its source:
+raw-value getters (`return (self & 255)` for CFA.Shade, Sample.Direction,
+ResilientSelf.Fixed and ParkedSelf.Mode; Reconstruction.Priority's 10,
+11, 12 and TypedCatch.Kind's 1, 2, 3 by case at -Onone),
+`ParkedSelf.Mode.weight` (`rawValue * 17 + k`), `SelfAgainKit.Mode.code`
+(`tag * 10 + 10`), `ReceiverKit.Flag.sum`, and one -Onone condition,
+`if (w8 != 0)` to `if (self != ResilientSelf.Fixed.one)`. No swift-syntax
+dylib changed. Cost +0.03% instructions, +0.18% footprint. Mutations:
+10 of 10 killed. Enforcing suite: 2,736 tests.
+
+**OPEN.** `Mode.sign(_ d: Double)` still reads `return ?` at -O (a
+compare chain through `fcmp`), a method with a String or struct formal
+is not seeded this way, and a payload enum's `self` is not placed.
+
+## 2026-12-04: a call places a one-word payload enum argument
+
+**FIXED** (8b3a460f). A call to a function taking a one-word payload
+enum placed none of its arguments: `exprThen(e, 7)` over an `indirect
+enum Expr` read `WordEnum.exprThen(?, ?)`, the enum unplaced and the
+Int after it lost with it (fixture wordenum.swift, -Onone and -O).
+0871885a proved such an enum one integer register at a function's
+entry; the call layout now places it the same way, so the callers read
+`exprThen(arg0, 7)`, `chainThen(arg0, (arg1 + 1))` and, for the null
+word of `.end`, `chainThen(0, 4)`. A resilient enum and one the index
+does not hold stay unplaced.
+
+Measured with `Tools/blast-radius.sh <28c48728> <new> <out> --real
+--perf`: structured and pseudo 2 files and 12 lines each, listing 2 and
+18, JSON 2 and 54, all of them the fixture's three callers. No other
+fixture and no swift-syntax dylib calls such a function with a proven
+layout. Cost -0.00% instructions. Mutations: 3 of 3 killed. Enforcing
+suite: 2,734 tests.
+
+**OPEN.** A one-word payload enum constant other than the null word
+prints as its raw word, and a payload enum result is still `return ?`.
+
+## 2026-12-04: a returned choice of enum cases names them
+
+**FIXED** (28c48728). A function returning one of two no-payload
+enum cases printed their tags: `flag ? .east : .west` of `Heading: Int
+{ north = 1, east = 2, south = 4, west = 8 }` read `return (!arg0 ? 3 :
+1)`, the tags of `.west` and `.east`, which read as raw values of no
+case (sweep s08-1; fixture enumargs.swift, -Onone and -O). A returned
+select whose result type is a no-payload enum now names each arm that
+is a tag in range, through nested selects: `return (!arg0 ?
+EnumArgs.Heading.west : EnumArgs.Heading.east)`. An arm that is not a
+constant keeps its value, and a select with no nameable arm is left
+alone.
+
+Measured with `Tools/blast-radius.sh <e2d9ba6b> <new> <out> --real
+--perf`: structured, pseudo and listing 4 files and 16 lines each, JSON
+4 and 32. The fixture's three functions, and in libEnumFam `mkE2`'s
+`return ((arg0 & 2) != 0)` to `(((arg0 & 2) != 0) ? EnumFam.E2.hi :
+EnumFam.E2.lo)` and `mkE3`'s `? 0 : (… ? 1 : 2)` to `E3.x`, `E3.y` and
+`E3.z`, each matching its source. Cost -0.02% instructions. Mutations:
+4 of 4 killed. Enforcing suite: 2,732 tests.
+
+**OPEN** (the rest of s08-1). A tag stored to a field and an ordered
+compare of tags still print numbers.
+
+## 2026-12-04: an enum constant passed to a call is named by its case
+
+**FIXED** (e2d9ba6b). A no-payload enum constant in a call printed
+as a number: `use(.south)` of `Heading: Int { north = 1, east = 2,
+south = 4, west = 8 }` read `use(2)`. The register holds the case's
+tag, its declaration index, so the number reads as the raw value of
+another case, `.east` (sweep s08-1; fixture enumargs.swift, -Onone and
+-O). A laid-out argument slot of a no-payload enum type now names a tag
+in range: `use(EnumArgs.Heading.south)`. A tag out of range, a payload
+enum and an enum whose name two types share stay numbers.
+
+Measured with `Tools/blast-radius.sh <1f11f616> <new> <out> --real
+--perf`: structured and pseudo 3 files and 18 lines each, listing 4 and
+24, JSON 4 and 66. The fixture's four calls at both levels,
+`__derived_enum_equals(arg1, 1)` to `(arg1, DroppedArgs.Mode.second)`
+in libDroppedArgs.Onone, and in the listing of libReconstruction
+`args(arg0, 0)` to `args(arg0, Reconstruction.Direction.north)`. Cost
+−0.07% instructions. Mutations: 1 of 1 killed. Enforcing suite: 2,731
+tests.
+
+## 2026-12-04: a switch on a 32-bit subject finds its table
+
+**FIXED** (1f11f616). No jump table on an `int` subject was
+recovered on arm64: `switch (x)` over `int x` rendered `/* unresolved
+indirect branch */ indirect_jump(?)` and every case body was lost (sweep
+s16-3; fixture wordswitch.c, -O1). clang bounds the subject with `cmp
+w0, #9; b.hi default` and then indexes the table by `mov w8, w0`, a
+copy. The recovery wanted the guard to compare the index register
+itself, found the copy as the index's definition, took it for the
+arm64e clamp and declined.
+
+A 32-bit `mov wI, wS` writes all of xI with wS zero-extended, so the
+index is the word the guard bounded. The recovery now follows that
+copy to wS when nothing in the block writes wS before it, and takes the
+guard on wS at either width. Declined still: a 64-bit copy of a word
+guard, a copy of another register, a write to wS or a call between the
+guard and the copy, and a `subs` that replaces wS.
+
+Measured with `Tools/blast-radius.sh <caf1fb43> <new> <out> --real
+--perf`: only the new fixture changes (structured 104 lines, pseudo 6,
+listing 8, JSON 38): `pickWord` and `pickChar` gain their ten cases.
+The sweep's `_jt` renders all ten bodies, each matching its source. The
+arm64e form, which clamps the copy, was already recovered. Cost −0.01%
+instructions. Mutations: 8 of 8 killed. Enforcing suite: 2,730 tests.
+
+**OPEN.** The switch subject prints `?`, and a case that only sets the
+arguments of a call after the switch prints `break` with the call's
+arguments unknown (JOIN3).
+
+## 2026-12-04: a literal spells out the scalars a reader cannot see
+
+**FIXED** (338e6d6f). A rendered literal printed every scalar past
+ASCII as it was, the invisible ones included: `take("a\u{200B}b")`
+rendered as a literal that reads `"ab"`, `"\u{FEFF}x"` as `"x"`, a
+no-break space as a space, and a right-to-left override (U+202E)
+reordered the rest of the rendered line, the code after the literal
+with it (sweep s09-2; fixture literal_escapes.swift, -O and -Onone).
+`escapedLiteralText` escaped only C0, DEL, U+2028 and U+2029.
+
+It now writes `\u{…}` for every scalar in a fixed table: the C1
+controls, the spaces other than U+0020, the zero-width and joining
+characters, the direction marks, embeddings, overrides and isolates,
+the fillers and the tag characters. The table is written out, not read
+from the host's Unicode data, so every host escapes the same scalars.
+A combining mark and a variation selector are left: they change the
+character before them.
+
+Measured with `Tools/blast-radius.sh <0871885a> <new> <out> --real
+--perf`: structured and pseudo 4 files and 26 lines each, listing 4 and
+36, JSON 4 and 98. Eleven literals of the fixture, and one of the
+toolchain: libSwiftParserDiagnostics compares against a no-break space,
+which printed `" "` and now prints `"\u{a0}"`. Cost −0.01%
+instructions. Mutations: 5 of 5 killed. Enforcing suite: 2,727 tests.
+
+**FIXED** (caf1fb43). At -Onone a literal that begins with a
+byte order mark lost it: `"\u{FEFF}x"` rendered `String.init("x", 4,
+0)`, one character for a count of four. The bytes were decoded by
+Foundation, which drops a leading mark; the standard library's
+validating decoder keeps every scalar. Blast radius against 338e6d6f:
+that one line in each view. Mutations: 1 of 1 killed. Enforcing suite:
+2,728 tests.
+
+## 2026-12-04: a one-word payload enum formal is one integer register
+
+**FIXED** (0871885a). A function taking a payload enum had no entry
+convention at all, so its whole body read from raw registers:
+`eval(_ e: Expr)` over an `indirect enum` printed `if (w8 != 0) { if (w8
+== 0) {` at -Onone, two conditions that read as a contradiction because
+`w8` is reloaded and decremented between them (sweep s08-2), and
+`exprThen(_ e: Expr, _ k: Int)` printed `return ?` at every level (the
+enum part of s08-5; fixture wordenum.swift, -Onone and -O).
+
+A payload enum lowers to its payload area and then any extra tag bits.
+One whose size is a word and that has a payload of a whole word (an
+`indirect` case's box, or one word-sized scalar) has no extra tag bits:
+it is one i64 in one integer register, and that word is the parameter.
+`EnumCaseIndex` now proves that from the field records and the layout
+calculator's size, and the entry seeds it. The bodies read `if
+(((arg0 >>ᵁ 62) & 3) != 0) { if (((arg0 >>ᵁ 62) & 3) == 1) {` and
+`return ((arg0 == 0) ? (3 * arg1) : (arg1 - 2))`. Still unseeded, as
+they must be: `Wide { signed(Int); unsigned(UInt) }` (a ninth tag byte,
+two registers), `Lone { only(Double) }` (lowers as its payload, d0), a
+resilient enum and a generic one.
+
+Measured with `Tools/blast-radius.sh <bc9316f1> <new> <out> --real
+--perf`: structured 3 files and 16 lines, pseudo 2 and 12, listing 3
+and 24, JSON 3 and 36. Six returns in the new fixture, and `wtTree` in
+libEnumFam.Onone, the same nest as `eval`, now `!= 0` then `== 1` on the
+tag (leaf is 0, node 1). Cost +0.03% instructions, +0.30% footprint.
+Mutations: 10 of 10 killed. Enforcing suite: 2,725 tests.
+
+**OPEN.**
+- A payload enum result is not rendered (`mkTree` reads `return ?`), and
+  a payload loaded from a case's box is not named (`wtTree(?)`).
+- A no-payload enum's value still prints as its tag outside a call's
+  arguments (s08-1; the arguments are fixed in the entry above).
+
+## 2026-12-04: the printed-name bridge keeps two strings a name
+
+**FIXED** (bc9316f1). The bridge that maps a printed name to its
+mangled names added about 20% to the peak footprint of the two
+whole-image views of libSwiftSyntax (the OPEN item of the entry below).
+A heap snapshot at 30 s of `disasm --structured` showed why: each
+dictionary slot held a whole signature inline (9.0 MB of slots), each
+name its own array of mangled names (2.3 MB), and the signature cache a
+second copy of every signature (1.8 MB). A slot is now the printed name
+and one mangled name stored inline, a second name promotes it to a
+sorted array, and a signature lives once, behind one reference in the
+cache. The same snapshot reads 4.7 MB of slots and 2.4 MB of cache.
+
+Measured on libSwiftSyntax, release builds of c088c63e and this commit
+alternated for three rounds, medians of `/usr/bin/time -l`:
+
+| View | Footprint before | After | Instructions |
+|---|---|---|---|
+| `disasm --structured` | 227 MB | 219 MB | +0.1% |
+| `xrefs --unreferenced` | 228.5 MB | 209.1 MB | +0.1% |
+
+The outputs are identical (`cmp`). The build before the bridge existed
+measured 217 MB on the structured view, so that view is back within
+noise of it. The instructions are the signature lookups that now go
+through the cache. Mutations: 3 of 3 killed. Enforcing suite: 2,721
+tests.
+
+**OPEN.** The bridge's memory on a large app is still unmeasured.
+
+## 2026-12-04: a parenthesised metadata value is not an argument list
+
+**FIXED** (c088c63e). The flat and structured views printed `()` for
+any parenthesised expression made of one metadata reference:
+`swift_dynamicCast(local_40, local_30, (), 0x4068, 6)` for the source
+type of a cast from `Any`, `mem64[x23] = ()` for the type word of an
+existential being filled, and `return (() & -2)` (sweep s12-1; fixture
+anymeta.swift, -O). The listing and JSON were right. `strippingNestedPlumbing`
+drops trailing metadata from every parenthesised group, and took
+`(type metadata for Any + 8)` for an argument list of one. It now drops
+them only from a group that follows a callee.
+
+Measured with `Tools/blast-radius.sh <3ecb315d> <new> <out> --real
+--perf`: structured 14 files and 28 lines, pseudo 26 files and 98
+lines, listing and JSON none. Every line replaces `()` with the operand:
+20 existential type-word stores, 13 `swift_task_create` result types
+(`(type metadata for () + 8)`), 7 cast source types, 3 returns. Cost
++0.02% instructions. Mutations: 3 of 3 killed. Enforcing suite: 2,721
+tests.
+
+**OPEN.** The cast's target stays a raw address when it is a type of
+this module (`0x4068` is `type metadata for AnyMeta.Col`, s12-4), so the
+call is not yet rendered `as?`.
+
+## 2026-12-04: signature facts come from the mangled tree
+
+**FIXED** (c096f68d…4636552e, 22 commits):
+
+- **Signature facts are read from the demangler's node tree**, not the
+  printed name, whenever the name came from `Disassembler.demangle`
+  (840371ba, d8e7219b, af845ff2, 55a2ac4a, 6c0e5851, f8e027cd). The text
+  parse stays the fallback for names the analysis builds itself.
+  `SwiftEntitySignature` (EntitySignature.swift) reads a `.global` node;
+  a process-wide bridge maps each printed name to its mangled names and
+  declines a name whose mangled names disagree. Fixed by it:
+  - Throwing and async final-class methods seed `self`:
+    `Account.withdraw` reads `self.balance` where it wrote `mem64[x20 +
+    0x10]` (sweep s10-2).
+  - Getters are decided by kind and formals (s01-1).
+  - A closure's result is its own, not its enclosing function's (s07-1).
+  - A local class's deallocator no longer claims a result.
+  - A tail call to a subscript getter, operator, extension member,
+    witness or concrete-result specialization renders `return` (TAILRET,
+    six sweeps).
+- **Call layouts and result claims** from the 2026-12-03 sweeps
+  (c096f68d…4edd1823):
+  - A closure that returns through x8 claims no x0 result.
+  - A subscript setter takes its new value first and returns nothing.
+  - A struct subscript getter's self comes after its indices.
+  - A store of a register a hidden runtime call last wrote renders `?`.
+    This was every lazy witness table accessor's `mem64[cache] = x0`.
+  - `_Concurrency`'s frozen types are found under `Swift.`.
+  - A resilient system getter takes self in x20 alone: `Date.
+    timeIntervalSince1970.getter(self: ?)`, not `(arg0)`.
+  - A constrained extension's member takes its declared formals.
+  - An unnamed indirect call lists nothing from its branch register on,
+    and drops a register still holding its own entry value that nothing
+    wrote.
+  - A metatype vtable call from an instance method is `type(of:
+    self).init(…)`.
+- **Integration fixes found verifying the stack** (393c88f0, 217a59a9,
+  72976c08):
+  - A declared one-register result survives a body's x8 read, except for
+    closures.
+  - An entry value the caller reloads before an indirect call stays
+    listed.
+  - In a class method the metatype is `self`, not `type(of: self)`.
+  Each was a suite failure the hand-backs had not run.
+- **Speed** (4636552e): the SDK metadata accessor table, first read by
+  1f5a5160, is parsed by scanning bytes. Before, about 600M instructions
+  were paid once per process: libCFA.Osize went from 2.16G to 2.82G.
+
+Measured with `Tools/blast-radius.sh <f42903f> <new> <out> --real
+--perf`: 326 files and 5,961 structured lines, most of them in the
+toolchain's swift-syntax dylibs:
+
+| Lines | Change |
+|---|---|
+| 1,523 | `= x0` to `= ?` after a hidden `swift_getWitnessTable`, `swift_getTypeByMangledNameInContext2` or `swift_task_alloc` (9eac4af9) |
+| 473 | Unnamed indirect calls: the branch register on dropped, untouched entry registers declined (71aea9ad, 91652c06) |
+| 97 | Tail calls gain `return` (f8e027cd) |
+| 67 | Returns that changed (closures, subscript accessors, local types) |
+| Remainder | Register renumbering behind newly bound call results; `hash(into:)(arg0, ?, ?)` to `(arg0)` for a constrained extension's member (950d36e6) |
+
+Cost over 4,428 renders: instructions −6.1% in total. Footprint is +1.0%
+in total, but +20–22% on libSwiftSyntax (`structured` and `xrefs`), for
+the bridge. Both are within budget. Mutations: 63 of 64 killed across the
+agents' three tables and the integration fixes; the survivor was removed
+as redundant. Enforcing suite: 2,719 tests.
+
+**OPEN.**
+- Default argument generators take their function's signature from the
+  text (35 fixture symbols).
+- 117 host-dylib operator and closure-propagated specialization names
+  have neither a text nor a tree result.
+- Tail calls to closures and forwarders render no `return`.
+- The bridge's memory on a large app is unmeasured.
+- An unnamed indirect call's untouched-register test does not follow
+  paths: a register written on any earlier path counts as written.
+
+## 2026-12-03: a call shows the arguments its callee's body reads
+
+**FIXED** (716eb97, bd2049f, 4f0b328):
+
+- **A positional call could show fewer arguments than its callee's body
+  reads** (716eb97), because unknown trailing values are dropped.
+  `_consumeAndCreateNew()` took its buffer self in x0 and rendered with
+  no receiver (an ARC sweep probe; fixture bufferreceiver.swift). Such a
+  list is padded with `?` up to the body's proven reads, except for
+  extension members and witnesses, whose metadata and tables follow the
+  formals.
+- **A function signature specialization that only re-owns its result**
+  (`Return = Owned To Guaranteed`, `Tf4n_g`) **had an unknown layout**
+  (bd2049f): a call to `keep`'s lone-`ret` clone rendered `keep()`, and
+  `getNext`'s clone had no entry seeds. It now follows its printed
+  signature: `keep(sub_c2c, arg0)`. Fixture reownresult.swift.
+- **Such a specialization names its class formal's fields** (4f0b328):
+  `return arg0.next` where it rendered `return ?`.
+
+Measured with `Tools/blast-radius.sh <655e069> <new> <out> --real
+--perf`: 24 files and 184 structured lines, almost all calls gaining `?`
+for registers the callee reads: `_consumeAndCreateNew(?)`, reabstraction
+thunk helpers `(?, ?, ?)`, merged `take_S1(?, ?, ?)`, String
+`dropFirst(1, ?, ?)`, `LRUCache.subscript.setter(self: ?, ?, ?)`; plus
+TailRetain's specialization returns, OrderedReceiver's `held(arg0, 9,
+r8, 1)` and `return arg0.next`. TypedSelectForward's merged `pick` now
+shows the resilient error buffer it reads (see the tests commit). Cost
+over 4,396 renders: instructions +0.24%, footprint +0.07%; the largest
+input moves are libEnumFam.O +3.8% and libF6Classes.O +4.2%, within the
+10% budget. Mutation table: 6 of 6 killed. Enforcing suite: 2,681 tests,
+one failure fixed by that tests commit.
+
+**OPEN.** A direct call to a function whose resilient typed error buffer
+it reads in x1 is laid out from its signature without that register.
+An identical-code-folded body that is a lone `ret` still reads as taking
+nothing (two attempts reverted: 214 and 34 files of collateral). A field
+read through `swift_unownedRetainStrong` or `swift_weakLoadStrong`
+needs chained field reads through an argument field.
+
+
+## 2026-12-03: a slot a resume funclet stores reaches the funclets after it
+
+**FIXED** (b245fc9, 442b2e9, 1721431; 65f2023 tightens tests):
+
+- **A fixed-arity runtime call kept no context slot** (b245fc9). The
+  tracer dropped every slot at `bl swift_task_dealloc` because x20 held
+  the context, testing the call-site snapshot (always x0-x7 and x20).
+  It now tests the registers the call is handed, minus those the
+  callee's body is proved not to read. The ResumeParent word now survives
+  the dealloc, so four funclets whose `br` was an unresolved indirect
+  branch read `return ?` (libAsyncCalls, libAsyncSum,
+  libAwaitedIndirectBuffer.opt twice).
+- **A slot a resume funclet stores is carried into the funclets entered
+  only from its suspension** (442b2e9). A second walk over the chain
+  seeds each resume with a unique predecessor from the slots that
+  predecessor holds at the suspension into it, under the same escape,
+  transfer and portability tests; a resume entered from two sites takes
+  only the entry's proven slots. libAwaitLeafSlot `carry` reads `return
+  (awaited1 + 1)`, and natively carry(7) is 22 and carry(19) is 58.
+- **An awaited leaf whose ResumeParent load is interleaved with its
+  result is a leaf** (1721431): `ldr x1, [x22, #8]; add x0, x0, #1; br
+  x1`, the shape the compiler emits, was declined by c7903f8's adjacency
+  rule.
+- **Declined slots must render exactly unknown** (65f2023): the negative
+  controls no longer accept another invented constant.
+
+Measured with `Tools/blast-radius.sh <3273f2f> <new> <out> --real
+--perf`: 6 files and 20 structured lines. twoAwaits (libAsyncFns.opt and
+its stripped copy) reads `return (awaited1 + awaited2)`, onMainAwait and
+carry read `return (awaited1 + 1)`, viaInc `return (awaited1 << 1)`, and
+the four unresolved branches read `return ?`. Cost over 4,388 renders:
+instructions +0.04%, footprint +0.15%. Mutation table: 12 of 12 killed.
+Enforcing suite: 2,675 tests passed.
+
+**OPEN.** The entry funclet's formals are unseeded where the entry has
+no executor hop, so `carry` still renders `leafVal(?)` and hopFirst and
+pair `return ?`.
+
+
+## 2026-12-03: loops say what happens after them and where they leave
+
+**FIXED** (eb1a313, b9e75c2, 14d7e0a; 86b76a4 is a refactor):
+
+- **A leaf whose result the tracer lost printed an empty lap** (eb1a313).
+  CFA.s164_loop_repeat read `do { } while (x9 != x8)`: the enrichment
+  returned early for a function with no calls and no known exit before
+  it noted the lap updates. Fixture lapleaf.swift.
+- **A value read after a straight-line loop was unknown** (b9e75c2), so
+  `sumAll` ended `return ?`. At the loop's way out, when only the
+  closing branch enters it, a register the lap carries is named for
+  itself (`return x0`), through blocks only that path enters; a value
+  naming a register is forgotten once the register stops holding it.
+  Exits joined from elsewhere and scratch registers decline. Fixture
+  lapexit.s.
+- **A straight-line loop that can leave early printed an empty body**
+  (14d7e0a). The lap is cut at each way out, and each piece says what it
+  updates before the test that ends it, in terms of the registers at its
+  own start. A lap that stores, calls or carries a vector register claims
+  nothing. It corrects Reconstruction.doubleUntil, whose rotated header
+  test had dropped the lap's shift. Fixture lapearly.s.
+
+**NOT A DEFECT.** The structured view folds Swift's `adds; b.vs trap`
+everywhere on purpose (ef8a939), in loops and out; the pseudo view keeps
+`trap()`. `+` is the only add spelling, for checked and wrapping adds
+alike, so no render claims wrapping arithmetic.
+
+Measured with `Tools/blast-radius.sh <6490681> <new> <out> --real
+--perf`: 34 files and 768 structured lines. 312 are libSwiftParserDiagnostics
+(and its stripped copy), mostly 62 early-exit search loops reading
+`x12 = ?` then `x8 = (x8 - 1); x11 = (x11 + 16)` (checked against
+0x1c83c: a 32-bit load the printer does not trace, then the advance);
+100 are libSwiftCompilerPluginMessageHandling and 36 libSwiftOperators,
+the same shapes; the fixtures and oracles carry the rest (lapearly,
+CFA, Reconstruction, LoopRegs, the x8-entry and Go oracles). Cost over
+4,388 renders: instructions +0.02%, footprint -0.26%. Mutation table: 20
+of 20 killed. Enforcing suite: 2,667 tests passed.
+
+**OPEN.** A loop whose counter the induction pass names (`mix`) omits
+its other registers. A rotated header drops register work for a loop
+that gets no updates. The way out of a segmented lap is not named after
+it (countBelow's `return ?`).
+
+
+## 2026-12-03: five renders the re-score found worse are restored
+
+**FIXED** (ed908bf, 6700021, 8b79729, 969f5a0, f7bc540). The re-score
+at c7903f8 found renders that lost detail since c2d82b6. Each is fixed
+in its own commit:
+
+- **A call whose result fed only a declined condition was dropped**
+  (ed908bf). Resolving the compare inlined the call into the condition
+  and marked it consumed, and the compare then declined, so the call was
+  shown nowhere. frames2.c's big_args under UBSan lost `use(a)` once
+  afd1597 stopped binding its result through the handler's arguments. A
+  call now counts as consumed only when the condition text shows it.
+  condconsume.s reduces the shape.
+- **A run-time sized stack buffer left in x0 lost its unproven-result
+  comment** (6700021): `isCallFreeValue` did not list the
+  `.stackBuffer` value 6e2ef73 introduced. f2 vla reads `return // x0 =
+  buffer0` again.
+- **compiler-rt's 128-bit division helpers read `(…)`** (8b79729) after
+  afd1597 stopped trusting reserved names. `__divti3`, `__udivti3`,
+  `__modti3` and `__umodti3` take two doublewords in the arity table;
+  divFull reads `__divti3(arg1, arg0, arg2, (arg2 >>ˢ 63))` again.
+- **A generic value bound to a superclass is returned in x0** (969f5a0)
+  where the class index proves the bound a class by qualified name.
+  packs `sup` reads `return swift_retain(arg0)` like its twin `obj`. A
+  class-only protocol bound still declines.
+- **The first constant store of an async frame variable is shown**
+  (f7bc540) when a funclet of the same chain updates that slot:
+  sumStream reads `mem64[x22 + 0x40] = 0` before `t += v`.
+
+Measured with `Tools/blast-radius.sh <e2b7a55> <new> <out> --real
+--perf`: 38 files and 103 structured lines, 9 files and 23 pseudo lines.
+Most are calls restored before a condition that does not show them,
+such as `NarrowIntegerReturn.narrow(?)` in the narrow-integer oracle
+mains and `AsyncIsolation.sync(?, ?)`; none is printed twice. The rest
+are the divisions, the frame initialisations, the vla comment and the
+superclass returns. Cost over 4,376 renders: instructions -0.02%,
+footprint +0.32%. Mutation table: 15 of 15 killed. Enforcing suite:
+2,663 tests passed.
+
+**OPEN.** sumStream's last funclet still reads `return ?` with an
+unresolved indirect call. A class-only protocol bound declines. The
+-Onone form of the frame initialisation is not shown.
+
+
+## 2026-12-03: a loop update says when its test is unsigned
+
+**FIXED** (this commit). The per-lap register updates printed each
+operator with its plain symbol, which spells an unsigned compare like a
+signed one and both divisions alike. The re-score caught coll3.mod3 at
+-O: `mul x13, x9, x11; cmp x13, x12; cinc x8, x8, lo` read `x8 = (((x9 *
+0xaaaaaaaaaaaaaaab) < 0x5555555555555556) ? (x8 + 1) : x8)`. Read as
+signed, the product for 1 is negative and 1 counts as a multiple of 3.
+
+An unsigned compare in an update now reads `<ᵁ`, `<=ᵁ`, `>ᵁ` or `>=ᵁ`,
+as everywhere else. A division or remainder, whose spelling does not say
+which it is, is not shown: that register's update reads `x5 = ?`.
+loopregs.s gains `lr_below` (`cmp; cinc lo`) and `lr_quot` (`udiv`).
+
+Measured with `Tools/blast-radius.sh <d812a50> <new> <out> --real
+--perf`: 3 files, 6 lines in the structured and pseudo views. Besides
+the two new fixture cases, `CFA.s166_loop_gcd` at -O and -Osize gains
+`x8 = x10; x10 = ?`. Its remainder update read the old x8 while x8's read
+the old x10, a cycle like a swap, so nothing was printed; with the
+remainder not shown, `x10 = ?` reads nothing and the order exists. Cost
+over 4,360 renders: instructions +0.01%, footprint +0.19%.
+
+## 2026-12-03: the Ghidra comparison re-scored at c7903f8
+
+**MEASURED.** Same pinned corpus (173 dylibs, all matching the
+manifest), swiftdc's columns only, for the 431 scored rows whose render
+changed since c2d82b6; 253 changed score, 252 up and 1 down. Body
+correct 895 to 921 of 2,601, body wrong 448 to 245 (17% to 9%),
+interface wrong 256 to 85 (10% to 3%). On the six Swift areas the body
+is correct on 320 of 1,077 (was 300) and wrong on 109 (was 126).
+Tables: `Tools/ghidra-compare/scores/2026-12-03/`; write-up:
+[research/ghidra-comparison-2026-11-13.md](research/ghidra-comparison-2026-11-13.md#re-score-at-c7903f8-2026-12-03).
+Recompute with `Tools/ghidra-compare/tally.py
+Tools/ghidra-compare/scores/2026-12-03`.
+
+Most of the gain is wrong claims becoming declines: signatureless C
+functions end in `return // x0 = ?` where they ended in a bare
+`return`, and sanitizer hooks show `(…)` where arguments were dropped or
+invented.
+
+The re-score found these, each checked against the disassembly:
+
+- **FIXED (soundness) in the next commit.** coll3.mod3 at -O: the per-lap update
+  printed `cmp x13, x12; cinc x8, x8, lo` as `(… < 0x5555555555555556) ?
+  …`, a signed test for an unsigned one. The loop-update printer used
+  the operator's plain symbol.
+- **OPEN (completeness).** big_args at f2_ubsan drops `use(a)` (`mov x0,
+  x21; bl _use; adds x1, x0, x20`); c2d82b6 showed `let r0 = use(?, …)`.
+- **OPEN (completeness).** vla at f2 -O2, -Os, bti, omit, cov and nosp
+  lost `return // x0 = (local_20 - (((arg0 << 3) + 15) & -16))`, which
+  was true (`sub x0, x9, x8; mov sp, x0; bl _sink`, and the in-image
+  sink leaves x0).
+- **OPEN (completeness).** divFull at -O and -Osize: `__divti3`'s
+  arguments went from the right `(arg1, arg0, arg2, arg2 >> 63)` to
+  `(…)`.
+- **OPEN (completeness).** sumStream at -O renders `t += v` as a frame
+  store, but not `t = 0` (`str xzr, [x22, #0x40]`).
+- **OPEN (completeness).** sup at g2 -O and evo has no `return` on its
+  `b swift_retain` tail call, where its twin obj now returns it.
+
+
+## 2026-12-03: a write inside the function's own context does not reach its child's
+
+**FIXED** (this commit). A resume funclet that wrote its own context
+while a register still held the child's context declined the whole
+chain: own+24 might be child+0, since offsets from two contexts say
+nothing about where the allocations lie. At -O, carry's first resume
+funclet in awaitleafslot.swift stores the awaited result with `str x0,
+[x20, #0x18]` before it reloads x22 from the child's Parent word, and
+that was the last escape decline in the fixture.
+
+The function's async function pointer record gives the size of its
+context, and every caller allocates exactly that size: carry's entry
+loads leafVal's with `ldr w0, [x8, #0x864]` and passes it to
+`swift_task_alloc`. A write that lies inside that size stays inside the
+function's own allocation, and two live allocations do not overlap, so
+it reaches neither the child's block nor its Parent word. Only records a
+`…Tu` symbol names count, and a function that two records give
+different sizes has none. Both the chain pass and the main pass use the
+bound for a resume funclet.
+
+async_leaf_await.s holds the cases. With a 32-byte record, a write to
+slot 24 lets the resume render `observe(7)`. A write to slot 32, a
+write 16 bytes before the context, a function with no record, and one
+with records of 32 and 48 bytes all still render `observe(?)`.
+
+Measured with `Tools/blast-radius.sh <c7903f8> <new> <out> --real
+--perf`: 1 file and 3 lines in the structured and pseudo views, the
+fixture's `within`, which read `observe(?)` and an unresolved indirect
+branch and now reads `return AsyncLeafAwait.observe(7)`. Cost over
+4,360 renders: instructions -0.03%, footprint -0.29%.
+awaitleafslot.swift drops from 1 decline to none with no
+render change: carry's result is stored in a later funclet, which the
+chain pass does not carry.
+
+**OPEN.** A value stored in a later funclet of the chain is still
+declined by design, so carry still reads `return ?`.
+
+## 2026-12-03: an await of a leaf async function keeps the caller's slots
+
+**FIXED** (this commit). Any await of another async function declined
+every context slot of the caller's chain as an unproved transfer, and
+three stores in the chain itself declined it again. At -O,
+awaitleafslot.swift's four chains, each awaiting a leaf, recorded 22
+escape declines between them: the child header store (`stp x22, x8,
+[x0]`) read as storing the context pointer, the resume funclet's update
+of the async frame record (`stur x8, [x29, #-8]`) did too.
+
+An await no longer declines the chain when the callee is a leaf of the
+image. A leaf is one funclet that never suspends, makes no call and
+branches only inside itself, except to return through `ldr xN, [x22,
+#8]; br xN`. It reads x22 only as a base, loads its own context from
+offset 8 and stores to it from offset 16, so it never reads the Parent
+word that leads to the caller's context. It writes no other memory but
+its own stack, and runs no `dc` or `sys` instruction.
+
+- The stores that fill in a leaf child's header through the unchanged
+  result of `swift_task_alloc` are no escape. A store of the context
+  pointer anywhere in that block still declines the chain in the tracer.
+  A store into the fresh block at or past its start does not clear the
+  caller's known slots. A store below it still does: the task allocator
+  hands out blocks like a stack, so the word below may be the caller's
+  own context.
+- Every 64-bit store to the frame record's context word through x29,
+  after the save and before x29 is next written, is no escape.
+- The chain pass names its calls as the main pass does, so it can see
+  `swift_task_alloc` and the arity of `swift_task_dealloc`.
+
+async_leaf_await.s holds the controls. A child handed the address of
+the caller's slot 16 stores 11 through it, and one zeroes it with `dc
+zva`: both resumes still render `observe(?)`, as do a caller that stores
+16 bytes below the fresh block and one that stores its context pointer
+past the child's header. A child that spills to its own stack and
+writes its own slot 16 lets the resume render `observe(7)`, the value
+the native run returns, and so does a caller that stores into the
+child's slot 16 before the await. async_child_seed.s's
+`disjoint` now renders `observe(7)` for the same reason, which its
+native run confirms, and `followed`, whose child writes through its
+Parent word, still renders `observe(?)`.
+
+Measured with `Tools/blast-radius.sh <89c2f37> <new> <out> --real
+--perf`: 2 files and 6 lines in the structured and pseudo views, 12
+in the listing: `disjoint`, `stacked` and `inside` read `observe(7)`
+where they read `observe(?)`. awaitleafslot.swift drops from 22
+declines to 1 with no render change. Cost over 4,360 renders:
+instructions +0.12%, footprint -0.76%.
+
+**OPEN.** The decline left in awaitleafslot.swift is carry's first
+resume funclet, which keeps the context in x20 (`ldr x20, [x22]; str
+x0, [x20, #0x18]`) and is not read as writing a slot. A value stored in
+a later funclet is still declined by design. The compiled reproducers
+gain no rendered value yet: their results are formals of an entry with
+no executor hop, which nothing seeds.
+
+## 2026-12-03: a straight-line loop says what its registers become
+
+**FIXED** (this commit). Only loads, stores and calls became statements,
+so a loop that keeps its state in registers printed an empty body. `for
+x in a { s += x }` at -O (loopbody.swift's `sumAll`) read `while (true)
+{ if (x9 != 0) { continue } else { break } }` and `return ?`. Three
+review agents reported it, and one counted 176 empty loop bodies across
+its corpus and the fixtures.
+
+A loop whose body is one straight line of blocks, with any other way
+out being a trap, now prints at its closing branch what each register
+it carries becomes, in terms of the registers at the top of the lap:
+
+    x0 = (x0 + mem64[x8]); x8 = (x8 + 8); x9 = (x9 - 1)
+
+A register is carried when the lap reads it before writing it. Each is
+seeded with a placeholder, the lap is traced once, and the register's
+value at the closing branch is printed. A load through a placeholder is
+the word there, and a post-indexed access advances it. The updates are
+ordered so that each register is read before it is assigned.
+
+- An update that does not render still says the register changes:
+  `x5 = ?`. A carried floating or vector register says so too, named
+  for its widest access (`d0 = ?`, `q0 = ?`), so a vectorised sum no
+  longer reads as a loop that sums nothing.
+- Nothing is claimed for a lap that stores or calls (a statement printed
+  in the body would name a register at its own point in the lap), that
+  has an exit other than a trap, or whose updates have no such order (a
+  swap). A loop whose counter the induction pass names is left to it.
+- Swift's checked add renders as `+`, as it does elsewhere: the overflow
+  trap is a second way out of the lap and is not shown.
+
+loopregs.s holds the accepted shapes and the declined ones.
+
+Measured with `Tools/blast-radius.sh <7a7495b> <new> <out> --real
+--perf`: 29 files, 69 lines in the structured and pseudo views, every
+one a new update line. They include `CFA.s154_loop_range` (`acc = acc
+&* 37 &+ i` reads `x1 = (x11 + (x1 * 37)); x8 = (x8 - 1); x11 = (x11 +
+1)`), `Reconstruction.sumArray`, unrolled and vectorised loops in
+array literal witnesses, `atoi`, and the Go programs. Cost over 4,352
+renders: instructions +0.07%, footprint +0.20%.
+
+**OPEN.** A loop with a named counter omits its other registers (`mix`
+prints `i += 1` and not its accumulator). A loop that leaves early is
+still empty. The value after the loop stays `return ?`. An unrolled
+update prints unfolded constants (`((((x11 + 1) + 1) + 1) + 1)`).
+
+
+## 2026-12-03: a callee with no formals takes none of its caller's registers
+
+**FIXED** (this commit). A Swift callee of the image whose signature
+lists no formal, and which no other layout placed, was laid out by
+position and took whatever the caller's registers held.
+noformals.swift's `push(_ a: inout [Int], _ v: Int)` calls the
+specialization `Array<Int>._makeUniqueAndReserveCapacityIfNotUnique()`
+with its own two parameters still in x0 and x1, and the call read
+`(self: arg0, arg0, arg1)`. A review agent reported it.
+
+Such a call now shows no arguments where the callee's signature lists
+none and its body reads no argument: no general or floating register,
+nothing from the incoming stack, and no transfer that could hand the
+caller's registers on. It reads `(self: arg0)`.
+
+Measured with `Tools/blast-radius.sh <af35a0e> <new> <out> --real
+--perf`: 1 file, 2 lines in each text view, the new fixture. Cost over
+4,344 renders: instructions -0.01%, footprint -0.16%. Parsing the
+signature before asking the body cost +0.31%, so the body is asked
+first.
+
+
+## 2026-12-03: a pair store that reads its first target is one assignment
+
+**FIXED** (this commit). A pair store writes two words at once, from
+values read before it, and rendered as two assignments in order.
+Where the second value names the first target, the second assignment
+read the new contents. pairswap.swift's `swapF` (`let t = x.a; x.a =
+x.b; x.b = t`) is `ldr x20, [x19, #0x10]; ldr x8, [x19, #0x18]; stp x8,
+x20, [x19, #0x10]`, and read `arg0.a = arg0.b; arg0.b = arg0.a`: both
+fields set to the old b. A review agent reported it.
+
+Such a store renders as one tuple assignment, which reads every value
+first: `(arg0.a, arg0.b) = (arg0.b, arg0.a)`. A pair whose second value
+does not name the first target stays two assignments.
+
+Measured with `Tools/blast-radius.sh <9e1e0a9> <new> <out> --real
+--perf`: 1 file, 2 lines in each text view, the new fixture. Cost over
+4,340 renders: instructions +0.02%, footprint -0.19%.
+
+
+## 2026-12-03: a leaf that wrote its result says so
+
+**FIXED** (this commit). `c899b61` notes `return // x0 = ?` where a
+function with no signature wrote a result register after its last
+call. The note is made by the full enrichment, and a function with no
+call, no field access, no exit value and no register branch takes a
+short path that skips it. A leaf whose value the tracer could not hold
+has none of those: `lr_mix` in leafreturn.s (`a = (a + b) ^ c`, forty
+times unrolled) read `// no statement recovered from 81 instructions`.
+
+Such a function now takes the full pass where it reaches a `ret` with
+x0 or v0 last written by its own instruction on every path.
+
+Measured with `Tools/blast-radius.sh <40e38b7> <new> <out> --real
+--perf`: 163 files and 1,400 lines in the structured view. 702 returns
+gain a note (646 `x0`, 36 `d0`, 20 both), where 537 read `// no
+statement recovered from N instructions` and 137 a bare `return`.
+Twelve stores in two fixtures go from a raw address to its symbol
+(`mem64[x8] = system_error_return_gp_alias_error`): the full pass names
+an address and the short path did not. Cost over 4,336 renders:
+instructions +0.02%, footprint -0.08%.
+
+
+## 2026-12-03: a function's analysis runs on a large stack
+
+**FIXED** (this commit, robustness). The enrichment and its value
+renderer ran on whatever thread asked: a dispatch worker, or a test's
+own thread, each with 512 KB of stack. In a debug build `renderValue`
+takes 22 KB a frame (measured from its prologue) and
+`renderArgumentList` 4.7 KB, and the renderer nests eight levels by
+design. Under `enrichCallArguments` and the test runner's frames that
+left almost nothing: a new case in the renderer overflowed the stack
+and killed the suite twice in two days (SIGBUS, "Thread stack size
+exceeded", 8 `renderValue` frames in the crash report).
+
+`analyzeFunction` now runs on a thread with 64 MB of stack
+(`Parallel.onLargeStack`), as the structurer already did for its own
+recursion. A batch of functions shares one such thread: the parallel
+pass starts one a chunk, and the whole-array pass one in all. Probe
+context is carried over.
+
+A bound on the renderer's live frames was tried first and dropped. It
+never fired on the fixtures or five toolchain libraries at ten frames,
+because the depth was not the cause.
+
+Measured with `Tools/blast-radius.sh <bed0e35> <new> <out> --real
+--perf`: no line changes in any view. Cost over 4,332 renders:
+instructions +0.07%, footprint +0.25%.
+
+
+## 2026-12-03: an awaited callee's error is named at the resume
+
+**FIXED** (this commit). An async callee that throws an untyped error
+resumes its caller with that error in x20, or nil. Nothing named x20
+at the resume, so awaitedpair.swift's `secondOrThrow` (`try await
+throwingPair(x).b ^ 1`) read `if (x20 == 0) { return (awaited1.b ^ 1) }
+else { throw ? }`. This is the second shape of the entry below.
+
+An await-return funclet now seeds x20 as `awaitError` where the awaited
+callee is a direct, named function whose signature is `async throws`
+with no typed error, under the guard that already seeds its result. A
+test of it against zero is a test against nil, and a throw exit whose
+x20 is still that value throws it: `if (error == nil) { … } else {
+throw error }`. A typed callee's x20 is a flag and stays `x20 != 0`
+(`typedSecond`).
+
+Measured with `Tools/blast-radius.sh <4024ef8> <new> <out> --real
+--perf`: 7 files, 22 structured lines. Seven conditions go from a raw
+`x20` test to `error == nil` or `error != nil`, three `throw ?` become
+`throw error`, and one store of x20 to a context reads `= error`. Cost
+over 4,332 renders: instructions +0.02%, footprint 0.00%.
+
+**FIXED in the next commit.** `renderValue` in `enrichCallArguments`
+overflowed a worker thread's stack in a debug build. Twice in two days
+a new case inside it grew its frame enough to crash the suite (SIGBUS,
+"Thread stack size exceeded"). The entry above has the measurement and
+the fix; the first reading here, thirty nested values, was wrong.
+
+
+## 2026-12-03: an async rethrow and the return through one exit are split
+
+**FIXED** (this commit). An async function returns its error in x20.
+Where a rethrow and the success return share one `br` through
+ResumeParent, the exit read `machine_return() /* unresolved Swift
+success/error exit */`, though the tracer held x20 on each path.
+asyncthrow.swift's `checkCancel` (`try Task.checkCancellation(); return
+x`) is `cbz x21, ok; mov x20, x21; b exit; ok: ldr x0, [x22, #0x10];
+mov x20, #0; exit: …; br x1`. A review agent reported it.
+
+The tracer now records x20, x0 and v0 at such a return along each path
+into its block. A path rethrows where its x20 is a call's error and its
+block is entered only by the edge of a test of that error against nil
+on which it is set. Every other path must hold zero in x20, the shared
+block must be an epilogue only, and the function's error must be
+untyped. Then the rethrowing path ends in `throw error`, and the exit
+is a return of the other paths' value. `checkCancel`'s resume funclet
+reads `if (error != nil) { throw error }` and `return arg0`.
+
+asyncexitshapes.s holds the accepted shape and four that stay
+unresolved: a store in the shared block, a path whose x20 is loaded
+from memory, a path that keeps the error but is entered by a comparison
+with one, and a typed throw.
+
+Measured with `Tools/blast-radius.sh <e4cd802> <new> <out> --real
+--perf`: 2 files, 10 structured lines, the two new fixtures. Cost over
+4,332 renders: instructions +0.05%, footprint +0.21%.
+
+**OPEN.** The review's other two shapes are not covered: an x20 that is
+an awaited callee's error at funclet entry (`cbnz x20`), which needs
+that register seeded at an await's resume, and `throw ?` on a raw x20.
+
+
+## 2026-12-03: data shaped like an async function pointer record is not named as one
+
+**FIXED** (this commit). `d53ada2` named any otherwise unnamed address
+constant `async function pointer to <f>` where its two words had the
+record's shape and landed on an async function. Nothing showed that
+the address itself was a record. An outside review named the risk, and
+it reproduced: in asyncrecordshape.s, a C table with its own symbol
+(`_ars_table`) and an unnamed datum that is only stored to memory both
+read `async function pointer to M.f(Swift.Int) async -> Swift.Int`.
+
+The address now has to be shown to be a record. Where a defined symbol
+names it, every symbol there must be a record's: a Swift `…Tu` symbol,
+or `_async_MainTu`, the record of an async `main`. A symbol of anything
+else declines. Where no symbol names it, it is taken for a record only
+as the operation a spawn is handed (argument 3 of `swift_task_create`
+or `swift_asyncLet_begin`). The entry above recorded the missing symbol
+check as open; this closes it.
+
+Measured with `Tools/blast-radius.sh <fe42b0b> <new> <out> --real
+--perf`: 1 file, 4 structured lines, the two wrong names in the new
+fixture going back to `0x480` and `0x488`. The fixture's record symbol
+and its spawn operand keep the name, and every spawn named at `d53ada2`
+still is. Cost over 4,324 renders: instructions -0.01%, footprint
++0.30%.
+
+**OPEN.** In a stripped image, a record stored into a closure context
+and not passed to a spawn in the same function stays a raw address.
+
+
+## 2026-12-03: the fixed receiver audit fails on a failed render or a missing call
+
+**FIXED** (this commit, validation). `Tools/receiver-audit.py` ignored
+swiftdc's exit code and counted an identity whose call was not in the
+render as `untested`, with a success exit. A failed disassembly or a
+dropped call therefore left a row, and the count of 84 rows still
+passed. An outside review of the project's evidence named both holes.
+
+The audit now exits 2 and names the identity (`FAILED render
+libReceiverUse O Two.sum`, `MISSING call …`) in either case. `--self-test`
+runs it clean, with swiftdc made to exit non-zero for one identity, and
+with one rendered call removed while swiftdc exits zero. The clean run
+must observe 42 cases and 42 controls, and each injected run must fail
+with exactly the identity injected. The self-test fails when either
+check is removed from the script. `Tools/integration-gate.sh` runs it,
+and the audit, as a required step with HEAD's release binary.
+
+Counts at `d53ada2` are unchanged: 16 named, 13 `self: ?`, 13 omitted
+of 42 cases; 30 omitted and 12 `self: ?` of 42 controls.
+
+
+## 2026-12-03: the frame record's save of x22 is no alias of the context
+
+**FIXED** (this commit). A funclet that makes a call opens the async
+extended frame record and saves x22 in the word below the frame
+pointer. The escape analysis took any store of the context pointer as
+an alias a callee could write through, and declined every slot of the
+chain (`stored-context-pointer`). asyncga.swift's `callGA` (`await
+gaFunc(x)`, which returns x - 4) crosses such a funclet between two
+executor hops, and its last funclet read `return ?`. A review agent
+counted this reason at 181 sites in its corpus.
+
+`AsyncContextEscapes.frameRecordSave` exempts that one store where the
+funclet tags x29, stores x22 at `[sp, #N]` and sets x29 to `sp + N + 8`
+in the straight line from its entry with sp unchanged in between,
+nothing loads any byte of the slot except back into x22, and after x29
+is set neither it nor sp is read as a value by an instruction that
+writes another register or memory. Any other store of x22 is still an
+alias.
+
+Measured with `Tools/blast-radius.sh <d53ada2> <new> <out> --real
+--perf`: 4 files, 18 structured lines. `callGA` reads `return (arg0 -
+4)`. `fetchOrThrow` in libAsyncFns, stripped and not, reads `if (arg0 <
+0) { … throw ? } else { return arg0 }` where it read `if (bit 0x3f of
+x0 set)` and `return ?`; its source is `if x < 0 { throw … }; return
+x`. `relay` in libNonsendingPrefix.concurrent.opt reads `return
+(NonsendingPrefix.plain(arg1, arg0) + 1)`, its source `plain(b, a) &+
+1`. Cost over 4,320 renders: instructions -0.03%, footprint -0.55%.
+
+**OPEN.** The other two declines of the review's class 3 stand: a store
+through the result of `swift_task_alloc` (a callee context's header),
+and any await of a callee, whose writes are not proven.
+
+
+## 2026-12-03: a spawn names the async function it runs
+
+**FIXED** (this commit). The operation of `Task {}`, `async let` and a
+task group's `addTask` is passed as the address of an async function
+pointer record, and that address printed as a number. `async let v =
+intResult(x)` in awaitresults.swift read `swift_asyncLet_begin(?, 0,
+type metadata for Swift.Int, 0x1950, ?, ?)`, so nothing at the spawn
+said which closure it runs. A review agent reported it.
+
+An address constant with no other name is now named `async function
+pointer to <function>` where it holds a record in read-only data: a
+word-aligned pair of 32-bit words whose second is a context size (at
+least the two-word header, a multiple of sixteen) and whose first, a
+signed offset from the record, lands on a function with exactly one
+name that is async by the funclet index or by its own signature. The
+name matches the linker's (`nm` prints `async function pointer to
+partial apply forwarder for implicit closure #1 …` for 0x1950). A
+target that several symbols share is not named.
+
+Measured with `Tools/blast-radius.sh <02a43f0> <new> <out> --real
+--perf`: 14 files, 34 lines in the structured, pseudo and listing views
+and 94 in JSON, each a raw address replaced by the name: nine
+`swift_task_create` calls, four `swift_asyncLet_begin` calls and four
+stores of a record into a closure context. Cost over 4,316 renders:
+instructions +0.46%, footprint +0.44%, from reading two words at each
+address constant that has no other name.
+
+The lookup first sat inside `renderValue` and overflowed a worker's
+stack in the debug suite: every temporary there enlarges the frame each
+level of a nested value pays for. It is in its own function now.
+
+**OPEN.** Where the record has a symbol (`…Tu`), the symbol is not
+compared with the relative target; the proof rests on the target alone.
+
+
+## 2026-12-03: an async entry that hops to the generic executor seeds its formals
+
+**FIXED** (this commit). An async function's mangled name is the same
+with and without the two isolation words of `nonisolated(nonsending)`
+ahead of its formals, so an async entry seeded no general formal unless
+its body proved the prefix present. Nothing proved it absent.
+asyncplain.swift's `Bank.plain` (`nonisolated func plain(_ x: Int)
+async -> Int { x + 1 }`) stores x to its frame, hops, and returns x + 1
+from its resume funclet, which read `return ?`. A review agent reported
+it as the precondition for most of the async capability's lost values.
+
+An entry whose first branch is the executor hop, with `mov x1, #0` and
+`mov x2, #0` as the last writes of those registers and no call, other
+branch or entered instruction before it, hops to the generic executor.
+That proves the prefix absent: SILGen picks the expected executor once,
+in the prolog (SILGenConcurrency.cpp, `emitExpectedExecutorProlog`),
+loads a nonsending function's from its isolation parameter, and chooses
+the generic one only for a function with no isolation. A specialization
+proves nothing, since a clone can have a nil isolation folded in. The
+main pass and the pass that carries frame slots between funclets both
+use the proof.
+
+An executor hop now lists at most its three words. With formals
+seeded, `long` (nine Int formals) read `swift_task_switch(resume, 0, 0,
+arg3, …, arg7)` in the listing.
+
+Measured with `Tools/blast-radius.sh <9cc9e32> <new> <out> --real
+--perf`: 1 file and 2 lines in the structured and pseudo views
+(`Bank.plain`'s `return (arg0 + 1)`), 2 files in the listing and JSON:
+that fixture, and a hop in libRuntimeArity whose note goes from
+`args(?, r0, ?, r0)` to `args(?, r0)`. Cost over 4,316 renders:
+instructions +0.04%, footprint +0.34%.
+
+**OPEN.** Declaring `swift_task_switch` with arity 3 was tried and
+withdrawn: it split an executor that a getter returned into two unknown
+words and changed 80 structured lines in 19 images. The existing
+isolation fixtures gain entry seeds and no render: their chains contain
+calls, which the frame-slot pass does not follow (the review's class
+3). An entry at -Onone or -Osize does not reach the hop in a straight
+line and stays unseeded.
+
+
+## 2026-12-03: a store that updates a variable in the async frame is shown
+
+**FIXED** (this commit). An async function keeps a variable that lives
+across an await in its frame, at an offset from x22. Every store
+through x22 was classed as a spill and hidden. asyncsum.swift's `for
+await v in s { t += v }` is, after each resume, `ldr x8, [x22, #0x40];
+ldr x9, [x22, #0x10]; adds x8, x8, x9; b.vs …; str x8, [x22, #0x40]`.
+The funclet read as a loop that awaits and adds nothing. A review agent
+scored it as 8 of the 10 wrong rows of the async capability.
+
+Such a store now reads `mem64[x22 + 0x40] = (mem64[x22 + 0x40] +
+mem64[x22 + 0x10])`. It is shown where the tracer proves the base is
+the function's own async context and the straight-line code above the
+store proves an update: the stored register was last written by an add,
+subtract, multiply or bitwise operation, and one operand was last
+written by a 64-bit load of the same slot, with no call, other store,
+unconditional branch or incoming branch between that load and the
+store. The slot is printed raw. A spill stays hidden.
+
+Measured with `Tools/blast-radius.sh <b04143b> <new> <out> --real
+--perf`: 3 files, 11 lines in the structured and pseudo views and 22 in
+the listing and JSON. One is the new fixture's line. Ten are five frame
+counters (`mem64[x22 + 0x68] = (mem64[x22 + 0x68] + 1)`) in each of the
+two async frame-pointer oracles. Cost over 4,312 renders: instructions
+-0.01%, footprint +0.21%.
+
+**OPEN.** A constant first store of such a slot (`str xzr, [x22,
+#0x40]`, the `var t = 0`) is still hidden; showing it needs the set of
+slots the chain's funclets read back. The -Onone form of the update
+goes through a copy of x22 and stack slots and is not proven. The
+overflow trap between the add and the store is not shown with it.
+
+
+## 2026-12-03: a specialization that renumbers its parameters says what it takes
+
+**FIXED** (this commit). A specialization is printed under the
+unspecialized declaration's name, and its registers follow a shorter
+list. `float<Int8>(A.Type, Swift.Double, Swift.Int)` in
+droppedargs.swift takes no metatype. Its body, `fadd d0, d0, d0; scvtf
+d1, x0; fadd d0, d0, d1`, rendered `((arg0 + arg0) + Double(arg1)) +
+1.0`, where `arg0` is the Double and `arg1` the Int. Read against the
+header, the body doubled a metatype and converted a Double. A review
+agent reported it.
+
+The clause parser now records the printed index of each parameter the
+specialization keeps. Where one differs from its place in the kept
+list, or a capture follows the parameters, every view prints one line
+under the header:
+
+    // arguments are numbered as it takes them: DroppedArgs.float(Swift.Double, Swift.Int) -> Swift.Double
+
+A specialization whose dropped metatype comes last (`last<A>(Int, Int,
+A.Type)`) keeps every number and gets no line.
+
+Measured with `Tools/blast-radius.sh <c899b61> <new> <out> --real
+--perf`: 16 files and 62 lines in the structured, pseudo and listing
+views, each one that line. 40 are in libDroppedArgs at two levels, and
+the rest are closure-propagated clones in six other fixtures. The JSON
+view is unchanged. Cost over 4,304 renders: instructions -0.10%,
+footprint -0.55%.
+
+**OPEN.** The arguments still carry the numbers of the kept list. The
+other fix is to name each by its printed index, which needs a name for
+a capture, since the printed list has none. The JSON view does not
+carry the kept list.
+
+
+## 2026-12-03: a function with no signature shows the result registers it wrote
+
+**FIXED** (this commit). A function with no signature shows `return //
+x0 = …` where the value in x0 at its `ret` can be spelled. Where it
+cannot, or the result is in d0, the function read as void. In
+creturn.c, `cr_between` (`return a > 5 && a < 100` at -O0, built
+through a stack slot) read a bare `return`. `cr_scale` (`return
+cr_fuse(a) * a + b`, an `fmadd` into d0) read `cr_fuse(…)` and nothing
+after it, the same as `cr_void`, which returns nothing. A review agent
+counted 176 such renders in 276 builds of value-returning C functions.
+
+Such a `ret` now reads `return // x0 = ?`, `return // d0 = ?` or both,
+where an instruction of the function wrote that register after the
+last call on every path to the `ret`. A call is a barrier: what it
+leaves in a result register is its own result or nothing, so a function
+that ends right after a call still shows no return. The note names no
+value. A return block that holds only this note is repeated at each
+path that reaches it, as a bare `return` was.
+
+Measured with `Tools/blast-radius.sh <afd1597> <new> <out> --real
+--perf`: 362 files and 4,573 lines in the structured view, all of them
+return lines. 2,742 returns gain a note (2,174 `x0`, 522 `d0`, 46
+both), where 1,749 read a bare `return`, 82 read `// no statement
+recovered` and the rest showed none. By image: 1,103 in stripped
+images, where every function lacks a signature, 876 in the Go
+programs, 681 in other fixtures and 82 in the toolchain libraries. In
+the unstripped images the largest groups are type metadata accessors
+and value witnesses, which do return in x0. Cost over 4,304 renders:
+instructions +0.02%, footprint -0.08%.
+
+**OPEN.** The note says a register was written and not what it holds.
+`parseThenNotify` returns `strtod`'s double through `mov v0, v8`, and
+reads `return // d0 = ?` where the value is that call's result. A
+function whose x0 is only a call's leftover (`alloca_after`, which
+returns `use(k)`) still shows no return: it cannot be told from a void
+function that calls `use` last.
+
+
+## 2026-12-02: a reserved name bounds no parameters
+
+**FIXED** (this commit). An undeclared C import renders `g(…)`,
+because nothing in the binary gives its arity. A name that starts with
+two underscores was exempt from that decline, on the assumption that a
+name reserved to the implementation has a known arity. It was then laid
+out from whatever the registers held. reservedimport.c calls
+`__ri_hook()` right after `ri_g(a)`, and it read `__ri_hook(ri_g(…))`.
+`__ri_enter()` at the top of a function read `__ri_enter(arg0, arg1)`,
+that function's own parameters. A review agent reported the shape on
+sanitizer entry points (`__tsan_func_exit(__tsan_read8(0x80c0))`).
+
+The exemption is removed. The twelve fortified string functions
+(`__memcpy_chk` and its family, secure/_string.h) had relied on it and
+are now declared with their arities, and the provider table is
+regenerated so that libSystem's exports of them carry the contract.
+
+Measured with `Tools/blast-radius.sh <d64ab98> <new> <out> --real
+--perf`: 2 files in each view (15 structured lines). The new image
+reads `__ri_hook(…)`, `__ri_hook2(…)` and `__ri_enter(…)`. In
+libLandingPadLoop four calls go from `__clang_call_terminate()` to
+`__clang_call_terminate(…)`; that function takes the exception pointer,
+so the empty list was wrong. `__memmove_chk(?, ?, ?, -1)` and the other
+fortified calls are unchanged. Cost over 4,296 renders: instructions
++0.06%, footprint +0.09%.
+
+**OPEN.** The sanitizer and coverage entry points (`__tsan_func_entry`,
+`__sanitizer_cov_trace_pc_guard`, `__asan_handle_no_return`) now read
+`name(…)`. Their prototypes could be added to the tables for an exact
+render.
+
+
+## 2026-12-02: a fragment that arms x21 is inlined at its call site
+
+**FIXED** (this commit). At -Osize the outliner can move a caller's
+`mov x21, #0` into a fragment with the tail call it arms.
+`OUTLINED_FUNCTION_3` in libCallError.size is `mov x19, x0; mov x21,
+#0; b providerOne`. A fragment that touched x21 was never inlined,
+because the structurer read error checks from the caller's own text.
+The tracer then saw a call to a body that writes x21 and held nothing
+for the register, so `CallError.both` read `OUTLINED_FUNCTION_3(?, …)`
+and, since the commit below, `if (x21 != 0)`.
+
+A fragment whose only use of x21 is that zeroing move is now inlined.
+One that gives x21 any other value, reads it, or touches x22 stays a
+call.
+
+Measured with `Tools/blast-radius.sh <6dbd4c8> <new> <out> --real
+--perf`: 2 files in each view (40 structured, 32 pseudo, 48 listing,
+164 JSON lines), libCallError.size and libF3Errors.Osize. `both` reads
+`CallErrorKit.providerOne(arg0)` then `if (error1 != nil)`, and its
+second catch `if (error2 != nil)`. `kept` passes `((error1 != nil) ?
+error1 : 0)` to `note` where it passed `?`. In libF3Errors,
+`OUTLINED_FUNCTION_14(?, ?, …)` reads `F3Errors.tOneInt(arg0)` and
+`OUTLINED_FUNCTION_34` reads `F3Errors.tWideFive(arg0)`. Cost over
+4,292 renders: instructions +0.00%, footprint +0.17%.
+
+This closes the first open item of the entry below for a fragment that
+only arms x21. A callee with a name whose body writes x21 (`tryHidden`
+in the stripped error probe) is still not followed.
+
+
+## 2026-12-02: a test of x21 is an error check only by the tracer's proof
+
+**FIXED** (this commit). The structurer called every test of x21
+against zero an error check once the function zeroed x21 anywhere, or
+once its signature threw. It judged by the text of the instructions and
+never asked what x21 held. `cx21_size` in cx21.s keeps a C local in
+x21, zeroes it, loads it and tests it: that read `if (error == nil)`.
+libSwiftSyntax has the same in Swift, where `ldr x21, [x8, #0x8]; cbz
+x21` tests a field and `mov x21, x2; …; cbz x21` tests an argument.
+`ParseDiagnosticsGenerator.visit` in libSwiftParserDiagnostics, which
+does not throw, had 14 such tests.
+
+The text rule is removed. A condition reads `error != nil` or `error ==
+nil` only where the tracer wrote it: the tested x21 is what a call left
+in an armed register (the three commits before this one).
+
+Measured with `Tools/blast-radius.sh <82118ec> <new> <out> --real
+--perf`: 25 structured files and 348 lines, no line in the pseudo,
+listing or JSON views. 174 conditions lose the name `error`:
+
+- 155 read the register (`x21 == 0`, or the value the text path
+  resolves for it). By the enclosing signature, 100 are in functions
+  that do not throw, 49 in unnamed functions and 6 in throwing ones.
+- 13 read `w21 != 0` or `w21 == 0`. They test the low 32 bits of x21,
+  which is not a test of the error pointer (`ErrorEdge.compared`).
+- 6 read `0 != 0` or `0 == 0`. The callee is proven to keep x21, so the
+  register is still the zero it was armed with and the branch is dead
+  (`F4.t14_weak`, `_callPair`).
+
+Cost over 4,292 renders: instructions -0.08%, footprint -0.31%.
+
+**OPEN.** Some of the 155 are error checks the tracer cannot prove, and
+they now read as a raw register test:
+
+- the call that may throw is inside an outlined fragment or a callee
+  whose body writes x21 (`CallError.both` at -Osize, `tryHidden` in the
+  stripped error probe): the tracer forgets a register such a callee
+  writes;
+- -Onone code reloads x21 from a frame slot the tracer no longer
+  follows before the call (`Optional.map` in libF4.Onone);
+- `main` of the emulator and narrow-return oracles.
+
+I sampled the toolchain libraries and did not classify every site.
+
+**Classified 2026-12-03.** Every site of the inventory behind this
+entry was then classified: the 131 tests of x21 that the text rule
+called an error check and the tracer did not prove, in the fixtures and
+five toolchain libraries, as counted before `82118ec`. For each, a
+script walked the listing backwards inside the function to what last
+wrote x21, looking past calls. It follows addresses and not branches,
+so it approximates the paths.
+
+| What x21 held at the test | Sites | Reading |
+|---|---|---|
+| A copy of a register that was not itself set from x21, kept across a call (62) or not (2) | 64 | An ordinary value: the `error` name was wrong. |
+| A load from memory with no call after it | 27 | An ordinary value, such as a field: wrong. |
+| The result of arithmetic or a select | 4 | An ordinary value: wrong. |
+| A load from memory, then a call | 15 | Mixed. Some reload a saved error register from a frame slot before a call that may throw (`ldur x21, [x29, #-0x80]; blr x9; cbnz x21` in libSwiftSyntax), which is an error check the tracer does not prove. |
+| A zeroing move, then a call (14) or none (1) | 15 | An armed register. The callee is proven to keep x21 and the branch is dead, or the callee's body writes x21 and the tracer forgets it. |
+| The function's entry, then a call | 3 | Not proven: two in throwing functions. |
+| Proven since by `82118ec` | 3 | Named again. |
+
+So 95 of 131 were ordinary values the old rule misnamed, and at most 33
+are error checks that now read as a raw test. No copy was a saved error
+register put back: those 0c7880b already proves.
+
+
+## 2026-12-02: the tracer follows the armed x21 from a throwing function's entry
+
+**FIXED** (this commit). A function whose signature throws is entered
+with x21 armed by its caller. It does not zero x21 again: it keeps the
+register in a callee-saved one (`mov x19, x21` … `mov x21, x19; blr x25;
+cbz x21`). The tracer held nothing for x21 on entry, so none of these
+tests was proven. `OperatorTable.lookupPrecedence` in libSwiftOperators
+is one.
+
+x21 on entry to a Swift function whose own signature throws is now
+`armedErrorRegister`: zero, or non-zero where an earlier call threw. An
+async function is left out. A specialization whose thrown type is
+`Never` was left out at first and is included since the next commit:
+`transform<Never>` in libTypedThrowsNever is `blr x8; str x21, [sp]; cbz
+x21` with no write of x21 before the call, so it relies on the caller's
+zero. Three listing lines gain `cond: error == nil`. A call entered with that value, or with what an earlier
+unnamed call left, leaves `callLeftError` of its own. Where paths meet
+with different error register values in one of x19 to x28, the register
+keeps `armedErrorRegister`. A literal zero on entry was tried first and
+dropped: it made `ErrorCarrier.quint`, which copies a five-word result
+out through a buffer, render `return r0`.
+
+A value that names no error is no longer part of a call site's
+recorded state. Recorded, it changed how the arguments of a callee of
+unproven arity were laid out: a witness thunk's `encode(contentsOf:)(…)`
+became `encode(contentsOf:)()`.
+
+Measured with `Tools/blast-radius.sh <62dcb2f> <new> <out> --real
+--perf`: 5 structured files and 20 lines, 1 pseudo file and 6 lines, 16
+files in the listing and JSON. Seven conditions go from a raw `x21`
+test to `error != nil` or `error == nil`. Three calls in the stripped
+libSwiftParserDiagnostics go back from `sub_3624(…)` to `sub_3624()`,
+the render they had before the previous commit. Cost over 4,292
+renders: instructions +0.22%, footprint +1.89%.
+
+Of the 475 error checks the structurer's text rule renders, the tracer
+now proves 344.
+
+**OPEN.** The argument layout depends on whether a call site has
+recorded state. `sub_3624` in the stripped libSwiftParserDiagnostics is
+a lazy witness table accessor whose body reads no argument register. A
+site with no recorded state renders `sub_3624()`, which is right, and a
+site with state renders `sub_3624(…)` under the same `body-reads(0)`
+layout. A site with state and no known argument can also render `()`
+for a callee of unproven arity, which is what the witness thunk above
+did.
+
+**OPEN.** `tryHidden` in the stripped error probe zeroes x21 and calls
+a function whose body writes x21. A callee that writes a callee-saved
+register may be an outlined fragment, so the tracer claims nothing of
+x21 after it and that error check is not proven.
+
+
+## 2026-12-02: the tracer holds what a call left in an armed x21
+
+**FIXED** (this commit). A caller arms x21 with zero before a call. The
+tracer named x21 afterwards only where the callee's signature throws.
+After any other callee it held nothing, so the error check that
+followed was recognised only by the structurer, from the text of the
+instructions. That rule calls every test of x21 an error check once
+the function zeroes x21 anywhere, and it reads a loaded or copied value
+as an error (the open entry below).
+
+x21 after a call entered with x21 zero is now a value of that call
+(`callLeftError`): zero where the call returned and non-zero where it
+threw. A callee that throws nothing hands the zero back, so the claim
+holds for any callee that is not proven to keep x21. A test of that
+value, or of a typed call's flag, against zero is written as the
+branch's condition by the enrichment. The value itself names nothing
+and renders as none.
+
+Measured with `Tools/blast-radius.sh <271470f> <new> <out> --real
+--perf`: 12 files and 42 lines in the structured view, 1 file and 6
+lines in pseudo, 58 files in the listing (271 new `cond:` notes) and
+JSON. Eighteen conditions go from `x21 != 0` or `x21 == 0` to `error
+!= nil` or `error == nil`. Each tests a typed call's flag in a function
+the text rule did not cover, such as `F4.runStash` and `F3Errors.loopT`.
+Three calls in the stripped libSwiftParserDiagnostics go from
+`sub_3624()` to `sub_3624(…)`. Those sites had no recorded state
+before, and every other call of the same callee already read `(…)`.
+Cost over 4,292 renders: instructions +0.12%, footprint -1.24%.
+
+**OPEN.** The structurer's text rule still runs for a test the tracer
+does not prove. Counted over the fixtures and five toolchain
+libraries, it renders 475 error checks. The tracer proves 224 of them
+after this commit. In libSwiftSyntax the rule prints `error == nil`
+for `ldr x21, [x8, #0x8]; cbz x21` and for `mov x21, x2; …; cbz x21`,
+which test a field and an argument. The rule comes out once the tracer
+also follows x21 from the entry of a throwing function and through a
+register that saves it across a join.
+
+
+## 2026-12-02: a vtable call keeps its receiver whatever one body reads
+
+**FIXED** (this commit). A call to a function of the image shows a
+receiver only when that function's body is proven to read x20 on
+entry. A call through a vtable slot is named for the declared class's
+implementation, and that body is one of several the call can reach.
+`a.speak(n)` in slotreceiver.swift, where `Base.speak` returns 7 and
+`Sub.speak` returns `n &+ tail`, read `Base.speak(arg0)` in a
+whole-image run. A filtered run has no summary of the callee and
+showed `Base.speak(self: arg1, arg0)`, so the text also depended on
+the filter. A review agent reported it and it reproduced on this
+reduction.
+
+A call through a register (`blr`) is no longer judged by that one
+body. A direct call still is, and a dispatch through self's own table
+keeps its `self.m(…)` form.
+
+Measured with `Tools/blast-radius.sh <2c47a79> <new> <out> --real
+--perf`: 4 files in each view (40 structured, 40 pseudo, 58 listing,
+110 JSON lines): the new image and libF6Classes at three levels, where
+`F6.Base.epsilon(5)` now reads `F6.Base.epsilon(self: r0, 5)` and `r0`
+is the object `F6.make` returned. Cost over 4,288 renders:
+instructions -0.06%, footprint -0.32%.
+
+Open: a vtable call on a class with no stored property is not named at
+all (`indirect_call`). The other summaries of the named implementation
+(clobbered registers, preserved fields, unwritten results) are still
+applied to a slot call and are not proven safe for an override.
+
+## 2026-12-02: a witness named by its requirement shows its receiver
+
+**FIXED** (this commit). A witness is entered with `self` in x20. A
+witness named only by its requirement's index and kind got that
+receiver, and so did a dispatch thunk. A witness named from the
+requirement's own descriptor did not: its signature lays out the
+formals and nothing took x20. `s.put(v)` in funcprotowitness.swift read
+`Sink.put(_:) witness for A(arg1)`, a call with no receiver, while the
+tracer held `x20 = arg0`. A review agent reported it.
+
+Such a call now takes x20 as its receiver: `Sink.put(_:) witness for
+A(self: arg0, arg1)`. Where x20 was not followed it reads `self: ?`.
+A static requirement's receiver is the metatype: `static
+Sink.unit.getter witness for A(self: arg0)` in `unitOf<T: Sink>(_ t:
+T.Type)`.
+
+Measured with `Tools/blast-radius.sh <606cfc8> <new> <out> --real
+--perf`: 6 files in each view (54 structured, 54 pseudo, 58 listing,
+112 JSON lines), 27 calls: 11 receive an argument, 7 a stack buffer
+that holds a copy of a generic field (`self: buffer0`), 1 a local, and
+8 in the toolchain's libSwiftCompilerPluginMessageHandling read `self:
+(self + ?)`, a generic class's field at an offset computed at run
+time. Cost over 4,284 renders: instructions +0.06%, footprint
+-0.12%.
+
+## 2026-12-02: a class-bound existential's witness call lists no metadata
+
+**FIXED** (this commit). A witness called on a class-bound existential
+argument takes its formals, then `swift_getObjectType(object)` and the
+argument's witness table. The call was laid out by position, so the
+metadata printed as a source argument: `p.name()` in
+libExistentialWitness.resilient read `Named.name() witness for
+arg0(swift_getObjectType(arg0))`, an argument for a requirement that
+takes none. A review agent reported it.
+
+The registers before that pair are now the formals and the pair is not
+shown. A getter, or a requirement whose name has an empty parameter
+list, takes nothing more (`witness for arg0()`). Any other ends in `…`,
+because it may take floating-point formals that no general register
+counts. `swift_getObjectType(arg0)` is now a statement of its own above
+the call.
+
+Measured with `Tools/blast-radius.sh <27772d2> <new> <out> --real
+--perf`: 6 files in each view (47 structured, 47 pseudo, 50 listing,
+130 JSON lines): libExistentialWitness and libGenExLib at three
+levels, each line one of these calls or the `swift_getObjectType`
+statement beside it. Cost over 4,284 renders: instructions +0.16%,
+footprint +0.04%.
+
+Open: the receiver of such a call is the object in x20 and is shown
+only through the name (`witness for arg0`).
+
+## 2026-12-02: a module named like a generic parameter keeps its result types
+
+**FIXED** (this commit). `callResultBank` leaves a result whose printed
+type holds a generic parameter unclassified, and the caller then shows
+the call wherever x0 is read. The check for a parameter is a capital
+letter with optional digits as a whole token, which is also how
+`M.Pair` and `P3.Pair` begin. shortmodule.swift built as module M
+rendered `makePair(x, 1).a &+ 5` as `return (M.makePair(arg0, 1) + 5)`,
+and `makeDI(x, 1.5).b &+ 5` and `makeDI(x, 1.5).a + 5` with the same
+call text for two different fields. Built under a long name the same
+source declines: the call as a statement, then `return (? + 5)`. A
+review agent reported it and it reproduced on this reduction.
+
+The module's name is now set aside before the check when it is the
+name the callee's own name starts with, and no word of the callee's
+name is that name alone. A parameter is declared as a word of its own,
+so `A.proj<A where A: A.HasPair>(A) -> A.Pair` keeps both readings and
+stays unclassified.
+
+Measured with `Tools/blast-radius.sh <4bf2744> <new> <out> --real
+--perf`: 9 files in each view (140 structured, 140 pseudo, 188 listing,
+414 JSON lines). 51 structured lines are the three new images. The
+other 89 are libF4 and libF6Classes at three levels, whose modules are
+named F4 and F6 and so had this defect: a class result is now bound
+(`let r0 = F4.Cell.__allocating_init(arg0, arg1)` and `mem64[x0 +
+0x10] = r0`, where the store read `x20`); a `F4.Pair` result is a
+binding and no longer one register; and three reads of x0 after a call
+that returns a Pair or `any Node` show `x0` or `?` where they showed
+`arg0` or the whole call. Those three are declines of the kind every
+long module name already gets. Cost over 4,284 renders: instructions
+-0.00%, footprint +0.26%.
+
+## 2026-12-02: a loop entered at two blocks names no counter
+
+**FIXED** (this commit). `resolveLoopInductions` took the value a slot
+holds on the way into the header as the start of the counter, and did
+not check that the header is the only way in. `rsum` in sideentry.swift
+is `for i in stride(from: a.count - 1, through: 0, by: -1)`. At -O the
+entry jumps into the middle of the loop with the counter at count - 1,
+and the path for count - 1 <= 0 enters at the top with 0. It rendered
+`var i = 0` and `i -= 1`: read as written, a loop that runs once. A
+review agent reported it and it reproduced on this reduction.
+
+A counter is now named only when no block of the body other than the
+header has a predecessor outside the body, and the function does not
+start inside the body. `rsum` shows the register (`if (x12 > 0)`).
+
+Measured with `Tools/blast-radius.sh <b9cfa19> <new> <out> --real
+--perf`: 4 structured lines, 2 listing lines and 1 JSON line, all in
+the new image. No other fixture and none of the toolchain's
+swift-syntax libraries has a counter on such a loop. Cost over 4,272
+renders: instructions -0.10%, footprint -0.29%.
+
+## 2026-12-02: a loop of one block is tested at the bottom
+
+**FIXED** (this commit). A block that branches back to itself does its
+work and then tests, on every pass, the first included. The structurer
+lifted that test into a `while`, which tests first. `s155_loop_down` in
+cfa.swift at -O ends `subs x0, x0, #1; b.hi` and rendered `while (i >ᵁ
+1) { i -= 1 }`: two passes for a count of three, where the code makes
+three. A review agent reported it and it reproduced here.
+
+Such a loop now renders `do { … } while (…)`, with the block's
+statements inside. A loop with a named step (`i -= 1`) keeps its test
+inside `while (true)`, because the step is written for the value that
+the test read and has to follow the test.
+
+Measured with `Tools/blast-radius.sh <ab711bc> <new> <out> --real
+--perf`: the structured view changes in 38 files, 7,842 lines; the
+other three views are unchanged. 1,480 loops become `do`/`while`:
+1,113 that had been lifted into a `while`, and 367 that were `while
+(true)` with `if (…) { continue } else { break }` at the end because
+the block has a statement. 9 loops with a named step move from a
+lifted `while` to `while (true)`. 6 exits written as a `goto` to a
+label right after the loop are gone with their labels. Cost over 4,268
+renders: instructions +0.02%, footprint +0.11%.
+
+Open: the arithmetic of a loop body is still not rendered, so most of
+these loops have an empty body. `s156_loop_step2` renders `while (!(x8
+overflow -2))`, which is not what the code tests.
+
+## 2026-12-02: no `break` follows an `if` whose arms both leave the loop
+
+**FIXED** (this commit). When the join of an `if` was the exit of the
+loop around it, the structurer wrote the exit's transfer after the `if`
+even when both arms had already left. `each_bit` in writtenflags.c
+rendered `if (?) { continue } else { break }` and then a second
+`break` that nothing reaches. The transfer is now left out when both
+arms end in a transfer. An arm that ends in an `if` with no `else`
+runs on to the exit, and its transfer stays.
+
+Measured with `Tools/blast-radius.sh <d3e6891> <new> <out> --real
+--perf`: the structured view changes in 82 files, 1,387 lines, every
+one a removed line: 1,244 `break`, 140 `goto`, and 3 labels that no
+`goto` names any more. The other three views are unchanged. Cost over
+4,268 renders: instructions +0.07%, footprint -0.20%.
+
+Removing the check on the arms was measured too: it drops 4 `goto`
+lines in the toolchain's libSwiftIfConfig that are reachable, and
+nothing in `Fixtures/Sample`. The test for the arm that runs on
+therefore reads that library.
+
+## 2026-12-02: a noncopyable struct's deinit returns nothing
+
+**FIXED (soundness).** Sprint F03-e (`35cb667`, 2026-11-30) taught the
+return path that a class's destroying destructor hands its object back
+in x0, and read that from the printed name, a bare `T.deinit`. A
+noncopyable struct's or enum's `deinit` prints the same name and
+returns nothing. On `valuedeinit.swift` at -Onone, `Small.deinit`,
+whose source is `deinit { _ = bump() }`, rendered `return
+ValueDeinit.bump()`: a value the function does not return. A review
+agent found it with a probe; it is confirmed here.
+
+The mangled symbols differ: a class's destroying destructor ends
+`Cfd`, a value type's deinit `VfD` or `OfD`. `destroyingDeinitResult`
+now requires the class suffix. At a call, where only the callee's
+printed name is at hand, the tracer is given the call sites proven to
+reach a class's destructor: an import by its symbol, a callee of the
+image by its owner being a class in the image's metadata.
+
+`Small.deinit` and `Wide.deinit` now read `ValueDeinit.bump()` with no
+return. `Held.deinit`, a class's, still reads `return self`.
+
+Blast radius: 4 lines in each text view and 6 in JSON, in the one new
+image (the two struct deinits). No other fixture has a value type's
+deinit. Cost over 4,268 renders: instructions +0.03%, footprint
++0.04%.
+
+Verified: `ValueDeinitTests` (4 tests) red under five mutations (any
+deinit returning its receiver, a value suffix counted as a class's,
+the call-site proof ignored, every local deinit call taken as a
+class's, an import's symbol not checked). Suite: 2,572 tests.
+
+Open: a struct's deinit is still seeded with `self` in x20, while the
+value arrives in x0 or by address, so its field reads are not named.
+
+## 2026-12-02: sprint X20-d, the defining library proves a parameter passed by address
+
+**FIXED (completeness).** How an imported struct is passed is not in
+the caller's image. `useFiveSum(_ total: inout Int, _ count: inout Int,
+_ o: Five)` in a client of ReceiverKit is `mov x20, x2; bl Five.sum`:
+the receiver is whatever arrived in x2. Naming x2 as the third
+parameter needs proof that a `Five` is passed by address. From the
+client alone that is not provable: a small struct whose first field is
+a pointer to itself, followed by a call to a mutating member through
+that pointer, is the same two instructions with another receiver. So
+the call rendered `Five.sum(self: ?, 3)`.
+
+The library that defines the type settles it. `ProviderEvidence` opens
+each non-system library the image links against, found as the loader
+finds it (an `@rpath/` name under each run path, `@loader_path` for
+the image's directory), and reads its field metadata. A struct is
+taken as passed by address only where its layout needs more than four
+registers, or it stores an `Any`, which is address-only
+(`TypeLowering.cpp` 836 to 844). Both hold whether or not the library
+was built with library evolution, so the layout is read as if frozen,
+and "by value" is never concluded. A provider over 64 MB is not
+opened.
+
+The evidence is used twice: a formal of such a type is one address
+register, and an instance member of such a type takes `self` in x20.
+
+Fixed receiver audit (`Tools/receiver-audit.py <swiftdc>`: 14 members,
+two providers, three levels, 84 identities, 28 classifications from
+the native oracle, 42 cases and 42 controls; it exits with an error if
+any is missing):
+
+| build | named | `self: ?` | omitted |
+|---|---|---|---|
+| `2e746df` (baseline) | 8 | 13 | 21 |
+| `7bfcfc5` (before this change) | 8 | 13 | 21 |
+| this change | 16 | 13 | 13 |
+
+The eight gains are `Five.sum` and `Opaque.sum` at -Onone and -O, for
+both providers. Each renders `self: arg2`. For each, `mov x20, x2` is
+the only write to x20 before the call, there is no copy, and under a
+debugger x20 at the `bl` equalled the address of the object passed as
+the third argument (a C driver with a breakpoint at the call; totals
+1168 and 1053, as the oracle expects). The four -Osize cases of the
+same members moved from no receiver to `self: ?`: an outlined function
+sets x20 there. No baseline name changed, and none of the 42 controls
+names a receiver, as before.
+
+Blast radius against C07-b: 108 lines in structured and pseudo, 118 in
+the listing and 254 in JSON, in 10 images: the six ReceiverUse images,
+`Wide.total()` in libForeignValueSelf (now `self: ?`), and the getters
+of the five-word `Big5` in the three resilient x8-entry oracle images
+(now `self: ?`, and `self: buffer5` at two calls). Cost over 4,260
+renders: instructions +0.19%, footprint +0.88%. The three libGenExUse
+images, which link a library of their own, cost up to 9.8% more
+instructions each, inside the 10% limit.
+
+Verified: `ProviderEvidenceTests` and the updated
+`ReceiverNativeOracleTests`, red under eight mutations (every struct
+by address, a layout that fits not excluded, bare names admitted, an
+`Any` field ignored, resilience declining the layout, the formal not
+placed, the member not proven to take x20, the receiver declined
+despite the proof). Suite: 2,568 tests.
+
+Open: `One.bump` at -Onone (a one-word type, so the proof has to come
+from the callee's body in the library), and the 13 cases with no
+receiver and 13 with `self: ?`.
+
+## 2026-12-02: sprint C07-b, a clone without a dead formal keeps the source numbers
+
+**FIXED (completeness).** When a function never reads one of its
+formals, the optimizer makes a clone without it and names the clone
+`function signature specialization <Arg[n] = Dead> of …`. The name
+still prints the original's signature. The clone has no register for
+the dead formal, so each one after it moves down. Calls to such a
+clone were already laid out from its body. The clone's own entry was
+declined, so its body rendered `return ?`: on `deadformal.swift`,
+`<Arg[0] = Dead> of f(Int, Int)`, whose source is `live &* 23`.
+
+The entry now skips each dead formal and gives the others the next
+register of their bank, under their numbers in the printed signature:
+`return (arg1 * 23)`, `return (arg0 - arg2)` with the dead formal in
+the middle, `return (arg2 ^ 9)` with two dead, and `return (arg1 +
+31)` after a dead String, which gives up both of its registers. An
+ownership change in the same clause moves nothing.
+
+The rule holds for one specialization of an ordinary function whose
+`Arg[n]` count its formals alone: no tuple formal, no indirect result,
+no typed error, no clone of a clone. `formalCountWhenArgumentsAreItsFormals`
+did not recognize a labeled tuple formal, because it read the type as
+the text after the last colon. It now uses the tuple parser from
+sprint L04-a.
+
+Blast radius: 42 lines in each text view and 84 in JSON, in 12 images.
+Besides the new image, 15 clones in 11 older fixtures read their
+bodies where they read `return ?`. Each was checked against its
+source: `helperI` (`b &* 23`) and `helperS` (`i &* 19`) in libDeadArgs,
+`helper` in libDeadSelf, `pass` (`k &+ 1`) in libAnyObjectMeta, `after`
+and `between` in libEmptyStruct and libUnmanagedPiece, `afterOptional`
+(`k &+ 11`), `foreignDuration` (`k &* 5`) in libEntrySeed, `gen` (`n
+&* 3`) in libGenericCalls, `afterCharacter` (`k &* 17`), the two
+`Empty` functions of libStructFamily, and `same` (`x`) in libTrapTail.
+In libCallerFrameAlias, `entryPointerABIReference`, whose source is
+`entry.address.pointee = 99`, reads `mem64[arg0.address] = 99` where
+it read `mem64[x0] = 99`. Cost over 4,260 renders: instructions
++0.07%, footprint -0.33%.
+
+`DeadSelfTests` expected the clone of `helper` to stay `return ?` and
+now expects `return (arg1 * 23)`.
+
+Verified: `DeadFormalTests` (2 tests) red under seven mutations (a
+dead formal keeping its register, an ownership change counted as dead,
+a clone of a clone admitted, an index past the formals admitted, no
+dead clause admitted, the formal count ignored, a labeled tuple
+counted as one formal). Suite: 2,566 tests, with the one expectation
+above updated after the run.
+
+## 2026-12-02: sprint L04-a, a tuple formal is one register per element
+
+**FIXED (completeness).** A tuple formal is expanded: each element is
+its own lowered argument, in order, in the next register of its bank
+(`SILFunctionType.cpp`, the tuple case of the formal parameter
+visitor). swiftdc read the parameter's type as the text after its last
+colon, which for `(a: Swift.Int, b: Swift.Int)` is `Swift.Int)`, so
+the tuple and every formal after it were lost. On `tupleformal.swift`,
+`pairThen(_ p: (a: Int, b: Int), _ k: Int)`, which returns `sink(p.a)
++ p.b + k`, rendered `sink(?)` and `return ?`.
+
+The entry now gives each element of a tuple of word-sized integers and
+Doubles its register, named by its label or, with no label, by its
+position:
+
+| function | render |
+|---|---|
+| `pairThen((a, b), k)` | `return ((TupleFormal.sink(arg0.a) + arg0.b) + arg1)` |
+| `thenPair(k, (a, b))` | `return ((TupleFormal.sink(arg0) + arg1.a) - arg1.b)` |
+| `plainPair((Int, Int), k)` | `return ((TupleFormal.sink(arg0.1) ^ arg0.0) ^ arg1)` |
+| `mixedThen((n, d), k)` | `TupleFormal.note(arg0.d)`, `return (TupleFormal.sink(arg0.n) - arg1)` |
+| `fiveThen` (five elements) | `sink(arg0.e)`, `arg0.a` to `arg0.d`, `arg1` |
+
+Five elements take five registers: the four-word limit on one direct
+value does not apply to separate arguments.
+
+Not placed, each with a control: an `inout` tuple (one address), a
+tuple with a String element, a tuple with a nested tuple element, and
+a tuple whose elements do not all fit in the registers left. A call's
+arguments are unchanged.
+
+Blast radius: 34 lines in structured and pseudo, 40 in the listing and
+94 in JSON, all in the two new images: the five functions per image.
+No other fixture and no swift-syntax dylib moved. Cost over 4,256
+renders: instructions +0.21%, footprint +0.30%.
+
+Verified: `TupleFormalTests` (4 tests) red under nine mutations (every
+element at offset zero, a Double in an x register, any element type,
+no register limit, labels ignored, one element taken as a tuple, the
+last group of a function type, an argument label not stripped, the
+field names not recorded). Three checks that no test could detect
+were removed. Suite: 2,564 tests.
+
+Open: an `inout` tuple still loses the formals after it, and a call
+that passes a tuple still shows `?` for it.
+
+## 2026-12-02: sprint L01-f, the formals after an Int128 are placed
+
+**FIXED (completeness).** A `Swift.Int128` or `UInt128` is one native
+128-bit integer (`Int128.swift` 15 to 41, `GenType.cpp` 2489 to 2498).
+On arm64 it takes two consecutive integer registers, and the pair may
+start at an odd register. When only x7 is left, neither half goes
+there: the whole value goes to the stack at a 16-byte boundary, and x7
+stays unused (`AArch64CallingConvention.td` 358 to 371 and 404 to 414,
+read in an LLVM checkout at `fb5f84d`). swiftdc had no rule for the
+type, so every formal after one was lost. On `wideinteger.swift`,
+`early(n, k)`, which returns k + 1, rendered `return ?`.
+
+The entry now counts the two words and places what follows:
+
+| function | where n is | where k is | render |
+|---|---|---|---|
+| `early(n, k)` | x0, x1 | x2 | `return (arg1 + 1)` |
+| `odd(a, n, k)` | x1, x2 | x3 | `return (arg2 + arg0)` |
+| `fits` (six words first) | x6, x7 | `[sp]` | `arg7 ^ …` |
+| `edge` (seven words first) | `[sp]`, `[sp, #8]` | `[sp, #16]` | `arg8 - …` |
+| `deep` (nine words first) | `[sp, #16]`, `[sp, #24]` | `[sp, #32]` | `(3 * arg10) + arg8 + …` |
+
+The LLVM checkout is not proven to be the installed compiler's, so
+each placement was also read from the instructions that the installed
+compiler emits for a probe. All five match.
+
+The wide value itself stays opaque: neither half is named. The rule
+holds at the entry of an ordinary free function that is named by its
+own symbol and neither throws nor is async. A call's layout, a method,
+a wide result (`identity` still reads `return ?`) and a value after a
+one-byte stack argument (`afterNarrow`) stay as they were.
+
+A GPT 6.2 agent read the compiler source and drafted the change
+without running anything. All 36 of its source excerpts match the
+checkouts line for line. Its fixture did not survive -O, because each
+function read one argument and the optimizer merged or specialized
+them, so the fixture and the expected lines were rewritten here. One
+line that no test could detect was removed.
+
+Blast radius: 20 lines in each text view and 40 in JSON, in the two
+new images: the five returns per image. Cost over 4,248 renders:
+instructions -0.06%, footprint -0.30%.
+
+Verified: `WideIntegerTests` (2 tests) red under seven mutations (one
+register, an even start required, x7 not reserved, eight-byte
+alignment, one stack word, an unknown offset taken as zero, any
+entry). Suite: 2,560 tests.
+
+## 2026-12-02: sprint G02-d, two tuple result buffers keep their elements apart
+
+**FIXED (completeness).** A generic function that returns a pair of
+its two type parameters, `both<A, B>(A, B) -> (A, B)`, returns nothing
+directly. Each element goes through its own buffer, and the two buffer
+addresses arrive in x0 and x1, ahead of the formals: IRGen turns the x8
+convention off when there are several indirect results and adds one
+pointer per result in tuple order (`GenCall.cpp` 685 to 762, 2135 to
+2158). The formals follow in x2 and x3, and the metadata for A and B
+in x4 and x5, in the order the parameters were declared (`GenProto.cpp`
+215 to 332). Sprint G02-c placed one buffer beside a direct integer
+and declined this shape, so `both` rendered two unresolved indirect
+calls.
+
+The entry now places both buffers. `both` reads `initializeWithCopy
+value witness for A(&result.0, arg0)` and `initializeWithCopy value
+witness for B(&result.1, arg1)`. `reversed<A, B>(A, B) -> (B, A)`
+reads `B(&result.0, arg1)` and `A(&result.1, arg0)`: the buffers
+follow the result's order and the formals keep theirs. No tuple return
+is written, because naming the two destinations does not prove that
+both were written on every path.
+
+The rule holds for an ordinary free function with two unconstrained
+type parameters, each one formal and one result, that is named by its
+own symbol and neither throws nor is async. Three buffers, a call's
+arguments, and the shapes G02-c already declined stay as they were.
+
+A GPT 6.2 agent read the compiler source and drafted the change
+without running anything. All 29 of its source excerpts match the
+checkout line for line, the registers it predicted match the fixture's
+instructions, and every render it predicted was observed. One guard
+that no test covered, the function's own symbol name, got a unit test.
+
+Blast radius: 16 lines in each text view and 66 in JSON, in the two
+fixture images: the four witness calls of `both` and `reversed` per
+image, named where they were unresolved. Cost over 4,240 renders:
+instructions +0.14%, footprint +0.03%.
+
+Verified: `TupleBufferTests` (6 tests) red under eight mutations (one
+buffer counted, the formals after one buffer, the metadata after one
+buffer, both registers the same element, the destinations swapped, a
+call's layout admitted, any function source, a throwing function
+admitted). Suite: 2,558 tests.
+
+## 2026-12-02: sprint A05-e, an awaited result in a buffer stays unnamed, and a test says so
+
+**OPEN, with a guard (tests).** An awaited call whose result does not
+fit in registers writes it through a buffer. For an async callee that
+buffer's address is an ordinary leading argument in x0, not x8: IRGen
+turns the x8 convention off for async entries and adds the indirect
+result pointers before the context and the formals (`GenCall.cpp` 2282
+to 2314 and 3658 to 3680). The callee initializes the buffer before it
+returns normally (`IRGenSIL.cpp` 4597 to 4617) and promises nothing
+about it when it throws (4754 to 4809). Nothing fixes where the caller
+keeps the buffer or its address across the suspension.
+
+So naming such a result needs proofs that swiftdc does not have: the
+x0 pointer bound to one live allocation and to the exact continuation,
+success on every path to the load, and no write or reuse in between.
+`AsyncFuncletIndex` states that it proves neither storage survival nor
+complete ingress. No source changed.
+
+`awaitedindirectbuffer.swift` has the shapes: a five-word result read
+after the await, the same after a throwing callee inside `do`/`catch`,
+a closure callee, a generic callee, and another object's field held
+across the suspension. `AwaitedIndirectBufferTests` requires that none
+of them binds `awaited1` or reads a field of it, at -Onone, -O and
+-Osize.
+
+A GPT 6.2 agent read the compiler source and wrote the fixture and the
+test without running anything. All 28 of its source excerpts match the
+checkouts line for line.
+
+Verified: the test is red when every awaited call is given a binding,
+and when a wide result's x0 is given a field name. Suite: 2,555 tests.
+
+## 2026-12-02: sprint F08-c, the upper half of a zeroed stack word reads as zero
+
+**FIXED (completeness), narrow.** An Objective-C message that returns a
+large struct returns it through the buffer whose address is in x8.
+When the receiver is nil, `objc_msgSend` returns without writing that
+buffer. Clang makes the result defined on that path itself: it tests
+the receiver, skips the send, and zero-initializes the result
+(`CGObjCMac.cpp` 2102 to 2147 and 1659 to 1748, `CodeGenFunction.cpp`
+2279 to 2308, read in an LLVM checkout at `fb5f84d`). Swift's IRGen
+adds no such test for a Swift caller (`GenCall.cpp` 3728 to 3765). No
+selector or messenger name proves that the zero stores ran, so only
+the instructions can.
+
+The tracer now reads one more load from those instructions: a
+four-byte load of the upper half of a stack word is zero when the word
+holds an eight-byte zero store that is still current. In
+`objcnilbuffer.s`, `f08c_exact` stores `xzr` over the buffer on the
+nil path and loads `[sp, #4]`: its nil exit read `return ?` and reads
+`return 0`. The path through the send is unchanged, because the send
+may write the buffer.
+
+Not read, each with a control function: a four-byte zero at the base
+(`partial`), a zero in the next word (`other`), a later byte store
+over the zero (`overlap`), no zero store (`no_zero`), a messenger
+named `_stret` (`suffix`), and an eight-byte load of the word after
+the zero (`next`). A native check, `f08c_check`, confirms each
+function's stated result at -O0, -O and -Os.
+
+The compiler-generated wrapper that returns all five words already
+rendered its nil path as stores of zero into `&result`. The wrapper
+that reads one field after the send, `f08c_compiler_high`, still reads
+`return ?`.
+
+A GPT 6.2 agent read the compiler source and drafted this change
+without running anything. Verification here: all 19 of its source
+excerpts match the checkouts line for line; its test file needed a
+missing brace; a width check that no test covered got the `next`
+control.
+
+Blast radius: 6 lines in each text view and 12 in JSON, in the three
+new images, all the nil exit of `f08c_exact`. Cost over 4,240 renders:
+instructions -0.04%, footprint +0.01%.
+
+Verified: `ObjCNilBufferTests` (2 tests) red under four mutations (the
+rule removed, the stored width ignored, an adjacent zero accepted, any
+load width). Suite: 2,555 tests.
+
+## 2026-12-01: sprint X20-b, a stack buffer that is sized at run time has a name
+
+**FIXED (completeness).** Generic code keeps a value of unknown size
+in a stack buffer that it allocates at run time: it probes with
+`___chkstk_darwin`, computes `sub x22, x9, x8`, and moves sp there with
+`mov sp, x22`. The tracer held that address as "the frame minus a
+size", which has no source name, so every use of the buffer rendered
+`?`. On `thunkreceiver.swift`, `count<S: Sequence>` read
+`initializeWithCopy value witness for A(?, arg0)`,
+`makeIterator(self: ?)` and `next(self: ?)`.
+
+When a probed allocation moves sp, each register that holds the new
+address, and each frame word that unoptimized code spilled it to, now
+holds a named value (`AbstractValue.stackBuffer`). It renders
+`buffer<n>`, where n counts the moves of a register into sp in the
+function, in address order. A number is used because an address would
+name the same buffer differently in an image that is loaded elsewhere
+(`SlidSegmentTests` caught that). sp itself keeps its arithmetic,
+which the proof of the next allocation reads.
+
+`count` now reads, at -O:
+
+    initializeWithCopy value witness for A(buffer1, arg0)
+    dispatch thunk of Swift.Sequence.makeIterator(self: buffer1)
+    dispatch thunk of Swift.IteratorProtocol.next(self: buffer2)
+    …
+    destroy value witness for A.Iterator(buffer2)
+
+The copy of the sequence is the receiver of `makeIterator`, and the
+iterator is the receiver of `next`.
+
+Receiver audit of the comparison corpus
+(`Tools/ghidra-compare/corpus/packs`, 43 calls through a dispatch
+thunk that take an instance), counted the same way at each step:
+
+| build | no receiver | `self: ?` | named |
+|---|---|---|---|
+| before X20-a | 17 | 12 | 14 |
+| after X20-a and X20-c | 0 | 29 | 14 |
+| after this change | 0 | 6 | 37 |
+
+"Named" means that the call shows a value in the receiver's place. The
+37 have not been checked one by one against the disassembly.
+
+Blast radius against X20-c: 2,649 lines in structured, 2,644 in
+pseudo, 2,792 in the listing and 7,942 in JSON, in 60 images. With
+result names normalized, 1,312 structured lines changed. 1,300 of them
+name a buffer, and in 306 of those a buffer is the receiver of a call.
+The other 12 follow from the address no longer counting as a pointer
+into the fixed frame: six array headers that read `q0` are the
+constants they hold (`mem128[x0 + 0x10] = (5, 10)`), five lines in one swift-syntax function
+changed where value-witness calls are named that were unresolved, and in `x8-entry-O-resilient-oracle` the getter of the
+resilient struct `Small2` shows `self: ?`, as the getter of `Big5`
+beside it already did. Cost over 4,216 renders: instructions +0.08%,
+footprint +0.28%.
+
+Three tests expected `?` for such a buffer and now expect its name:
+`allKeys.getter(self: buffer3)` in libChkstkWitness, `(buffer0 as?
+Swift.Int)` in libDynamicCast, and the two value-witness calls in
+libArgumentWitness.stripped.
+
+Verified: `aReceiverInARunTimeSizedBufferIsNamedIfPresent` red under
+five mutations (the buffer not named, the spilled copy not named, the
+registers not named, every location renamed, one name for every
+buffer). One line that no test could reach was removed. Suite: 2,552
+tests.
+
+Open: six receivers in the corpus read `self: ?`. Three are set by an
+outlined helper at -Osize. A buffer is a location, and the value in it
+is still not named.
+
+## 2026-12-01: sprint X20-c, a dispatch thunk call shows its receiver when x20 is not followed
+
+**FIXED (completeness).** A dispatch thunk is always entered with
+`self` in x20. Where swiftdc does not know what x20 holds at the call,
+the call rendered with no receiver at all, which reads as a call that
+takes none. Size-optimized code is the common case: an outlined helper
+sets x20, and the analysis does not follow it. In the comparison
+corpus, `sumAny` in `packs/g_Osize.dylib` read `dispatch thunk of
+Swift.Sequence.makeIterator()`.
+
+Such a call now shows the receiver's place as unknown:
+`makeIterator(self: ?)`.
+
+Blast radius: 282 lines in structured and pseudo, 424 in the listing
+and 800 in JSON, in 34 images (45 for the listing and JSON). Every one
+of the 141 changed structured lines is a call through a dispatch thunk
+that gained `self: ?`. Cost over 4,216 renders: instructions -0.02%,
+footprint -0.21%.
+
+Verified: `aDispatchThunkWithAnUnknownX20StillHasAReceiver`, a
+hand-built `bl thunk; ret`, red when the rule is removed. Suite: 2,551
+tests.
+
+## 2026-12-01: sprint X20-a, a dispatch thunk keeps the receiver that x20 already holds
+
+**FIXED (completeness).** A dispatch thunk is entered with `self` in
+x20: the object or metatype for a class method, the address of the
+value or the Self metatype for a protocol requirement. The caller
+cannot leave it out, because the implementation belongs to another
+module. x20 is callee-saved, so a caller sets it once and makes
+several calls. swiftdc read x20 as the receiver only when the caller
+wrote it after the previous call. On `thunkreceiver.swift`, `after`
+calls `sink(n)` and then `x.hashValue`, and the getter rendered as
+`dispatch thunk of Swift.Hashable.hashValue.getter()`, a call with no
+receiver.
+
+A call whose callee is a dispatch thunk now takes the value that x20
+holds at the call, whenever the caller wrote it. `after` reads
+`hashValue.getter(self: arg0)`. `twice` reads the same receiver for
+both calls at -O. `differ` reads `== infix(self: type metadata for A,
+?, ?)` for both comparisons. A receiver that has no name still has its
+place in the call: `makeIterator(self: ?)` and `next(self: ?)` in
+`count`, where the iterator is in a stack buffer that is sized at run
+time.
+
+The rule applies to dispatch thunks only. For every callee, at every
+Swift call, the same change moved 5,061 pseudocode lines in 224
+fixtures and gave a one-word struct's getter a receiver that it does
+not take (`ABIOneWord.a.getter(self: ?, …)`), so
+`aCalleeThatIsNoThunkTakesNoStaleReceiverIfPresent` pins that getter.
+
+This is the first change for the receiver audit of the comparison
+corpus (`Tools/ghidra-compare/corpus/packs`). That corpus has 55 calls
+through dispatch thunks, and 43 of them take an instance. Before this
+change 17 of the 43 rendered with no receiver. Now all 43 show one: 14
+are named and 29 read `self: ?`.
+
+Blast radius: 1,574 lines in structured, 1,512 in pseudo, 1,702 in the
+listing and 3,630 in JSON, in 26 images. After result names are
+normalized, 502 structured lines are thunk calls that gained a
+receiver, 282 are unchanged text under a new result number or a new
+`let`, and 4 are a call that is now bound because a thunk call names
+it as the receiver (`let r1 = BasicFormat.init(…)(self: r0, ?, ?, ?)`,
+then `rewrite(_:detach:)(self: r1, local_78, true)`). Of the 502
+receivers, 354 are `type metadata accessor for Swift.AnyKeyPath(0)` in
+one swift-syntax function that compares key paths, 63 are projected
+existential boxes, 38 are call results, 18 are arguments, 14 are
+locals, 7 are `?`, and 8 are other metadata or `self`. Cost over 4,216
+renders: instructions +0.08%, footprint -0.09%.
+
+Verified: `ThunkReceiverTests` (3 tests) red under two mutations (x20
+from before an earlier call not read, and the rule applied to every
+callee). Two branches that no test could reach were removed. Suite:
+2,550 tests.
+
+Open: the 29 receivers that read `self: ?` in the corpus. Most are the
+address of a stack buffer that is sized at run time (`sub x20, x9, x8;
+mov sp, x20`), which has no name (X20-b).
+
+## 2026-12-01: sprint F08-b, a message that returns two doubles is read by member
+
+**FIXED (completeness).** A message whose result is a struct of two
+doubles comes back with its first member in d0 and its second in d1 (a
+homogeneous floating-point aggregate, through the ordinary
+`objc_msgSend`). The send was vetoed whole, so on `objchfaresult.m`,
+`[self pointFrom:k].y` (`bl; fmov d0, d1`) rendered `[self
+pointFrom:arg0]` then `return ?`, at -O0 and -O1.
+
+Under the proof sprint F08-a uses (the receiver's class proven, that
+class implementing the selector, every implementation in the image
+returning the shape, here `{?=dd}`), the tracer gives d0 and d1 one
+member each, as a 64-bit float result, and x0 nothing. `yOf:` reads
+`return [self pointFrom:arg0].x1`, `tripleX:` `return ([self
+pointFrom:arg0].x0 * 3.0)`, both members of one send bind `let r0`,
+and a tail send from a method that returns a double is `return [self
+pointFrom:(arg0 + 2)].x0`. A tail send into a result that is not in d0
+names no member.
+
+Unnamed, each with a control: an `id` receiver, two implementations
+that disagree, a subclass that only inherits the method, two floats,
+three doubles, a double and a long, and the whole point handed on.
+
+Blast radius: 39 lines in structured and pseudo, 32 in the listing, 71
+in JSON, in four images. The two new images carry the renders above.
+In `libObjCPairResult` (both levels) `pointY:`, sprint F08-a's control
+for this shape, is now `return [self pointFrom:arg0].x1`. No other
+fixture and no swift-syntax dylib moved. Cost over 4,208 renders:
+instructions -0.05%, footprint +0.29%.
+
+Verified: `ObjCHFAResultTests` (4 tests) and the updated
+`ObjCSendResultTests` and `ObjCPairResultTests`, red under 12 mutations
+(members swapped, x0 kept as the receiver, the float width erased, the
+site still vetoed, the double site not recorded, a tail send into any
+bank, the receiver's class not required, a disagreement admitted, any
+member count, any member type, float members admitted, a nested pair
+admitted). Suite: 2,547 tests.
+
+Open: two to four floats, three or four doubles, and the shapes F08-a
+left (the members' names, other receivers, the whole value handed on).
+
+## 2026-12-01: sprint A05-d, an awaited integer and Double are x0 and d0
+
+**FIXED (completeness).** An awaited struct of one integer word and one
+Double resumes its caller with the integer in x0 and the Double in d0:
+the direct components are the continuation's parameters in field order,
+and the two register banks fill independently. Sprint A05-c named two
+integer words only, so on `awaitedmixed.swift`, `await mixed(x).n &+ 2`
+rendered `await AwaitedMixed.mixed(?)` and `return ?`, at -Onone and
+-O.
+
+`awaitedResultFields` now counts the two banks apart: an eight-byte
+float field takes the next v register, an integer field the next x.
+The resume's v register is seeded with the field under the same
+64-bit float result the one-register path uses, so nothing wider is
+promised. `countOf` reads `let awaited1 = await AwaitedMixed.mixed(?)`
+/ `return (awaited1.n + 2)` and `realOf` `return (awaited1.d * 3.0)`.
+With the Double declared first (`Flipped`) the registers are the same
+and the fields still land: `return (awaited1.n ^ 5)`, `return
+(awaited1.d + -7.0)`. Two Doubles are d0 and d1: `return (awaited1.y -
+awaited1.x)` at -O.
+
+Unnamed, each with a control: a Float field (four bytes of its
+register), three registers, and a typed-throws callee.
+
+Blast radius: 48 lines in each text view and 96 in JSON, in four
+images. The two new images carry five bindings and their resumes each;
+at -Onone `spread`'s resume writes `mem64[x9 + 0x8] = awaited1.y`
+where it wrote `d1`, before the indirect jump that was unresolved
+already. In `libAwaitedPair` (both levels) `mixedCount`, sprint
+A05-c's control for this shape, is now `let awaited1 = await
+AwaitedPair.mixed(?)` / `return (awaited1.n + 2)`. No other fixture
+and no swift-syntax dylib moved. Cost over 4,200 renders: instructions
++0.05%, footprint +0.10%.
+
+Verified: `AwaitedMixedTests` (2 tests), the updated `AwaitedPairTests`
+and `anAwaitedDoubleFieldKeepsItsWidth`, red under six mutations (the
+float on the shared register count, the integer on it, the float width
+erased, a float field declined, a narrow field admitted, any register
+count). Suite: 2,542 tests.
+
+Open: a Float or Float16 field, three or four direct registers, and
+the awaited call's own arguments (A05-g).
+
+## 2026-12-01: sprint G02-c, a tuple result's buffer in x0 is no formal
+
+**FIXED (completeness).** A tuple result with one generic element and
+one direct element returns the generic one through a buffer passed
+ahead of the formals, in x0, and the direct one in x0 (`GenCall.cpp`:
+an indirect result beside a direct one is no sret). `split<A>(A, Int)
+-> (A, Int)` is `i64 (ptr %0, ptr %x, i64 %n, ptr %T)`. Such an entry
+was declined whole, because seeded from x0 the buffer read as `x`. On
+`tuplebuffer.swift`, `split` rendered `/* unresolved call */
+indirect_call(?, recovered_args: […])` and `return ?`, at -Onone and
+-O.
+
+Where the result is a pair of a bare type parameter and a word-sized
+integer (`tupleResultBufferElement`), the entry now places its formals
+from x1, the type metadata after them, and x0 is the buffer of that
+element (`AbstractValue.tupleResultBuffer`, `&result.0`). With the
+metadata placed, the value-witness call is named, and the return is
+the pair: `initializeWithCopy value witness for A(&result.0, arg0)`,
+`return (result.0, (arg1 + 3))`. With the direct element first,
+`flip<A>(Int, A) -> (Int, A)` reads `initializeWithCopy value witness
+for A(&result.1, arg1)` and `return ((arg0 - 7), result.1)`.
+
+Unplaced, each with a control: two generic elements (two buffers,
+sprint G02-d), a Double beside the buffer, two direct elements, a
+String beside it, and a call to such a function, which still shows its
+declared parameters unread (`split<A>(?, ?)`).
+
+Blast radius: 60 lines in each text view and 180 in JSON, in nine
+images. The two new images carry four entries each. `split` in
+`libGenericCalls.dylib` (which returns `(x, n &+ 1)`) and `mixed<A>(A)
+-> (A, Int)` in the six `libX8EntryResults` images (which returns `(x,
+37)`) moved the same way: the unresolved call and `return ?` are
+`initializeWithCopy value witness for A(&result.0, arg0)` and `return
+(result.0, (arg1 + 1))` or `return (result.0, 37)`. No swift-syntax
+dylib moved. Cost over 4,192 renders: instructions -0.02%, footprint
+-0.45%.
+
+Verified: `TupleBufferTests` (3 tests) red under nine mutations (the
+buffer read as the first formal, the metadata not shifted, the buffer
+unseeded, always the first element, the direct value in the buffer's
+slot, any direct type, any element count, the call layout admitting
+the tuple, no tuple return). One check no test could kill was
+redundant and was removed. Suite: 2,539 tests.
+
+Open: the arguments of a call to such a function (G02-f), two buffers
+(G02-d), and a direct element that is not one integer word.
+
+## 2026-12-01: sprint L08-d, a String split at x7 keeps its place, and so does what follows
+
+**FIXED (completeness).** A String is two lowered words, and each takes
+the next integer place on its own (`GenCall.cpp`, the exploded
+operands). After seven Ints its first word is x7 and its second the
+first stack word: `mov x1, x7; ldr x2, [sp]` in the callee. Nothing
+placed that, so the String and every formal after it were lost on both
+sides of the call. On `splitstring.swift`, `split(a, …, g, s, z)`
+rendered `SplitString.sink(?)` then `return ?`, and its caller read
+`split(1, 2, 3, 4, 5, 6, 7, ?, ?)`, with the literal a stray `"split"`
+statement at -Onone.
+
+At an entry (`swiftArgumentRegisters`) a String with one integer
+register left takes x7 and the next stack word, and one with none
+takes two stack words, after whatever is on the stack already. The
+formals after it are found past its words: z is `arg8` at `[sp, #8]`
+in `split`, `arg9` at `[sp, #16]` in `whole` (eight Ints first),
+`arg10` at `[sp, #24]` in `deep` (nine), and `arg17` at `[sp, #16]`
+after nine Doubles put one at `[sp]`. The String itself stays opaque,
+as one in registers does.
+
+At a call (`swiftCallArgumentLayout`) the String's slot is x7 and the
+first stack word, read together: `split(1, 2, 3, 4, 5, 6, 7, "split",
+(arg0 + 40))` at -O, the `String.init(_builtinStringLiteral:…)` call
+at -Onone, and `split(arg1, 2, 3, 4, 5, 6, 7, ?, (arg1 - 41))` for the
+caller's own String. `SwiftArgumentLayout.splitStackWords` became
+`splitStackSizes`, the bytes of each word the split value leaves on
+the stack, so a StaticString and a String share the skip.
+
+Unplaced, each with a control: a typed-throws signature, an `Int?` at
+the edge (a payload and a tag), a method (seeded whole or not at all),
+a call's layout that must be whole, and a String after a parameter
+whose registers are unknown.
+
+Blast radius: 33 lines in structured and pseudo, 30 in the listing, 75
+in JSON, all in the two new images: the four entries and two callers
+above, per image. No other fixture and no swift-syntax dylib moved.
+Cost over 4,184 renders: instructions +0.06%, footprint +0.14%.
+
+Verified: `SplitStringTests` (4 tests) and the updated
+`BankSpillTests`, red under 10 mutations (the split skipping two stack
+words, the whole String skipping one, any register count, a typed
+throw admitted, the split without a proven prefix, any overflow split
+at a call, the split word not skipped, the String not split, its
+second word not read, a split after an unplaced parameter). Three
+checks no test could kill were removed. Suite: 2,536 tests.
+
+Open: a String wholly on the stack is not read as its literal at a
+call: `whole(1, …, 8, (0x656c6f6877, 0xe500000000000000), (arg0 +
+42))` at -O, a stray `"whole"` and `?` at -Onone (L08-f). A call's
+layout after a ninth Double still places nothing.
+
+## 2026-12-01: sprint F08-a, a message that returns two longs is read by member
+
+**FIXED (completeness).** A message whose result is a struct of two
+64-bit integers comes back through the ordinary `objc_msgSend` with its
+first member in x0 and its second in x1. Any selector an implementation
+returns a struct for was vetoed whole, and x1 after a call was unknown,
+so on `objcpairresult.m`, `[self pairFrom:x].b - 5` (`bl; sub x0, x1,
+#5`) rendered `[self pairFrom:arg0]` then `return ?`, at -O0 and -O1.
+
+The tracer now gives such a send's x0 and x1 one member each of the
+call's result. A method's type encoding gives the members' types and
+order (`{?=qq}`), never their names, so they read as the printed
+signature names them, `x0` and `x1`: `return ([self pairFrom:arg0].x1 -
+5)`, and for both members of one send `let r0 = [self pairFrom:arg0]` /
+`return (r0.x0 + r0.x1)`. A tail send from a method that returns a long
+is the send's first member: `return [self pairFrom:(arg0 + 2)].x0`.
+
+The proof is narrow. The receiver's class is proven (self, or an ivar
+whose encoding names its class), that class implements the selector,
+and every implementation of the selector in the image returns a struct
+whose members are exactly two `q` or `Q`. Each limit has a control in
+the fixture that stays as it was: an `id` receiver, two implementations
+that disagree (`PROther` returns a long), a subclass that only inherits
+the method, three words, an integer and a double, two ints in one word,
+an integer and a pointer, a nested pair (the same words under other
+member names), two doubles, and the whole pair handed on by `forward:`.
+
+Two older guards keyed on the vetoed site had to learn the new sites. A
+send spelled `__derived_enum_equals` is no Swift comparison, and its
+result is bound once, where it rendered `takeOne((self == ?).x0, …)`
+and then spelled the send twice.
+
+Blast radius: 47 lines in structured and pseudo, 38 in the listing, 87
+in JSON, in three images. The two new images carry the renders above.
+`libObjCSendResults.dylib` moved three bodies, all NSRange-shaped
+results read on self: `location:` (a bare `[self range:arg0]`, no
+return) is `return [self range:arg0].x0`, `length:` is `return [self
+range:arg0].x1`, and `consumeLocation:` is `return consumeLong([self
+range:arg0].x0)` where it read `consumeLong(?)`. No other fixture and
+no swift-syntax dylib moved. Cost over 4,176 renders: instructions
++0.06%, footprint +0.21%.
+
+Verified: `ObjCPairResultTests` (4 tests) and the updated
+`ObjCSendResultTests`, red under 16 mutations (members swapped, x1
+unnamed, x0 the whole result, the site still vetoed, the receiver's
+class not required, a disagreement admitted, any member count, any
+member type, `Q` declined, a nested pair admitted, any receiver, a tail
+send read whole, a tail send into a float result, the tail site not
+recorded, the comparison idiom, the idiom-named send unbound). Four
+checks no test could kill were redundant or unreachable and were
+removed. Suite: 2,532 tests.
+
+Open: the members' real names (an ivar of the same struct type carries
+them); a receiver proven by something other than self or an ivar; a
+subclass that inherits the method; the whole pair handed on
+(F08-e). A C function that passes its first argument straight to a
+nullary send still reads `[? pair]`: nothing seeds its entry.
+
+## 2026-12-01: sprint A05-c, an awaited pair of words is its two fields
+
+**FIXED (completeness).** An awaited call that returns a two-word struct
+resumes its caller with one field in x0 and the other in x1: the direct
+components of an async result are the continuation's parameters
+(`GenCall.cpp`). The resume funclet was seeded only for a result that
+is one register, so on `awaitedpair.swift`, `second(x)`, which returns
+`await pair(x).b`, rendered `await AwaitedPair.pair(?)` and `return ?`
+at -Onone and -O.
+
+`awaitedResultFields` now names the two registers where the callee's
+printed result type has a complete layout that lowers to exactly two
+general registers, each one whole eight-byte field. The resume's entry
+gets `awaited1.a` in x0 and `awaited1.b` in x1, and the suspension
+binds the name: `let awaited1 = await AwaitedPair.pair(?)`, then
+`return awaited1.b`, `return (awaited1.a + 1)`, `return (awaited1.b -
+awaited1.a)`. An untyped `throws` callee keeps its error in x20, so
+`secondOrThrow` at -O reads `if (x20 == 0) { return (awaited1.b ^ 1) }
+else { throw ? }`.
+
+Everything else stays unnamed, and the fixture has a control for each:
+three words (`Triple`, indirect), a general and a float register
+(`Mixed`, sprint A05-d), two fields in one word (`Halves`), a second
+word that is half padding (`Uneven`), `UInt64?` (a payload and a tag,
+not two fields) and a typed-throws callee, whose x0 is the result or
+the error. The guard on the awaited callee is shared with the
+one-register query through `awaitedDirectCallee`.
+
+Blast radius: 30 lines in each text view and 60 in JSON, all in the two
+new images: four `let awaited1 =` bindings and the three or four
+resumes that read a field, per image. At -Onone `spread`'s resume now
+writes `mem64[x9 + 0x8] = awaited1.b` where it wrote `x1`; its indirect
+jump was unresolved before and is unchanged. No other fixture and no
+swift-syntax dylib moved. Cost over 4,168 renders: instructions -0.05%,
+footprint -0.67%.
+
+Verified: `AwaitedPairTests` (2 tests) red under seven mutations
+(fields swapped, any register count, fields not seeded, the whole pair
+named in x0, the suspension not bound, a typed throw admitted, a float
+field named in x). Three checks no test could kill were redundant with
+the whole-field lookup and were removed. Suite: 2,527 tests.
+
+Open: a mixed-bank result (A05-d), and the argument of the awaited call
+itself (`pair(?)`, A05-g).
+
+## 2026-12-01: sprint G02-b, a generic result bound to an Int is that call's value
+
+**FIXED (completeness).** A generic function writes its result through
+x8 whatever the type is: `copy<T>(_ x: T) -> T` is `void (ptr sret, ptr
+x, ptr %T)`. Its printed result, `A`, gives no size, so the caller's
+buffer was forgotten at the call and every read of it was unknown. On
+`genericresult.swift` at -Onone, `useInt(n)`, which returns `copy(n) &+
+1`, rendered `copy<A>(local_28)` then `return ?`; `sink(copy(n))`
+rendered `sink(?)`.
+
+The caller knows the type, because it passes T's metadata. After the
+first trace, a call whose callee returns one of its own type parameters
+is sized where the register that carries that parameter's metadata
+holds a load of `type metadata for Swift.Int` (or `UInt`, `Int64`,
+`UInt64`): the buffer is one word, the call's convention becomes an
+eight-byte indirect result, and the function is traced again. The word
+read back is the call's value: `let r0 = copy<A>(local_28)`, `return
+(r0 + 1)`, `sink(r0)`, and for `second<A, B>(d, n)`, whose result is
+its second parameter with metadata in x3, `return (r0 - 2)`.
+
+The metadata register comes from the callee's printed name
+(`unconstrainedGenericMetadataRegisters`), and only where that is
+enough: no requirement, and every formal that mentions a type parameter
+is that parameter bare. A requirement can drop a metadata argument and
+a formal such as `Crate<A>` can supply one, which the mangled name says
+and the printed one does not.
+
+Controls keep `return ?`: the caller's own type parameter (`useOwn`), a
+constrained callee (`marked<A: Marked>`), a callee whose formal
+supplies the parameter (`unboxed(Crate<Int>)`), an `Int8` and a
+`String` result, and an authored caller that reads the word after an
+Int's buffer, which is no part of the result.
+
+**OPEN:** a struct of this image is bound through the bare address of
+its metadata (`add x1, x9, #0x10` past `…Mf`), which nothing names, so
+`copy(t).c` is still `return ?`; naming that address is its own sprint.
+Narrow integers, floating-point and multi-word results are not sized.
+Optimized callers specialize the callee and have no such call.
+
+Blast radius (fixtures and the toolchain dylibs, four views): the new
+fixture alone, 20 structured lines, the five functions above. Cost:
+10468.2G to 10477.4G instructions over 4,160 renders (+0.09%),
+footprint +0.10%; the largest input, libSwiftSyntax `xrefs`, +0.3%. The
+cost is reading each indirect callee's printed name once.
+
+Verified: `GenericResultTests` (3 tests); 8 mutations each seen red
+under `Tools/mutate.py` (the first parameter taken for the result,
+requirements ignored, formals unchecked, any metadata a word, no second
+trace, the word not the whole value, the size not installed, a size of
+16); the enforcing suite, 2,525 tests, green.
+
+
+## 2026-12-01: sprint L08-c, a word-sized integer formal is read from the stack
+
+**FIXED (completeness).** The ninth integer formal of a Swift function
+is on the stack, and nothing named it. On `stackscalar.swift`,
+`ninth(a, …, h, i)`, which returns i after a call, rendered `return ?`
+at -Onone, -O and -Osize; `passNinth` rendered `note(?)` and
+`ninthTenth`, a leaf, `return ?`.
+
+The entry layout (`swiftArgumentRegisters`) now places a scalar that
+went to the stack: a word-sized integer (`Int`, `UInt`, `Int64`,
+`UInt64`) is the eight bytes at its offset above the entry sp
+(`stack@0`, `stack@8`), the key the tracer already seeds an Objective-C
+method's stack arguments under. A `Double` on the stack takes its word
+and is not named. Stack arguments are packed by their own size
+(swift/docs/ABI/CallingConventionSummary.rst), so past one of any other
+size, such as an `Int8`, two `Int32` sharing a word, a `Float` or a
+generic value's address, the offset of the next is not read and nothing
+more is placed.
+
+The renders are `return arg8`, `note(arg8)`, `return (arg8 - arg9)`,
+and with a ninth Double between two stack Ints, `return (arg18 -
+arg8)`. A throwing function and one with a generic value after the
+Int read the same.
+
+The frame words are the tracer's, in entry-sp coordinates, and five
+authored bodies (`stackscalar.s`) pin them: the slot overwritten before
+it is read returns what was stored (`return arg1`), the function's own
+word below the entry sp is not the formal (`return arg2`), the formal
+is found past a frame record pushed with writeback (`return arg8`), a
+saved register's word is that register (`return arg3`), and after sp
+moves by an unknown amount the load is `return ?`.
+
+**OPEN:** a narrow or floating-point formal on the stack, anything
+after one, and a method's formals past its registers are still unnamed.
+At -Osize three of the fixture's functions read their stack word in an
+outlined function and keep `return ?`.
+
+Blast radius (fixtures and the toolchain dylibs, four views): twelve
+files, 60 structured lines. The new fixture's three images;
+`BankSpill.ninth` in three images (`return ?` to `return arg8`);
+`NinthFormal.ninth` in two (`return (arg0 + arg8)`); `F4.invoke9` in
+three, whose call through a closure now lists the two arguments it
+loads from the stack (`recovered_args: […, arg7, arg8, …]`); and
+`SharedWitness.Laden.init`, whose seventeen stack fields were `?` and
+are `a7: arg8` through `c3: arg24`. Each matches its source. Cost:
+10468.9G to 10464.4G instructions over 4,156 renders (-0.04%),
+footprint +0.15%.
+
+Verified: `StackScalarTests` (4 tests), with `NinthFormalTests` and
+`BankSpillTests` updated where they pinned the decline; 13 mutations
+each seen red under `Tools/mutate.py` (a Double named, the offset not
+advanced, any scalar a word, the offset kept past another size, each
+word type dropped, Float a word, either bank's spill not placed, the
+first word at 8, the spill not marked); the enforcing suite, 2,522
+tests, green.
+
+
+## 2026-12-01: sprint F06-b, a direct method nothing calls is proven by its own entry
+
+**FIXED (soundness and completeness).** A direct method
+(`objc_direct`) takes no `_cmd`: its first keyword argument is in x1.
+Since F06-a a method by its symbol, in no method list, is direct only
+where some instruction branches to it. One that no call in the image
+reaches (inlined into every caller, or unused) fell back to the ordinary
+convention, one register late. On `objcdirectentry.m`, `relay:to:`
+sends `[self listed:b of:a]` and rendered `[self listed:arg0 of:?]`: the
+wrong formal in the first slot, and nothing in the second. `poke:`
+rendered `[self note:?]` and `half:` `[self listed:? of:?]`.
+
+The entry is the evidence. A direct method is called without
+`objc_msgSend`, so nothing filters a nil receiver for it, and clang
+opens every direct instance method with that test itself: `if (self ==
+nil) return 0`. It is `cbz x0, <ret>` at -O1, `cmp x0, #0; csel x0,
+xzr, x2, eq` in a branchless body, and a spill, a reload and `cbnz x8`
+at -O0. An ordinary IMP is reached only with a receiver the runtime
+already tested.
+
+`ObjCDirectEntryProof.nilReceiverReturnsZero` walks the one path a nil
+receiver takes, with x0 zero and everything else unknown. It holds
+where that path reaches a `ret` with x0 still zero, having decided at
+least one branch or select on the receiver, with no call, no store
+outside the frame and no branch it cannot decide, inside 64
+instructions. Frame words are followed by their offset from sp, through
+x29 once it is set from sp. An unlisted method of a class the image
+defines that passes is seeded as direct. The renders are `[self
+listed:arg1 of:arg0]`, `[self note:arg0]` and `[self listed:arg0
+of:(arg0 + 1)]`, at -O0 and -O1.
+
+Controls, each an ordinary IMP named like a method and installed with
+`class_addMethod`, keep `listed:arg0 of:arg1`: no test of self, a test
+of an argument, a nil path that returns 7, calls, writes a global, or
+meets a test of an unknown value, and one on `NSObject` whose entry is
+the direct prologue exactly (a direct method belongs to a class its own
+image defines). An empty direct method is one `ret` at -O1, which tests
+nothing: it stays unproven.
+
+**OPEN:** an ordinary IMP on a class the image defines that opens with
+`if (self == nil) return 0` and is never branched to reads as direct.
+The runtime never sends it nil, so that test is dead code there; no
+fixture or app shows one. A direct class method has no nil test (it
+calls `objc_opt_self`) and is not recovered. The whole-file array API
+still names a local method symbol `sub_…`, so this applies to the CLI
+views and filtered runs, as F06-a's rule does.
+
+Blast radius (fixtures and the toolchain dylibs, four views): the two
+images of the new fixture, 12 lines each in the structured and pseudo
+views, which are the three sends above at each level. The listing and
+JSON views go through the array path and are unchanged, and no other
+fixture moved. Cost: 10457.3G to 10458.2G instructions over 4,144
+renders (+0.01%), footprint -0.17%.
+
+Verified: `ObjCDirectEntryTests` (5 tests: the renders, the proof on
+each method, the six late IMPs, the foreign class, and 50 authored
+bodies for the walk's rules); 34 mutations each seen red under
+`Tools/mutate.py` (the proof not asked, any class, no decision needed,
+any result, a call allowed, each branch and select polarity, a decision
+on any register or flags, an undecided branch fallen through, the
+caller's x29, any base, overlap, odd stores, writeback, the pair's
+second word, copies, both frame deltas, load width, the compare's
+source and result, stale flags, the increment, any select condition,
+register and slot invalidation, both narrowings, the step limit, the
+zero register); the enforcing suite, 2,518 tests, green.
+
+
+## 2026-12-01: sprint E05-b, a typed throw handed on through two selects is one forward
+
+**FIXED (completeness).** `forward(_ x: Int) throws(Fault) -> Int { try
+pick(x) &+ 1 }` keeps one `ret` when optimized. Under typed throws x21
+is only a flag and the error travels in x0, so both outcomes leave
+through two selects on the flag: `cmp x21, #0; csel x21, x21, x8, eq;
+csinc x0, x9, x0, ne`. Nothing tied the selects to the call, because a
+typed call left x21 unknown, and the exit rendered `pick(arg0)` then
+`machine_return() /* unresolved Swift success/error exit */`. -Onone,
+which keeps a branch on x21, already read `if (error == nil) { return
+(r0 + 1) } else { throw ? }`.
+
+A typed-throwing call now leaves x21 as a flag token of that call
+(`AbstractValue.callThrew`), over an x21 that may be the zero it is
+armed with. The token is no value: `sanitizeValue` drops anything built
+on it, so no render prints it. Only the exit proof reads it. An exit is
+the callee's outcome handed on (`return try (pick(arg0) + 1)`) where
+every half holds:
+
+- this function's error is proven to travel in x0 (the existing
+  `provesDirectTypedErrorCarrier`) and its result is in x0 too;
+- x21 was proven zero going into the call;
+- the exit's x21 is non-zero exactly where that call threw: the flag
+  untouched, or a select on it that keeps or sets non-zero where it
+  threw and keeps or sets zero where it returned;
+- x0 where it threw is the callee's x0 whole: unmasked, or a run of low
+  bits every tag of the error enum fits in;
+- the callee is a plain synchronous declaration that throws the same
+  type with a result in registers, so its x0 at a throw is its error;
+- x0 where it returned is built from the call's result.
+
+`typedselectforward.swift` renders `forward`, `forwardPlain` and
+`forwardSide` that way at -O and -Osize, and three authored bodies
+(`typedselectforward.s`) at every level: x21 left as the callee set it,
+x0 handed on unmasked, and a one-bit mask over a two-case error.
+`Reconstruction.typedForward`, the baseline decline this sprint was
+written against, is `return try (Reconstruction.typedPick(arg0) + 1)` in
+the four optimized Reconstruction images.
+
+Fifteen controls keep the unresolved exit, each missing one half:
+selects on different conditions, a second compare before the selects, a
+path that skips the call, another call's result on the thrown lane, a
+one-bit mask over three cases, a mask with a gap, a callee that throws
+another type, returns five words, is async or is a merged function, an
+x21 no test cleared before the call, a flag set on both lanes or
+cleared where the call threw, a Double result, and a returned lane that
+is a constant. With library evolution the errors are resilient and go
+through a buffer: the authored bodies that select on x0 stay unresolved
+in that image.
+
+A select on the flag also exists now at the `ret` of a catch that
+returns one of two values (`catchTOne`). It still renders `return ?`,
+and the calls inside it are not bound for a value nothing prints.
+Rendering it is the split-off sprint E05-c: the thrown lane's x0 is the
+error, not the call's result, and must be named as that.
+
+Guards removed because no mutation of them could be killed: forgetting
+the flag when its call runs again (the loop head's meet already drops
+it), the checks that the exit is not already classified, and the
+objc, async, indirect-result and opaque-transfer tests the direct
+carrier proof and the integer result register already imply.
+
+Blast radius (fixtures and the toolchain dylibs, four views): seven
+files, 57 structured lines. Four are the optimized Reconstruction images
+(plain and stripped), where `typedForward` changes as above; three are
+the new fixture's -Onone, -O and -Osize images, where fifteen forwards
+replace their unresolved exits. Nothing else moved, and the toolchain
+dylibs are unchanged. Cost: 10448.9G to 10453.3G instructions over 4,136
+renders (+0.04%), footprint +0.34%.
+
+Verified: `TypedSelectForwardTests` (10 tests) with the updated
+`onlyAnUntypedThrowingCalleeLeavesAnErrorToken` and
+`aBranchlessErrorSelectIsNotANormalReturnIfPresent`; 28 mutations each
+seen red under `Tools/mutate.py` (no token, a token over a set x21,
+either lane order, any operator, the flag unchecked or of another site,
+either flag lane, the armed call, the thrown lane, each mask rule, the
+callee's type, result, head and async, the returned lane, the function's
+own carrier and result register, the token rendered as a value, and both
+binding guards); the enforcing suite, 2,513 tests, green.
+
+
+## 2026-12-01: sprint G02-a, a generic value bound to AnyObject is returned in x0
+
+**FIXED (completeness).** A value of a type parameter bound to
+`AnyObject` is one reference: it is passed and returned in a register
+like any class instance, where a value of an unconstrained parameter
+travels by address. `identityObject<T: AnyObject>(_ x: T) -> T` is `ptr
+(ptr, ptr %T)` and `identityAny<T>` is `void (ptr sret, ptr, ptr %T)`.
+Every result whose printed type is a type parameter was taken for the
+second kind: on `classarchetype.swift` at -Onone, `identityObject`
+rendered `return ?`, and `pick<T: AnyObject>(a, b, first)` too.
+
+`swiftReturnRegister(of:)` now returns x0 for a result that is exactly a
+parameter the function's own generic clause binds to `AnyObject`
+(`classBoundGenericParameters`). The renders are `return arg0`, `return
+(!arg2 ? arg1 : arg0)`, and with two parameters of which one is bound,
+`return arg0` for that one. Optimized, the body is a specialization and
+the entry returns what it hands back: `return
+swift_unknownObjectRetain(function signature specialization <…> of
+…(arg0))`.
+
+Only that requirement, spelled whole. Declined, each `return ?` at
+-Onone: an unconstrained parameter, the unbound parameter of a clause
+that binds another, a superclass bound (`T: Node`), a class-only
+protocol (`T: ClassOnly`) and a member type. The last three are
+references too, and are not proven here.
+
+Blast radius (`--real --perf`, 4,120 renders): 3 files, 13 lines in the
+structured view, all the new fixture: three results at -Onone, three at
+-O, and `pick` at -Osize. Instructions +0.03%, footprint -0.23%.
+
+**OPEN (completeness).** The formal is still seeded as an address: a
+field read through a class-bound value is not named. A superclass bound
+and a class-only protocol. A call's result of such a type is modelled
+in both registers, as any generic result is.
+
+Command: `swiftdc disasm Fixtures/Sample/libClassArchetype.dylib --structured -f 'ClassArchetype.identityObject'`.
+
+## 2026-12-01: sprint L08-b, a narrow stack argument is read where it is packed
+
+**FIXED (completeness).** Apple arm64 packs each stack argument at the
+next offset its own size aligns, where AAPCS64 gives each eight bytes
+(swift/docs/ABI/CallingConventionSummary.rst). Behind eight Ints in x0
+to x7, a UInt8, a UInt16, a UInt32 and a UInt8 are at sp, sp + 2, sp + 4
+and sp + 8. A call's stack arguments were captured only at multiples of
+eight, and `stackParameterWords` declined any word at another offset: on
+`packedstackargs.swift`, `packed(1, …, 8, p, q, r, s)` rendered `(…,
+(arg0 & 255), ?, ?, ?)` at -Onone, -O and -Osize.
+
+The call site now also records the stores that begin inside one of its
+slots, each with the bytes it wrote (`CallSite.packedStackArguments`),
+and a word that begins inside a slot is read from the store at its own
+offset when that store is its own width. The renders are `(…, (arg0 &
+255), (arg1 & 0xffff), (arg2 & 0xffffffff), (arg3 & 255))`, an Int
+behind the narrow three still read at sp + 8, and with a hole between
+sp + 1 and sp + 4 the UInt32 after it.
+
+A store of another width is no argument: optimized, two constant UInt16s
+side by side are written by one four-byte store at sp + 4, and
+`halves(…, w, 0x1111, 0x2222)` renders its last two `?, ?` at -O and
+-Osize, where -Onone, with a store each, renders them. A word that is
+not read ends the reading: the offsets after it are no longer proven.
+The frame model already forgets a stored word that a later store
+overlaps, so a stale store is not read.
+
+Blast radius (`--real --perf`, 4,108 renders): 3 files, 20 lines in the
+structured view, all the new fixture's four calls. Nothing else has a
+narrow Swift stack argument behind a full register bank. Instructions
++0.05%, footprint +0.22%.
+
+**OPEN (completeness).** One store that writes two arguments is not
+split into them. A floating-point or composite stack argument is not
+read. The entry's own stack formals are sprint L08-c.
+
+Command: `swiftdc disasm Fixtures/Sample/libPackedStackArgs.opt.dylib --structured -f 'PackedStackArgs.callPacked('`.
+
+## 2026-12-01: sprint F05-b, a send takes the declaration its receiver inherits
+
+**FIXED (completeness).** A send's arguments are passed as the
+declaration the compiler found says (GenObjC.cpp uses the declaration's
+encoding), and for an inherited selector that declaration is a
+superclass's. `outgoingSignature` looked on the receiver's own class
+alone: on `inheritedsend.m`, `-[ISSub run]`, which is `[self take:2.5
+tail:17]` with `take:(double) tail:(long)` declared on `ISBase`, rendered
+`[self take:? tail:?]`.
+
+The lookup now walks the receiver's superclasses within the image
+(`ObjCMetadataIndex.superclasses`) to the nearest class that declares
+the selector on the same side, and takes that declaration under the
+same agreement rule as before. The renders are `[self take:2.5
+tail:17]`, `[self classTake:3.5 tail:19]` from a class method, `[self
+take:4.5 tail:23]` two levels down, and `[self->_sub take:5.5 tail:29]`
+through a typed ivar.
+
+The ancestry is the receiver's own, not the selector's. Declined:
+`ISOther`, which does not descend from a declaring class (that the
+selector is declared somewhere is no proof of what this receiver
+takes); an instance send of a selector only the class side declares; a
+superclass in another image, whose declarations are not indexed; and a
+subclass override that disagrees on the argument ABI.
+
+Blast radius (`--real --perf`, 4,096 renders): 3 files, 12 lines in the
+structured view: the four sends of the new fixture, and
+`-[SDUntypedStructLeaf sendInheritedSpan]` in both libObjCUntypedStruct
+builds, `[self span:? count:?]` to `[self span:? count:5]`. Its source
+is `[self span:NSMakeRange(3, 4) count:5]`: the inherited declaration
+puts the range in x2 and x3, still no one value, and the count in x4.
+`ObjCUntypedStructTests` pinned the decline and now expects the count.
+Instructions -0.02%, footprint -0.53%.
+
+**OPEN (completeness).** A receiver's class is known only for `self` and
+a typed ivar: `[[ISSub new] take:3.5 tail:19]` and a send to a formal
+are still `?`. A protocol's declaration is not consulted.
+
+Command: `swiftdc disasm Fixtures/Sample/libInheritedSend.dylib --structured -f 'ISSub run'`.
+
+## 2026-12-01: sprint E04-a, a typed error stored through its buffer names the throw
+
+**FIXED (completeness).** Beside a result too large for registers a
+typed error cannot share them. The caller passes a buffer for it in the
+general register after the formals, and a throw stores the error
+through it before returning with x21 set (GenCall.cpp, the opaque
+pointer parameter after the error result). That register was unseeded:
+on `typederrorbuffer.swift`, `one(_ k: Int) throws(Fault) -> Big`, with
+a five-word Big, rendered `mem8[x19] = 2` and then `throw ?` at -O and
+-Osize, and `mem8[x9] = 2`, `throw ?` at -Onone.
+
+`typedErrorBufferRegister` seeds that register as
+`AbstractValue.typedErrorBuffer`, which follows it through its
+callee-saved copy and its spill. A throw is then named by the last
+store in its own block, when that is one byte at the buffer's start
+with a known value and no call or other store follows it:
+`throw Fault.high`. The buffer is x1 behind one formal, x2 behind two,
+x0 with none, and x1 behind a Double and an Int: a float formal takes
+no general register. A throw that joins the return's tail is named the
+same way (sprint E03-b's `wideTail`, which was `throw ?`, is `throw
+Fault.high`: the tag it stores, not the 1 its tail leaves in x0).
+
+Proven only where every piece is: the result is five UInt64s by its
+layout (`hasIndirectFiveWordTypedThrowResult`), the error is a
+no-payload enum of this image, and every formal is one register of its
+own. Declined, each `throw ?`: `two`, whose two throws store one
+register in a shared block; and five authored bodies in
+`typederrorbuffer.s`, with a call after the store, another store after
+it, a four-byte store, a store one byte in, and a store at an index
+register. The emulator sweep checks no throw.
+
+Blast radius (`--real --perf`, 4,092 renders): 6 files, 30 lines in the
+structured view: four throws named in the new fixture at each of three
+levels, and `wideTail` at each. Nothing else moved. Instructions +0.20%,
+footprint +0.24%. The predicate reads the printed signature before it
+demangles a symbol, which halved a first +0.39%; the rest is not
+attributed, and the value enum gained a case.
+
+**OPEN (completeness).** Two throws through one shared store. An
+indirect result that is not five UInt64s (`ErrorCarrier.wide`'s Quint
+is still `throw ?`), a generic or address-only result, and an error
+with a payload. The store itself still prints above the throw.
+
+Command: `swiftdc disasm Fixtures/Sample/libTypedErrorBuffer.opt.dylib --structured -f 'TypedErrorBuffer.one('`.
+
+## 2026-12-01: sprint G01-e, a witness table past the registers is read from the stack
+
+**FIXED (completeness).** A generic function's polymorphic arguments
+follow its formals in order, each one pointer: every parameter's
+metadata, then a table for each conformance requirement
+(GenProto.cpp, `enumerateGenericSignatureRequirements`).
+`genericWitnessTableRegisters` placed a table only while a general
+register was left, so on `witnessstack.swift`, `six<T: Weigh>(six Ints,
+_ x: Float, _ t: T)`, with t's address in x6 and T's metadata in x7,
+read its table from `[x29, #0x10]` as nothing known and rendered
+`t.weight()` as `indirect_call(?, recovered_args: [type metadata for A,
+…])`.
+
+A table past x7 is now the next eight-byte slot above the entry sp, in
+order, seeded as an incoming stack word of the entry convention
+(`ValueTracer.incomingStackKey`, the mechanism an Objective-C entry
+already uses for its seventh argument on). The renders are `Weigh
+requirement 0 (method) witness for A(self: arg7, …)`; with two
+requirements, `Tag`'s table and then `Weigh`'s in the signature's own
+order, each call is named through its own slot, and with one table in
+x7 the other is at sp. The Float formal is in v0 in every one: the
+other bank does not move.
+
+Only behind formals and metadata that are all in registers, so nothing
+else is on the stack ahead of the tables. Declined: `seven`, whose
+metadata is on the stack, and `eight`, whose value is too. At -Osize
+these bodies are outlined and render as before.
+
+Blast radius (`--real --perf`, 4,080 renders): 2 files, 24 lines in the
+structured view, all the new fixture at -Onone and -O: four unresolved
+calls and their `return (? + arg0)` named at each level. Nothing else
+moved. Instructions -0.00%, footprint -0.16%.
+
+**OPEN (completeness).** Metadata on the stack, and a table behind it. A
+formal on the stack ahead of the polymorphic arguments, which needs the
+stack formals placed first (sprint L08-c).
+
+Command: `swiftdc disasm Fixtures/Sample/libWitnessStack.opt.dylib --structured -f 'WitnessStack.six<'`.
+
+## 2026-12-01: sprint L08-a, a full register bank does not stop the other
+
+**FIXED (completeness).** The general and the floating-point registers
+are assigned independently (swift/docs/ABI/CallingConventionSummary.rst),
+so a scalar that goes to the stack because its own bank is full does not
+move a later scalar of the other bank. The entry layout
+(`swiftArgumentRegisters`) stopped at the first formal that did not fit
+and kept only the formals before it: on `bankspill.swift`,
+`nineIntsThenDouble(…, _ i: Int, _ x: Double) -> Double { x + 0.5 }`
+rendered `return ?` at -Onone, -O and -Osize with x in v0, and
+`nineDoublesThenInt(…, _ k: Int) -> Int { k &+ 3 }` the same with k in
+x0.
+
+A scalar that does not fit is now skipped, unplaced, and the scalars
+after it take the next register of their own bank: `return (arg9 +
+0.5)`, `(arg9 + 3)`, `(arg10 - arg11)` behind two stack Ints, and `(arg9
+* arg11)` with a stack Int between the two Doubles. The registers of the
+full bank are where they were (`Double(arg7) + arg9`).
+
+This one has a machine oracle. `sprintnative.c` calls three call-free
+bodies of the fixture as C would, since C assigns the two banks the same
+way: `leafDoublesThenInt` returns 53 for k = 6 (`(7 * arg9) + 11`),
+`leafTwoInts` 11 for 5 and 4 (`(3 * arg9) - arg10`), and
+`leafIntsThenDouble` 9.0 for 2.25 (`arg9 * 4.0`). The emulator sweep
+checks no return that names a formal past the eighth.
+
+Declined: the scalar on the stack itself (`ninth` is `return ?`), and
+anything past a spill that is not a scalar: `Pair { k, d }`, a Double
+after it, and `Vec { x, y }`, two Doubles that would fit v0 and v1. How
+a composite splits or is placed against a full bank is not read here. A
+call's layout must still be whole and is unchanged.
+
+Blast radius (`--real --perf`, 4,068 renders): 4 files, 50 lines in the
+structured view. All but two lines are the new fixture's eight results
+at three levels. The other is `StructFamily.quadQuadInt(Quad, Quad,
+Int)` at -Osize: two four-Int structs fill x0 to x7 as fields and the
+Int goes to the stack, and its outlined call now passes `arg0[0x0]` to
+`arg1[0x18]` where it passed eight `?`. The layout used to be dropped
+there because no formal was a scalar register of its own. Instructions
+-0.01%, footprint +0.52%.
+
+**OPEN (completeness).** A call's arguments (sprint L08-e):
+`nineIntsThenDouble(1, …, 9, x * 2)` still renders its last argument
+`?`. The scalar on the stack is not named (sprint L08-c), and a
+composite past a spill is not placed.
+
+Command: `swiftdc disasm Fixtures/Sample/libBankSpill.opt.dylib --structured -f 'BankSpill.nineIntsThenDouble('`.
+
+## 2026-12-01: sprint F03-d, a stored call result is named at its store
+
+**FIXED (completeness).** A store to a raw address spelled any call
+result in its value by its register, because spelled out it would read
+as a second call. On `storedresult.swift`, `out.pointee = c.me()`
+rendered `Node.me(self: arg0)` and then `mem64[arg1] = x8` at -Onone,
+and `out.pointee = plain(k)` rendered `plain(arg0)` and `mem64[arg1] =
+x0` at all three levels: the store said nothing of where its value came
+from.
+
+The call is now bound where it runs and the store names it: `let r0 =
+StoredResult.Node.me(self: arg0)`, `mem64[arg1] = r0`. One result
+stored twice is one binding, two results are `(r0 - r1)`, and arithmetic
+on a result is `((5 * r0) + 1)`. It is the result that is named,
+whichever instance the method turns out to return.
+
+Three limits keep this to what is proven and to what was missing:
+
+- Only a callee whose own Swift signature says which register its whole
+  result is in. A runtime entry point's, a metadata accessor's or an
+  unnamed body's is not bound for a store: `out.pointee = Node.self`
+  stays `mem64[arg0] = x0`.
+- Only a store to a raw address. A store into `self` names its field
+  and spells its call in place (`self.count = plain(arg0)`).
+- Only the value. A store's address still reads as its register
+  (`mem64[x0 + 0x10] = 0` after `let r0 = swift_allocObject(…)`).
+
+The first full run of this sprint had none of the three: 36,285 changed
+lines in 408 files and 17 failing tests, because a restriction whose
+mutation survived was removed where it needed a test.
+
+Blast radius (`--real --perf`, 4,056 renders): 70 files, 1,483 lines in
+the structured view. 389 stores of a bare register name a result
+instead (`= r0`, `= (r0 & 0xffffffff)`, `= ((r0 + 17) - r0)` for the
+offset of a field from its object's address). 141 calls gained a
+binding; the remaining lines are `r` numbers shifting in the functions
+that gained one. Two of the files are the Go fixtures, which are not a
+target: their stores name results that were already bound. Instructions
++0.07%, footprint -0.47%.
+
+**OPEN (completeness).** A store's address is its register where a
+bound name exists for it. A result of a callee with no Swift signature
+is still stored as its register.
+
+Command: `swiftdc disasm Fixtures/Sample/libStoredResult.dylib --structured -f 'StoredResult.keepMe('`.
+
+## 2026-12-01: sprint E03-b, a typed throw into the return's tail names its case
+
+**FIXED (completeness).** The card's own case was already right: an enum
+error beside a `(Double, UInt64)` result pairs with the integer register,
+x0, and `mixed(_:) throws(Fault) -> (Double, UInt64)` has rendered `throw
+Fault.high` since sprint E03-a. `typedthrowtail.swift` pins it at
+-Onone, -O and -Osize.
+
+The gap was beside it. A typed thrower that returns nothing has no
+result to keep apart from the error's tag, so the optimizer folds the
+throw's `mov w0, #tag` into the tail it shares with the return: `mov w21,
+#1; b tail` … `tail: mov w0, #1; ret`. Such a path is marked at the end
+of its own block (`then throw`), and the note was the constant `then
+throw ?`: `midOrNote(_:) throws(Fault)` rendered `throw ?` at -O and
+-Osize, and `throw Fault.mid` at -Onone, which keeps the throw's own
+exit.
+
+The error of such a path is x0 at the `ret` it reaches, which the tracer
+already records per predecessor (`exitValuesByPredecessor`). It is named
+under the same proof as a throw at its own exit
+(`provesDirectTypedErrorCarrier`), and carried as a fact beside the note
+(`Instruction.Facts.thrownValue`, `then throw M.E.b`). The three levels
+now agree on every function of the fixture that -Onone names.
+
+Declined, all `throw ?`: an untyped throw (its error is a box in x21),
+an error with a payload, and two authored bodies in `typedthrowtail.s`:
+a path end that reaches two tails with different tags, and a five-word
+result, where the error goes through a buffer and the tail leaves
+another case's tag in x0. The emulator sweep checks no throw in these
+images.
+
+Blast radius (`--real --perf`, 4,044 renders): 3 files, 20 lines in the
+structured view. Eight are the fixture's at -O and -Osize. Two are
+`F3Errors.tPlainInt` at -O, whose `x < 0` and `x > 1000` paths are now
+`throw F3Errors.Plain.high` and `.low`, as its source says. Instructions
++0.12%, footprint -0.11%.
+
+**OPEN (completeness).** An error with a payload (sprint E03-c): `coded`
+throws `Code(code: k &+ 9)` in x0 and renders `throw ?`. A float payload
+beside an integer result is returned as its bits in x0. The caller's
+side, `catch` reading the error after a call, is not touched.
+
+Command: `swiftdc disasm Fixtures/Sample/libTypedThrowTail.opt.dylib --structured -f 'TypedThrowTail.midOrNote('`.
+
+## 2026-12-01: sprint G01-d, a generic struct's method is handed its own metadata
+
+**FIXED (completeness).** A struct that stores a value of its type
+parameter is address-only: `self` arrives by address in x20 whether or
+not the method mutates it, and IRGen passes the struct's own metadata
+right after the formals as the source of its parameters (GenProto.cpp,
+the `GenericLValueMetadata` source of an indirect self). On
+`genericself.swift`, `Holder<T>.replace(_ x: T)` is `(ptr %x, ptr
+%"Holder<T>", ptr swiftself)`. That register was unseeded, so the body's
+`ldr x2, [x1, #0x10]` read nothing known and its assignment through T's
+value witnesses rendered `indirect_jump(?)`.
+
+`selfMetadataRegister` seeds the register after the formals as
+`.genericMetadata("Self")` in the instance convention, and the tracer
+reads a load through it at a parameter's offset as that parameter's
+metadata: a struct's generic arguments start two words into its metadata
+(`VTableIndex.valueGenericParameters`). The renders are `assignWithCopy
+value witness for A(self, ?)`, `initializeWithCopy value witness for
+A(&result, self)`, and for `Pair<T, U>.second()` `… for B(&result, ?)`.
+The LLVM signatures of all fourteen methods in the fixture agree with
+where each one is seeded or declined.
+
+It applies only where each piece is proven: the struct's generic
+signature is plain parameters with no requirement, one stored property
+is exactly a parameter (the address-only proof), its simple name is one
+struct's, the symbol is a member of the struct with no generic signature
+of its own that neither throws nor is async, and each formal is a
+parameter's value, an integer scalar or a float. Declined: `mapped<U>`,
+`tryReplace(_:) throws`, a member of `extension Holder where T:
+Equatable` (its witness table follows the metadata), `Tagged<T>` (stores
+no T, so self is direct), `Bound<T: AnyObject>`, `Keyed<T: Hashable>`,
+two nested structs both named `Slot`, and a class.
+
+Blast radius (`--real --perf`, 4,032 renders): 3 files, 36 lines in the
+structured view, all in the new fixture: ten value witness calls named,
+and eight merged bodies' calls that pass `type metadata for Self` where
+they passed `?`. Nothing in any other fixture or toolchain dylib moved:
+none has a method of this shape. Instructions +0.06%, footprint +0.11%.
+
+**OPEN (completeness).** The formal itself is not placed: the source of
+`replace`'s assignment is `?` where it is the address in x0. An
+accessor (`Holder.t.getter`), an enum, a constrained extension and a
+throwing method take the same metadata and are not read. A struct whose
+self is direct (`Tagged<T>.size()` is `(i64, ptr %T)`) passes the
+parameter's metadata itself, which is not seeded.
+
+Command: `swiftdc disasm Fixtures/Sample/libGenericSelf.opt.dylib --structured -f 'GenericSelf.Holder.replace('`.
+
+## 2026-12-01: sprint L07-a, a one-field struct result is read as its field
+
+**FIXED (completeness).** A struct whose whole value is one scalar field
+comes back in that field's register: `struct D { var d: Double }` in v0,
+`struct U { var u: UInt64 }` in x0 (GenCall.cpp, one component in the
+native result schema). `callResultBank` called every struct result "not
+one register", so on `onefieldresult.swift`, `use(_ x: Double) -> Double
+{ make(x).d * 2 }` rendered `make(arg0)` and `return ?` at all three
+levels.
+
+`oneFieldResultBank` gives such a result a bank of its own: a struct of
+this image, not generic and not resilient, whose one field covers its
+bytes, down a path of such wrappers (`SwiftLowering.scalarFieldLeaf`), to
+an 8-byte integer or a float. The register holds
+`.unary(.resultField(path), .callResult(site))`: the field of the
+result, never the call. The renders are `return (make(arg0).d * 2.0)`,
+`(3 * makeU(arg0).u)`, `(makeWrap(arg0).i.u ^ 6)`, and for two calls
+`let r0 = make(arg0)`, `return (r0.d - make(arg1).d)`.
+
+A branch needed a second change. The structurer reads a tested x0 as the
+call before it, from the instruction text, and rendered `if (makeU(arg0)
+<ᵁ 5)`: the piece taken for the whole call. The call now carries its
+field path as a fact (`Instruction.Facts.resultField`), and the
+condition is `if (makeU(arg0).u <ᵁ 5)`. The first full-suite run of this
+sprint caught that, in the blast radius of a toolchain dylib.
+
+Declined: one word of a two-word result, the integer of a mixed pair, an
+indirect result, a field narrower than its register (`Narrow { var n:
+UInt32 }`: the rest of x0 is not the field), a generic layout, and
+every result in the image built with `-disable-reflection-metadata`,
+where no layout is known. The emulator sweep of the three images agrees
+on every statement it checks (88 returns, no mismatch), but it checks a
+return past a call only eight times, all at -Onone: it is a weak oracle
+for these renders.
+
+Blast radius (`--real --perf`, 4,020 renders): 16 files, 119 lines in the
+structured view. Besides the new fixture:
+
+- `DroppedArgs.keyed(…).v` and `StructFamily.make_Wrap1(?).a` were `?`.
+- One toolchain condition is `hostCapability.getter(self: self)
+  .protocolVersion >= 5` where it was `? >= 5`.
+- A one-field struct built at -Onone by a call to its initializer is now
+  one register, and the initializer leaves x0 as it found it, so the
+  existing unwritten-register proof carries the value through: four
+  receivers in libSwiftReceiverTypeList.Onone and one in
+  libImportedReceiver are the formal (`self: arg1`), as their -O builds
+  already said, and five stores into an error box name what was thrown
+  (`throw One(code: x &+ 7)` stores `(arg0 + 7)`, was `x0`).
+  `SwiftReceiverTypeListTests` and `ImportedReceiverTests` pinned `?`
+  there and now expect the formal.
+- One store lost detail: `mem8[&result + 0x18] = ((? < 5) ? 2 : 1)` is
+  `= w8`. A store whose value holds a call's result is spelled by its
+  register, as for any scalar result (`storeP` in the same shape renders
+  `arg0.tag = w8`).
+
+Instructions +0.12%, footprint -0.26%.
+
+**OPEN (completeness).** A float field in a condition is still `?`. A
+result stored to memory is its register, and at -Onone a result reused
+after a spill is tested as raw `x0`: both are how a plain scalar result
+renders today. The constructor side (`make` itself is `return ?`) has no
+sprint of its own yet.
+
+Command: `swiftdc disasm Fixtures/Sample/libOneFieldResult.dylib --structured -f 'OneFieldResult.use('`.
+
+## 2026-11-30: sprint F03-e, a destroying deinit hands its receiver back
+
+**FIXED (completeness).** A destroying destructor returns the object it
+was given in x20 (sprint F03-c, below), so x0 after a call to one is the
+caller's x20. The tracer took it for an opaque result: on
+`destroyingdeinit.swift` at -Onone a deallocating entry rendered
+`swift_deallocClassInstance(Logged.deinit(…), 32, 7)`, and `Sub.deinit`,
+which runs `Logged`'s destructor and then releases its own field,
+rendered `let r0 = Logged.deinit(…)`, `return r0`, its release reading
+`[r0 + 32]`.
+
+Where the callee's name is a destroying `deinit` and x20 at the call is
+known, x0 takes x20's value (`ValueTracer.CallInfo.returnsReceiver`).
+The renders are `Logged.deinit(…)`, `swift_deallocClassInstance(self,
+32, 7)`, and for the subclass `return self` with `swift_release
+args(self.extra)` in the listing. With x20 unknown the result stays the
+call's.
+
+Blast radius (`--real --perf`, 4,004 renders): 59 files, 496 lines in the
+structured view. 147 deallocating entries split their nested call into
+the destructor call and `swift_deallocClassInstance(self, …)`; seven of
+those are generic classes whose size operand reads `(? & 0xffffffff)`
+where it read `?`, an unknown either way. Fifteen tail calls of a
+superclass's destructor are the call and `return self` where they were
+`return Base.deinit()`, and two bound ones lost their `r0`. Instructions
++0.04%. One whole-image run's footprint rose from 198 MB to 231 MB with
+identical output, inside the budget and not reproduced on the other
+three.
+
+Command: `swiftdc disasm Fixtures/Sample/libDestroyingDeinit.dylib --structured -f 'DestroyingDeinit.Sub.deinit'`.
+
+## 2026-11-30: sprint F03-c, a destroying deinit returns its object
+
+**FIXED (completeness).** A class has two destructor entries. The
+destroying one (`M.C.deinit`) takes the object in x20, runs the body,
+releases the stored properties and returns the same object in x0; the
+deallocating one (`M.C.__deallocating_deinit`) calls it, frees the object
+and returns nothing (SILGenDestructor.cpp). Neither name prints a
+signature, so a result was rendered only where a caller in the image was
+seen to read x0 (`callerProvenResults`). On `destroyingdeinit.swift` at
+-Onone, `Logged.deinit` ended in `return self` because its subclass
+stores the result, `Plain.deinit` and `Reads.deinit` did not, and
+`Logged.deinit` rendered alone with `-f` lost its return: the same
+function, two renders.
+
+A Swift symbol whose name is a bare `M.C.deinit` now has an x0 result of
+its own (`destroyingDeinitResult`, `isDestroyingDeinit`). Every destroying
+entry ends in `return self` where its instructions leave the object in
+x0, filtered or not. The LLVM signatures agree: `ptr @"…Cfd"(ptr returned
+swiftself)` and `void @"…CfD"(ptr swiftself)`. The emulator sweep checks
+no return here (`returns=0`), so it is no oracle for this.
+
+Blast radius (`--real --perf`, 4,004 renders): 172 files, 533 lines in
+the structured view, every one in a destroying `deinit`. 275 added
+`return self`, 205 of them replacing `// no statement recovered` and 10 a
+bare `return`. Fifteen tail calls of a superclass's destructor became
+`return Base.deinit()`, and two bound calls `let r0 = Base.deinit()`,
+`return r0` (`sample.Dog.deinit`, whose whole body had been hidden). Two
+-Osize bodies whose tail is outlined are `return ?` where they were
+`return`: there is a result and this does not know it. One is `return
+OUTLINED_FUNCTION_3()`. Four toolchain dylibs changed the same way.
+Instructions -0.06%, footprint -0.22%.
+
+**OPEN (completeness).** An isolated `deinit` and an Objective-C class's
+`dealloc` path are unchanged and unexamined. The result of a call to a
+destroying entry was opaque here; sprint F03-e, above, closed that.
+
+Command: `swiftdc disasm Fixtures/Sample/libDestroyingDeinit.dylib --structured -f 'DestroyingDeinit.Plain.deinit'`.
+
+## 2026-11-30: sprint A05-b, a nonsending body proves where its formals are
+
+**FIXED (completeness).** `nonisolated(nonsending)` puts two isolation
+words, the caller's actor, before an async function's formals, and the
+mangled name is the same with and without them. Since 29bb3b2 an async
+entry therefore seeded no general register at all: on
+`nonsendingprefix.swift`, `order(_ a: Int, _ b: Int) async -> Int
+{ a &* 10 &+ b }` rendered `return ?` at -Onone and -O, and
+`relay(a, b)`, which calls `plain(b, a)`, rendered `plain(?, ?)`.
+
+The body is the independent proof. With N formals of one general
+register each and nothing else in that bank, the ABI without a prefix
+defines x0 to x(N-1), and compiled code reads no register its caller
+left undefined. A read of xN or x(N+1) before a write leaves the prefix
+as the only ABI (`nonsendingAsyncEntry`, on the summary's
+`provenArgumentReads`), and the formals are seeded from x2. The actor
+words in x0 and x1 are not named. The renders are `return (arg1 + (arg0
+* 10))` and `plain(arg1, arg0)`; one read is enough, so `unusedTail(a,
+b) { a &- 5 }` is `return (arg0 - 5)`.
+
+The LLVM signatures agree: `order` is `(ptr swiftasync, i64, i64, i64,
+i64)` as written and `(ptr swiftasync, i64, i64)` built `@concurrent`.
+The emulator sweep does not check an async return, so it is no oracle
+here.
+
+Declined, as before: the `@concurrent` twin of every function (same
+symbols, nothing read past the formals), a body that reads nothing, a
+float formal, a seventh formal (it would be on the stack), a generic
+function (without a prefix, the register after the formals is metadata),
+an indirect result (`wide` takes its result pointer in x0 ahead of the
+prefix), a throwing function and a method. No resume funclet takes a
+formal in a register.
+
+Blast radius (`--real --perf`, 3,992 renders): 6 files, 36 lines in the
+structured view. Fifteen are the new fixture's results at three levels.
+The other three are `boxOuter(_ box: Box, _ x: Int)` in
+libAsyncIsolation's nonsending builds, whose awaited `box.add(x)` was
+`Box.add(?)` and is `Box.add(self: arg0, ?)`: the receiver is the first
+formal. Nothing in the toolchain dylibs moved. Instructions +0.06%,
+footprint +0.32%.
+
+**OPEN (completeness).** An awaited call's arguments are still the
+consensus of both ABIs: `outer(a, b)` awaiting `inner(b, a)` is
+`inner(?, ?)`, though `inner`'s body proves its prefix (sprint A05-g). A
+class formal's field is not read under an async entry (`held(_ h:
+Holder, _ a: Int)`, `h.base &+ a`, is `return ?`). The context slots a
+proven formal is spilled to are not carried to the resume funclets. No
+proof is attempted that a function takes no prefix.
+
+Command: `swiftdc disasm Fixtures/Sample/libNonsendingPrefix.opt.dylib --structured -f 'NonsendingPrefix.order('`.
+
+## 2026-11-30: sprint G01-c, a class formal leaves the other metadata in order
+
+**FIXED (completeness).** A class formal built from a type parameter
+supplies that parameter's metadata, and IRGen passes only the rest, in
+parameter order after the formals (`PolymorphicConvention`,
+`FulfillmentMap::searchNominalTypeMetadata`). `passesEveryGenericMetadata`
+answered yes or no, so one such formal declined every metadata argument:
+on `classfulfill.swift`, `afterCrate<A, B>(Crate<A>, B) -> B` copied its
+result through `indirect_call(?, recovered_args: [&result, arg1, …])` at
+-Onone and `indirect_jump(?)` at -O, with B's metadata sitting in x2.
+
+`passedGenericMetadata` returns the parameters a signature passes, by
+index. A Swift class instance or class metatype, declared at the top of
+its module, supplies the parameters among its generic arguments, through
+the arguments of a struct, enum or class nested in them (`Crate<Slip<A>>`
+supplies A). A tuple argument leads to nothing (`Crate<(A, Int)>` passes
+A in x2 and B in x3). The renders are `initializeWithCopy value witness
+for B(&result, arg1)`, and `for A(&result, arg0)` when the class is the
+second formal.
+
+Still declined, every metadata argument: an Objective-C class
+(`NSCache<A, A>`, whose generics are erased), a class nested in another
+type (`Outer<A>.Inner`), a generic superclass bound (`A: Box<B>`), and a
+metatype of anything but a class or a bare parameter. At -Osize the copy
+is outlined and nothing names it, though the entry registers are seeded
+the same at all three levels.
+
+Blast radius: 3 files, 34 lines in the structured view, each an unnamed
+indirect call or jump that is now `initializeWithCopy value witness for`
+the remaining parameter: seven in libClassFulfill, seven in
+libClassFulfill.opt, and `keep`, `nested` and `owned` in
+libMetadataSource. Nothing in the toolchain dylibs moved. Cost:
+instructions +0.03% over 3,968 renders.
+
+Command: `swiftdc disasm Fixtures/Sample/libClassFulfill.opt.dylib --structured -f 'ClassFulfill.afterCrate<'`.
+
+## 2026-11-30: the formals before an overflow keep their registers
+
+**FIXED (completeness).** A function with more formals than argument
+registers passes the rest on the stack. `swiftArgumentRegisters` declined
+the whole entry at the first formal that no longer fit its bank, so on
+`ninthformal.swift` `nine(_ p0: Int, …, _ p8: Int)`, `p0 &- p7`, rendered
+`return ?`, and so did nine Doubles and a ninth formal that is a generic
+value, an opaque existential, a class-bound existential or a two-word
+struct.
+
+A register is assigned from the formals ahead of it alone, so the ones
+that fit are where they were. An entry now keeps that proven prefix, as
+it already did before a formal of no proven footprint: `return (arg0 -
+arg7)`, `(3 * arg1)`, `(arg3 + 1)`. A call's layout must still be whole
+and is unchanged. The formal on the stack is not named: `ninth`, `p0 &+
+p8`, is `return ?`.
+
+Blast radius: 9 files, 83 lines in the structured view. Besides the
+new fixture: a memberwise initializer of more than eight words is
+recovered (`return CompilerSwiftIfConfig.StaticBuildConfiguration(
+customConditions: arg0, features: arg1, …)`, `SharedWitness.Laden(ref:
+arg0, a0: arg1, …)` with its stack words `?`), and calls that forward
+the register formals show them (`closure #1 (arg0, …, arg7, …)`). Cost:
+instructions +0.00% over 3,940 renders.
+
+Found by sprint L02-b's blast radius: `eightThenEmptyInt` in
+libStructFamily had its eight register formals only because the unknown
+empty struct ended the layout before the ninth integer.
+
+Command: `swiftdc disasm Fixtures/Sample/libNinthFormal.dylib --structured -f 'NinthFormal.nine('`.
+
+## 2026-11-30: sprint L02-b, an empty struct formal takes no register
+
+**FIXED (completeness).** A struct of no stored properties is laid out in
+zero bytes and travels in no register. `SwiftLowering` already gave a
+zero-sized layout record no footprint, but `FieldMapBuilder.build`
+dropped every type that laid out no fields, so an empty struct had no
+record: on `emptystruct.swift`, `after(_ e: Empty, _ k: Int)`, `k &+ 3`,
+rendered `return ?`, `between(_ a: Int, _ e: Empty, _ b: Int)` `return
+?`, and the caller `after(?, ?)`.
+
+A struct keeps an empty record when its own type descriptor counts no
+fields (`NumFields`), it lays out none in no bytes, and it is not generic
+(`isProvenEmptyStruct`). The renders are `return (arg1 + 3)`,
+`return (arg0 - arg2)` and `after(?, arg0)`: the empty formal keeps its
+source position and the formals around it their indices. The pinned
+`take_Empty(?, ?)` of libStructLowering is `take_Empty(?, 7)`.
+
+Blast radius: 9 files, 68 lines in the structured view. Besides the new
+fixture: a method of an empty struct no longer shows a receiver it has no
+register for (`StructFamily.Empty.consumeHash(self: ?, ?)` to
+`consumeHash(?)`, and `ExistentialMetatypes.A.one(self: ?)` to
+`A.one()`, A and B being empty structs); formals after an empty one are
+placed (`sThenInts_Empty(?, ?, ?)` to `(arg1, arg2, arg3)`); one exit
+resolves, `return (((1127 + (3 * arg1)) + (5 * arg2)) + (7 * arg3))`.
+`eightThenEmptyInt`, eight integers, an empty struct and a ninth integer
+on the stack, keeps its eight register formals: the commit before this
+one made that hold for a known layout. Cost: instructions +0.01% over
+3,956 renders.
+
+The descriptor's count is what separates empty from unreflected. Built
+with `-disable-reflection-metadata`, `Solo { var a: Int }` lays out no
+fields either; its descriptor counts one, so it gets no record and
+`afterSolo` stays `return ?`, where treating a missing layout as empty
+would have put `k` in x0. `Empty` is proven empty in that build too. An
+empty class is a reference in one register, as before.
+
+Command: `swiftdc disasm Fixtures/Sample/libEmptyStruct.dylib --structured -f 'EmptyStruct.after('`.
+
+## 2026-11-30: sprint F03-b, an allocating initializer allocates from Self
+
+**FIXED (completeness).** `C.__allocating_init` is entered with the class
+metadata in x20, allocates from it and calls the initializing entry with
+the new object. x20 was seeded as metadata only for a `static` method, so
+on `requiredinit.swift` `Base.__allocating_init` rendered
+`swift_allocObject(?, 24, 7)`.
+
+A plain allocating initializer of a class by metadata is now a metatype
+entry too (`classMetatypeSelfType`, `qualifiedAllocatedType`), including
+one of no formals, and the metadata it was entered with renders `Self`:
+`let r0 = swift_allocObject(Self, 24, 7)`, then
+`return RequiredInit.Base.init(self: r0, arg0)`. It is `Self` and never
+the declaring class by name: `make(Sub.self)` reaches this entry through
+Sub's vtable with Sub's metadata. The new object stays its own value,
+`r0`. A `static` method's own metatype renders the same way
+(`self.tag(self: Self, …)`).
+
+Only the metatype an entry was handed is named. An instance method's isa
+is a word it loaded, and stays unknown: `describe(type(of: self), k)` is
+`describe(?, arg0)`, and `Reader.count(?)` in libThrowForward. A
+failable, throwing or async allocating initializer and a struct's
+initializer are as they were.
+
+Blast radius: 199 files, 762 lines in the structured view. Nearly all
+are an allocating initializer's `swift_allocObject(?, n, 7)` becoming
+`swift_allocObject(Self, n, 7)` (325 lines each way), and an
+Objective-C-derived class's `[? allocWithZone:nil]` becoming `[Self
+allocWithZone:nil]`. With the entry now placed, formals that read as raw
+registers there are named (`mem64[x0 + 0x10] = x21` to `= arg0`), and at
+-Osize an outlined `mov x0, x20` no longer stands in for the metadata
+(`swift_allocObject(OUTLINED_FUNCTION_34(), 32, 7)` to the fragment's
+call and `swift_allocObject(Self, 32, 7)`; checked against the
+fragment's disassembly). Three pinned expectations moved from `?` to
+`Self`. Cost: instructions +0.31% over 3,932 renders.
+
+**OPEN.** `make(_ t: Base.Type) { t.init(7) }` is a vtable dispatch
+through a metatype argument and renders `indirect_call(?,
+recovered_args: [7, …])`, dropping the metatype. A subclass's
+initializer that stores a field it inherits renders
+`mem64[self + 0x10] = arg0`: its own field map has no inherited fields.
+
+Command: `swiftdc disasm Fixtures/Sample/libRequiredInit.dylib --structured -f 'RequiredInit.Base.__allocating_init('`.
+
+## 2026-11-30: sprint A01-a, a funclet filtered alone reads its chain
+
+**FIXED (completeness).** A filtered run (`-f`, or `disassemble(path:
+functionFilter:)`) decodes only what its filter selects, and gave the
+async chain analysis those functions alone. A chain's context slots are
+proven from every funclet in it, the entry's stores above all, so a
+resume funclet selected by itself had none: on libAsyncChildSeed,
+`-f '(1) suspend resume partial function for AsyncChildSeed.hopped()'`
+rendered `return AsyncChildSeed.observe(?)` where the unfiltered run
+renders `observe(7)`.
+
+`assemble` now decodes the rest of each selected funclet's own chain on
+demand (`asyncChainDependencies`), as the streaming path already did. No
+other chain is decoded, and none of it is emitted: the filter still
+returns only what it names. A funclet that does not decode is missing,
+not empty (`isDecodedFunclet`), so its chain declines as before.
+
+Measured by rendering every async function of 60 async fixtures
+unfiltered and again filtered by its own name, structured view: one
+difference before, in libAsyncChildSeed, none in it after, in either
+view.
+
+**OPEN (diagnostics).** The same sweep's other difference stands:
+`_async_memory_st4_fragment` (libAsyncMemoryEffects) is `// no statement
+recovered from 5 instructions` unfiltered and `return // x0 = local_8`
+filtered by name. The hints-only census path (`asyncChainSlots` with no
+bodies) is as it was, by design.
+
+Command: `swiftdc disasm Fixtures/Sample/libAsyncChildSeed.dylib --structured -f '(1) suspend resume partial function for AsyncChildSeed.hopped()'`.
+
+## 2026-11-30: sprint G01-b, a generic witness call is named by its requirement's shape
+
+**FIXED (completeness).** A generic function calls a protocol requirement
+through the witness table it was passed: `ldr x8, [x4, #8]; blr x8`. The
+call was named only where the image kept the requirement's method
+descriptor symbol, which a build without library evolution does not. On
+`witnessshape.swift`, `first<T, U: P>(_ t: T, _ u: U, _ z: Float)`, which
+is `u.n()`, rendered `indirect_call(?, recovered_args: [type metadata for
+B, ?, type metadata for A, type metadata for B, …])` and `return ?`.
+
+The protocol descriptor still holds each requirement's index and kind,
+which already named a table `swift_conformsToProtocol` returned.
+`genericWitnessCall` falls back to it:
+`return WitnessShape.P requirement 0 (method) witness for B(self: arg1,
+…)`. Three things come with the name:
+
+- the receiver, x20, which every witness is entered with;
+- Self's metadata and Self's table, which every witness takes after its
+  formals, are not printed as source arguments, and the general
+  registers before that pair are the formals (`requirement 1 (method)
+  witness for A(self: arg0, arg1, …)` for `u.scaled(k)`);
+- only a getter is known to take nothing more; any other kind may take
+  floating-point formals no register here counts, so its list ends `…`.
+
+Blast radius: 7 files, 137 lines in the structured view: the new
+fixture, libFreeGenericKit and the three GenExLib builds, whose witness
+calls were unresolved (`return (/* unresolved call */ ? + 41)` to
+`return (GenExLib.Shape4 requirement 0 (method) witness for A(self:
+arg0, arg1, …) + 41)`). Cost: instructions +0.02% over 3,920 renders.
+
+**DEAD END (speed).** The first cut recognised a shape-named witness
+with a regular expression (`wholeMatch`) on every call's name: +22.25%
+instructions in total, +30.4% on whole-image libSwiftSyntax, and the
+blast radius refused it. `genericShapeWitness` decides the common miss
+on the name's last bytes instead.
+
+**OPEN.** `marked<T: Sendable, U: Sendable & P>` and
+`same<T: P, U> where U == T` stay unnamed. A marker protocol has no
+table, and the entry still seeds one register per printed requirement
+(x4, x5 and x6 for `marked`, where only x4 is a table); naming declines
+there because Sendable has no descriptor in the image, so nothing wrong
+is printed, but the roles are not right. A same-type requirement
+declines the whole plan. At -Osize one call is behind an outlined
+fragment.
+
+Command: `swiftdc disasm Fixtures/Sample/libWitnessShape.opt.dylib --structured -f 'WitnessShape.first<'`.
+
+## 2026-11-30: the Ghidra comparison re-scored at c2d82b6
+
+**MEASURED.** Same pinned corpus (173 dylibs, all matching the
+manifest), swiftdc's columns only, for the 427 function builds whose
+render changed since 5f012f8; 115 changed score. Body correct 862 to 895
+of 2,601 (33% to 34%), body wrong 466 to 448, interface correct 1,748 to
+1,760. On the six Swift areas the body is correct on 300 of 1,077 (was
+261) and wrong on 126 (was 137). Tables:
+`Tools/ghidra-compare/scores/2026-11-30/`; write-up:
+[research/ghidra-comparison-2026-11-13.md](research/ghidra-comparison-2026-11-13.md#re-score-at-c2d82b6-2026-11-30).
+Recompute with `Tools/ghidra-compare/tally.py
+Tools/ghidra-compare/scores/2026-11-30`.
+
+The re-score found detail swiftdc showed at 5f012f8 and does not at
+c2d82b6. Each was checked against the disassembly; none prints a false
+value.
+
+- **OPEN (completeness), a deliberate decline. A call argument the
+  analysis has is not printed.** `hot.cold.1(arg0)` is `hot.cold.1(?,
+  …)` (linker `cold`), `f #1 (arg0, arg1)` is `f #1 (?, ?, …)` (wrappers
+  `pw` -Onone), `FileDesc.deinit((arg0.fd & 0xffffffff))` is `deinit(?,
+  …)` (noncopyable `nc` -Onone), `sub_b24(0, 0xe000000000000000)` is
+  `sub_b24(…)` (strings `s4` -Osize), and every call to an in-image
+  callee in the pc-guard, TSan and ASan frame builds lost its arguments
+  (`sink(local_13b0, 7)` to `sink(?, ?, …)`, about 33 rows). `swiftdc lab
+  …/linker/cold.dylib -f _hot` shows `call x0=arg0` and `layout
+  body-reads(1)` at the site. The mechanism is the body-reads layout's
+  floating-point tail: a callee that hands v0-v7 on to an opaque call
+  (`hot.cold.1` calls `report`; the instrumented callees call their hook
+  first) may take floating-point formals, and where they fall among the
+  general ones in source order is not in the binary, so no general value
+  is given a position. The registers themselves are proven. A form that
+  names the register and claims no source position (`x0: arg0`) would
+  keep the value; that is a render design change, not made here. The
+  same rule removed a false third argument from `Pair.deinit`.
+- **FIXED (completeness, two commits after). `longjmp(0x8040, arg0)`
+  was `longjmp(0x8040, ?)`** in ten frame builds, over `mov x1, x0`. The
+  declaration's second parameter is an `int`, and the narrow-value proof
+  took `arg0`, which has no type in a function with no signature, for a
+  value of unknown width. There an `argN` is the whole register the body
+  found on entry, so every bit is that word's
+  (`registerWordArgumentTypes`): `longjmp(0x8040, ((arg0 << 32) >>ˢ
+  32))`, the low 32 bits read as the signed int the callee takes. On
+  `narrowpass.c`, `close((int)(a + b))` renders `close((((arg0 + arg1)
+  << 32) >>ˢ 32))`. A typed formal keeps its own width, and an
+  Objective-C method's arguments their encoding. Optimized, a bare `b
+  close` still prints `close(?)`: a register untouched since the entry
+  is not taken for an argument there. Blast radius: the new fixture, and
+  one line in the stripped libSwiftCompilerPluginMessageHandling, whose
+  signatureless `IOError.description` body now reads
+  `strerror_r(((arg2 << 32) >>ˢ 32), local_438, 1024)`. Cost:
+  instructions +0.21% over 3,908 renders.
+- **FIXED (completeness, the commit after). `rev w0, w0` and `lsl w0,
+  w0, w1` returned `?`.** `im.bswap32` and `im2.lsl32` rendered
+  `byteSwap32((arg0 & 0xffffffff))` and `((arg0 & 0xffffffff) << (arg1 &
+  31))` at 5f012f8 and declined at c2d82b6 at all three levels (6 rows,
+  correct to declined). The tracer held the value; `integerScalarValue`,
+  which proves a narrow result's low bits, had no case for a byte swap
+  or a shift by a register. It now has: a left shift draws its low bits
+  from the same low bits, a right shift from the whole operand, either
+  needs its count whole, a byte swap draws on its whole group, and a bit
+  reversal on its whole operand. On `narrowops.swift` `swap32`, `shl32`,
+  `shr32`, `sar32`, `shl8` and the optimized `swap16` render their exact
+  expressions. Unoptimized, `swap16` is `rev w8, w0; lsr w0, w8, #16`,
+  which by this count draws on 32 bits of a UInt16's register: still
+  `?`. Blast radius: the new fixture alone (34 lines in 3 files); no
+  other fixture has the shape. On the comparison corpus `im.bswap32`
+  renders its expression again at all three levels. Cost: instructions
+  -0.03% over 3,900 renders.
+- **OPEN (completeness), narrowed 2026-12-03. An async frame store is
+  not shown.** A store that updates its own slot now is (the entry at
+  the top); the constant first stores named here are not.
+  `sumStream` at -Osize (actors `act1`) no longer prints `mem64[x22 +
+  0x40] = 0`, the `var t = 0` its next funclet reads back; `closure #1 in
+  groupSum` lost `mem64[x22 + 0x90] = 0` the same way. `Bank.plain` at -O
+  (`act2`) lost `return (arg0 + 1)` across its suspension.
+- **OPEN (diagnostics), by design so far. A void C function ends
+  `return // x0 = "const-str"`** (`passKStr`, globals `cglob2` -O0). The
+  callee, `use`, provably does not write x0, so the comment is true of
+  the register; with no signature nothing says the function is void.
+  The rubric scores a result comment as declined, where the bare body
+  it replaced was correct.
+- **CHECKED, sound. `makeShape` (packs `g` -Onone) prints
+  `Sq.init(s:)(arg0)` and then `mem64[&result] = arg0`,** where the
+  binary stores the call's x0. `Sq.init` is seven instructions that
+  spill x0 and return without writing it (`llvm-objdump`), and `swiftdc
+  lab` shows x0 kept across the call from that body, not assumed: the
+  stored word is `arg0`. It reads as if the call's result were
+  discarded, which is a rendering choice, not a wrong value.
+
+## 2026-11-30: sprint L03-b, a wrapped scalar is named by its path
+
+**FIXED (completeness).** A struct whose whole value is one field that is
+itself a one-field struct travels as that field's register (IRGen adds
+each represented field at its own offset). A register was seeded only
+where the struct's own field was a scalar, so on `nestedfield.swift`
+`read(_ o: Outer, _ k: UInt64)`, `o.i.n &- k`, rendered `return ?` at
+every level.
+
+`SwiftLowering.scalarFieldPath` follows a field that covers the
+register's bytes exactly down through such wrappers to the scalar, and
+the register is seeded and named by the whole path:
+`return (arg0.i.n - arg1)`, `(arg0.r.d - arg1)` in the float bank, and
+`(arg1 * arg0.o.i.n)` three levels down. A class-typed field is one word
+and ends the path (`arg0.r.b`); its instance layout is never descended
+into. Two fields sharing a register, a generic inner layout, a recursive
+one and a field that is not at the wrapper's bytes give no path, and the
+register stays unnamed.
+
+One pinned expectation moved: OrderedReceiver's `Nested.sum`, a receiver
+whose first register is a one-`Int16` struct, was `return ?` and is its
+true sum.
+
+Blast radius: the new fixture and that one function, 30 lines in 4
+files. Cost: instructions -0.04% over 3,888 renders.
+
+**OPEN.** A receiver's register is named by the wrapper field
+(`return (self.i - arg0)`), not the path. A read through a wrapped
+reference is `?`.
+
+Command: `swiftdc disasm Fixtures/Sample/libNestedField.dylib --structured -f 'NestedField.read('`.
+
+## 2026-11-30: sprint F03-a, a class initializer stores through its object
+
+**FIXED (completeness).** `C.__allocating_init` allocates and calls the
+initializing entry, `C.init`, with the new object in x20; `C.init` stores
+through it and returns it. Nothing seeded x20 there, so on
+`classinit.swift` `Plain.init` rendered
+`mem64[x20 + 0x10] = arg0; mem64[x20 + 0x18] = x8` and `return ?`.
+
+The initializing entry of a class is now an instance entry
+(`classInitializerSelfType`): `self.n = arg0`, `self.m = (3 * arg0)`,
+`return self`. The proof is the function's own mangled name (`init`
+against `__allocating_init` is the mangling's entry kind), a class by
+metadata, and a result of that same class. A failable initializer
+(optional result), a throwing or async one, a struct's or enum's, and the
+allocating entry are as they were.
+
+Blast radius: 175 fixtures, 1,625 lines in the structured view, every
+one inside a class's initializing entry: 261 exits became `return self`,
+raw stores became fields (`self.writes = 0`, `self.payload = 47`,
+`(self.keep, self.back) = (r0, r0)`), runtime calls gained their object
+(`swift_defaultActor_initialize(self)`, `swift_weakInit(&self.w, 0)`,
+`swift_getObjectType(self)`), and a `super.init` call its receiver
+(`Reconstruction.Animal.init(self: self)`). Two pinned expectations moved
+with it (RuntimeArity's `swift_getObjectType(self)`, RuntimeSignature's
+`swift_defaultActor_initialize(self)`). Cost: instructions +0.28% over
+3,876 renders.
+
+**FIXED (soundness), the commit after.** An initializer's name was read
+as a property's init accessor (`Type.property.init : T`), which puts the
+type one component further out. `Outer.Inner.init`, storing Inner's `a`
+and `b`, rendered `self.first = arg0` and `self.second = (5 * arg0)`,
+fields of Outer, and `FieldWrites.FieldWrites.init` found its layout only
+because its module and class share a name. An initializer is no longer
+an instance member by its name, and its field map is looked up by the
+type it initializes, qualified: `self.a = arg0`, and of two classes named
+`Inner`, each its own (`self.x = (arg0 + 7)`). A call to a class's
+initializing entry is recognised as one directly, so it shows the object
+it passes: `F4.Node.init(k:)(self: self, arg0)` for a `super.init`, and
+`SyntaxRewriter.init(viewMode:)(self: r0, ?)` after its allocation. 37
+files, 540 lines; instructions +0.13%.
+
+**OPEN.** One operand got worse: in F6's `Owner.init` at -O,
+`swift_unownedRetain(r0)` reads `swift_unownedRetain(?)`, its register
+now a read of the unowned field just stored. A failable, throwing or
+async initializer still stores through a raw x20.
+
+Command: `swiftdc disasm Fixtures/Sample/libClassInit.dylib --structured -f 'ClassInit.Plain.init('`.
+
+## 2026-11-30: sprint E02-a, a catch names the error its call left
+
+**FIXED (completeness).** An untyped-throwing callee leaves its error in
+x21, and the catch passes that register on. The tracer made x21 unknown
+after such a call, so on `callerror.swift` (providers compiled
+separately) a catch read `note(?)` and `swift_errorRelease(?)`, and
+`both`, whose result depends on which call threw, read `return ?`.
+
+x21 after a call whose own signature is plain `throws` is now a value of
+its own, `.callError(site)`: that call's error, or nil when it returned.
+It renders `error` where the function has one such call and `error1`,
+`error2` in address order where it has several, because a flat listing
+puts two catch blocks side by side with nothing to say whose error each
+holds. The test on it is baked as a condition fact, so the structured
+view says `if (error2 != nil)` over `note(error2)`. It is typed as a
+nilable word, so a result chosen by it resolves:
+`return ((error2 != nil) ? (… + 200) : (… + r1))` for `both`, and
+`throw error` for `catch { throw error }` at -Onone.
+
+No token is made for a typed throw (its error is in x0 or a buffer, x21
+only a flag), an async callee, an accessor (its printed type never shows
+its own effect), or a call entered with x21 holding a known value that is
+not the armed nil: a callee that returns normally leaves x21 as it found
+it. A call run again forgets its earlier token.
+
+Blast radius: 36 files, 1,223 lines in the structured view (30 and 319
+in the flat view). Nearly all are the test renamed where a function has
+several throwing calls (`if (error == nil)` to `if (error3 == nil)`) and
+a catch operand named (`swift_errorRelease(error)`,
+`swift_unexpectedError(error, …)`, `swift_willThrow(error)`,
+`Foundation._convertErrorToNSError(error)`). A test of a copy of x21
+that read as a raw register is named (`if (x26 == 0)`), and eight exits
+resolved, among them `Reconstruction`'s `return ((error != nil) ? -1 :
+r0)` and `TypedCatch.caughtLoose`'s `return ((error != nil) ? r2 : r1)`.
+Cost: instructions +0.10% over 3,864 renders.
+
+**OPEN.** The kept error reads `((error1 != nil) ? error1 : 0)` where it
+is `error1` alone. At -Osize the catch is outlined and its operands are
+`?`. Optimized, a rethrow that shares its `ret` with the normal return
+is still `machine_return()`.
+
+Command: `swiftdc disasm Fixtures/Sample/libCallError.dylib --structured -f 'CallError.both('`.
+
+## 2026-11-30: sprint C03-c, a merged function reads its appended inputs
+
+**FIXED (completeness).** LLVM's function merging keeps one body for
+functions that differ only in constants and appends a parameter for each
+difference. The merged body was seeded from the signature its name
+prints, so the appended word was unknown: on `mergedclosure.swift` at -O,
+`merged closure #1 (Int, Int) -> Int` rendered `mix(arg0, ?)` for
+`mix(a, 1001)`, beside thunks that showed the call
+`merged closure #1 (arg0, arg1, 2002)`.
+
+A `merged` function's entry now takes x0 through the highest general
+register its body reads before writing (the register summary's own
+proof), each named by position: `mix(arg0, arg2)`, and with no formals
+`mix(mix(arg0, 3), 9)`. `arg<n>` past the formals is the n-th input
+word, as the thunk's call passes it; it is not given an original's
+constant, a capture's name or `self`. It applies only where every formal
+is one general register in order, so the next register is the first
+appended word. With a float, struct or generic formal, or an async body,
+the entry is as it was: `blend(arg0, ?)` for the `(Double, Int)` closure.
+
+Blast radius: 20 fixtures and libraries, 96 lines in the structured view,
+every one inside a `merged` function gaining named inputs
+(`swift_allocObject(arg1, 24, 7)`, `mem64[x0 + 0x38] = arg1`,
+`indirect_jump(arg1)`, `memmove(?, (arg3 + 32), ?)` in the merged
+`_ArrayBuffer._consumeAndCreateNew` specializations of
+libSwiftParserDiagnostics). Cost: instructions +0.21% over 3,848 renders.
+
+A merged partial-apply forwarder is a forwarder too (follow-up): each
+original moves its constant into place and branches with x20 untouched,
+so the context is seeded there as in any forwarder and its capture reads
+`mix(arg1, context[0x10])` where it was `mix(arg1, ?)`. Three files moved,
+8 lines: the fixture, and one merged forwarder each in libSwiftIfConfig and
+libSwiftParserDiagnostics whose loads became `context[0x10]` and its
+neighbours. Cost: instructions +0.03%.
+
+**OPEN.** A thunk whose closure has a float formal prints
+the call without it (`merged closure #1 (arg1, 41)` for
+`(a, b, 41)`), which predates this change. At -Osize the merged body is
+outlined and its calls read `OUTLINED_FUNCTION_1(?, ?, ?)`. No fixture has
+a merged async function, so the async decline is pinned only by the unit
+test.
+
+Command: `swiftdc disasm Fixtures/Sample/libMergedClosure.opt.dylib --structured -f 'merged closure #1 (Swift.Int, Swift.Int)'`.
+
+## 2026-11-30: sprint L01-e, a pointer's metatype is not a pointer
+
+**FIXED (soundness).** A typed pointer was recognised by the start of its
+name (`hasPrefix("Swift.UnsafePointer<")`), so `UnsafePointer<Int>.Type`,
+a thin metatype in no register, was placed as a pointer in x0. On
+`pointerfield.swift`, `afterMeta(_ t: UnsafePointer<Int>.Type, _ k: Int)`,
+which is `k &* 9`, rendered `return (9 * arg0)` at -Onone and
+`return (arg0 + (arg0 << 3))` optimized: k's register under the
+metatype's name. The getter of a metatype field,
+`T.t.getter : UnsafePointer<Int>.Type`, rendered `return self.n`.
+
+`isSingleRegisterPointer` now matches the whole generic
+(`SwiftLowering.isWhole`), and `TypeInference.classify` asks it rather
+than repeating the prefix. All three render `return ?`: a metatype formal
+is still unplaced (OPEN below), so nothing after it is named.
+
+The card's own shape needed no change and is now guarded at -Onone, -O
+and -Osize: a struct of one `UnsafePointer`, `UnsafeMutablePointer` or
+`UnsafeRawPointer` field is one register named by the field
+(`return (arg1 + arg0.p)`), and a pointee read claims nothing
+(`return ?`). A buffer-pointer field and weak storage stay unplaced.
+
+Blast radius: only the new fixture, 14 lines in 3 files per view (the
+seven renders above, each to `return ?`). Cost: instructions -0.02% over
+3,836 renders.
+
+**OPEN.** A thin metatype formal (`Int.Type`, `UnsafePointer<Int>.Type`)
+takes no register, and placing it as zero-sized would name the formals
+after it; today the entry declines. A pointee read through an argument
+pointer with no write before it is `?`.
+
+Command: `swiftdc disasm Fixtures/Sample/libPointerField.dylib --structured -f 'PointerField.afterMeta('`.
+
+## 2026-11-30: sprint F02-b, a specialization that drops its self keeps its formals
+
+**FIXED (completeness).** `function signature specialization <Arg[1] =
+Dead> of DeadSelf.Pair.none(Swift.Int) -> Swift.Int` is the method with
+its unread `self` removed. Any clause but an ownership change made the
+entry decline its whole printed signature, so on `deadself.swift` at -O
+its body, `n &* 3`, rendered `return ?`.
+
+`Arg[n]` counts the formals first. A dead argument at or past their count
+is `self` (or a capture), and every formal is still where the name prints
+it, so the entry is seeded from its formals:
+`return (arg0 + (arg0 << 1))`, and under a generic specialization
+`Wrap<Double>.size` is `return (arg0 + 8)`. The count is trusted only
+where the arguments are exactly the formals
+(`formalCountWhenArgumentsAreItsFormals`): a synchronous function, a
+result returned in registers (an `@out` result is argument 0), no typed
+error and no tuple formal.
+
+Two things were wrong on the way and are pinned. Following the printed
+method at the call made the thunk read
+`Pair.none(arg0, self.a, self.b)`, resurrecting the receiver, so a call to
+a specialization with a dead argument stays bounded by its body. And that
+exclusion first covered every specialization touching `self`, which took
+the arguments off calls to ownership-only ones
+(`<Arg[1] = Owned To Guaranteed> of … dropFirst(1)` became
+`dropFirst(?, ?, ?, …)` in libSwiftIfConfig); it now applies to `Dead`
+alone.
+
+Declined, and pinned: a dead formal (`<Arg[0] = Dead> of helper(Int,
+Int)`, which moves the one after it), and a dead formal together with a
+dead self.
+
+Blast radius (`--real --perf`, 3,824 renders): 6 fixtures, 24 lines in
+each pseudocode view. Outside the new fixture, seven specialized entries
+in libF6Classes, libStructFamily, libClassMetatype, libThrowingGetter and
+libFieldVTable went from `return ?` or `(?)` to their formals, checked
+against source (`static func stat(_ x: Int) -> Int { x &* 43 }`;
+`1239 + 3*k0 + 5*k1`). Instructions +0.15%, footprint +0.32%.
+
+**OPEN (completeness).** An exploded `self` (`Arg[1] = Exploded`), whose
+pieces follow the formals, and any clause that removes a formal still
+decline the entry.
+
+
+## 2026-11-30: sprint E01-a, a parked error register is still zero when restored
+
+**FIXED (completeness).** On the path where a test found no error, swiftc
+parks x21 in a callee-saved register around a call and puts it back:
+`mov x20, x21; bl sink; mov x21, x20`. `SwiftErrorExitProof` took the
+restore for an unknown write, so the exit after it was
+`machine_return() /* unresolved Swift success/error exit */`. The fact now
+travels with the value: a full-width `mov xN, x21` gives xN the fact,
+`mov x21, xN` gives it back, a write to xN or a 32-bit move loses it, and
+a call keeps it only in x19 to x28 where the callee's own body does not
+say otherwise.
+
+`throwforward.swift`'s `combined()`, `let before = bump(); return try
+count() &+ before`, was three bare statements ending in the unresolved
+exit and is `let r0 = ThrowForward.bump()` then
+`return try (…Reader.count(?) + r0)`. On `erroredge.s`, `parked` renders
+`if (error != nil) { throw ? } else { free(0); return (r0 + 1) }`; a
+32-bit park, a copy written between, and a copy in x9 stay unresolved.
+
+Blast radius (`--real --perf`, 3,816 renders): the fixture, libThrowForward
+and two swift-syntax libraries: 5 unresolved exits became returns.
+Instructions +0.07%, footprint +0.31%.
+
+**FIXED (completeness), the compare form, in the commit after.** The
+test was read only as `cbz`/`cbnz x21`. A block ending
+`cmp x21, #0; …; b.eq/b.ne` on the whole register now proves the same two
+edges (`SwiftErrorExitProof.zeroEdgeOfCompare`), provided the branch reads
+that compare's flags and x21 is not written between. `erroredge.s`'s
+`compared` renders as `own` does. A 32-bit compare, a compare with 1,
+`cmn`, another condition, and a later flag setter prove neither edge. No
+compiled fixture or swift-syntax library has the form (the blast radius
+moved only the fixture), so it is proven on hand-written code alone; the
+app corpus was not searched for it.
+
+**OPEN (completeness).** The error fact (`errorPoints`) does not follow
+copies, and at -Onone both facts are lost to the spill and reload.
+
+
+## 2026-11-30: sprint E10-c follow-up, a throw on the test's own error edge
+
+**FIXED (completeness).** Sprint E10-c left its common case open: swiftc
+sends the error edge of the test straight into the epilogue the return
+shares (`bl provider; cbnz x21, epilogue`), and a throw printed at the end
+of the test block read as unconditional. `f3errors.swift`'s
+`seqU(_ x: Int, _ y: Int) throws -> Int { let a = try uInt(x); let b = try
+uInt(y); return a &* 823 &+ b }` rendered at -O
+
+    F3Errors.uInt(arg0)
+    if (error == nil) { F3Errors.uInt(arg1) }
+    machine_return() /* unresolved Swift success/error exit */
+
+A two-way conditional branch whose one successor is reached only with a
+proven error, where that successor is an exit other paths share, now
+carries `Instruction.Facts.errorEdge` (note `error-edge=0x…`). The
+structurer splits that edge into a block of its own that only throws
+(`splittingErrorEdges`), printed wherever it is reached and never under a
+label; the flat view lists `throw ?` where the test is. The edge is left
+out of the normal-exit proof, so the paths that remain can be a return:
+
+    let r0 = F3Errors.uInt(arg0)
+    if (error != nil) {
+        throw ?
+    } else {
+        let r1 = F3Errors.uInt(arg1)
+        if (error == nil) {
+            return (r1 + (r0 * 823))
+        } else {
+            throw ?
+        }
+    }
+
+Declined, and pinned: a shared exit block that writes x21 first, and any
+block that is not a two-way conditional branch (a jump table's case).
+
+Blast radius (`--real --perf`, 3,816 renders): 8 inputs, 179 structured
+and 55 flat lines. Outside the fixture: libF3Errors at -O and -Osize,
+libChkstkWitness, libCodableWitness, and three swift-syntax libraries. 29
+`throw ?` appear, 10 unresolved exits resolve (5 new ones are the same
+exits, now printed in the else arm where the remaining path is still
+unproven). Instructions +0.06%, footprint -0.30%.
+
+**OPEN (completeness).** Where the remaining path restores x21 from a
+callee-saved copy (`mov x20, x21; bl sink; mov x21, x20`), it is not
+proven normal and still ends in the unresolved exit (sprint E01-a). At
+-Onone the error is spilled and reloaded, which neither analysis follows.
+
+
+## 2026-11-30: sprint L01-d, an Unmanaged is one reference word
+
+**FIXED (completeness).** `Unmanaged<T>` is `@frozen` with one
+`unowned(unsafe)` stored reference. `SwiftLowering` listed it with the
+buffer pointers as a value of two words, so nothing after it was placed:
+on `unmanagedpiece.swift`, `after(_ u: Unmanaged<Box>, _ k: Int)` rendered
+`return ?` and its caller `after(?, ?)`.
+
+It is one general register now: `return (arg1 + 9)`,
+`return ((3 * arg0) - arg2)`, and `toOpaque()` and `passUnretained` are
+`return arg0`. Nothing about ownership is added: no retain, release or
+pointee is rendered for it. `Optional<Unmanaged<Box>>` is still not
+placed (its nil may be an extra inhabitant, which is not proven here),
+and a type nested in `Unmanaged<…>` or one that only shares the spelling
+does not match.
+
+Blast radius (`--real --perf`, 3,816 renders): the new fixture (with
+sprint F02-a's), and one line in libOptionalNesting, where
+`makeUnmanaged(Int, Unmanaged<AnyObject>)` now passes `arg1` on.
+Instructions +0.05%, footprint +0.03%.
+
+
+## 2026-11-30: sprint F02-a, an indirect receiver is read or changed as its body does
+
+**NOT REPRODUCED, guarded (tests).** A five-word struct's receiver is its
+address in x20 for a borrowing, a nonmutating and a mutating method alike.
+On `indirectself.swift` at -Onone, -O and -Osize the read-only methods
+already render their reads and no store
+(`return ((self.a + arg0) + self.e)`), and the mutating ones the store
+they make (`self.c += 1`). No mutation is invented and none is lost.
+`IndirectSelfTests` pins that, and that a value read before a store is not
+printed as the field after it: `let old = e; e = k; return old` is
+`self.e = arg0` and then `return ?`, never `return self.e`.
+
+**OPEN (reconstruction).** That last return could be a binding made
+before the store (`let r0 = self.e`). The borrowing/nonmutating/mutating
+distinction itself is not recovered as a fact: nothing downstream reads
+whether a receiver was only read.
+
+
+## 2026-11-30: sprint A05-a, an async function's constant return
+
+**FIXED (completeness).** An async function with no suspension point
+returns through its context's ResumeParent with its result in x0:
+`ldr x1, [x22, #8]; mov w0, #17; br x1`. Both the return and the 17 were
+already proven (`asyncReturns`, the exit value), and
+`constant() async -> Int { 17 }` still rendered `return ?` at -Onone, -O
+and -Osize. The cause was the order of the exit cases: one meant to name
+a payload enum by the byte pattern of a constant x0 was entered for any
+constant x0 of a direct-result function, named nothing unless the type
+was such an enum, and ended the chain before the async case. It is now
+entered only when it names a case. `return 17`, and `yes() async -> Bool`
+is `return true`.
+
+Blast radius (`--real --perf`, 3,792 renders): 22 fixtures, 54 lines in
+each view: the new fixture, and 21 `return ?` in existing async fixtures
+that became their constants (`return 7` ten times, `return 17` seven,
+`return 2` twice, `return 41`, `return 13`), each checked against its
+source (`bumpG() async -> Int { 41 }`; `async_merged_exit.s`'s
+`mov x0, #13`). `ErrorExitProofTests` pinned the old `return ?` for that
+last one and now expects `return 13`. Instructions -0.08%, footprint
++0.24%.
+
+**OPEN (completeness).** A result built from an integer formal
+(`plusOne(_ x: Int) async -> Int`) is still `return ?`: an async entry
+seeds no general register, because x0 may be a leading isolation
+parameter. A two-word result is not claimed.
+
+
+## 2026-11-30: sprint C03-a, first slice: a forwarder with no formals has its context
+
+**FIXED (completeness).** Sprint C02-a seeded a forwarder's context on top
+of its ordinary convention. A closure of no parameters has none (nothing
+to seed), so its forwarder was skipped: the card's own example,
+`make(_ k: Int64) -> () -> Int64 { { k } }`, still rendered `return ?`.
+A forwarder whose own signature parses with an empty parameter list
+(`Disassembler.takesNoFormals`) now gets the context alone:
+`return context[0x10]`, and `closurecontext.swift`'s `{ k &+ 1 }` is
+`return (context[0x10] + 1)`.
+
+Blast radius (`--real --perf`, 3,780 renders): 11 fixtures, 30 lines in
+each pseudocode view. Outside the fixture, forwarders in libClassParam,
+libF4, libRuntimeArity and libSwiftIfConfig gained their captures (four
+`return ?` among them). Instructions +0.17%, footprint unchanged.
+
+**OPEN (completeness), the rest of C03-a.** No capture descriptor is read.
+A capture is an untyped word, so one loaded as a float or narrower than a
+word has no width: `{ $0 * k + Float(j) }` with `k: Float, j: Int32` is
+`closure #1 (?, ?, ?)` at -Onone and `return ?` at -O, its own Float
+formal included. Typing it needs the descriptor the context's heap
+metadata points to (`__swift5_capture`), associated with the forwarder
+through the allocation that pairs them.
+
+
+## 2026-11-30: sprint L01-c, a Unicode.Scalar is one 32-bit integer
+
+**FIXED (completeness).** `Unicode.Scalar` is `@frozen` with one stored
+`UInt32`. `SwiftLowering` listed it with `String` and `Character` as a
+value of two to four words, so nothing after it was placed. On
+`unicodescalar.swift`, `value(_ s: Unicode.Scalar, _ k: Int)` rendered
+`return ?` and its caller `value(?, ?)` at -Onone, -O and -Osize.
+
+It is now one general register: `return (arg1 + (arg0 & 0xffffffff))`,
+`between(arg0, 98, 2)`. The value read is the low 32 bits, never the
+whole register. As a getter's receiver it is by value like a fixed-width
+integer, or at -Onone `value.getter(arg0, arg1)` took the caller's next
+formal as a second argument; it reads `value.getter(self: arg0)`.
+
+Still declined, and pinned: `Character` (a String's words),
+`Unicode.Scalar.UTF8View`, and a tuple of two scalars.
+
+Blast radius (`--real --perf`, 3,780 renders): the new fixture, and in
+libSwiftParserDiagnostics (stripped and not) four
+`Unicode.Scalar.properties.getter(r30)` calls gained their receiver label.
+Instructions +0.03%, footprint +0.40%.
+
+**OPEN (completeness).** A struct with a `Unicode.Scalar` field has no
+layout (`typeDescriptorNotFound("Swift.Unicode.Scalar")`): the
+dependency's known-layout table does not list it, as it did not list
+`Float16` before 3b440f5. A method of such a struct stays `return ?`.
+Fixing it is a change to the MachOSwiftSection fork.
+
+
+## 2026-11-29: sprint F01-c, a class method dispatches through the metadata in x20
+
+**FIXED (completeness).** A class's `static`/`class` method receives the
+class's metadata in x20, where an instance method has `self`, and calls
+another class method through that metadata's vtable slot
+(`ldr x8, [x20, #slot]; blr x8`). x20 was unseeded at such an entry, so on
+`classmetatype.swift` `Base.twice`, which is `tag(x) + tag(x + 5)`,
+rendered two `/* unresolved call */ indirect_call(?, …)` at -Onone, -O and
+-Osize.
+
+A function whose own demangled signature says `static` and whose type is
+a class by metadata (`Disassembler.classMetatypeSelfType`) now enters with
+x20 seeded as the word an instance holds at offset 0, so a load through
+it is a vtable slot and the existing dispatch naming applies:
+
+    let r0 = self.tag(arg0)
+    return (r0 + self.tag((arg0 + 5)))
+
+`self` in a class method is the metatype, as in source. Naming the slot
+also needed `isMember` to accept a name that leads with `static `. A
+struct's static method is unchanged: its metatype is thin and its entry
+stays `swift-function` with no receiver. A generic class's method
+dispatches the same way.
+
+Declined, and pinned: a method with a formal passed as a struct's fields
+(the receiver's convention has no place for them), generic metadata or
+witness-table parameters, and an async class method, which has no
+ordinary convention to start from. No receiver type is named where none
+was seeded.
+
+Blast radius (`--real --perf`, 3,768 renders): only the new fixture, 38
+lines in each pseudocode view. No other fixture and none of the
+swift-syntax libraries has a class method that dispatches through its own
+metadata. Instructions -0.03%, footprint -0.18%.
+
+**OPEN (completeness).** A `C.Type` formal is not placed: `viaClass(_ t:
+Base.Type, _ x: Int)` seeds nothing, `x` in x1 included, and `t.tag(x)`
+through x0's slot is unresolved. At -Onone the second dispatch of a
+generic class's method prints `self.tag(self: ?, …)`: x20 is reloaded
+from a spill the receiver label does not follow.
+
+
+## 2026-11-29: sprint E10-c, a rethrow with no hook is a throw
+
+**FIXED (completeness), 1b0d982 and the commit after it.** A rethrow calls
+no `swift_willThrow`: the caller tests x21 after a throwing call and
+returns with it as it is. Only a hook, a fresh error box or a nonzero
+constant proved a throw, so such an exit rendered
+`machine_return() /* unresolved Swift success/error exit */`. The card's
+own examples (`throw e`, `let saved = e; throw saved`) already rendered
+`throw arg0`; every compiled `throw` has a hook.
+
+`SwiftErrorExitProof.errorPoints` is a must-analysis of "x21 is nonzero":
+true along the nonzero edge of a full-width `cbz`/`cbnz x21`, false after
+any write or any call that may not preserve it. A synchronous throwing
+function's exit where that holds is a throw. So is a path into an exit
+other paths share, when the path's own block goes nowhere else and the
+shared block neither writes x21 nor calls anything that could. On
+`erroredge.s` (hand-written) `own` and `cleanup` render
+
+    let r0 = ErrorEdge.risky(arg0)
+    if (error != nil) {
+        free(0)
+        throw ?
+    }
+    return (r0 + 1)
+
+Declined, and pinned: x21 written or cleared on the error path, a 32-bit
+test, a call through a register on the path or in the shared block, and an
+async function, whose error is not in x21.
+
+The thrown value is `?`: nothing names what the callee left in x21 until a
+call's error has a token (sprint E02-a).
+
+Blast radius (`--real --perf`, 3,756 renders): the new fixture and two
+swift-syntax libraries. In libSwiftCompilerPluginMessageHandling and
+libSwiftIfConfig seven rethrow paths gained `throw ?` and two unresolved
+exits became `return ?`, their throwing paths now accounted for. One was
+checked against `llvm-objdump`: `JSONScanner.scanArray` has `bl scanNull;
+cbz x21, ok; b epilogue`, and the epilogue only reloads callee-saved
+registers. Instructions +0.08%, footprint -0.43%.
+
+**OPEN (completeness), the common compiled shape.** swiftc sends the error
+edge of the test itself into the epilogue the return shares
+(`cbnz x21, epilogue`). The test block also falls through, so there is no
+block end to print the throw at, and `relayPlus` at -O is still
+unresolved (`shared` in the fixture pins that no unconditional throw is
+printed). It needs an exit statement per incoming edge in the structurer.
+At -Onone the error is spilled and reloaded before the `ret`, which this
+analysis does not follow.
+
+**OPEN (soundness, pre-existing), seen on the fixture.** `cbnz w21`
+renders `if (error != nil)`: the structurer names the test by its register
+number, not its width.
+
+
+## 2026-11-29: sprint C02-a, a partial-apply forwarder reads its closure context
+
+**FIXED (completeness).** A closure value's code word points at a
+partial-apply forwarder, which receives the closure's context in x20 and
+loads the captures from it. Nothing seeded x20 there, so every capture was
+unknown: `closurecontext.swift`'s forwarder for `{ x in x &* k &- j }`
+rendered `closure #1 (arg0, ?, ?)` at -Onone and `return ?` at -O and
+-Osize.
+
+A function whose demangled name is `partial apply forwarder for …` now
+enters with x20 seeded as the receiver pointer and no type
+(`Disassembler.closureContextEntry`), and where no field names it the
+pointer is spelled `context`: `closure #1 (arg0, context[0x10],
+context[0x18])`, `return (-context[0x18] + (context[0x10] * arg0))`,
+`if (context[0x10] < arg0) { … throw ? }`. No lexical name and no nominal
+field is invented. A method value's context is the captured object
+itself and stays a context: `Meter.add(self: context, arg0)`.
+
+Declined, and pinned: an async forwarder (it takes an async context as
+well; its entry stays `swift-function  seeds: none`), a generic one (its
+context carries metadata), and one whose formal is a struct passed as its
+fields.
+
+Blast radius (`--real --perf`, 3,752 renders): 18 fixtures, 362 structured
+and 354 flat lines. Outside the new fixture every change is a forwarder in
+15 inputs (libF4 at three levels, libThickResult, libClosureCapture,
+libSwiftIfConfig, libSwiftParserDiagnostics and others) gaining its
+captures: 47 `return ?` and about 80 `closure #n (arg0, ?)` lines became
+expressions over `context[…]`. Checked against the fixture formulas:
+`t06_classRefOnly`'s `o.v*53 + o.w*59 + x*61` is
+`(((arg0 * 61) + (context[0x10] * 53)) + (context[0x18] * 59))`, and
+`makeCounter`'s `n = n*3 + x; return n` is a store to `context + 0x10`
+followed by `return context[0x10]`. Instructions +0.13%, footprint -0.14%.
+
+**OPEN (completeness).** A capture has no type or name yet (sprint C03-a),
+and a load through a captured object (`a.n` behind `context[0x10]`) is
+still `?`. A forwarder with a field-passed struct formal is not seeded,
+because the instance convention has no place for argument fields: at -O
+`makeHalf`'s forwarder is `return ?`. A closure body the optimizer leaves
+without a forwarder is not a proved entry and gets nothing.
+
+
+## 2026-11-29: sprint L01-b, a struct formal's Float16 field is its float register
+
+**FIXED (completeness).** A struct formal passed directly was seeded field
+by field only when every field was an integer, `Double` or `Float` alone
+in an 8-byte unit. `halffield.swift`'s `read(_ v: Half)` with
+`Half { h: Float16 }` has v.h in h0 and rendered `return ?`; so did
+`lessRead(_ k: Float16, _ v: Half)` and `spread(_ v: HalfPair, _ k:
+Float16)` at -Onone, -O and -Osize. The receiver side already worked after
+sprint F01-b.
+
+A formal the older rule declines now takes the ordered registers of
+`SwiftLowering.directReceiverRegisters`: `return arg0.h`,
+`return (arg0 - arg1.h)`, `return (arg0.a - (arg0.b * arg1))`. A formal
+needs no entry-read proof: it is passed by value or spelled `inout`. A
+register that is two merged integers names nothing and still takes its
+place (`packedHalf(_ v: Packed, _ x: Int)` reads x from x1 and v.h from
+h0; `packedLow`, which reads v.a out of the merged register, stays
+`return ?`).
+
+Blast radius (`--real --perf`, 3,740 renders): 11 fixtures, 54 lines in
+each pseudocode view. Outside the new fixture, nine functions in
+libStructFamily, libFPBarrierPieces and libCallerFrameAlias went from
+`return ?` or a raw register to an expression over `arg<n>.<field>`, each
+checked against the formula in its fixture comment (`sThenInts_TwoF` is
+`1097 + 3*p0.a + 5*p0.b + 7*p1 + 11*p2`). Instructions -0.01%, footprint
++0.34%.
+
+**OPEN (completeness).** `sThenInts_FloatMid` at -Onone names `arg0.c` and
+leaves `arg0.a`, the first integer register, `?`. A field inside a merged
+register is not projected (`packedLow`).
+
+
+## 2026-11-29: sprint F01-b, a struct receiver arrives as its ordered registers
+
+**FIXED (completeness), ab4bebc and the commit after it.** A struct passed
+directly as `self` arrives as the registers its scalars lower to, after
+the formal parameters. Two shapes were placed (word integers, and scalars
+each alone in an 8-byte unit). Anything else fell back to an x20 receiver
+the method never reads: `orderedreceiver.swift`'s `{ a: Int16, b: Float16,
+c: Int16 }` method `sum(_ x: Int)`, which takes x0, w1, h0, w2, rendered
+`return ?` at -Onone, -O and -Osize. It now renders
+`return ((arg0 + sext(self.a)) + sext(self.c))`, the sign extension still
+spelled as mask and shifts.
+
+`SwiftLowering.directReceiverRegisters` lists the registers in order from
+the same lowering the argument footprint uses, with the image's own class
+and enum indexes. A register is named only when it holds exactly one
+scalar field. Integers merged into one register and a nested struct's
+scalar take their place and name nothing.
+
+The demangled name does not say `mutating`, and a mutating method takes
+the value's address in x20 with those registers dead. So the placement is
+taken only where the straight-line code at the entry reads one of the
+receiver's registers before writing it (`Disassembler.readsAtEntry`), and
+never for a generic struct, whose metadata is among the registers.
+Both rules came out of the blast radius, not the design:
+`Sample.Stack.pop()` (generic, mutating) lost its `self: self` and had x0,
+its metadata, seeded as `self.items`. And lowered without the class index,
+a class-typed field took no register, so `PtrRef.r.getter` returned
+`self.f` and `GenExLib.Ref.obj.getter` returned `self.n`.
+
+Blast radius (`--real --perf`, 3,728 renders, against the refactor
+ab4bebc): 16 fixtures, 120 lines in each pseudocode view. Outside the new
+fixture every change is `return ?` becoming the method's own field or
+expression (33 getters, `Rectangle.area` among them), plus
+`ReceiverKit.Holder.sum`, `return ?` to `return (? + arg0)`. Instructions
++0.04%, footprint +0.21%.
+
+**OPEN (completeness).** A caller still renders `Split.sum(self: ?, arg0)`:
+the call side does not assemble the receiver from these registers. A
+method that never reads its receiver at entry (`Reader.shifted()` in
+libThrowForward, which only forwards its registers) stays unplaced, as
+does every generic struct. A getter whose body is a bare `ret` is
+unplaced too.
+
+**UNKNOWN (soundness), read from the code and not reproduced.** The two
+older placements (word integers and one scalar per 8-byte unit) have no
+entry-read proof and no generic check, so a mutating method of such a
+struct that never loads through x20 may be taken for a direct receiver.
+
+
+## 2026-11-29: sprint E12-b, nothing follows a runtime call that never returns
+
+**FIXED (soundness).** LLVM puts no trap after a call to a no-return
+function on Mach-O, so the block laid out after it belongs to another
+branch. The graph gave every call a fall-through edge, and
+`terminalcall.s` (hand-written: swiftc ends its own no-return calls with
+`brk #1`) rendered
+
+    swift_errorInMain(arg0)
+    goto loc_3dc          // terminal_mark(2); return
+
+and merged a result of 7 into the aborting path. A call proved to be one
+of `SwiftRuntimeSignatures.neverReturns`, bound to the runtime itself, now
+carries the fact `Instruction.Facts.neverReturns`. `FunctionCFG` ends the
+block there with no successor, the structured view prints `// no
+fall-through`, and the flat view prints the same line before the
+statements it lists next. Both a `bl` to the import and a `blr` through
+its slot are covered. Where the compiler's own trap follows the call
+(`swift_task_asyncMainDrainQueue(); brk #1` in every async `main`), the
+block still ends at the trap and renders as before: cutting there too
+made `main` two blocks, which changed 16 fixtures' `trap()` lines and took
+their straight-line idiom folding away.
+
+Blast radius (`Tools/blast-radius.sh --real --perf`, 3,716 renders): only
+`libTerminalCall.dylib` changed, 11 structured, 4 flat and 12 JSON lines;
+instructions +0.36%, footprint -0.15%.
+
+Declined, and pinned: a runtime entry that returns nothing and returns
+(`swift_deallocObject`), a call through an unnamed register, and the same
+no-return names bound to another library (`libTerminalCallShadow` against
+`terminalcallkit.c`, whose functions return).
+
+**OPEN (soundness), measured on the same shape with `bl _abort`.** `abort()` followed by
+another branch's block still renders `abort(); goto loc_…`. The SDK C
+table records no `noreturn` attribute, so `abort`, `exit`, `_exit`,
+`__stack_chk_fail`, `__assert_rtn` and `os_crash` prove nothing here.
+Compiled C has the shape: clang -O2 lays out `if (x == 3) abort(); if
+(x == 4) exit(2);` as `bl _f.cold.1` directly followed by `bl _abort`. The
+generator would have to carry the attribute, and `objc_exception_throw`
+and `__cxa_throw` need their unwind edge kept apart from their normal one.
+`swift_task_drainGlobalExecutor` is in the no-return set and has no
+provider record, so it declines too. `swift_unexpectedError` is not in the
+set (it takes its error in x21); every compiled call to it is followed by
+`brk #1`, which already ends the block.
+
+**OPEN (reconstruction).** Code after such a call that nothing branches to
+is still listed, under its own label in the structured view. It is
+unreachable from the call; whether another function enters it is not
+checked.
+
+
+## 2026-11-29: sprint C01-b, a returned function value is its two words together
+
+**FIXED (completeness).** A function value comes back as its code in x0
+and its context in x1. A function-typed result had no register bank, so
+x0 alone stood for the call, x1 was nothing, and the pair never met
+again: `make(k)(a)` rendered `ThickResult.make(arg0)` then
+`indirect_call(?, recovered_args: [arg1, …])`, and `apply(make(k), a)`
+rendered `apply(?, arg1)` (libThickResult, -Onone). The result is two
+words now, as a String's is. A `blr` through the code word with the same
+call's context word in x20 is a call through that function value:
+`ThickResult.make(arg0)(recovered_args: [arg1, …])`, bound once as `r0`
+when it is called twice, and passed on whole as `apply(r0, arg1)`. The
+listing notes it as `through=…`.
+
+Still unresolved, by authored bodies in thickresult.s: the code of one
+call with the context of another, the code with no context, the two
+words of a two-Int struct, and a pairing whose producer was handed an x8
+buffer. A `@convention(c)` result is one word and is not touched.
+Optimized, the compiler calls the closure it knows and reads the capture
+out of the context, so there is no call through the result to name.
+
+Measured against f19985e's sources (`Tools/blast-radius.sh --real
+--perf`, 3,704 renders): 6 files, 169 lines structured; 32 are the new
+fixture and 137 are libF4 at three levels, where a returned closure
+handed to `invokeEsc` is the producing call or its binding instead of
+`?`. Checked against f4closures.swift: `t45_counter` binds
+`makeCounter(arg0)` once and passes it three times; `t27_curried` is
+`curry3` into `invokeMake` into `invokeEsc`; `t59_callReturnedValue`
+calls `launder`'s result twice; `t13_selfStruct` passes
+`Scale.makeMixer(…)`. Instructions +0.09%, footprint +0.30%.
+
+**OPEN (completeness).** The call's arguments stay `recovered_args`: the
+function type's own layout is not applied, so the call's result is still
+`/* unresolved call */ ?` where it is used. A getter of a function-typed
+property has no bank.
+
+
+## 2026-11-29: sprint L01-a, a widened Float16 result keeps its producer
+
+**GUARDED (completeness), not reproduced.** The card expected
+`log(Double(half(h)))`, with `half` returning a Float16, to lose its
+operand, because the list of whole-float result types in
+`returnsOneFloat` leaves Float16 out. It renders at -Onone, -O and
+-Osize (libHalfForward): `log(Double(HalfForward.half(arg0)))`
+optimized, `log(Swift.Double.init(HalfForward.half(arg0)))` unoptimized.
+The list is consulted only for a call result that is itself a C
+floating argument, and no Float16 reaches a C `float` or `double`
+without a conversion. `SwiftLowering` already makes Float16 one FP
+register, and that is what the render rests on. The guard also holds the
+card's negatives: the first field of a pair of halves or floats is v0
+too, and its producer stays a statement with `log(?)`.
+
+**OPEN (soundness).** Found while reducing this: a module whose name is
+one capital letter is read as a generic parameter
+(`containsGenericParameterToken` sees `H.Pair` as it sees `A.Element`),
+so a callee returning its type has an unknown result bank and both x0
+and v0 are taken for the whole result. Built as module `H`, the same
+source rendered `log(Double(H.floatPair(arg0)))` for `floatPair(f).a`.
+The printed type alone cannot tell the two apart; the image's own module
+names can.
+
+
+## 2026-11-29: sprint F09-b, a narrow C result has its declared width
+
+**FIXED (completeness).** The SDK prototype table recorded a C result
+only as "an integer", so a narrow one had no width and every consumer of
+its low bits declined: `abs(atoi(p))` rendered `atoi(arg0)` then
+`abs(?)`, an `Int32` function forwarding `atoi` rendered `return ?`, and
+a Swift `Int32` parameter fed by it rendered `take32(?)`
+(libCResultWidth, -Onone, -O and -Osize). The generator now keeps the
+declared width of a result as it already did for a parameter (`int` `w`,
+`unsigned` `u`, the shorts, the chars, `bool`): 11,247 of the table's
+27,027 entries changed their result code and nothing else did. A call
+bound to the declaring library gives its result that type, so the three
+read `abs(atoi(arg0))`, `return atoi(arg0)` and `take32(atoi(arg0))`. A
+`long`, a pointer and an enum stay untyped: `Int32(truncatingIfNeeded:
+atol(p))` still returns `?`. The same name bound to another library, and
+a name no header declares, still decline (libCResultTwin).
+
+Measured against 5693cf2's sources (`Tools/blast-radius.sh --real
+--perf`, 3,680 renders): 13 files, 208 lines structured, 45 of them the
+new fixture. All checked against source: libCNarrowArguments' `close`,
+`kill`, `sleep` and `toupper` callers return the call instead of `?`
+(111 lines, three levels) and its `kill(getpid(), 0)` is one expression;
+libNarrowIntegerReturnTail returns `(OSAtomicAdd32(0, arg0) &
+0xffffffff)`, the `UInt32(bitPattern:)` of its source;
+libSwiftCompilerPluginMessageHandling's `dup(fileno(?))` and
+`close(fileno(?))` (36 lines with the stripped twin) are swift-syntax's
+`dup(fileno(stdin))`; the two native oracles' `waitpid(r0, …)` is the
+`pid_t` of their `fork()`. Instructions +0.00%, footprint +0.15%.
+
+`Tools/generate-nonthrowing-abi-providers.py` matched a declaration by
+its result code and would have dropped every narrow one at its next run;
+it accepts the new codes and regenerates the same table.
+
+**OPEN (completeness).** An enum result has no recorded width. A `bool`
+result's code is in the table and nothing reads it. A widened narrow
+result still prints its extension: `Int(atoi(p))` is
+`(((atoi(arg0) & 0xffffffff) << 32) >>ˢ 32)`.
+
+
+## 2026-11-29: sprint E12-a, the runtime table keeps a declaration's no-return
+
+**ADDED (soundness groundwork), no render changed.** The generated
+runtime signature table kept each entry's result class and dropped the
+declaration's `NoReturn`, so "returns nothing" and "never returns" were
+one fact. `Tools/runtime-signatures.py` now carries it into
+`SwiftRuntimeSignatures.neverReturns`: `swift_deletedMethodError`,
+`swift_errorInMain`, `swift_task_asyncMainDrainQueue` and
+`swift_task_drainGlobalExecutor`, of the 609 entries the table keeps.
+`swift_unexpectedError` is declared no-return too and is not in the
+table (it takes its error in x21). Nothing reads the set yet; sprint
+E12-b is the consumer. The table itself regenerates byte-identical from
+`audit/compiler-grounded`'s JSON.
+
+
+## 2026-11-29: sprint C01-a, a function value takes its two registers
+
+**FIXED (completeness).** A function value is its function and its
+context, two integer registers. It had no footprint, so a call left it
+and everything after it unplaced, and an entry seeded nothing after it:
+`apply(a, f, b)` rendered `apply(arg0, ?, ?)` with `b` in x3, and
+`apply`'s own body read `b` as a raw register (libThickFunction, -Onone,
+-O and -Osize). It is a two-register slot now: `apply(arg0, ?, arg2)`,
+and the body's `(3 * arg2)`. A `@convention(c)`, `(block)` or `(thin)`
+function is one word and a `@differentiable` one is several pairs; none
+of them gets the footprint, and `applyC(arg0, ?, ?)` stays as it was.
+
+Measured against 3f8e15a (`Tools/blast-radius.sh --real --perf`, 3,652
+renders): 23 files, 531 lines structured. 188 are in the F4
+function-value family (libF4 at three levels), almost all an indirect
+call's `recovered_args: […]` gaining the values it holds. Checked against
+source in libDroppedArgs: `twoClosures(?, ?, ?, ?)` is
+`twoClosures(?, arg2, ?, arg3)` (`x` and `z` of `useTwoClosures(a, b, x,
+z)`); `oneOfTwo(?, ?, ?)` is `oneOfTwo(?, ?, arg1)`;
+`Runner.run(arg1, ?)` is `Runner.run(self: arg0.v, arg1, ?)`, the
+by-value `self` word the IR passes after the function value;
+`ClosProp.apply(?, ?)` is `apply(?, arg0)`. The rest were sampled, not
+all read. Instructions +0.07%.
+
+**OPEN (completeness).** The function value itself still prints `?`:
+neither its code nor its context is named.
+
+
+## 2026-11-29: sprint L02-a, a parameter after a one-case enum keeps its register
+
+**FIXED (completeness).** A one-case enum has no value to pass and takes
+no register. A call's layout left it unplaced, which unplaces everything
+after it: `take(a, .only, b)` rendered `take(arg0, ?, ?)` with `b` in x1,
+and `mix(x, .only, y)` rendered `mix(arg0, ?, ?)` with `y` in d1
+(libSingletonSlot, -Onone and -Osize; -O drops the argument by
+specialization). The enum now keeps its place in the list with no
+register, as the entry side already had it: `take(arg0, ?, arg1)`,
+`mix(arg0, ?, arg1)`. Built with library evolution the enum is resilient
+and passed by address (`b` is in x2), and stays unplaced, as does an
+`Optional` of one.
+
+Measured against 5207b40 (`Tools/blast-radius.sh --real --perf`, 3,640
+renders): 3 files, 5 lines structured. Four are the new images'. The
+fifth is the same recovery in an existing fixture: `OneCase.oneMid(arg0,
+?, ?)` becomes `oneMid(arg0, ?, arg1)`. Instructions -0.03%.
+
+**OPEN (soundness), seen on the way.** `viaInout(a, &o, b)` with `o` of a
+one-case type renders `viaInout(arg0, arg1, arg1)` at -Onone. The address
+of a zero-sized value is undefined and the compiler leaves x1 as it was,
+so the register does hold `arg1`, but it is not the parameter: the same
+stale-register class as other positional reads. Not changed here.
+
+
+## 2026-11-29: an entry keeps the parameters ahead of an unproven one
+
+**FIXED (completeness).** A Swift entry whose signature holds one
+parameter of no proven footprint seeded none of its parameters
+(`lab`: `entry none seeds: none`), the ones before it included.
+`useFiveSum(inout Int, inout Int, Five)` printed its two stores as
+`mem64[x21] = x8` and `mem64[x19] = x8`. A register is assigned from the
+parameters ahead of it alone, so those are now seeded and the stores read
+`mem64[arg0] = x8`, `mem64[arg1] = x8`. The unproven parameter and
+everything after it stay unplaced, and a list that must be whole (a
+call's layout) is still none.
+
+Measured against 2e746df (`Tools/blast-radius.sh --real --perf`, 3,628
+renders): 43 files, 511 lines structured. Checked against source:
+`withPoint(_ n: Int, _ point: CGPoint)` was `note(?)` and is
+`note((arg0 + 3))` (the fixture's `note(n &+ 3)`); f3errors' `return ?`
+is `return (arg0 * 311)`; f4support's `pick` is
+`return (!arg0 ? -43 : ((7 * …) + 1))`; loops gain `if (arg0 < 0)` and a
+named counter. The rest are raw registers and `?` becoming `argN` in the
+same way; they were sampled, not all read. Instructions -0.01%.
+
+One consequence in the receiver fixtures: with x20 now a known `inout`
+address, the plain kit's by-value members print `One.sum(self: ?, 3)` at
+-O where they printed no receiver. `self: ?` there means x20 holds an
+address and nothing proves whether the member takes it.
+
+**OPEN (diagnostics).** `self: ?` now covers two states: a receiver
+proven to be in x20 whose value was not followed, and an address in x20
+with no proof either way. They deserve different spellings.
+
+
+## 2026-11-29: the sole-consumer proof is a member's, not its type's
+
+**FIXED (soundness), a defect sprint F01-a introduced the same day.** The
+sole-consumer proof concluded that a *type* is passed by address when
+every call that could take a value written to x20 was a member of that
+type. A mutating member takes `self` by address where a non-mutating one
+of the same one-word type takes it by value, and their names do not say
+which is which. In `_foreign_value_self_bumped_then_scaled`
+(`r.bump(3)`, mutating, then `r.scaled(3)` with `r` in x1 and x20 left as
+it was) the proof held for `Reading` through `bump`, and `scaled` was
+given a receiver it is not passed: `Reading.scaled(self: ?, 3)` at
+a406ce2 through a3a7428. The native oracle says the same of the kit's
+`One.bump` (address) and `One.sum` (value).
+
+The proof now concludes only that a *member* takes x20, and only when
+every call in reach that could take it is to that one member. The
+indirect-return proof stays the type's: a type returned through an
+address is passed by address to every member.
+
+Measured against a3a7428 (`Tools/blast-radius.sh --real --perf`, 3,628
+renders): 12 files, 221 lines structured. 115 named receivers become
+`self: ?` and 102 calls lose a `self: ?` they had, 190 of the lines in
+the swift-syntax dylibs (ParserDiagnostics 81 each, IfConfig 13,
+Operators 1), 25 in the three `x8-entry-*-resilient-oracle` images and 6
+in libForeignValueSelf. Those are calls to several different members of
+one object in reach of a single write to x20: at least one takes it and
+the proof cannot say which. The receiver oracle's counts are unchanged.
+
+
+## 2026-11-29: sprint M07-a, an arm64e stub is held to how its slot is signed
+
+**FIXED (soundness), on images no linker emits.** An arm64e import stub
+ends `braa x16, x17` with the slot's address in x17, for a slot bound
+signed with key IA and its own address. A stub proved its import by the
+slot it loads alone: the branch's key and modifier were never compared
+with how the slot is signed. In a copy of `libAuthStub.arm64e.dylib` with
+each stub's branch rewritten to `brab`, or each slot re-signed with a
+discriminator of 7, a call faults before it reaches `objc_retain`, and
+`_auth_stub_kept` still rendered the call as the runtime's own retain,
+hidden as bookkeeping.
+
+`RuntimeFunctionReference.islandAuthenticates` now holds the island to
+the signature the chained fixup records: a plain `br` with an unsigned
+bind; `braaz`/`brabz` with one signed by that key alone; `braa`/`brab`
+with one signed by that key and the slot's address, which the modifier
+register must hold; no discriminator in any of them. An island that does
+not match gets no binding-based contract, and the call prints as an
+ordinary call to the named stub. An image with opcode binds records no
+signature and is treated as before. Both arm64e pointer formats are
+read (16- and 24-bit bind ordinals); the fixture is built in each.
+
+Measured against 9fe2448 (`Tools/blast-radius.sh --real --perf`): 0 lines
+in 3,628 renders, instructions -0.01%. Real arm64e code keeps every
+contract: `/bin/ls`, `/usr/bin/grep` and `/usr/bin/ssh` (arm64e slices,
+64,031 lines for ssh) render byte-identical.
+
+**OPEN.** Only import stubs are held to their signature. A call through
+an authenticated pointer loaded outside a stub (`blraa` on a vtable or
+witness entry) is still named from the slot alone.
+
+
+## 2026-11-29: a by-address member whose receiver was not followed says so
+
+**FIXED (diagnostics).** `Five.sum(3)`, for a member the machine passes
+its receiver to in x20, read as a call that takes none. Where the
+function proves the type is passed by address (the sole-consumer or
+indirect-return proof of sprint F01-a) and x20's value was not followed,
+the call now prints `self: ?`. A static, a by-value member and a type
+with no proof print as before.
+
+Against the oracle: of the 42 calls whose receiver the machine passed in
+x20, 8 are named, 13 are declined explicitly (2 before) and 21 print no
+receiver (32 before), all of those at -Onone and -Osize. At -O every
+by-address member of both kits now shows a receiver, and no by-value or
+static member does.
+
+Measured against 431143d (`Tools/blast-radius.sh --real --perf`, 3,620
+renders): 13 files, 545 lines structured, each the same line with
+`self: ?` added and nothing else changed. 477 are in the swift-syntax
+dylibs (ParserDiagnostics 168 and 167, IfConfig 60 each, Operators 11
+each), 53 in the three `x8-entry-*-resilient-oracle` images
+(`EntryResults.Big5.b.getter(self: ?, r1)`), 14 in the new images and 1
+in libForeignValueSelf. Instructions +0.00%.
+
+**OPEN (completeness).** The receiver's value is still unknown in all of
+these. The proof that the type is by-address also says the caller's own
+parameter of that type arrives as an address in one register, which
+would seed it and name the receiver `arg2`. The 21 at -Onone and -Osize
+need the copy into a frame slot and the outlined x20 write followed.
+
+
+## 2026-11-29: where a member takes `self`, measured by running it
+
+**ADDED (tests).** Whether `self` is in x20 is the question behind sprint
+F01-a, and until now the answer for a fixture was a comment. The new
+`receiver-native-oracle` (receivernative.c) runs each of 13 members of
+receiverkit.swift, built plain and with library evolution, under four
+hypotheses, each in a child process: `self` by value in the registers
+after the formals, by address in x20, as a reference in x20, or nowhere.
+A hypothesis holds when the call returns the value only a callee that saw
+the right `self` returns; a wrong one traps on a null or patterned x20 or
+returns something else. Each of the 26 members has one answer:
+
+| Member | Plain | Library evolution |
+|---|---|---|
+| `One.sum`, `One.twice`, `Two.sum`, `Four.sum`, `Holder.sum`, `Flag.sum` | value | address |
+| `FrozenOne.sum` | value | value |
+| `One.bump` (mutating), `Five.sum`, `Opaque.sum` | address | address |
+| `Counter.sum` (class) | reference | reference |
+| `One.fixed` (static), `Empty.sum` | none | none |
+
+ReceiverNativeOracleTests holds the render of each call in
+receiveruse.swift (-Onone, -O, -Osize, against each kit) to that.
+
+- **Soundness: holds.** No call names a receiver where the machine passed
+  none in x20, and every named receiver is the caller's third parameter.
+- **OPEN (completeness), now counted.** Of the 42 calls whose receiver
+  the machine passed in x20, 8 are named (`Counter.sum` everywhere,
+  `One.bump` at -O), 2 are declined as `self: ?`, and 32 print no
+  receiver at all: `Five.sum(3)` reads like a call with none. The cause is
+  the caller's own entry. Its third parameter has a type of no proven
+  layout, so no parameter is seeded (`lab`: `entry none seeds: none`) and
+  x20 is unknown at the call. The test records the three counts, so a
+  recovery shows as a changed number.
+
+
+## 2026-11-29: sprint C09-a, a differentiable function value is not an ordinary one
+
+**FIXED (soundness) at the classification; no render shown wrong.**
+`SwiftLowering` skipped `@differentiable(reverse)` like `@escaping`, so
+`@differentiable(reverse) (Swift.Float) -> Swift.Float` was classed with
+an ordinary function value: two words, in registers, never through x8.
+The product is the original function and its derivative functions, each
+a pair of words. It is now not proven to travel in registers, like any
+type of unknown layout. The toolchain here has no `_Differentiation`
+module, so no compiled reduction exists; an authored body returning the
+product through x8 rendered the same before and after. Measured against
+40d4036: 0 lines in 3,584 renders.
+
+
+## 2026-11-29: sprint C06-b, a repeated closure root must name an earlier closure
+
+**FIXED (soundness), on symbols no compiler emits.** A function signature
+specialization's `Arg[1] = [Same As Argument 0]` drops an operand because
+an earlier entry already carries the closure and its captures.
+`SpecializedLayout.applying` dropped it without reading which entry the
+payload names. `droppedargs.swift`'s `sameTwice`, with only the payload
+changed, was followed as `sameTwice(Swift.Int, Swift.Int)` when it named
+itself, a later entry, an entry past the list, or an earlier entry that
+is no propagated closure. The payload now has to name an earlier entry
+whose kind is a propagated closure; otherwise the clause is not followed
+and the call is bounded by its body. The compiler's own symbol is
+followed as before. Measured against a406ce2: 0 lines in 3,584 renders.
+
+
+## 2026-11-29: sprint F01-a, an address in x20 is a foreign value's receiver only with proof
+
+**FIXED (soundness).** For an instance member of a struct or enum of a
+library the program brings, the import does not say whether `self`
+travels by address in x20 or by value in the registers after the formals,
+and an address in x20 was named the receiver either way.
+`libForeignValueSelf` (-Onone, -O, -Osize) has four authored bodies that
+write a frame address to x20, call a member of the one-word `Reading`
+with `self` in a register, and read x20 afterwards. Each rendered
+`Reading.scaled(self: local_28, 3)` or
+`Reading.doubled.getter(self: local_28, …)`: a receiver the callee never
+saw. The 2026-11-27 entry below records the first of them and why
+declining every such receiver was not landed.
+
+Such a receiver is now `self: ?` unless the function proves the type's
+`self` travels by address, one of three ways:
+
+- **Sole consumer.** A value written to x20 that no instruction of the
+  function reads before it is replaced is a callee's input or dead, and
+  the compiler writes no dead value to a callee-saved register. When every
+  call in its reach that could take x20 is an instance member of one type,
+  that type takes it. In-image callees are judged by their summaries; one
+  with none ends the proof.
+- **Indirect return.** A call returns the type through a frame or static
+  address written to x8 for the call, with no read of x8 between. A type
+  returned indirectly is passed indirectly.
+- **By value ruled out.** The register a by-value `self` would start in,
+  the one after the formals, is reached walking back in a straight line
+  only by an earlier call that cannot have returned in it.
+
+Measured against f2e569a (`Tools/blast-radius.sh --real --perf`, 3,584
+renders): 13 files, 418 lines structured. 209 receivers become `self: ?`
+and none is newly named. 13 are the new images' own. 193 are in the
+swift-syntax dylibs, plain and stripped (ParserDiagnostics 57 each,
+IfConfig 32, Operators 6, CompilerPluginMessageHandling 1 and 2), against
+the 1,622 the blanket rule declined there: `SyntaxCollectionIterator.next`
+(38), `Syntax.positionAfterSkippingLeadingTrivia.getter` (10) and others
+keep a receiver the proofs do not reach. 3 are in existing fixtures:
+`GenExLib.GBox.apply` in libGenExUse (-Osize), and in libSelfAgain
+`Pair.sum(1)` and `Mode.code()` now print `self: ?` where they printed no
+receiver. Instructions +0.39%, footprint +0.37%.
+
+**OPEN (completeness).** The 193 declined in swift-syntax are almost
+certainly true receivers: x20 is set once and read again by the function
+after several calls on one object, so no proof here applies. Reading the
+providing library's own metadata for the type's size would settle them.
+
+**Premises, stated.** The first two proofs rest on the compiler emitting
+no dead write to x20 or x8. Authored code that parks a value in x20 and
+never reads it is rendered as passing it.
+
+
+## 2026-11-28: sprint O02-a, a producer retained in the tail is printed once
+
+**FIXED (soundness).** `bl producer; b swift_retain` is one call: the
+retain returns its argument. The compiler emits it when a function
+returns at +1 what its `Return = Owned To Guaranteed` specialization
+produced. `libTailRetain.dylib` (-O) rendered
+
+    TailRetain.Holder.get() -> TailRetain.Box {
+        function signature specialization <Return = Owned To Guaranteed> of TailRetain.Holder.get()
+        return swift_retain(function signature specialization <Return = Owned To Guaranteed> of TailRetain.Holder.get())
+    }
+
+for one `bl`: it read as two calls of a body that adds 2 to a global.
+`current`, `pick`, `borrowed` and `noted` did the same. The tail return
+prints its arguments whatever the callee, but the set of calls "printed
+by a consumer" skipped a consumer that is runtime bookkeeping, so the
+producer stayed a statement as well. A tail return's arguments now count
+as printed. Each body is one line, `return swift_retain(…)`.
+
+Measured against ee5672e (`Tools/blast-radius.sh --real --perf`, 3,568
+renders): 9 lines removed in each of structured, pseudo and JSON and none
+added. Five are the new image's. The other four are the same defect in
+`libReconstruction` (-O and -Osize, plain and stripped): `castForced`
+printed `(arg0 as! Reconstruction.Dog)` as a statement above
+`return swift_retain((arg0 as! Reconstruction.Dog))`. Instructions +0.01%.
+
+**OPEN (reconstruction).** The retain is still printed around the value.
+`return producer(…)` would say the same with less.
+
+**OPEN (completeness).** The specialization of `Holder.get` is called
+with no `self:` though its body reads x20 (`lab`: `layout body-reads(0)`).
+
+
+## 2026-11-28: a generic record of undefined kind is declined, not a trap
+
+**FIXED (robustness).** MachOSwiftSection 0.26.0 force-unwrapped or
+`preconditionFailure`d on three kind fields read from the file, each
+reached from `interface` and `dump`: a layout requirement's layout kind
+(`GenericRequirementDescriptor.swift:36`), a requirement's own kind
+(`:41`) and a value parameter's type (`GenericValueDescriptor.swift:14`).
+`libDescriptorKinds.dylib` has one generic context of each record kind;
+GenericRecordHardeningTests writes an undefined value into one field of a
+copy, and at pin daf03b37 each of its four tests killed the process.
+
+The fork (two commits, pin ee146ff0) reads each as unknown, and the dumper
+throws `unknownGenericRecord` for that one type. `dump` prints
+`// struct DescriptorKinds.Bounded: not rendered: unknownGenericRecord(…)`
+and every other type as before; `interface` lists the type as not
+declared. With the fork in edit mode, mutations replacing each decline
+with a plausible value (an undefined layout kind read as `class`, an
+unknown requirement kind as a layout, an unknown value type as `Int`,
+the protocol-signature decline in the dumper and in the demangler's
+signature builder) were each killed.
+
+Measured against 9440497: 0 lines changed in 3,564 renders, instructions
+-0.02%, footprint -0.08%. `swift Tools/fuzz.swift metadata
+Fixtures/Sample/libDescriptorKinds.dylib 200 20261128`: 2,000 runs, 0
+crashes, 0 timeouts.
+
+The same two commits also read a pack shape of undefined kind as nil and
+size an associated-type descriptor in `Int`. Neither is reached from
+swiftdc (the pack kind only from the runtime layout backend; the
+overflowing count is refused by `MachOPreflight`), so neither has a test.
+
+**OPEN (diagnostics).** `interface` drops a protocol that fails to render
+without saying so: its "not declared above" note covers `__swift5_types`
+only. `dump` names the protocol and the reason.
+
+**OPEN (tests).** Byte-random fuzzing does not find this class: 2,000
+runs on the new fixture with the unfixed binary produced no crash. A
+kind word needs a boundary-value mode.
+
+
+## 2026-11-28: sprint X08, a body with no recovered statement is not called pure
+
+**FIXED (diagnostics).** Every body with instructions and no recovered
+statement printed `// no non-runtime calls (leaf / pure computation)`.
+`libEmptyCauses.dylib` has three such bodies with three different truths:
+`empty()` is one `ret`; `drop(_:_:)` is two `bl swift_release`, which can
+run a deinit; `_empty_causes_set` is `str w1, [x8, w0, sxtw #2]`, a write
+to a global. All three were called a pure leaf.
+
+The pseudocode view (and the structured view of a one-block body, which
+is the same text) now prints what it saw and never a purity claim:
+
+    // nothing but a return
+    // no statement recovered from 11 instructions: 2 runtime calls hidden
+    // no statement recovered from 4 instructions
+
+A hidden call is a named call or tail call with no statement of its own
+whose result no other statement prints (`isHiddenCall`).
+
+Measured against f53d53d (`Tools/blast-radius.sh --real --perf`, 3,560
+renders): 4,917 structured and 5,540 pseudo lines carried the old note.
+Each became one new note and no other line changed: 925 bare returns in
+each view; 3,992 and 4,615 general notes, of which 1,271 and 1,495 report
+hidden runtime calls. Listing and JSON: 0 lines. Instructions -0.07%.
+
+**OPEN (completeness).** The store through an extended index in
+`_empty_causes_set` still has no statement. The note no longer denies
+it, and does not announce it either: it counts hidden calls, not
+unprinted stores.
+
+
+## 2026-11-28: sprint C06-a, a capture by address is not read as the value it points at
+
+**GUARDED (soundness), not reproduced.** A closure specialization's clause
+prints a capture by address with the type of what it points at, so
+`SpecializedLayout` rebuilds `run(Swift.Int, Swift.Int)` for both
+specializations in `capturecategory.swift`, and in one of them the second
+Int is the address of the caller's local. The card expected the address
+to be rendered or compared as an Int. At 8e4f401 it is not, at -O and
+-Osize: `byAddress` prints `…run(arg1, local_18)` and `return ?`, since
+the callee may write the local, and the specialized body prints its store
+`mem64[arg1] = x9` and never compares or returns arg1. `byValue` prints
+`…run(arg1, arg0)`. At -Onone no specialization exists and every capture
+is `?`. CaptureCategoryTests holds those renders.
+
+**OPEN (completeness).** `byAddress` returns `?` and the specialized
+loop bodies print empty (`while (x8 != 0) { }`): the load through the
+captured address and the fold are not recovered.
+
+
+## 2026-11-28: sprint A08-a, a task switch or a runtime wait is the runtime's by its binding
+
+**FIXED (soundness).** A tail branch to `swift_task_switch` with a resume
+address in x0 was an executor hop, and one to a runtime wait
+(`swift_task_future_wait` and the eight others in
+`runtimeWaitResumeRegister`) with a resume address in its register was a
+suspension, for any callee of that name. `hoptwin.s` builds the same two
+bodies three ways. In `libHopTwin.dylib` both names are functions of the
+image that return to their caller with 99 and 98; in `libHopForeign.dylib`
+they are imports from `libHopProvider.dylib`. In both, `_hop_owner`
+rendered
+
+    // async function: 1 resume funclet(s): resume #1 @0x2a4
+    await hop_to_executor(generic)
+
+its store `mem64[x22 + 0x10] = 7` was not printed, and `_hop_resume` was
+titled `resume #1 of the async function … entered after the executor hop`.
+Neither twin runs the address it is handed. `_wait_owner` rendered
+`await swift_task_future_wait()` the same way.
+
+`AsyncFuncletIndex.build` now takes `isRuntimeEntry`, and claims a hop or a
+wait only when the branch target is the concurrency runtime's own entry of
+that name: in a standalone image a validated two-level import from
+`/usr/lib/swift/libswift_Concurrency.dylib` or
+`@rpath/libswift_Concurrency.dylib` behind a complete stub
+(`RuntimeFunctionReference.permitsConcurrencyIdentity`), in a shared-cache
+image an exact plain export of that image
+(`CacheSymbolResolver.concurrencyRuntimeContract`). The twins now print the
+store and `swift_task_switch()` or `swift_task_switch(hop_resume, 0, 0)`,
+and the resume bodies are ordinary functions. `libHopReal.dylib`, bound to
+the runtime, is the control and renders as before.
+
+Measured against 8e4f401 (`Tools/blast-radius.sh --real --perf`): the two
+new images only (28 lines structured, 28 pseudo, 32 listing, 114 JSON) in
+3,548 renders; instructions +0.06%, footprint +0.10%. Real hops are kept:
+GoodLinks arm64 `--structured` is byte-identical (1,261,968 lines, 1,556
+hops, 4,022 awaits), and so are `--image libswift_Concurrency` (208 hops),
+`libswiftObservation` (18) and `libswiftDistributed` (15) from the host's
+shared cache. A cache image's peak footprint rises about 7 MB (33 to 40 MB
+on libswiftObservation): the index builds its own `CacheSymbolResolver`.
+
+**Not a defect (corrected 2026-11-28).** This entry first said the foreign
+twin's call, `swift_task_switch(hop_resume, 0, 0)` and
+`swift_task_future_wait(?, ?, wait_resume, 0)`, took the runtime
+declaration's argument count by the callee's name. It does not. `swiftdc
+lab` shows `layout positional(3)` and `positional(4)`: the list is the
+registers the body wrote before the branch, the ordinary layout for an
+import with no signature, and the same list a callee of any other name
+gets. Nothing about the runtime is claimed.
+
+**OPEN (completeness).** A weak or flat-namespace import of the runtime, or
+a stub that is not a complete 12- or 16-byte island, is not proven and
+loses its hop. No fixture or measured image has one.
+
+
+## 2026-11-28: three traps the 0.26.0 stack added, found by fuzzing
+
+**FIXED (robustness).** `Tools/fuzz.swift` on the 0f277e3 and c2aecd5
+release binaries, the five recorded campaigns and seven more fixtures.
+The old stack: 0 crashes. The new one trapped on three corrupt files it
+used to read, each in a reader MachOSwiftSection 0.26.0 newly reaches:
+
+- `FieldDescriptor.kind` force-unwrapped the enum made from a record's
+  two kind bytes, and the `@objc` protocol index reads every record's
+  kind: `interface` and `dump` (`metadata libSample.stripped.dylib 60
+  777`, mutant 22). Fork daf03b37: an undefined kind is `.unknown`.
+- 0.26.0 reads the method and protocol lists of every Swift class's
+  `class_ro_t`, reached through Swift metadata, which the Objective-C
+  preflight never sees. A `baseProtocols` pointer resolving to the Mach-O
+  header gave a count of 2^56 and `try! readData`: `dump`, `interface`,
+  `analyze` (`metadata libGenericClassPacks.dylib 80 4242`, mutant 32).
+  MachOObjCSection 2784fcb: a list or optional element outside the file
+  reads as empty or nil.
+- The same mutant's `baseMethods` with its low bit set is read as a
+  relative list of lists, which only a shared cache has, and
+  `numericCast` of the entries' negative sum trapped. MachOObjCSection
+  e55c0dbc: declined.
+
+Pins: MachOSwiftSection daf03b37, MachOObjCSection e55c0dbc. After:
+12,800 runs over eight fixtures (seed 20261128) and the two finding
+campaigns, 0 crashes, 0 timeouts. Full enforcing suite 2,307 passed;
+`Tools/blast-radius.sh --real --perf` against 82ce873, 0 lines changed in
+3,532 renders, instructions -0.01%, footprint +0.08%.
+`aFieldDescriptorOfUnknownKindIsReadWithoutATrapIfPresent` and
+`ObjCReaderHardeningTests` patch a fixture the same way; each was seen
+trapping without its fix, the two Objective-C fixes reverted separately.
+
+**OPEN (robustness).** The same class remains where no fuzz run reached
+it: `GenericPackShapeDescriptor.kind` and `GenericValueDescriptor.type`
+force-unwrap in MachOSwiftSection, and MachOObjCSection keeps twelve
+`try!` (five non-optional element reads in its file helper, seven
+elsewhere). The fuzz campaigns are not in the gate.
+
+## 2026-11-28: the file I/O forks move to current upstream
+
+**CHANGED (robustness).** swift-fileio moves from 0.14.0 to 0.16.1
+(a6ca6a86, branch `swiftdc-interim/0.16.1-unaligned-loads`) and
+swift-fileio-extra from 0.2.2 to 0.4.0 (6ef740ea,
+`swiftdc-interim/0.4.0-unaligned-loads`), each with our unaligned-load
+commit on top. Upstream still reads aligned, so neither fork can retire;
+swift-binary-parse-support has no release past 0.3.0. 0.4.0's
+`readString(offset:size:)` stops at the end of its range and returns nil
+where 0.2.2 was `try! readData(…)`: a dylib command whose name offset lies
+past the file killed any reader that skipped `MachOPreflight`
+(`FileIOBinary/_FileIOProtocol+.swift:242`, `offsetOutOfBounds`). 0.16.1
+throws on a size that does not fit Int.
+
+Against the c2aecd5 release binary: full enforcing suite 2,304 passed;
+`Tools/blast-radius.sh --real --perf`, 0 lines changed in 3,532 renders,
+instructions -0.05%, footprint +0.11%.
+`aDylibNameOffsetPastTheFileIsReadWithoutATrapIfPresent` opens such a file
+with MachOKit directly; on the old pins it dies on the `try!`.
+
+## 2026-11-27: the Swift and ObjC metadata forks move to the current upstream stack
+
+**CHANGED (completeness).** MachOSwiftSection moves from 0.24.0 to 0.26.0,
+MachOObjCSection from 0.8.205 to 0.8.208 and MachOKitExtensions from 1.3.0
+to 3.3.0, each with our commits rebased onto it (a615e52b on
+`swiftdc-interim/0.26.0-interface`, 16c40683 on
+`swiftdc-interim/0.8.208-vm-relative`, 55f59104 on
+`swiftdc-interim/3.3.0-vm-relative`). The thunk attribute fix is upstream
+now and dropped out. Both upstreams fail to link into an optimized client:
+their load-time symbol language registration is an internal function only
+C calls, and a release build drops it. Each fork makes it public.
+
+Measured against the 0f277e3 release binary. Suite: 2,301 passed.
+`Tools/blast-radius.sh --real --perf`: 24 lines in 5 files per view, cost
++1.44% instructions and -0.19% footprint in total. `interface`, `dump`,
+`objc`, `layout` over 874 fixture Mach-Os: `objc` and `layout` identical;
+`interface` 331 lines in 52 files (existentials spelled `any`, a
+composition's metatype parenthesized, `@objc protocol` declarations
+printed, `override` on an NSObject subclass's `init`); `dump` 16 lines in 4
+files (a symbolic existential printed as its type, ObjC ancestor comments).
+
+**OPEN.** swift-demangling 0.7.4 prints a closure-propagated
+specialization's argument types run together, `[Swift.IntSwift.Int]`,
+where 0.7.2 printed `[Swift.Int, Swift.Int]`: the 24 lines above. It is
+what `xcrun swift-demangle` prints and upstream matches it on purpose.
+
+**FIXED (tests, 2026-11-28).** A method or requirement descriptor whose
+flags spell no known kind is skipped by MetadataSymbolizer and
+SelfTypeIndex, and no fixture has one. `UnknownDescriptorKindTests` sets
+the four kind bits to 15 in a copy of `libAsyncMethods.opt.stripped.dylib`:
+the method gets no name and binds no `self`, an override of it is
+labelled only `override`, and a requirement names no witness. Four
+mutations (each guard falling back to `.method`), four killed.
+
+**CHECKED (2026-11-28).** ThreadSanitizer on the pinned stack, optimized
+build: `disasm --structured`, `objc`, `dump`, `xrefs --unreferenced`,
+`interface` and `layout` on six fixtures and libSwiftOperators, 42 runs,
+all exit 0, no race, no misaligned load, each output byte-identical to the
+plain release binary's.
+
+**OPEN (robustness).** An unoptimized ThreadSanitizer build overflows the
+stack in `enrichCallArguments` on three of those inputs (libReconstruction,
+libStructFamily.O, libSwiftOperators), serial or parallel: 53 frames, nine
+levels of `renderValue`, 512 KB. Every frame is swiftdc's. The plain debug
+and both optimized builds pass, so the margin is the instrumented frame
+size, not the depth. In the release binary `enrichCallArguments` takes
+12 KB of stack and the largest of its nested closures 4 KB (`sub sp` in
+`llvm-objdump -d`), and `renderValue` stops at depth 8: under 50 KB of a
+worker's 512 KB. A sanitizer run needs the optimized build
+(`swift build -c release --sanitize=thread`).
+
+**DEAD END.** lynnswap's MachOObjCSection fork (bounded metadata reads,
+self binds): none of its 49 non-merge commits applies to 0.8.208; it left
+upstream at 0.8.106.
+
+## 2026-11-27: the MachOObjCSection fork takes three upstream fixes
+
+**CHANGED (robustness).** The MachOObjCSection pin moves to e0c52c74,
+branch `swiftdc-interim/0.8.205-upstream-fixes`: three p-x9 fixes MxIris
+has not merged, on top of the segment-relative method lists and unaligned
+loads. A null relative method implementation reads as zero, in a file and
+in a loaded image, where it was resolved as an offset from the entry; and
+a protocol's list pointer with the list-of-lists bit set is no longer
+read as a list. The two that touched this fork's own reader were ported
+hunk by hunk.
+
+On the pinned revision, against 5d8d81d: full enforcing suite 2,297
+passed; 0 lines changed in 3,532 renders, instructions +0.05%; `objc` on
+all 738 fixture images byte-identical. No fixture has a null relative
+implementation or a list-of-lists protocol pointer, so the fixes
+themselves are unexercised here: **OPEN**.
+
+Not taken: upstream's class layout matching `class_t`, which removes
+`swiftClassFlags` from the layout that MachOSwiftSection 0.24 reads; list
+entry positions and `locateValue`, which conflict.
+
+
+## 2026-11-27: the MachOKit fork takes MxIris 0.55.102 and upstream's hardening
+
+**CHANGED (robustness).** The MachOKit pin moves to 87e16e69, branch
+`swiftdc-interim/0.55.102-hardened`. It merges MxIris 0.55.102, whose own
+fix (a standalone file is given no dyld cache instead of being reopened as
+one) replaces the cache memo this fork carried, and adds five upstream
+p-x9 changes MxIris has not merged: bounded LEB128, trie and opcode reads
+(#358), a trap on a negative 64-bit chained import addend (#357), two
+classic binding fixes (#354, #366), the chained pointer stride (#356) and
+the initializers their tests need (#352). The segment-relative fixups and
+unaligned loads stay on top.
+
+On the pinned revision: full enforcing suite 2,297 passed;
+`Tools/blast-radius.sh --real --perf` against 4a59f30, 0 lines changed in
+3,532 renders, instructions +0.00%, footprint -0.65%. `dump`, `objc` and
+`interface` on libSwiftSyntax are byte-identical at the same instruction
+counts (46.4G, 1.4G, 1012.4G), so MxIris's fix costs what the memo did.
+The fork's own 50 targeted tests pass.
+
+Not taken, each with a reason in `work/fork-survey-2026-11-27.md`:
+`MachOFile.init(data:)` (#360, makes `url` optional and breaks the
+packages above), the multi-start chained fixup fix (#367, conflicts with
+the segment-relative file), the readers refactor (#368), swift-fileio
+0.16.
+
+`MachOKitHardeningTests` now feeds those readers from swiftdc: a bind and
+a rebase stream whose ULEB128 runs off the end, and an export trie whose
+only child is its own root, each written over a copy of
+`libEmuImage.opcodes.dylib`. On the old pin the test process dies; on this
+one all four pass.
+
+**OPEN, found writing them.** `MachOPreflight` refuses the looping export
+trie but accepts both opcode streams: it checks their ranges and special
+ordinals, not that each ULEB ends. Before this pin such a file reached
+unbounded readers through `disasm`. It now comes back with its functions,
+and nothing says the stream was cut short.
+
+
+## 2026-11-27: a printed signature is parsed once for each name
+
+**FIXED (speed).** A profile of a whole serial release render of
+libSwiftSyntax (`sample`, 783G instructions) put 40% of CPU in
+`enrichCallArguments` and 11% of the run in one scan:
+`splitSignature` looking for a callee name's top-level arrow, asked again
+at every call to that callee and by about ten passes. The parse is a pure
+function of the name, and is now cached by name behind 64 lock-guarded
+shards, each emptied past 8,192 entries.
+
+`Tools/blast-radius.sh --real --perf` against 396a295: 0 lines changed in
+3,532 renders. Instructions 9807.9G -> 9455.9G (-3.59%). Whole-image:
+libSwiftSyntax `--structured` 783.1G -> 737.7G (-5.8%), `xrefs` -5.9%;
+libSwiftParser -5.5% and -5.8%. Footprint +1.2% to +3.3% on those four
+runs, -0.07% in total. The full suite ran in 751 s, against 791 s.
+
+**OPEN.** The same profile: `Sequence.starts(with:)` 5.6% and dictionary
+lookups 5% of the run, mostly name tests inside `enrichCallArguments`.
+
+
+## 2026-11-27: the first fixture family is held by the emulator
+
+**ADDED (tests).** `cfa.swift`, a family of 190 compiled functions whose
+results name the path the machine took (comparisons at every width and
+signedness, selects, range and bit tests, switches, checked and wrapping
+arithmetic, division by constants, loops), is built at -Onone, -O and
+-Osize. `FixtureFamilySweepTests` runs every function in the emulator and
+holds each rendered return to the machine's: 2,316, 2,844 and 2,504
+returns, no disagreement.
+
+Five more followed: structs and tuples in registers (`structfamily.swift`),
+enums and Optionals (`enumfam.swift`), errors (`f3errors.swift`), closures
+(`f4closures.swift`) and classes with dispatch (`f6classes.swift`), each at
+the three levels: 18 images in all. The sweep reaches fewer of their
+functions, 32 to 304 returns an image, because it seeds integer formals
+only. All 18 go red with add and subtract swapped in the tracer. The suite
+grew from 744 s to 780 s.
+
+The generics pair (`genexlib.swift`, `genexuse.swift`) is built too, as
+two images a level. Only the using image is listed, 32 returns a level:
+the library renders mostly `return ?` and field reads, and no arithmetic
+mutation of the tracer turned its sweep red. The memory and frames family
+stays outside the repository; the sweep barely reaches it.
+
+The sweep checks returns and constant conditions, so it does not see a
+wrong call argument, which is what most of the families' recorded defects
+were. Those keep their own fixtures.
+
+
+## 2026-11-27: a second cast after a failed one keeps its class
+
+**FIXED (completeness).** After a failed `as?` the compiler reuses the
+cast's nil, still in x0, as the zero request of the next class's metadata
+accessor. That accessor printed `accessor for M.Two(r1)`, which named no
+type because only a constant counted as a request, and the second cast
+fell back to the raw call with its metadata stripped:
+`libCastChainClient.dylib` `classify` rendered `swift_dynamicCastClass(r0)`
+where the listing had both arguments. An earlier call's result is now a
+request too, and the cast prints `(r0 as? CastChainKit.CCTwo)`. A formal
+in that position is still declined. One line, in the new fixture.
+
+**OPEN.** The same function still ends `return ?`: its three returns are
+not recovered.
+
+
+## 2026-11-27: an extension's member called with self in x20 takes its formals only
+
+**FIXED (soundness).** A member an extension adds has no signature layout
+(its context may be a protocol or a value type), so it took the positional
+one. Called on an opened existential it takes its formals from x0, then
+Self's metadata and the witness table, with `self` in x20.
+`libExtensionMemberClient.dylib` `viaExistential` rendered
+`EMShape.scaled(self: <projection>, arg2, ?, ?, <projection>)`: the hidden
+pair, and the projected address still in x3, as three more arguments.
+With `self` proven in x20 and every formal one general register, the call
+now shows exactly its formals: `scaled(self: <projection>, arg2)`.
+
+Blast radius against f26ac56: 8 images, 38 lines structured. In the
+swift-syntax dylibs and the sample images, calls such as
+`SyntaxCollection.makeIterator(self: local_50, ?, …)`,
+`Collection.makeIterator(self: local_58, <metadata>, <witness accessor>)`
+and `Sequence.max(self: local_38, <metadata>, <witness table>)` lose the
+hidden and stale registers; a call that was nested there as an argument
+becomes its own statement. Instructions -0.10%.
+
+**OPEN, in the same fixture.**
+- **FIXED** in a later commit: a formal in a floating-point register
+  read `tilted(self: …, ?, ?, <projection>)`. Each formal is now taken
+  from its own bank, the Double from d0: `tilted(self: …, arg2)`. A
+  struct formal is still left as found.
+- **FIXED** in a later commit: a fixed-width integer's extension member,
+  `self` in the one register after the formals:
+  `Swift.Int.emPlus(arg2, arg0, arg2)`, the third a stale x2, is now
+  `emPlus(arg2, arg0)`. Whether the member is mutating its name does not
+  say, so the words stay positional and are not named `self`. A receiver
+  of two words or more is not bounded.
+- **FIXED** in a later commit for a protocol witness thunk, which has
+  its requirement's convention: `protocol witness for
+  sample.Shape.describe(self: …, 0x…, 0x…)` is now `describe(self: …)`.
+  A specialization called with `self` in x20 still shows registers past
+  its formals; its printed formals are not proven to be its body's.
+
+
+## 2026-11-27: a generic free function has no self
+
+**FIXED (soundness).** A module-level function, `Module.name(…)`, has no
+`self`, and a call to one was already kept from taking x20. A generic one
+prints its own parameters after the name, `Module.name<A where A: P>(…)`,
+which that test did not recognise, so a value the caller kept in x20
+across the call was named its receiver. `libFreeGenericClient.dylib`
+`weighPair` rendered `FreeGenericKit.gWeigh<A where A:
+FreeGenericKit.FGWeighted>(self: arg0, local_30, arg2)`; now
+`gWeigh<…>(local_30, arg2)`. A generic method of a class,
+`FGBox.pick<A>(self: arg0, …)`, keeps its receiver.
+
+Blast radius against 0b77720: the new image; `sample.debug`, where
+`Swift._allocateUninitializedArray<A>` had `self=r1`, an earlier
+allocation's result; and the same standard-library function in two
+swift-syntax listings with `self=__swift_instantiateConcreteTypeFromMangledName(…)`.
+Four lines structured, 12 listing. Instructions +0.04%.
+
+
+## 2026-11-27: an imported metadata accessor does not take the caller's registers
+
+**FIXED (soundness).** A type metadata accessor of another image takes
+the request in x0 and, only when its type is generic, metadata after it.
+The import's name does not say which, and with no body it took the
+positional layout. `libMetaAccessorClient.dylib`
+`foreignMake(_: Int, _: Int, _: Int)` reaches the accessor of a class that
+is not generic with its formals still in x1 and x2, and rendered
+`type metadata accessor for MetaAccessorKit.MAKlass(0, arg1, arg2)`.
+Where a later register holds a value, the accessor now shows its request
+and an unknown tail: `(0, …)`. With nothing known after the request it
+prints `(0)` as before. An accessor in the image (from its body) and a
+system library's (from the SDK table's count) are laid out before this
+and unchanged.
+
+Blast radius against 5a93320: the new image, and two more where the stale
+value was an earlier call's result or an earlier accessor:
+`ExistentialWitness.Tag(0, r0)` and `FieldVTableOther.Engine(0, type
+metadata accessor for FieldVTable.Garage())`. Six lines structured.
+Instructions +0.08%.
+
+**OPEN (completeness).** A generic type's imported accessor reached with
+its real metadata arguments also shows `…` for them.
+
+
+## 2026-11-27: a float's getter takes nothing from the integer registers
+
+**FIXED (soundness).** A getter the layout code could not place fell to
+the positional layout: the integer registers as the call found them. A
+getter of `Swift.Float`, `Swift.Double` or another one-float type takes
+its `self` in v0 and nothing else, so those registers held the caller's
+own formals or an earlier call's result.
+`libBitPatternGetters.onone.dylib` `floatBits(_: TwoF, _: Int, _: Int)`
+rendered `Swift.Float.bitPattern.getter(arg1, arg2)`, then
+`Swift.Float.bitPattern.getter(r0)` (the machine passes `p.b`), and
+`doubleBits` rendered `Swift.Double.bitPattern.getter(arg1)`. Each is now
+`getter(self: ?)`: no argument, and a receiver this layout does not read
+from v0.
+
+Blast radius against b370aa0: 134 lines structured in 12 images, all
+-Onone or authored, every one a `Float`/`Double` getter going from
+`getter(…)`, `getter(?)` or `getter()` to `getter(self: ?)`, and a
+`let rN =` dropped where the stale argument was its only reader.
+Instructions +0.16%.
+
+**OPEN.**
+- The receiver is in v0 and could be named; it is `?`.
+- **FIXED** in the next commit: a fixed-width integer's getter took the
+  positional layout, `Swift.Int.hashValue.getter(arg0, arg1)` at -Onone,
+  where `arg1` is stale. It takes `self` in x0 and nothing after it:
+  `getter(self: arg0)`. One line, in the fixture. The two getter rules
+  together cost +0.4% instructions: each parses the callee's name again
+  at every call site they reach. **FIXED (speed)** in the commit after:
+  one parse per call site, shared by the four getter layouts. 3,404
+  renders, 0 lines changed, instructions 9354.0G -> 9254.4G (-1.06%),
+  below the 9307.4G measured before either rule; whole-image
+  libSwiftSyntax `--structured` 794.7G -> 783.7G (-1.4%).
+- A getter an extension adds (`(extension in M):Swift.Float.….getter`)
+  is not a scalar the lowering knows and stays positional.
+
+
+## 2026-11-27: an address parked in x20 is named a foreign struct method's receiver
+
+**SUPERSEDED** by the 2026-11-29 entry (sprint F01-a), which lands a
+decline with three proofs. The untried idea at the end of this entry is
+the third of them and rescued almost nothing alone: with it as the only
+proof the four plain dylibs gained 1,226 `self: ?` lines, with all three
+96. As written:
+
+**OPEN (soundness), with a DEAD END.** For an instance member of a struct
+or enum of a library the program brings, the import does not say whether
+`self` travels by address in x20 (mutating, resilient or address-only) or
+by value in the registers after the formals. A call reached with an
+address in x20 names it the receiver either way. A reduction in authored
+assembly (`add x20, sp, #8` kept across `Reading.scaled(3)`, with `self`
+in x1) renders `Reading.scaled(self: local_28, 3)` at -Onone, -O and
+-Osize: a receiver the callee never saw. No compiled body was found that
+does it.
+
+- Declining every such receiver fixes the reduction and loses 1,622 named
+  receivers in the toolchain's swift-syntax dylibs (`TokenSyntax` getters,
+  `SyntaxCollectionIterator.next` and others), which are large or mutating
+  and almost certainly true. Not landed.
+- **DEAD END:** declining only when x20 is not provably this call's input
+  alone (written in the call's block, rewritten on every path before any
+  read or other call). libSwiftOperators: 32 receivers declined by the
+  blanket rule, 27 still declined. The compiler sets x20 once for several
+  calls on one receiver, so the proof rarely holds.
+- Not tried: proving `self` is not by value because the registers after
+  the formals are not written between the previous call and this one. The
+  hole is a previous call's result forwarded in x0 as a one-word `self`.
+
+
+## 2026-11-27: an existential metatype result of five words is not called direct
+
+**GUARD (soundness).** `SwiftLowering.of` called every `.Type` result
+direct. An existential metatype is a metadata pointer and one witness
+table for each protocol that has one, so `P1 & P2 & P3 & P4.Type` is five
+words and its compiled maker writes through x8
+(`libExistentialMetatypes.dylib`, -O and -Onone). The classifier now
+counts the composition's members and answers unknown past four words. No
+render showed the false claim, and none moves: 0 lines in 3,400 renders.
+A client image calling the five- and six-word makers already rendered
+`return ?`, and that is pinned. The name does not say which members
+carry a witness table, so a superclass or an `@objc` protocol is counted
+as one: an over-count, which declines.
+
+
+## 2026-11-27: a void runtime name's result stays declined, bound or not
+
+**GUARD (tests).** `swift_willThrow`, `swift_willThrowTypedImpl` and
+`swift_job_run` discard x0 after the call by name alone, with no library
+binding asked. Requiring the binding would be wrong: `swift_willThrow`
+has no row in the provider table, so no genuine site is ever bound, and
+x0 after every real throw hook would become the call's result again. For
+a function of the image that takes one of those names and returns a
+value (`libVoidRuntimeTwin.dylib`), the render declines: the call is
+shown and the return is `?`. The tests hold the list to exact names and
+the discard to both bound and unbound sites; the image is in the
+emulator sweep. No Core change.
+
+
+## 2026-11-27: a function of the image named swift_willThrow is not the runtime's
+
+**FIXED (soundness).** The runtime's `swift_willThrow` takes the error in
+x21 and nothing in x0, and that was applied to any call whose callee has
+the name. `libWillThrowTwin.dylib` defines
+`long swift_willThrow(long x)` in the image; `stale`, which calls it with
+arg0 in x0 and arg1 parked in x21, rendered `swift_willThrow(arg1)`, and
+`plain` rendered `swift_willThrow(?)` for a value the tracer holds. A
+call that reaches a function of this image now takes what that body
+reads: both print `swift_willThrow(arg0)`. A call that leaves the image
+keeps the runtime's convention. Blast radius against 4e78b4f: the new
+image only; instructions +0.02%.
+
+The same name was also throw evidence. `afterHook` (`mov x21, x1; bl
+swift_willThrow; mov x0, #8; ret`) rendered `throw arg1`, and returns 8
+when arg1 is zero. A throw hook now proves a throw only when the call
+leaves the image; `afterHook` ends `machine_return() /* unresolved Swift
+success/error exit */`. That also declines a `swift_willThrowTyped` the
+compiler emitted into the image, which no fixture's render rested on.
+Blast radius against 7a6ec32: the same image only (2 lines).
+
+
+## 2026-11-27: a result buffer is not kept across `_objc_msgForward`
+
+**FIXED (soundness).** A bound `swift_` or `objc_` runtime name was taken
+to return in registers, so stores to the caller's x8 buffer before the
+call stayed the result. `_objc_msgForward`, bound to libobjc and declared
+`void (void)`, returns whatever the forwarded method returns, x8 buffer
+included. `libResultRole.dylib` `staleAfterForward` rendered
+`return ResultRole.Big(a: 27, b: 27, c: 27, d: 27, e: 27)` after the
+call. The forwarding entries are now excluded beside the send entries:
+the stores print as raw writes and the return is `?`. Seven controls in
+the fixture (kept across `swift_release`, `swift_allocObject`,
+`swift_allocBox`, `swift_release_n`; stale after same-named functions
+from another library and after a call returning through x8) print as
+before. Blast radius against cf55245: the new image only; instructions
++0.05%.
+
+**GUARD (soundness), the commit after.** A bound runtime name is direct
+by its declaration, not its prefix: its row in the runtime, intrinsic or
+SDK prototype table must return nothing or in registers (`x`, two words,
+only in the runtime table), or it is one of twelve names with no row
+whose result was read by hand. Over the 557 `swift_`/`objc_` provider
+names the old and new answers agree, so no render moves (0 lines in
+3,376 renders): a name a later SDK adds with no declaration is now
+unknown, where it was direct. The ten libobjc entries in the hand list
+were written from memory of objc-internal.h, which is not on this host;
+each was already direct before the change.
+
+
+## 2026-11-27: an enum-only witness slot is named only for an enum's table
+
+**FIXED (soundness).** A call through `[metadata - 8] + 0x58/0x60/0x68`
+was named getEnumTag, destructiveProjectEnumData or destructiveInjectEnumTag
+whenever it passed the metadata back as the witness's last argument.
+Nothing asked whether the metadata was an enum's; any other table ends at
++0x58 and the word there is another object's. `libEnumSlotEvidence.dylib`
+printed `getEnumTag value witness for Swift.Int(?)` and
+`… for Swift._ContiguousArrayStorage(arg0)`; `libEnumSlotClient.dylib`
+(compiled, -O) printed it for a resilient struct and class. The name now
+needs the metadata proven an enum's: a loader-bound slot whose symbol is
+an enum's metadata, or the result of a call to an enum's metadata
+accessor (an import by its symbol, a local one by its descriptor). Those
+calls are now `/* unresolved call */`; the enum's own keep their names.
+
+Blast radius against d94c2c5: the two new images and
+`libValueWitnessArgs.dylib`, where `_vwEnumTag` and `_vwInjectTag` lose
+`getEnumTag value witness for arg1(…)`: an argument's metadata has no
+nominal kind. Nothing in the swift-syntax dylibs moves. Instructions
+-0.15%.
+
+**OPEN (completeness).** A generic parameter's, an incoming argument's
+and an associated type's enum witness calls are no longer named. A
+tail-called enum witness (`br x3` in `libEnumSlotClient` -O `level`) is
+still an unresolved branch, as before. No probe event records the decline.
+
+
+## 2026-11-27: an entry's context slot is not carried across an awaited child
+
+**FIXED (soundness).** `asyncChainSlots` proved a context slot at the
+entry funclet's suspensions and handed it to every resume funclet of the
+chain, whatever the suspension was. An awaited callee holds the caller's
+context in its Parent word and can write through it.
+`libAsyncChildSeed.dylib` `followed()` stores 7 in slot 16, awaits a child
+that stores 11 there through its Parent word, and its resume rendered
+`return AsyncChildSeed.observe(7)`; the machine passes 11. A chain now
+keeps its seeds only when every transfer in it is an executor hop; an
+await, a runtime wait or a continuation anywhere declines every slot and
+records `async.context-escape-unknown` with reason
+`unproved-transfer-effect`. `followed` and `disjoint` now print
+`observe(?)`; `hopped` keeps 7.
+
+`disjoint`'s child does not touch the slot, so its 7 was true and is now
+declined: nothing proves what an awaited child writes. No image in
+Fixtures/Sample had a slot proven before this, so no other render moves.
+Blast radius against ccd79d5: the new fixture only; instructions +0.11%.
+
+
+## 2026-11-27: a veneer to an async import reads its caller's context
+
+**FIXED (soundness).** A body in the image that leaves to an import stub
+was summarised with the ABI's call inputs, which have no x22, so
+`veneer: b <AsyncEdge.endpoint() async>` did not read the context register
+and a caller kept its context slot across `bl veneer`. In
+`libAsyncEdgeRole.dylib`, `veneerLeaf` (a tail veneer), `wrapperLeaf` (the
+same edge as a call) and `frameVeneerLeaf` (x22 holding a frame address)
+rendered `observe(7)`; the machine returns 11. Now `observe(?)`. The
+controls keep 7: a veneer to a synchronous import, and a body that writes
+x22 before reaching the async import.
+
+The summary records one bit, an import of unknown arity reached with the
+entry x22, and `closeOverReads` resolves it with the role of the body's
+imports at all three entry points (streaming, each-function, whole-image).
+Which of several imports the unwritten x22 reached is not kept, so one
+async import anywhere in the body counts: an over-claimed read.
+
+Blast radius against 3b440f5: the fixture only (8 lines structured),
+instructions -0.01%.
+
+**OPEN.** A body that itself does `mov x22, sp; bl <async import stub>`
+still has its own save slots judged intact in its summary. And
+`analyzeEachFunction` forgets a context slot across any call from an async
+body into the image, role or not, so the two controls print `observe(?)`
+there: lost precision, measured with the role turned off.
+
+
+## 2026-11-27: a Swift.Float16 field has a size
+
+**FIXED (completeness).** A struct with a `Swift.Float16` field had no
+trusted layout in an image analysed alone: the size table in the
+MachOSwiftSection fork named Float and Double and not the half, so the
+reader threw `typeDescriptorNotFound` and every offset after the field was
+untrusted. The fork (327984f3, branch
+`swiftdc-interim/0.24.0-float16-layout`) now sizes it as two bytes, and a
+half constant stored to a field prints as its value (`h: 1.5`, not 15872).
+`libFPBarrierPieces` at -O and -Onone: `afterSplit`, `afterJoined`,
+`afterSplitWide`, `afterJoinedWide` go from `return ?` to
+`return (arg1 - arg2)`; `SplitWide.init` and `withHalf` return the struct
+with named fields; field getters and setters name `h`, `b`, `d`, `e`.
+Blast radius against 4954763: those two images only (105 lines
+structured), instructions +0.08%.
+
+**OPEN, exposed by it.**
+- -Onone `Split.a.getter` (a bare `ret`: `a` is already in w0) went from
+  `return self.a` to `return ?`. With a trusted layout that mixes integer
+  and floating-point fields, a by-value self is entered as
+  `swift-instance` with `x20=self` seeded, which is not how a 6-byte
+  struct in registers arrives. Nothing false renders from it on the
+  fixtures, but the seed is a claim nothing proves. `Joined` had it before
+  this change.
+- **FIXED** in the commit "Narrow a result-buffer store to its width":
+  a two-byte field stored with `strh w0` printed its value with the
+  register's mask, `a: (arg0 & 0xffffffff)`, wider than the field. A
+  store from a general register narrower than the register now keeps the
+  store's bytes: `a: (arg0 & 0xffff)`. Three lines in the two
+  libFPBarrierPieces images, nothing else in 3,400 renders.
+
+
+## 2026-11-27: the Go tests are opt-in
+
+**CHANGED (tests).** Go is not a target. The 13 tests that analyse the Go
+fixtures carry `.goTier` and run only under `SWIFTDC_GO_TESTS=1`
+(`Tools/test.sh go`); elsewhere, the gate and hosted CI included, each is
+reported as skipped with that reason. Full enforcing suite: 2,667 s
+before, 787 s after (2,228 tests, 13 skipped). Hosted CI runs them on every push
+to dev as a separate workflow, `go`, that nothing waits on; its first
+run has not been seen yet. The
+all-fixture sweeps (emulator, facts, CFG) still read the Go images.
+
+
+## 2026-11-27: a callee whose own signature is async takes x22
+
+**FIXED (soundness).** A call to a callee with no body in the image handed
+it x0-x8 and x20. x22 reached a callee only when its summary proved the
+body reads it, so an imported async function was assumed to leave its
+caller's context alone. `async_edge_role.s` `directLeaf` stores 7 in slot
+16 of its context, calls the imported `AsyncEdge.endpoint() async`, which
+stores 11 there, and rendered `return AsyncEdge.observe(7)`; the machine
+returns 11. `frameLeaf` (`mov x22, sp`) rendered the same 7 for a frame
+word. Now `AsyncEdge.observe(?)` and `return AsyncEdge.observe(?)`; the
+four controls (an `async` only in a parameter type, a C import, an
+in-image async body that never reads x22, a synchronous callee) keep
+`observe(7)`. `directLeaf` also loses its `return`: the resume-parent
+reload from the context is no longer proven.
+
+Blast radius against bf98e25 (`Tools/blast-radius.sh --real --perf`): the
+new fixture only, in all four views; instructions -0.03%.
+
+The veneer case is fixed in the entry above. **OPEN.** An unnamed `blr`
+and an import whose symbol is not a Swift signature keep x22 as
+callee-saved state.
+
+
+## 2026-11-27: closed-caller async scaffolding lands with no caller
+
+**OPEN (refactor; nothing renders from it).** The checked-image extraction,
+detached-ingress census, closed-caller solver, physical region and replay,
+and raw instruction lifter (`Async{CheckedImage,DetachedIngress,
+ClosedCallerSolver,PhysicalRegion,PhysicalReplay,PhysicalInstructionLifter}.swift`)
+are in the tree with 17 tests and the `closed-await-hop-oracle` fixture.
+`asyncChainSlots` takes an admitted region and a checked image, and every
+production caller passes neither: there is no admission issuer, so no
+awaited scalar is carried across an executor hop yet. Against 0f34298 all
+four views of 3,340 renders are byte-identical (`Tools/blast-radius.sh
+--real --perf`: instructions -0.07%, footprint +0.76%).
+
+Still to prove before a caller is wired: the loaded provider and bounded
+memory effects of the TaskPriority value-witness slots, and one authentic
+linked scalar positive. A sampled mutation run left 17 of 18 guards
+standing, so the guards in these files are not yet held by tests; each
+needs a killing test before it gates a render.
+
+**Measured in full, 2026-11-27.** One mutation for each boolean guard
+clause in the six files, 155 of them, each removing the clause, run with
+`Tools/mutate.py` against the 17 tests: 21 did not compile, 29 were
+killed, **105 survived**. By file, survived of valid: AsyncCheckedImage
+30 of 31, AsyncPhysicalReplay 24 of 24, AsyncPhysicalRegion 18 of 24,
+AsyncClosedCallerSolver 17 of 27, AsyncDetachedIngress 14 of 26,
+AsyncPhysicalInstructionLifter 2 of 2. AsyncPhysicalReplay and the lifter
+have no clause a test holds. Nothing may be wired to this code on the
+strength of its tests.
+
+
+## 2026-11-27: the emulator oracle binds an image linked with bind opcodes
+
+**FIXED (validation).** 39 fixture images carry `LC_DYLD_INFO` bind
+opcodes, not chained fixups, and were still mapped with their imports
+unbound: on emuimage.s linked that way a bound GOT slot read 0 and a call
+through it stopped the run. The harness now runs the bind stream and
+gives each import an address of its own, as it does for chained binds.
+Rebases need nothing with no slide. Lazy binds are left alone: a call
+through a stub is taken at the stub, so applying them changed nothing a
+test could see, and that code was removed.
+
+Sweep of all 690 fixture images: 12,981 functions, 207,696 runs, 90,332
+returns and 4,600 constant conditions checked, 1,632 runs checked past a
+call out, no disagreement.
+
+Verified: theEmulatorLoadsTheImageAndStartsEveryRunCleanIfPresent, now
+over both link formats of emuimage.s, seen red under five mutations run
+with `Tools/mutate.py`: no bind opcodes applied, every import given one
+address, the segment offset ignored, a bound slot not advancing, and
+every chained bind given one address. Full enforcing suite: 2,222 tests.
+
+## 2026-11-26: the emulator oracle loads the image, starts every run clean, and checks past calls
+
+**FIXED (validation).** Reading the harness after the CPU-model fix found
+that its runs were not what the tests took them for. Each row is shown on
+emuimage.s:
+
+| Defect | Now |
+|---|---|
+| The image was mapped as the bytes on disk: a rebased pointer or a bound GOT slot held its fixup encoding | Chained fixups are applied. A rebase is its target; a bind is that import's own address in a page that is not mapped |
+| A call through a bound pointer faulted | It is a call out of the image, like one through a stub |
+| A run saw the last run's writes to the image's data and to the stack | Writable segments and the stack are put back before each run |
+| Only the low half of each vector register was reset | All 128 bits are |
+| Any run that called out of the image was discarded | The callee's results are replaced by a pattern. The run's x0 is checked when the callee was handed no address into the stack, the scratch buffer or the writable image, and x0 and the end of the run are the same when the callee instead hands every register back as it got it |
+| A body that broke the ABI went unnoticed | A returned run names the callee-saved registers and sp it left changed |
+| More branches than a reply lists were cut off silently | The run's outcome is `overflowed` and it lists none |
+
+The new coverage found a defect in the sweep itself: it ignored the path
+condition a return claim carries, and held a success-path value to a run
+that took the throw path. A claim is now checked only on a run its path
+admits, and skipped when the path cannot be evaluated.
+
+The first design for checking past a call compared two patterns. A
+fixture disproved it: a function that retains nil and branches on the
+result returns 2 under any two non-zero patterns and 1 on the machine.
+The second run is now the one where the callee hands its registers back.
+
+Sweep of all 689 fixture images: 12,974 functions, 207,584 runs, 90,268
+returns and 4,600 constant conditions checked, 1,616 runs checked past a
+call out, no disagreement.
+
+The `LC_DYLD_INFO` images named open here are closed by the entry above.
+**OPEN:** an arm64e pointer format is still mapped unfixed. Stack
+arguments are not seeded. A claim whose path condition holds a comparison is skipped,
+because the claim evaluator cannot evaluate it. No branch after a call
+out is checked.
+
+Verified: theEmulatorLoadsTheImageAndStartsEveryRunCleanIfPresent, seen
+red under eleven mutations of the harness: no fixups, a bind read as a
+rebase, data not put back, the low half of a vector only, the stack not
+cleared, no pattern, no call marked as handed an address, every image
+address counted as handed, changed registers not reported, a branch to
+an import treated as a fault, an overflow not reported. The sweep, seen
+red under three: a claim's path ignored (libTypedCatch.O), x0 not
+compared with the handed-back run (libEmuImage), a handed address
+ignored (libFrameFactStore). Two guards in the sweep were not seen red
+and are kept because each only withholds a check: comparing where the
+two runs end, and checking no branch past a call. Full enforcing suite:
+2,222 tests.
+
+## 2026-11-26: the emulator oracle runs as a full CPU
+
+**FIXED (validation).** The emulator oracle ran on Unicorn's default
+model, a Cortex-A72, which has no LSE atomics, no pointer authentication
+and no `fjcvtzs`. Each of those stopped a run, and the harness reported
+the stop as `trapped`, which the tests hold as an observation about the
+program. Shown on emucpu.s: on the default model `ldaddal`, `paciza` and
+`fjcvtzs` each end the run at their own address.
+
+The harness now selects `UC_CPU_ARM64_MAX`, under which the three probes
+return 42, 0x1234 and 7. A stop is `trapped` only when the instruction is
+a `brk` or `udf` the program wrote; any other instruction that stops the
+run is `unsupported`, which is no observation.
+
+The default model had hidden nothing in the fixtures: the sweep of all
+688 fixture images under the full model checks 90,446 returns and 4,600
+constant conditions over 12,967 functions and 207,472 runs, with no
+disagreement.
+
+The oracle's other gap named here, the image mapped with no rebase or
+bind applied, is closed by the entry above for chained fixups.
+**OPEN:** Unicorn 2.1.4 has open AArch64 bugs (signed LSE min and max,
+some FP16 encodings); nothing checks the emulator against native
+execution per instruction form yet.
+
+Verified: theEmulatorRunsInstructionsPastItsDefaultCPUIfPresent, seen
+red under three mutations of the harness: the default CPU (three
+issues), every stop called a trap, and no stop called a trap. Full
+enforcing suite: 2,221 tests.
+
+## 2026-11-24: the result of a typed-throwing call ends at its error edge
+
+**FIXED (soundness).** After a call to a synchronous `throws(E)` callee
+that has a result, x0 stayed bound as that result on the caller's error
+path, where it holds the thrown error or nothing defined. Reproduced on
+compiled Swift three times: in typedcatch.swift, and independently in
+two functions of a native fixture family written to test error handling.
+
+| Function | Rendered | True |
+|---|---|---|
+| `caughtKind` (-O): `do { return try hold(grade(n)) } catch { return tally(error) }` | `return TypedCatch.tally(r0)`, r0 being `grade`'s result | the argument is the thrown `Kind` |
+| the same at -Onone | `TypedCatch.tally((r0 & 0xffffffff))` | the same |
+| a rethrow that boxes the caught payload (-Onone) | `Boxed.__allocating_init(code:)((r0 + 677))` | the error's payload plus 677 |
+| a catch reading a thrown class's field (-Osize) | `OUTLINED_FUNCTION_42(r0)` on the `x21 != 0` edge | x0 is the thrown object |
+
+The tracer now gives a block an error edge when it ends in `cbz` or
+`cbnz` on 64-bit x21, its last call prints `throws(E)`, the call is not
+proven non-throwing, and nothing writes x21 after it. Along that edge
+every register and frame slot whose value is, or is computed from, the
+call's x0 result is forgotten. Nothing is named as the error. The
+success edge is unchanged, and so is untyped `throws`, whose error is in
+x21.
+
+**OPEN, left as today's behaviour:** a value loaded through the result
+pointer, a word of an indirect result, and the second register of a
+two-register result are not forgotten on the error edge (the drafted
+arms for them had no test that killed them and were cut); an x21 test
+made in a later block than the call, or by `cmp` and `b.cond`, is not
+recognised as the error edge.
+
+Blast radius against 964f0d6: 8 structured lines in 4 files.
+libTypedCatch at -Onone and -O, 2 each: the two rows above.
+typed-error-inactive-O-oracle and -Osize-oracle, 2 each: one stored byte
+on an error path changes from `(? & 255)` to the raw `w23`, one unknown
+spelled as another. The four toolchain dylibs are unchanged. Cost:
+instructions +0.17%, footprint +0.24%.
+
+Verified: TypedCatchErrorEdgeTests (bodies from instruction words for
+each premise, and the fixture through the whole image and a filter) and
+the emulator sweep with both libTypedCatch images. Nine mutations seen
+red: the refinement itself, typed only, not proven non-throwing, x21
+unwritten since the call, the tested register, its width, the edge's
+polarity, the existential error counted as typed, and values computed
+from the result. Full enforcing suite: 2,220 tests.
+
+## 2026-11-24: a typed error is named from x0 only beside a proven direct result
+
+**FIXED (soundness), sprint 15, E03-a.** A typed error's case was named
+from x0 at a throw exit unless one veto fired (a result of five
+`UInt64`s). A typed error is in x0 only when the function's result is
+direct too; beside an indirect result it goes through a buffer and x0 is
+whatever was left there. Reproduced at -Onone, -O and -Osize
+(errorcarrier.swift with two authored bodies in errorcarrier.s):
+
+| Function | Truth | Rendered |
+|---|---|---|
+| `wide(Int) throws(Fault) -> Quint` | stores `.high` through the error buffer, x0 = 1 | `throw ErrorCarrier.Fault.mid` |
+| `opaque<A>(A, Int) throws(Fault) -> A` | the same | `throw ErrorCarrier.Fault.mid` |
+
+In the `wide` render the store of the real tag, `mem8[x1] = 2`, was the
+line above the wrong `throw`.
+
+The case is now named only when a direct carrier is proven
+(`provesDirectTypedErrorCarrier`): a synchronous function named by its
+own symbol with a plain declaration head, an error that is a
+non-resilient enum with no payload, and a result proven direct: a
+direct scalar, a complete struct within four registers, or a tuple of
+one-register scalars within four, labels allowed. Everything else
+renders `throw ?`. The five-word veto and its test are unchanged.
+
+Cost in true renders, measured: none on the fixtures. Across 26 built
+typed-throw and throwing images the tip printed 17 named-case throws
+(`typedScale` in five Reconstruction builds, `probeDirect` and
+`probeFour` six each); the gate keeps all 17. Declined by the gate and
+without a fixture behind them: async typed throwers (today's tip names
+none), results such as `(String, Int)` or an Optional of a struct,
+specialized or metadata-recovered names, and single-case error enums.
+The five apps were not measured.
+
+Blast radius against 088cfd9: 12 structured lines, all in the three
+libErrorCarrier images (the two wrong throws at each level). Cost:
+instructions +0.04%, footprint +0.30%.
+
+Verified: TypedErrorCarrierTests (three image tests over the direct
+controls, the two indirect throwers, the compiler's own indirect thrower
+and an async one; one unit test that removes a premise at a time) and
+the emulator sweep with libErrorCarrier.O. Twelve mutations seen red,
+one per premise: the use-site proof, the direct result, async, the
+error's tag, resilience, the declaration head, the function's own
+symbol, a generic parameter in the result, the four-register struct
+budget, the tuple budget, a tuple element's width, and a tuple label.
+Full enforcing suite: 2,212 tests.
+
+## 2026-11-24: a register stored and never reloaded is clobbered for every caller up the chain
+
+**FIXED (soundness), sprint 20, M01-a.** The card's own case was already
+guarded: a direct `bl` to a body that leaves x19 changed makes x19
+unknown from the body's evidence. The hole was one call further away. The
+set of clobbers a summary carries to its callers dropped every register
+the body stores anywhere, including one it stores, overwrites and never
+loads back. A caller two calls up then read the register as preserved.
+Reproduced with authored assembly (spill_carry.s), run natively:
+
+| Function | Rendered | Machine |
+|---|---|---|
+| `SpillCarry.relayed`, `tailed`, `parked` | `return arg0` | arg1 (2 for the vector 1, 2) |
+| `SpillCarry.fixed` | `return 7` | 11 |
+
+A stored register now stays out of the carried clobbers only if the body
+has a load into it, or a callee's effect clobbers it. Otherwise it
+carries like one never stored. Four controls keep `return arg0`: a body
+that saves and reloads, one that reloads through a helper, one that hands
+the register to a callee that restores it, and one whose callee restores
+it.
+
+A fourth rule in the drafted change, counting a callee's proven reload,
+was removed: deleting it changed no test and no render.
+
+Blast radius against e4c9b94: 8 structured lines, all in libSpillCarry
+(the four false returns). No other fixture and none of the four
+toolchain dylibs changes. Cost: instructions +0.08%, footprint -0.30%.
+The concern that async funclets replacing x22 would add summary rebuilds
+did not show: the two large inputs are flat.
+
+One existing expectation flips, in
+`strictBodyReturnProofsFollowFrameAliasesThroughAllActualCallInputsIfPresent`:
+the alias leaves there store x19 and never reload it, so they now carry
+the clobber.
+
+Verified: SpillCarryTests (native results through dlopen, the renders in
+the array, filtered and streaming views, and the summaries), and the
+emulator sweep with libSpillCarry. Three mutations seen red: the carry
+itself (34 issues), a body's own reload (9), a callee's clobber (5). Full
+enforcing suite: 2,208 tests.
+
+## 2026-11-23: a stack argument past a hole, or past the sixteenth word
+
+**FIXED (soundness), sprint 16, M04-a.** When a call may take stack
+arguments, the tracer walks the words above sp to see which frame
+addresses the callee is handed. The walk stopped at the first word with
+no recorded store and after 16 words. An address after a padding word, or
+in the seventeenth word, was never handed over, and the local it points
+at kept its value across the call. Reproduced with authored assembly
+(stackhole.s); the sinks store 11 through the pointer they are passed:
+
+| Function | Rendered | Machine |
+|---|---|---|
+| `StackHole.padded()`: a word at sp, an 8-byte hole, then `&local` | `return 7` | 11 |
+| `StackHole.seventeenth()`: `&local` in the seventeenth word | `return 7` | 11 |
+
+The analysis showed the cut: `call sp+0=1` for `padded`, and exactly
+sixteen words for `seventeenth`. A hole is real in compiled code: an
+8-byte argument followed by a 16-byte-aligned one leaves one.
+
+The arguments are now every frame word stored since the last call, from
+sp up to the prologue's register save area, provided a word is stored at
+sp itself. The first stack argument is at sp, so with nothing there a
+frame address kept in a slot further up is a local of this frame. Without
+that condition three `-Onone` functions lost a true `return r0`, because
+a spilled frame address counted as an argument; an existing test
+(`onlyAFramePointerLostAtAMustJoinEscapes`) pins the case and caught it.
+
+Blast radius against c2217e8: 8 structured lines in 2 files. libStackHole,
+4: the two false returns. libIndirectResultOrder, 4: `_alias_result_make`
+at -Onone stores a word at sp and a frame address above it before calling
+`Packet.init`, whose stack arity is not proven, so `let r0 = …; return r0`
+becomes the call and `memcpy(&result, local_48, 40)`. A decline of a true
+render: proving the callee's stack arity from its signature would keep
+it. The four toolchain dylibs are unchanged. Cost: instructions +0.05%.
+
+Verified: StackHoleTests (four bodies from instruction words and the
+fixture through the pipeline and the bare tracer) and the emulator sweep,
+which now holds libStackHole. Six mutations seen red: the hole, the
+16-word cap, the save-area bound, words above the first, the
+no-stack-argument callee, and the first-word condition (which also turns
+the existing test red). Full enforcing suite: 2,204 tests.
+
+## 2026-11-23: a callee whose result is Never hands back no value
+
+**FIXED (soundness), sprint 14, E07-a.** A call to a function whose
+signature result is `Never` was given a result like any other call. Such
+a callee comes back only by throwing, and x0 on that path is what it left
+or a typed error's payload. Reproduced on compiled Swift at -Onone, -O
+and -Osize (nosuccess.swift) and on authored assembly (no_success.s):
+
+| Function | Rendered | True |
+|---|---|---|
+| `relay(Int) throws -> Int`, ending `bl stop; ret` | `return try stop((arg0 + 1))` | throws what `stop` threw |
+| `haltCode(Int) -> Int`, a catch reading the typed error | `return (halt(arg0) + 1)` | the error's payload plus one |
+
+The tracer's call transfer now leaves x0 unknown after a callee whose
+own printed signature has the result `Swift.Never` (`CallFacts.
+returnsNeverByName`). The call stays, as a statement, followed by the
+unresolved exit or `return ?`. A `throws(Never) -> Int` callee keeps its
+Int: the `Never` there is the thrown type. A callee with no signature
+keeps its result.
+
+The card asked for the control-flow edge after the call to be cut. It is
+not: the compiler marks only C callees `noreturn`, so after a
+`throws -> Never` call the next instruction is the error path, and
+cutting the edge would delete the catch. The -O `caught` fixture shows
+the catch running straight after the call.
+
+Blast radius against 004f0ed: 19 lines in the structured view, all in
+the four new images and all of the two shapes above; 0 lines in every
+other fixture and in the four toolchain dylibs. Cost: instructions
++0.20%, footprint +0.15%.
+
+**OPEN, found on the way** and drafted as its own patch: after any
+synchronous `throws(E)` callee that has a result, x0 on the error path
+is still named as that result (`tally(r0)` in a catch).
+
+Verified: NoSuccessResultTests, seen red under four mutations: the gate
+off (18 issues, on the compiled and the authored callers), `Never`
+matched anywhere in the name (5), any thrower taken to have no result
+(6), x0 left as the call's result (18). A write clearing v0 as well was
+removed: a `-> Double` caller showed it changes nothing. Full enforcing
+suite: 2,197 tests.
+
+## 2026-11-23: a float between two integers keeps them in separate registers
+
+**FIXED (soundness), sprint 17, L03-a, latent.** `SwiftLowering` counted a
+struct argument's general registers as the set of 8-byte chunks its
+integer scalars fall in, so `{ Int16, Float16, Int16 }` counted one. The
+Swift calling convention merges only neighbouring integer entries and
+never across a float (clang `SwiftCallingConv.cpp` at the 6.4.2 pin; the
+audit's IR shows `(i16, half, i16)`), so the struct takes two general
+registers and one vector register, and every formal after it would be
+placed one register early.
+
+Nothing renders wrongly today, and the fix changes no render: the layout
+reader has no size for `Float16`, so a struct holding one has an untrusted
+layout and no count (`swiftdc layout` prints `typeDescriptorNotFound
+(qualifiedTypeName: "Swift.Float16")`), and every function of
+fpbarrierpieces.swift renders `return ?`. A 2-byte float is the only way
+to put a float between two integers of one chunk, so `Float16` is the
+only way in. The count is fixed first so that teaching the reader
+`Float16`, which is now listed as a completeness item, cannot open the
+defect.
+
+Scalars are now collected as ordered pieces with their bytes. An integer
+starts a new register unless the piece just before it is an integer
+ending in the same chunk; overlapping pieces decline; the four-register
+limit runs on the merged count.
+
+Blast radius against 1df4124: 0 lines in all four views over 3,284
+renders. Cost: instructions -0.07%, footprint +0.15%.
+
+Verified: FPBarrierPieceTests. Four tests on hand-built layouts, seen red
+under nine mutations (the barrier, merging at all, the chunk test, the
+overlap decline, the String and Optional pieces and their guards, the
+four-register limit). Two image tests pin the decline at -O and -Onone:
+no count for any of the four structs, and no formal named after one. They
+were not seen red; they go red when the reader learns `Float16`, and are
+then replaced by the placement the fixture states. Full enforcing suite:
+2,191 tests.
+
+## 2026-11-23: nested Optional results are held to the compiler's x8 use
+
+**GUARDED (tests), sprint 18, L06-a.** The card suspected that an
+Optional result is called direct with no bound on nesting or tag growth:
+`SwiftLowering.of` recurses on the payload's `isDirect`, so a callee with
+no body could be denied its x8 buffer. It does not reproduce. An Optional
+needs a fifth piece only around four pieces with no spare bit pattern,
+and no payload the lowering admits has that shape. A struct of four words
+is already unknown to it, so `Four?` never had a claim to withdraw.
+
+optionalnesting.swift holds one maker per admitted payload family, nested
+two levels (three for UInt64), beside `Four?` and an Optional pair of
+buffer pointers, which do return through x8. The compiled bodies are the
+oracle, at -O and -Onone: a result type called direct never has a maker
+that reads its incoming x8, 17 nested makers keep their claim, and the
+two that cross the boundary have none and read x8. At -O the linker
+folds `makeMetatype` and `makeUnmanaged` onto accessors with the same
+code, so those two are checked at -Onone only.
+
+**OPEN, found on the way:** `SwiftLowering` calls any type ending in
+`.Type` direct. An existential metatype of four or more witness-bearing
+protocols is five words and returns through x8. It is listed in
+ABI-SPRINTS.md under the drafted sprints.
+
+Verified: OptionalNestingLoweringTests, seen red under three mutations of
+the claim it guards: declining a nested Optional (71 issues), calling an
+unlisted type direct (17), and taking a tuple for a function type (7).
+No Core change, so no render change.
+
+## 2026-11-23: a callee that writes above its entry sp
+
+**FIXED (soundness).** A caller's frame slot was taken to survive any call
+that was passed no address of it. A callee that stores above the sp it was
+entered with writes that frame anyway. The emulator sweep found two
+renders this made false, and the new fixture a third:
+
+| Function | Rendered | Machine |
+|---|---|---|
+| `_entry_pointer_copy_probe` (libCallerFrameAlias, three levels) | `if (1)` | branch not taken |
+| `_async_memory_st4` (libAsyncMemoryEffects) | `return // x0 = 7` | 0x4444444444444444 |
+| `_frame_reach_through_probe` and three more (libFrameReach) | `return // x0 = 3` | 99 |
+
+`CallerFrameReach` scans each body once, following the depth of sp below
+its entry value as a lower bound over the body's own branches, and
+records three things in the function's summary:
+
+- the bytes above the entry sp it may store to, directly or through an
+  address it made from sp or x29. The caller forgets its `[sp, sp + n)`
+  at the call. Compiled code does this to its stack arguments;
+- the offsets above the entry sp it makes an address of. The caller's
+  slot there escapes, as one whose address was passed. Machine-outlined
+  code does this, running on its caller's sp;
+- the depth of sp at each direct call. The closure takes a callee's reach
+  less that depth, so a reach that stays inside the calling body's own
+  frame stops there.
+
+A store nothing bounds (sp indexed by a register, sp from a register
+with no frame record) forgets the caller's whole frame. An address loaded
+back from memory, indexed by a register or handed to a call is not
+followed: what a callee writes through a pointer to a local is taken to
+stay inside the local.
+
+The first version was a yes/no fact that forgot the whole frame. Its
+blast radius showed why that is wrong: one outlined value function in
+each of libSwiftOperators and libSwiftCompilerPluginMessageHandling
+stores to its stack arguments, and every caller lost real renders
+(`&result` became `x8`, a named witness call became an indirect call).
+With bytes and points, the four toolchain dylibs render unchanged.
+
+Blast radius against c639424 (`Tools/blast-radius.sh --real --perf`,
+structured view, 10 files, 1,367 lines):
+
+- libCallerFrameAlias, 8 lines at each level: the `if (1)`, and the slot
+  above it, in `_entry_pointer_copy_probe`; one `if (0)` in each of two
+  oracles whose callee stores 72 bytes above its entry sp, over the slot
+  the condition reads.
+- libAsyncMemoryEffects, 1 line: the `x0 = 7`.
+- libFrameReach, 4 lines: the false `x0 = 3` renders.
+- narrow-integer-return-SwiftArgumentBoundary.Osize-oracle, 2 lines:
+  `type metadata for …` becomes `?` in one `swift_allocObject` call. An
+  outlined fragment takes the address of a slot of `_main` and returns it
+  in x20; the slot above it now escapes. A decline of a true render.
+- The two Go programs and their stripped copies, 374 and 294 lines each:
+  Go passes arguments and results in the caller's frame, so its callees
+  store above their entry sp. Go is not a target.
+
+Cost: instructions +0.86% in total (9,099G to 9,178G over 3,268 renders),
+footprint +0.27%, within budget. `CalleeRegisterSummary` grows 24 bytes
+(144 to 168).
+
+Not measured: the five apps. `-Osize` apps use the machine outliner
+heavily, and an outlined fragment that takes a caller slot's address now
+escapes that slot at the call.
+
+Verified: CallerFrameReachTests (20 synthetic bodies with their bytes
+and points, the closure over hand-built summaries, the call depths, and
+the fixtures through the whole image, a filter, the streamed image and
+one function at a time) and the emulator sweep, now with libFrameReach
+and no known false statement. 34 mutations, one per rule in the scan,
+the closure, the three summary copies, the plumbing, the three closure
+call sites and the three tracer effects, each seen red. Full enforcing
+suite: 2,181 tests.
+
+## 2026-11-23: an emulator checks what the pipeline states
+
+**ADDED (validation).** `Fixtures/Sample/emuoracle.c` builds `emu-oracle` on Unicorn 2.1.4. It maps
+a thin arm64 Mach-O, starts at any address with any registers, and reports
+how the run ended (returned, trapped, hung, faulted, left the image), the
+final registers, every conditional branch with whether it was taken, and
+every call. The native oracle can only call exported functions with a C
+convention. This one runs a stripped body, a funclet or a fragment.
+
+EmulatorOracleTests sweeps 18 fixture images. For each function it seeds
+the registers from the `analysis.entry` record, runs 8 input vectors twice
+(unseeded registers all distinct, then all zero), and checks three kinds of
+statement against the machine: a `render.return-value` claim in x0, the x0
+a `return // x0 = …` comment names, and a branch condition rendered `1` or
+`0`. A claim that depends on a stack argument is skipped, because a run
+seeds no stack. A run that calls out of the image checks nothing after the
+call. The default list checks 1,868 returns and 216 constant conditions in
+7 s. `SWIFTDC_EMU_IMAGES=all` swept all 671 fixture dylibs: 12,854
+functions, 205,664 runs, 89,776 returns and 4,744 conditions.
+
+It found two false statements no test had caught. Both were listed in
+`knownFalseStatements` and are **FIXED** by the entry above; the list is
+empty again.
+
+- **FIXED** `_async_memory_st4` (libAsyncMemoryEffects.dylib) renders
+  `return // x0 = 7`. The fragment it calls writes 64 bytes with `st4`
+  across the caller's frame, and the machine returns
+  0x4444444444444444. The existing test asserted only the native value.
+- **FIXED** `_entry_pointer_copy_probe` (libCallerFrameAlias, -Onone, -O
+  and -Osize) renders `if (1)` for a compare of a frame slot with 99. The
+  callee writes 99 to that slot through a pointer made from its entry
+  stack pointer, so the machine does not take the branch.
+
+The emulator agrees with native execution on 11 cases from the sprint
+fixtures, including a trap, a loop and the swifterror register.
+
+Unicorn is now a build requirement of the enforcing suite, like Go:
+`Tools/ci/environment.sh` fails without it, hosted CI installs it, and
+the fixture cache key includes its version.
+
+Verified: each check was seen red. Dropping the zero baseline, the
+`x0 =` check or the constant-condition check makes a known false
+statement stop disagreeing. Dropping the stack-argument skip reports
+`sub_790` and `sub_32d0`. Swapping add and subtract in the tracer
+reports 36 return claims in libSwiftArgumentBoundary.O.dylib, and none
+with the return check removed.
+
+## 2026-11-23: the sprint fixtures run natively
+
+**ADDED (tests).** Each sprint fixture says in a comment what its code
+does, and five are hand-written assembly. Nothing ran them: a test
+compared swiftdc's render with a reading of the source.
+`Fixtures/Sample/sprintnative.c` builds `sprint-native-oracle`, which
+loads ten fixture images and prints what each call did: returned and with
+what, threw, trapped, or hung. A throwing Swift function is called
+through a trampoline that clears x21 and hands it back; a call that may
+not return runs in a child process under a one-second alarm.
+
+It makes 39 observations, and all agree with the comments: the error
+lookalikes return 5, 7 and 6 with no error; the arm without the throw
+hook returns 7 for a zero argument and throws for a non-zero one; the
+trap-tail wrappers trap on 0 and hang on 9, with and without symbols; two
+reads of one field differ by 18 across the access twin; the deferred
+store reaches 99 on the throwing path; the late-installed method, sent as
+a message with 5 and 9, returns 5.
+
+The first run found one defect in a fixture: `always` in `hookpath.s`
+used x19 without saving it, and the caller's x19 was gone. It is fixed,
+and its render is unchanged.
+
+SprintNativeOracleTests holds renders to the observations: a function
+seen to return is not rendered throwing, a wrapper seen to trap is not a
+plain return, and the value recovered for six scalar cases, evaluated on
+the oracle's inputs, equals what the machine returned (`allows(7, 5)`
+through `bics`, `wideCombine(100, 7, 3)` = 79). Reverting each of eight
+fixes turns one of them red: E10-b, E10-a, E07-b, the `bics` flags,
+F06-a, F05-a, O06-a and E05-a.
+
+**OPEN:** the metatype, cast-target and function-storage fixtures need a
+Swift driver (generics and closures) and are not run. Field names are
+checked through the value computed from them, not as names.
+
+Hosted CI for `477c832` passed. `cd5db2c` is sprint F06-a.
+
+## 2026-11-23: sprint F06-a, objc_direct inferred from missing metadata
+
+**FIXED (soundness), for authored code.** Twelfth sprint of
+[ABI-SPRINTS.md](ABI-SPRINTS.md). A method was taken for `objc_direct`,
+with no `_cmd`, when its symbol is `-[C sel]`, C is defined in the image
+and the address is in no method list. Absence was the whole of the
+evidence. An ordinary IMP that carries a method's symbol name through an
+`__asm__` label and is installed with `class_addMethod` has the same
+absence and does take `_cmd`:
+
+    long lateImp(id self, SEL _cmd, long a, long b) __asm__("-[Crate late:with:]");
+    long lateImp(id self, SEL _cmd, long a, long b) { record(a, b); return a; }
+
+Its entry was seeded `x1=arg0 x2=arg1`, one register early, and it
+rendered `return // x0 = arg1` where it returns its first keyword
+argument.
+
+A direct method is called by its symbol; the late one is reached only as
+data. `isDirectObjCMethod` now also asks that some instruction of the
+image branches straight to the address
+(`ObjCMetadataIndex.isBranchedToDirectly`). The evidence is a scan of the
+image's executable sections as words for `b` and `bl`, with no decode and
+no function boundaries, so whole-file, streaming and filtered runs agree.
+It runs on the first question and only for a candidate, which most images
+do not have. Fixture `lateimp.m`.
+
+Against `477c832`, the blast radius is one line: the late method's false
+`return // x0 = arg1` is gone. The direct methods of `objcdirect.m` render
+as before, filtered or not. Over 3,252 renders, instructions retired moved
++0.02% and summed peak footprint -0.17%.
+
+**OPEN:** an implementation both called by its symbol and installed at
+runtime is still read as direct. A data word in a code section that
+encodes a branch to a candidate counts as one; that only re-admits what
+absence alone admitted before.
+
+## 2026-11-23: sprint F05-a, a stub named a send for its selector load
+
+**FIXED (soundness), for authored code.** Eleventh sprint of
+[ABI-SPRINTS.md](ABI-SPRINTS.md). A selector stub loads its selector into
+x1 and goes to `objc_msgSend`. A stub in `__objc_stubs` was named
+`objc_msgSend$selector` for the load alone, and every call to it rendered
+as a message send. An in-image function merely named `objc_msgSend` was
+already an ordinary call. An authored stub with a selector stub's opening
+that branches to a function adding its first and third arguments made its
+caller render `[? take:7]`.
+
+A stub is now named a send only when it goes on to libobjc's messenger,
+by binding: through the slot it loads into x16 and jumps through, or
+through the symbol stub it branches to. Fixture `selectorstubshape.s`,
+with one stub of each form.
+
+Against `113266f`, the blast radius moves only the new fixture (4 lines in
+each text view, 16 in JSON). Every genuine send in the Objective-C
+fixtures and the corpus keeps its name. Over 3,248 renders, instructions
+retired moved -0.02% and summed peak footprint -0.11%.
+
+**OPEN:** the command line names the shaped stub's call
+`sub_4a0(recovered_args: [?, ?, 7, …])` and the library API names it
+`branching_stub(…)`, after the stub's local symbol: two entry points, two
+spellings of one call. Both are sound. A foreign library that exports its
+own `objc_msgSend` is excluded by the binding; a selector stub reached
+through a pointer-authenticated slot is untested.
+
+Hosted CI for `27b6cd5` passed. `113266f` is sprint O01-a.
+
+## 2026-11-23: sprint O01-a, a call hidden as runtime bookkeeping by its name
+
+**FIXED (soundness).** Tenth sprint of [ABI-SPRINTS.md](ABI-SPRINTS.md),
+and the open half of sprint O06-a. Retains, releases, access markers and
+task allocation are hidden so the program's own statements stand out. A
+call was hidden for its name. An ARC entry point already needed its
+identity contract; anything else did not, so the in-image
+`swift_endAccess` of `accesstwin.swift`, which writes a field, was absent
+from the render: after O06-a the value read `?` with nothing shown that
+could have changed it.
+
+A call is now hidden only with its library binding. The twin's call
+prints (`swift_endAccess(arg0)` before `return ?`). The runtime's own
+markers, bound to libswiftCore, stay hidden.
+
+libobjc's register-specific releases (`objc_release_x20`) are assembly
+entry points with no SDK declaration, so the provider table, built from
+declarations, did not list them and the first run showed one in
+libRetainRegister.sim.dylib. A reference of that exact shape bound to
+libobjc is now admitted.
+
+Against `27b6cd5`, the blast radius moves three files, 6 lines in each
+pseudocode view, none in the listing, 5 in JSON: the two twin images, and
+libUnprovenResult.dylib, where a `swift_task_alloc` resolved by flat
+lookup, with no binding, is now shown. No bound runtime call became
+visible across the corpus. Over 3,244 renders, instructions retired moved
++0.02% and summed peak footprint +0.05%.
+
+**OPEN:** where a hidden call's result is used as a value, the name alone
+still decides (`isRuntimeNoise(_:at:)` in enrichment); no fixture reaches
+it.
+
+The gate passed `27b6cd5` (sprints E10-a and E10-b) with 2,139 tests.
+
+## 2026-11-23: sprint E10-b, the throw hook's evidence on a path that did not run it
+
+**FIXED (soundness), for authored code.** Ninth sprint of
+[ABI-SPRINTS.md](ABI-SPRINTS.md). The value `swift_willThrow` was called
+with, found in x21 at an exit, makes the exit a throw. The values were
+collected over the whole function. Compiler-emitted code calls the hook on
+the throwing edge and nowhere else, and four Swift shapes render their
+throw on that path only. An authored body that sets `x21 = arg1` on both
+arms of a branch and calls the hook on one rendered `throw arg1` on both,
+though on the other arm a zero argument is a normal return.
+
+A hook's value now counts only at an exit every path reaches through that
+hook call: in the same block before it, or in a block without which the
+exit is unreachable. That is asked per exit and per path into a shared
+exit. Fixture `hookpath.s`, linked against libswiftCore: two exits, one
+shared exit, and a control whose hook every path runs.
+
+Against `373f25e`, the blast radius moves only the new fixture (5 lines in
+each pseudocode view, 6 in the listing, 10 in JSON). Over 3,244 renders,
+instructions retired moved +0.01% and summed peak footprint +0.24%.
+
+**OPEN:** the arm without the hook declines, where a compare of the
+value with zero would decide it. An in-image function named exactly
+`swift_willThrow` is still trusted (E10-a).
+
+Hosted CI for `4fb7ead` passed. `373f25e` is sprint E10-a.
+
+## 2026-11-23: sprint E10-a, error-runtime helpers recognized by prefix
+
+**FIXED (soundness), for authored code.** Eighth sprint of
+[ABI-SPRINTS.md](ABI-SPRINTS.md). A throwing function's exit is a throw
+when x21 holds a fresh `swift_allocError` box or the value
+`swift_willThrow` was called with. Both were recognized by a name prefix.
+Compiler-emitted code does not reach the gap: a Swift function that calls
+a returning `swift_willThrowLookalike` renders its call and a normal
+return. An authored body does. One that copies the null result of
+`swift_allocErrorLog` to x21 and returns normally rendered `throw ?`, and
+one that calls `swift_willThrowLookalike` with x21 zero rendered
+`throw 0`.
+
+The allocator is now the exact name `swift_allocError` with its library
+binding, so an in-image function of that name is excluded too. The hooks
+are their three exact names. Fixture `errorlookalike.s` with
+`errorlookalike.c`.
+
+Against `4fb7ead`, the blast radius moves only the new fixture (6 lines in
+each text view, 12 in JSON): every genuine allocator call keeps its
+binding. With the allocator never recognized, 13 or more images lose a
+`throw ?` (for one, `AsyncFns.fetchOrThrow`, whose async return carries
+the box and nothing else), so that path is live and a control pins it.
+Over 3,240 renders, instructions retired moved -0.04% and summed peak
+footprint -0.63%.
+
+**OPEN:** the provider table does not list `swift_willThrow`, so the
+hooks cannot be asked for a binding: an in-image function named exactly
+`swift_willThrow` is still trusted. Sprint E10-b covers hook evidence
+leaking across paths.
+
+The gate passed `4fb7ead` (sprint O06-a) with 2,133 tests.
+
+## 2026-11-23: sprint O06-a, a field carried across an access marker's name twin
+
+**FIXED (soundness).** Seventh sprint of [ABI-SPRINTS.md](ABI-SPRINTS.md).
+The runtime's `swift_beginAccess`, `swift_endAccess` and
+`objc_retainBlock` write no field, so a field read before a call to one is
+the field after it. That was decided by the callee's name. With
+`swift_endAccess` defined in the image and setting `n` to 23,
+`let old = m.n; twinEnd(m); return m.n &- old` rendered
+`return (arg0.n - arg0.n)`.
+
+The contract now needs the call's library binding (`namedABIContract`), at
+a direct call and in the body summaries that close over field writes
+(`closeOverFieldWrites`), which take the proof from the resolver. Across a
+twin the field declines: `return ?`, `consume(?)`. Fixture
+`accesstwin.swift` with `accesstwin.c`; its build suppresses the
+compiler's warning that the names are reserved.
+
+Against `bf340f3`, the blast radius moves only the new fixture's two
+images (8 lines in each text view, 20 in JSON): no render of a real access
+marker changed. Over 3,236 renders, instructions retired moved -0.12% and
+summed peak footprint +0.41%.
+
+**OPEN:** the twin's call is still hidden as runtime noise (sprint O01-a),
+so the render declines the value without showing what changed it. A twin
+exported by another library under the same name is not distinguished from
+libswiftCore's unless its binding names a different library, which the
+provider table checks.
+
+`bf340f3` keeps an inlined fragment's library binding.
+
+## 2026-11-23: an inlined fragment's call keeps its library binding
+
+**FIXED (completeness).** -Osize outlines the tail of a runtime call into
+a fragment (`mov x2, #0; mov x3, #0; b swift_beginAccess`), and the site
+that reaches it is rewritten to the call the fragment makes. The rewritten
+site kept the callee's name and target but not `namedABIContract`, the
+proof that the name is bound to the library's function, so it was laid out
+as an unknown call. It now takes the fact from the fragment's own
+terminator.
+
+Against `e4a5913`, the blast radius moves 24 files, all -Osize images:
+339 lines in each pseudocode view, 1,398 in the listing, 4,126 in JSON.
+Runtime calls at inlined sites gain their arguments
+(`swift_allocObject(…)` to `swift_allocObject(type metadata for
+Swift._ContiguousArrayStorage<Any>, 64, 7)`, and the same for
+`swift_allocError`, `swift_initStackObject`, `swift_deallocClassInstance`,
+`swift_setDeallocating` and `swift_willThrowTypedImpl`). A call whose one
+argument is the previous call's result now nests it
+(`malloc_size(swift_allocObject(…, 288, 7))`). 22 lines are binding names
+shifted by one where a new `let` precedes them. Over 3,228 renders,
+instructions retired moved +0.11% and summed peak footprint -0.16%.
+
+Found while preparing sprint O06-a, which needs this fact at such a site.
+
+Hosted CI for `e4a5913` passed:
+[run 45178500722](https://github.com/CamdenBopp/swiftdc/actions/runs/45178500722).
+`e4a5913` is sprint C10-a, and the hosted run for `a16d9d0`
+([45152385554](https://github.com/CamdenBopp/swiftdc/actions/runs/45152385554))
+passed before it.
+
+## 2026-11-23: sprint C10-a, a property's function type read as its accessor's signature
+
+**FIXED (soundness).** Sixth sprint of [ABI-SPRINTS.md](ABI-SPRINTS.md),
+and the entry and call-site half of "a storage entity's type read as a
+parameter list" below. An accessor prints as `name.getter : Type`. With a
+function type, `splitSignature` took the type's arrow for the accessor's
+own: `Panel.combine.setter : (Swift.Int, Swift.Int) -> Swift.Int` was a
+function of two Ints returning an Int. The setter's one parameter, the
+new closure's two words, printed `arg0` and `arg1`; it ended in `return
+?` for a result a setter does not have; and a computed getter with no
+parameters printed an `arg0`.
+
+A storage entity (a top-level ` : ` before the first arrow) no longer
+splits. A subscript's accessor still does, since its printed type is its
+signature. A local variable's getter (`getter of x #1 : T in <function>`)
+is storage too, and is still known to return a value. Fixture
+`functionstorage.swift` at -O and -Onone, with a subscript as the control.
+
+Against `3625d5b`, the blast radius moves four files: 45 lines in the
+structured view, 43 in pseudo, 74 in the listing, 158 in JSON. The new
+fixture's setters lose their false names and returns. In
+libSwiftParserDiagnostics, six calls to a local getter go from `()` to
+`(?, ?, ?)` and two stores of its result from `(? & 0xffffffff)` to
+`w20`: declines both ways, where `()` claimed it took nothing. In
+libThrowingGetter, `TG.checked(arg0)` becomes `TG.checked(self.base)`,
+as its source says. Over 3,228 renders, instructions retired moved +0.17%
+and summed peak footprint +0.33%.
+
+A first version made the storage test on every name before looking for an
+arrow and cost +4.38% instructions in total (+10.2% on
+libClassParam.opt.dylib), over budget. The test now runs only after three
+bytes, ` : `, are found before the arrow.
+
+**OPEN:** the accessors decline where they could be placed: a setter's
+new value is one closure of two words, and a getter returns one. A
+`@_silgen_name` Swift function is still taken as unable to throw.
+
+`88735ae` records sprint F04-a.
+
+## 2026-11-23: sprint F04-a, a virtual tail is not folded through the base body
+
+**GUARDED, not reproduced.** Fifth sprint of
+[ABI-SPRINTS.md](ABI-SPRINTS.md). The source read predicted that a tail
+call through self's vtable could take the base implementation's
+unwritten-result summary and render `return arg0` when an override may
+run. It does not. With `class B { func f(_ x: Int) -> Int { x }; func
+g(_ x: Int) -> Int { f(x) } }` and an override `f` returning `x &+ 9`,
+`B.g` renders `return self.f(arg0)` at -Onone, -O and -Osize, and
+`h(x) { f(x) &+ 1 }` renders `return (self.f(arg0) + 1)`.
+
+The mechanism: the dispatch is `ldr x8, [x20]; ldr x1, [x8, #slot]; br
+x1`, and the passthrough fold reads only a direct branch's target, so a
+branch through a register is never a candidate. `selftail.swift` already
+pins self-dispatched tails, so no fixture was added. No code changed.
+
+**OPEN (completeness), seen while probing:** dispatch on an object
+argument (`func via(_ b: B, _ x: Int) -> Int { b.f(x) }`) declines as an
+unresolved indirect call whose recovered arguments repeat one register
+(`[arg1, arg1, …]`), and dispatch on a stored field prints the slot's
+method with no receiver (`Virt.Base.pass(arg0)` for `self.b.pass(x)`).
+Sprints F01-b and F04-b cover the receiver.
+
+`3625d5b` is sprint E07-b.
+
+## 2026-11-23: sprint E07-b, a tail into a body that may not return
+
+**FIXED (soundness).** Fourth sprint of [ABI-SPRINTS.md](ABI-SPRINTS.md).
+A tail branch to a body that writes neither x0 nor v0 and stores only to
+its stack is folded into the caller's return of x0. Nothing asked whether
+the body returns. With symbols the callee is named and its call was
+always shown. Stripped, `wrapNonZero(x) { nonZero(x) }`, whose callee is
+`precondition(x != 0); return x`, rendered `return arg0`: the precondition
+was gone, with every sign that another body runs. A callee that loops
+forever on one input rendered the same.
+
+The callee summary records `leavesOnlyThroughReturn`: no trap instruction
+and no branch back into the body. The fold requires it. Without it the
+transfer stays, as `sub_3c0(arg0)`. A callee that is a lone `ret` still
+folds. Fixture `traptail.swift`, with and without symbols.
+
+Against `c6f6e08`, the blast radius moves only the new fixture: 6 lines in
+each pseudocode view for the stripped image, and in the listing 6 more for
+the image with symbols, where each tail call carried a second note,
+`return arg0`, beside its `return TrapTail.nonZero(arg0)`. No existing
+fixture and neither swift-syntax dylib changed. Over 3,220 renders,
+instructions retired moved +0.35% and summed peak footprint -0.20%.
+
+**OPEN:** the kept transfer prints as a call statement, not `return
+sub_3c0(arg0)`: an unnamed body has no signature to say it returns a
+value. A body that falls off its end is not treated as not returning; no
+fixture reaches that.
+
+## 2026-11-23: sprint E05-a, a throw printed ahead of work it shares
+
+**FIXED (soundness), by declining.** Third sprint of
+[ABI-SPRINTS.md](ABI-SPRINTS.md), and the "throw placed before merged
+cleanups" entry of the wrong-render tables below. A throw that joins the
+normal path before the `ret` was printed at the end of its own path, on
+the assumption that the block the two share is the epilogue alone. With a
+`defer` it holds the deferred work: `defer { ledger.entries = 99 }; if x
+== 3 { throw … }` at -O rendered `throw ?`, then `arg0.entries = 99`, then
+`return`, as if the throw skipped the store and the function then
+returned.
+
+When the shared block holds a store or a call that is not runtime noise,
+the throw is no longer moved ahead of it. The work prints once, for both
+paths, and the exit is the existing
+`machine_return() /* unresolved Swift success/error exit */`. A shared
+block that is the epilogue alone keeps its `throw ?`. Fixture
+`deferthrow.swift`.
+
+Against `a16d9d0`, the blast radius moves three files: the new fixture,
+and `PluginMessage.MacroRole.init(from:)` in
+libSwiftCompilerPluginMessageHandling and its stripped copy, where one
+`throw ?` was printed ahead of shared work. 8 lines in each pseudocode
+view, 12 in the listing, 16 in JSON. Over 3,212 renders, instructions
+retired moved -0.02% and summed peak footprint +0.25%.
+
+**OPEN (completeness):** the exit declines where it could say more. The
+shared work could be printed on each path, ending one in its throw and
+the other in its return.
+
+`a16d9d0` is sprint G06-a. Both sprints passed the gate with 2,120 tests.
+
+## 2026-11-23: sprint G06-a, a cast target cut short
+
+**FIXED (soundness).** Second sprint of [ABI-SPRINTS.md](ABI-SPRINTS.md).
+A cast's target was named from its metadata argument cut at the first
+`(`, to drop an accessor's call arguments. That also cut a type with a
+parenthesis in it: `x is Shelf<(Int, Int)>` rendered
+`(arg0 as? CastTargets.Shelf<)`, and a tuple target named nothing. A
+generic type's accessor call, whose arguments are the type's parameters,
+was named by the type alone: `x as? Shelf<T>` rendered
+`as? CastTargets.Shelf`, a type the program does not have.
+
+`type metadata for X` is now X whole. An accessor call names its type only
+with no argument or a constant request; any other call declines and the
+cast stays `swift_dynamicCast(…)`. Fixture `casttargets.swift` at -O and
+-Onone.
+
+Against `c3c80c3`, the blast radius moves only the two new fixture images
+(14 lines in each pseudocode view, 4 in the listing, 18 in JSON): no
+existing fixture and neither swift-syntax dylib holds such a cast. Over
+3,208 renders, instructions retired moved -0.12% and summed peak footprint
+-0.04%.
+
+**OPEN:** the positive case, naming `Shelf<T>` from the accessor's
+arguments, is sprint G08-a. A generic accessor call prints four unknown
+arguments at -Onone where it takes two.
+
+Hosted CI for `bb04d2a` passed:
+[run 45134540997](https://github.com/CamdenBopp/swiftdc/actions/runs/45134540997).
+`c3c80c3` is sprint G01-a.
+
+## 2026-11-23: sprint G01-a, a metatype argument dropped from its call
+
+**FIXED (soundness).** First sprint of [ABI-SPRINTS.md](ABI-SPRINTS.md).
+A metatype formal is one word of type metadata in its own position. The
+display strip removes trailing metadata by its spelling, as the plumbing a
+generic callee takes after its formals, and a metatype in the last formal
+position went with it: `describe(Crate<Int>.self)` rendered `describe()`
+and `trailing(9, String.self)` rendered `trailing(9)`, at -O and -Onone,
+in both pseudocode views. The analysis held the right value; only the
+render lost it.
+
+Where a signature placed the argument and its parameter type is a
+metatype, one named type's metadata now renders as the source value
+`X.self`, which the strip leaves alone. Fixture `metatypeformals.swift`.
+Hidden generic metadata after the formals stays hidden:
+`sized<A>(7, Crate<Swift.Int>.self)` shows two arguments.
+
+Against `10f90df`, the blast radius moves 13 files: 110 lines in each
+pseudocode view, 166 in the listing, 400 in JSON. Two renders in an
+existing fixture were wrong and are now right (`droppedargs.swift`:
+`last(a, b, Int16.self)` read `last<A>(arg0, arg1)` and `only(Int32.self)`
+read `only<A>()`). Standard-library calls in four swift-syntax dylibs
+regain theirs, such as
+`KEY_TYPE_OF_DICTIONARY_VIOLATES_HASHABLE_REQUIREMENTS(Swift.String.self)`.
+Every other changed line is a metatype that was already shown, respelled
+from `type metadata for X`. Over 3,200 renders, instructions retired moved
++0.10% and summed peak footprint -0.06%.
+
+**OPEN:** a trailing metatype at a call with no signature layout is still
+stripped by spelling. At -O a specialization shows under its generic name
+without the metatype (`specialization <Swift.Int> of keep<A>()`); the
+specialized function does not take it. `load(fromByteOffset:as:)` shows
+its metatype but not its defaulted offset, which the default-argument
+rule drops.
+
+## 2026-11-23: bics flags and subset tests
+
+**FIXED (completeness).** `bics d, n, m` sets the flags a test of `n & ~m`
+would: N and Z from the result, C and V clear. The tracer cleared the
+flags and modelled nothing, so every condition after a `bics` declined.
+`-O` lowers a subset test that way, usually with the zero register as
+destination: `have.contains(need)` on an `OptionSet` is `bics xzr, need,
+have; cset eq` and rendered `return ?`. It now renders
+`return ((arg1.rawValue & ~arg0.rawValue) == 0)`. Fixture
+`optionsubset.swift`.
+
+The model is checked against native execution. `flagwidth.swift` appends
+420 probes (prefix `fn`): both widths, the zero register and a scratch
+destination, five forms of second operand and all 14 condition codes,
+`cset` and branch consumers. All 420 are claimed and agree on 119,700
+comparisons. Earlier probes keep their addresses.
+
+Against `ca9eef5`, the blast radius moves two files, both fixtures this
+change adds or extends: 808 lines in the structured view and the listing,
+568 in pseudo, 698 in JSON. No other fixture and neither swift-syntax
+dylib changed. Over 3,192 renders, instructions retired moved -0.07% and
+summed peak footprint +0.15%.
+
+**OPEN:** the 32-bit `asr` form evaluates correctly but prints its
+sign-extended operand as `?` inside the expression
+(`~(((? << 32) >>ˢ 32) >>ˢ 3)`), as `bic w, w, w, asr` already did.
+`ccmn` still declines: `a == -1 || b == -2` renders `return ?`.
+
+Hosted CI for `1265db5` (folded symbol candidates) passed:
+[run 45119513492](https://github.com/CamdenBopp/swiftdc/actions/runs/45119513492).
+
+## 2026-11-23: Int64 and UInt64 struct fields in registers
+
+**FIXED (completeness).** A small struct of scalars is passed one register
+per field, but the integer field types lowering accepted left out `Int64`
+and `UInt64`, each one i64 as `Int` is. A struct with one such field
+declined whole, as did every `OptionSet` with a `UInt64` raw value:
+`wideCombine(_ w: Wide, _ k: UInt64) { w.a &- k &* w.b }` rendered
+`return ?` and now renders `return (arg0.a - (arg1 * arg0.b))`. Fixture
+`int64fields.swift` at -O and -Onone; -Osize was checked by hand and
+renders the same statements.
+
+Against published `1265db5`, `Tools/blast-radius.sh <base> <new> <out>
+--real` moves 14 files and 138 lines in each text view: the two new
+fixture images, and twelve existing ones where 51 `return ?` became the
+field read their source states (`FourValue.b.getter` is `mov x0, x1; ret`
+and reads `self.b`; `OffsetByte.expectedStorage()` sign-extends
+`self.value`). No other line changed. Over 3,188 renders, instructions
+retired moved -0.00% and summed peak footprint +0.32%.
+
+Only the resolved spelling (`Swift.UInt64`) is accepted. The mangled
+spelling (`s6UInt64V`) reached no fixture's field record, so it stays
+declined. **OPEN:** `wordIntegerFieldOffsetsInRegisters` still accepts
+only `Int` and `UInt`; the mixed-bank path covers the same structs today.
+
+
+## 2026-11-22: local outgoing async descriptor handoff qualification
+
+**Locally qualified at `ff02d78`** on Darwin arm64. The probe records an
+outgoing direct handoff when the caller loads the requested context size
+from a validated linked descriptor, calls the bound task allocator,
+stores the current X22 and return continuation in the new header, and
+passes the allocator result in X22 to the descriptor's direct entry.
+Incoming owner privacy stays unknown.
+
+The enforcing run passed **2,105 tests / 43 suites (1,443.235 s)**.
+The change adds **14 tests** and removes none. All **3,180 cost rows**
+met default budgets against the published `3c9b005` baseline. The
+**3,176 corpus renders** and four SDK output digests were unchanged.
+Postchecks passed **1,110 runs** with identical ordinary output,
+including lab text. These comprise 1,092 CLI invocations, eight
+serial streaming controls and ten guarded runs across five original
+apps. Both binaries produced **84,833 ordered app function headers**.
+
+Eight separate public probe runs used the optimized AwaitResults
+fixture. The candidate recorded the same **five outgoing handoffs**
+in the JSON array and structured streaming routes, in the same order.
+The baseline recorded zero. On each route, exit status and stdout and
+stderr bytes agreed across both binaries with recording on or off.
+The [probe fields](INSTRUMENTATION.md#scoring-without-parsing-pseudocode) describe machine
+provenance for the requested size and continuation.
+
+Incoming ownership, actual allocation extent, runtime write effects and
+live scalar transfer remain open.
+
+The original publication gate for `ff02d78` passed **2,105 enforcing
+tests / 43 suites (1,423.500 s)** and all **3,180 cost rows** met default
+budgets. Total retired instructions increased by **0.04%** and summed
+per-run peak footprint decreased by **0.22%**. The gate pushed `ff02d78`
+to `dev`. Hosted CI passed **2,105 tests / 43 suites (2,411.742 s)**
+on the same published commit.
+[Hosted run 45101565065](https://github.com/CamdenBopp/swiftdc/actions/runs/45101565065)
+
 ## 2026-11-22: local Go build-ID streaming fix
 
 **Fixed at `9341f33`, published in `3c9b005`** on Darwin arm64. The function
@@ -911,12 +12985,17 @@ shape it excludes.
   writing x21 would go unseen by its callers' summaries.
 - **A module with no sign of library evolution was built without it.**
   A resilient struct is passed by address, and is recognised only in an
-  image that defines an enum-case descriptor, a dispatch thunk or a
-  stored-property descriptor (`LibraryEvolutionEvidence`). A resilient
-  module whose public types have no public stored property, enum, class
-  or protocol defines none of them, and its public structs would be read
-  from registers by field. No fixture shows it: such a module's symbols
-  and sections equal a plain build's, so there is nothing to detect.
+  image that defines an enum-case descriptor, a dispatch thunk, a
+  stored-property descriptor, or a trivially destroyable type's value
+  witness table with the addressable-for-dependencies flag
+  (`LibraryEvolutionEvidence`). Swift 6.4 sets that flag in every
+  resilient type's table, so such a module is recognised when one of its
+  resilient types is trivially destroyable (privateresilient.swift). A
+  plain build flags a type that holds a String too, so a flagged type
+  that is not trivially destroyable proves nothing, and a module whose
+  resilient types all hold one, or a compiler that never sets the flag,
+  stays undetectable: its public structs would be read from registers by
+  field.
 
 ---
 
@@ -15454,3 +27533,48 @@ completed successfully at `409165d`: the rebuilt enforcing **2,060 tests /
 43 suites passed (1,925.295 s)**. Terminal run/head, job steps and decoded
 suite log were checked. This covers transfer-edge code `1167e83`, not the
 later witness code. No readiness percentage changes.
+
+## 2026-11-23: retain folded-symbol candidates in every text view
+
+**FIXED (completeness):** functions classified as `foldedSymbols` now show
+their existing candidate list in pseudocode, structured output and CFG output.
+The `sub_<address>` name remains declined. `foldedSymbolNote(indent:)` shares
+the plain listing's format with the other renderers; listing and JSON bytes
+are unchanged. Structured output covers both its single-block pseudocode
+fallback and its multi-block structurer path.
+
+Against `bee99a2`, the local `libReconstruction.opt.dylib` has **48** candidate
+notes in each newly covered view, and `sample.release` has **7**; those views
+previously omitted the notes. Across **794 fixture/toolchain inputs**, each
+newly covered view adds **1,050 notes / 5,538 lines in 179 outputs**. Every
+note's address, candidates and order match the baseline listing, with no
+missing or duplicate notes. Removing only those additions leaves identical
+output bytes; listing and JSON are identical without normalization. Existing
+one-candidate metadata-witness declines retain their existing format.
+
+The rebuilt enforcing suite passed **2,108 tests / 43 suites (1,364.173 s)**.
+The three new tests cover real folded functions, non-folded functions and a
+decoded conditional ARM64 body that exercises the multi-block structurer.
+Removing the pseudocode, CFG or multi-block structured insertion separately
+compiled and produced the expected test failures; the restored build passed
+all three tests. Reproduce the focused group with:
+
+```bash
+swift build --build-tests
+SWIFTDC_REQUIRE_FIXTURES=1 swift test --skip-build --filter '(everyViewListsTheSymbolsAFoldedAddressDeclinesIfPresent|aFunctionWithOneNameCarriesNoFoldNoteIfPresent|multiBlockFoldedFunctionKeepsCandidatesInStructuredOutput)'
+```
+
+The default four-view corpus plus SDK workloads passed **3,180 cost rows**:
+instructions **−0.08357%**, summed peak footprints **−0.12445%**. The separate
+CFG sweep passed **794 cost rows**, with instructions **−0.04350%** and
+summed peaks **−0.19496%**. Default budgets were unchanged. The large SDK
+structured peaks measured **173 → 212 MB** and **74 → 92 MB**. Their retained
+outputs match the measured outputs exactly; the only additions are **1,436**
+and **107** candidate notes. Both SDK `xrefs` outputs are unchanged.
+
+**546 CLI, 8 serial and 5 original-app baseline/candidate pairs** completed
+successfully (**1,118 invocations**), preserving output after only the added
+notes are removed. App runs used the 2 GB footprint guard; the maximum sampled
+app peak was **218 MB**. Four additional guarded SDK captures account for the
+changed SDK structured outputs. These measurements qualify candidate visibility;
+they do not change ABI support or readiness estimates.

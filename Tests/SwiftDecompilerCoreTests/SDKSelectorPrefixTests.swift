@@ -34,15 +34,15 @@ private func sends(in path: String) async throws -> [String: String] {
 func anSDKSelectorsStructOrFloatArgumentIsNotReadFromXIfPresent(path: String) async throws {
     guard FileManager.default.fileExists(atPath: path) else { return }
     let optimized = path.hasSuffix(".opt.dylib")
-    let receiver = optimized ? "arg0" : "?"
+    // -O0 under ARC reloads the receiver from a strong local.
+    let receiver = "arg0"
     let found = try await sends(in: path)
     let expected: [String: String] = [
         "-[SDSDKSender dim:by:]": "[\(receiver) setAlphaValue:?]",
         "-[SDSDKSender move:x:y:]": "[\(receiver) setFrameOrigin:?]",
         "-[SDSDKSender unindex:at:length:]": "[\(receiver) removeIndexesInRange:?]",
         "-[SDSDKSender later:action:object:delay:]":
-            optimized ? "[arg0 performSelector:arg1 withObject:arg2 afterDelay:?]"
-                : "[? performSelector:? withObject:? afterDelay:?]",
+            "[arg0 performSelector:arg1 withObject:arg2 afterDelay:?]",
         "-[SDSDKSender fetch:at:]": "return [\(receiver) objectAtIndex:arg1]",
     ]
     for (name, line) in expected.sorted(by: { $0.key < $1.key }) {

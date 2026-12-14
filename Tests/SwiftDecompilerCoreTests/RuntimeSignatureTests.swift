@@ -38,8 +38,9 @@ import Testing
     #expect(DisassembledFunction.cPrototype(of: "swift_unexpectedError") == nil)
 }
 
-/// An actor's initializer loads the object it passes, so nothing is tracked,
-/// and `swift_defaultActor_initialize()` read as a call that takes nothing.
+/// An actor's initializer passes its object, and with nothing tracked
+/// `swift_defaultActor_initialize()` read as a call that takes nothing,
+/// then as `(?)`. The initializing entry's object is its `self`.
 @Test func aRuntimeCallWithNothingTrackedShowsItsParametersIfPresent() async throws {
     let fixture = "Fixtures/Sample/libRethrowCleanup.opt.dylib"
     guard FileManager.default.fileExists(atPath: fixture) else { return }
@@ -47,7 +48,8 @@ import Testing
         try await Disassembler(preset: .default).disassemble(path: fixture, functionFilter: "A2.init")
     }
     let pseudo = functions.map { $0.renderPseudo() }.joined(separator: "\n")
-    #expect(pseudo.contains("swift_defaultActor_initialize(?)"), "\(pseudo)")
+    #expect(pseudo.contains("swift_defaultActor_initialize(self)"), "\(pseudo)")
+    #expect(!pseudo.contains("swift_defaultActor_initialize()"), "\(pseudo)")
 }
 
 /// `swift_bridgeObjectRetain` returns its argument, not a float, so no stale

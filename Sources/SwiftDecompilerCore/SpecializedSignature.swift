@@ -46,6 +46,19 @@ struct SpecializedLayout: Equatable, Sendable {
     /// their registers, so a body can be seeded from them. A call cannot be
     /// laid out from them: it passes more.
     let isComplete: Bool
+    /// For each parameter `signature` lists: its index in the printed
+    /// name's list, or nil for a capture, which that list does not have.
+    /// Empty where the two lists are the same length and order.
+    var printedIndices: [Int?] = []
+    /// `signature` as a reader may see it, where it differs: a capture's
+    /// type is `?`, because the clause prints a capture by address like one
+    /// by value (`run1(Swift.Int)` for the address of a captured `var`), and
+    /// a list `isComplete` denies ends in `…`. Analysis reads `signature`.
+    var shown: String? = nil
+
+    /// Whether `signature` numbers a parameter differently from the
+    /// printed list: one it lists follows a dropped one, or is a capture.
+    var renumbers: Bool { printedIndices.enumerated().contains { $0.element != $0.offset } }
 }
 
 /// What a symbol's mangled clauses say about the printed name.
@@ -66,6 +79,8 @@ enum SpecializationClause: Equatable, Sendable {
 private struct SpecializedParameter {
     let element: Node
     let isCapture: Bool
+    /// Its index among the declared formals; nil for a capture.
+    var printedIndex: Int? = nil
 }
 
 extension DisassembledFunction {
@@ -103,6 +118,47 @@ extension DisassembledFunction {
     }
 
     private static let parsedClauses = Mutex<[String: (printed: String, clause: SpecializationClause)]>([:])
+
+    /// The substituted signature of the specialization a `merged` body was
+    /// made from. Function merging keeps the first original's body under
+    /// its symbol plus `Tm`, with that function's parameters and then one
+    /// for each constant the originals differed in (`mergeWithParams`,
+    /// swift/lib/LLVMPasses/LLVMMergeFunctions.cpp). So `merged generic
+    /// specialization <Swift.Double> of M.scaleA<A where A: M.Scalable>(A,
+    /// Swift.Int) -> Swift.Int` takes a Double in d0 and an Int in x0, as
+    /// `M.scaleA(Swift.Double, Swift.Int) -> Swift.Int` says, and its
+    /// printed `(A, Swift.Int)` seeded nothing.
+    ///
+    /// For the body's own entry only. It is no `SpecializationClause`: a
+    /// call passes the appended words too, and is not laid out from this
+    /// list. Proven only for a merge over one specialization whose clause
+    /// drops and reorders nothing, of a function that captures nothing.
+    static func mergedSpecializationSignature(symbol: String, printedName: String) -> String? {
+        guard printedName.hasPrefix("merged ") else { return nil }
+        if let known = parsedMergedSignatures.withLock({ $0[symbol] }) {
+            return known.printed == printedName ? known.signature : nil
+        }
+        var mangled = Substring(symbol)
+        if mangled.hasPrefix("_$s") { mangled = mangled.dropFirst() }
+        guard mangled.hasPrefix("$s"), let global = try? demangleAsNode(String(mangled)), global.kind == .global
+        else { return nil }
+        let parts = Array(global.children)
+        var signature: String?
+        // The printed name's `merged ` is the first part. A clause that
+        // drops, reorders or adds a capture renumbers, and is declined.
+        // So is a local function: what it captured follows its formals,
+        // and its list does not have that.
+        if parts.count == 3,
+           let layout = layout(of: parts[2], under: [parts[1]]), layout.printedIndices.isEmpty,
+           !isLocalFunctionName(layout.signature) {
+            signature = layout.signature
+        }
+        let parsed = (printed: global.print(using: .default), signature: signature)
+        parsedMergedSignatures.withLock { $0[symbol] = parsed }
+        return parsed.printed == printedName ? signature : nil
+    }
+
+    private static let parsedMergedSignatures = Mutex<[String: (printed: String, signature: String?)]>([:])
 
     private static func parseClause(of global: Node) -> SpecializationClause {
         let parts = Array(global.children)
@@ -247,9 +303,9 @@ extension DisassembledFunction {
                                    isFree: isFreeFunction(function, isStatic: isStatic))
         else { return nil }
         var parameters = [SpecializedParameter]()
-        for formal in kept {
+        for (index, formal) in kept {
             guard let element = substituting(formal, with: substitutions) else { return nil }
-            parameters.append(SpecializedParameter(element: element, isCapture: false))
+            parameters.append(SpecializedParameter(element: element, isCapture: false, printedIndex: index))
         }
 
         // Mangled last, printed first: the innermost clause is the last one.
@@ -259,6 +315,7 @@ extension DisassembledFunction {
         }
 
         var placed: [Node] = []
+        var printedIndices: [Int?] = []
         var isComplete = true
         for parameter in parameters {
             guard !parameter.isCapture || isPlacedCapture(parameter.element) else {
@@ -266,10 +323,23 @@ extension DisassembledFunction {
                 break
             }
             placed.append(parameter.element)
+            printedIndices.append(parameter.printedIndex)
         }
         guard let rebuilt = replacingFormals(of: substituted, with: placed) else { return nil }
+        var shown: String?
+        if !isComplete || parameters.contains(where: \.isCapture) {
+            func unknown(_ text: String) -> Node {
+                Node.create(kind: .tupleElement,
+                            child: Node.create(kind: .type, child: Node.create(kind: .identifier, text: text)))
+            }
+            var elements = zip(placed, parameters).map { $1.isCapture ? unknown("?") : $0 }
+            if !isComplete { elements.append(unknown("…")) }
+            if let display = replacingFormals(of: substituted, with: elements) {
+                shown = printed(function, isStatic: isStatic, type: display, labels: false)
+            }
+        }
         return SpecializedLayout(signature: printed(function, isStatic: isStatic, type: rebuilt, labels: false),
-                                 isComplete: isComplete)
+                                 isComplete: isComplete, printedIndices: printedIndices, shown: shown)
     }
 
     /// `function` with `type`, printed as a plain function. The label list
@@ -324,10 +394,10 @@ extension DisassembledFunction {
     /// metatype, and the list keeps every formal.
     private static func survivors(
         of declared: [Node], dropping dropped: Set<Int>, result: Node, isFree: Bool
-    ) -> [Node]? {
-        guard !dropped.isEmpty else { return declared }
+    ) -> [(index: Int, formal: Node)]? {
+        var kept = declared.enumerated().map { (index: $0.offset, formal: $0.element) }
+        guard !dropped.isEmpty else { return kept }
         guard let indirectResults = indirectResultCount(of: result) else { return nil }
-        var kept = declared
         for index in dropped.sorted(by: >) {
             let formal = index - indirectResults
             if !isFree, formal >= declared.count { continue }
@@ -377,7 +447,7 @@ extension DisassembledFunction {
         guard entries.count == parameters.count else { return nil }
         var kept: [SpecializedParameter] = []
         var captures: [SpecializedParameter] = []
-        for (entry, parameter) in zip(entries, parameters) {
+        for (position, (entry, parameter)) in zip(entries, parameters).enumerated() {
             guard let kind = entry.children.first else {
                 kept.append(parameter)
                 continue
@@ -392,6 +462,18 @@ extension DisassembledFunction {
                                                          isCapture: true))
                 }
             case ParameterKind.sameClosureAsEarlierArgument:
+                // It goes because an earlier entry already carries the
+                // closure and its captures: the payload names that entry.
+                // One that names itself, a later entry, an entry past the
+                // list or one that is no propagated closure authorizes
+                // nothing, and the operand cannot be dropped on its word.
+                guard let payload = entry.children.dropFirst().first,
+                      payload.kind == .functionSignatureSpecializationParamPayload,
+                      let root = payload.index, root < UInt64(position),
+                      let rootKind = entries[Int(root)].children.first,
+                      rootKind.kind == .functionSignatureSpecializationParamKind,
+                      rootKind.index == ParameterKind.closure || rootKind.index == ParameterKind.escapingClosure
+                else { return nil }
                 continue
             default:
                 return nil

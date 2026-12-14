@@ -82,7 +82,8 @@ private func body(_ rendered: [(name: String, text: String)], _ name: String) th
         let write = MemoryWrite(kind: kind, base: base, baseRegister: "x0", valueRegisters: ["x1"],
                                 displacement: displacement, indexRegister: index, index: .unknown, indexShift: 0,
                                 indexed: indexed, bytes: bytes, values: [.argument(1)])
-        return Disassembler.classArgumentFieldTarget(of: write, offset: displacement, maps: [0: map])
+        return Disassembler.classArgumentField(of: write, offset: displacement, maps: [0: map])
+            .map { "arg\($0.argument).\($0.name)" }
     }
     #expect(target() == "arg0.v")
     #expect(target(base: .binary(.add, .argument(0), .immediate(8)), displacement: 8) == "arg0.v")

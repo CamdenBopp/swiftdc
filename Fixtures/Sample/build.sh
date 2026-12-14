@@ -98,6 +98,36 @@ echo "==> C imports with no prototype: a stale result, a forwarded parameter, an
 xcrun clang -arch arm64 -O2 -dynamiclib -undefined dynamic_lookup importarity.c -o libImportArity.dylib
 $SWIFTC -parse-as-library -O -emit-library -Xlinker -undefined -Xlinker dynamic_lookup -module-name ImportArity importarity.swift -o libImportArity.opt.dylib
 
+echo "==> imports with reserved names and no declaration (reservedimport.c, -O2)"
+xcrun clang -arch arm64 -O2 -dynamiclib -undefined dynamic_lookup reservedimport.c -o libReservedImport.dylib
+
+echo "==> loops whose state is in registers (loopbody.swift -O, loopregs.s)"
+$SWIFTC -parse-as-library -O -emit-library -module-name LoopBody loopbody.swift -o libLoopBody.opt.dylib
+$CLANG -arch arm64 -dynamiclib -undefined dynamic_lookup loopregs.s -o libLoopRegs.dylib
+
+echo "==> a callee with no formals called over the caller's live parameters (noformals.swift, -Osize)"
+$SWIFTC -parse-as-library -Osize -emit-library -module-name NoFormals noformals.swift -o libNoFormals.size.dylib
+
+echo "==> a fully specialized callee with no formals whose body calls on with registers it never wrote (noformalsforward.swift, -Osize)"
+$SWIFTC -Osize -emit-library -module-name NoFormalsForward noformalsforward.swift -o libNoFormalsForward.size.dylib
+
+echo "==> a pair store that swaps two fields (pairswap.swift, -O)"
+$SWIFTC -parse-as-library -O -emit-library -module-name PairSwap pairswap.swift -o libPairSwap.opt.dylib
+
+echo "==> a leaf function whose result the tracer cannot hold, and one that returns nothing (leafreturn.s)"
+$CLANG -arch arm64 -dynamiclib leafreturn.s -o libLeafReturn.dylib
+
+echo "==> a signatureless C function ending each path in a tail call of an undeclared callee, and a Swift caller with a signature as the control (tailresult.c, -O2; tailresultswift.swift, -O)"
+xcrun clang -arch arm64 -O2 -dynamiclib -undefined dynamic_lookup tailresult.c -o libTailResult.dylib
+$SWIFTC -O -emit-library -module-name TailResultSwift tailresultswift.swift -Xlinker -undefined -Xlinker dynamic_lookup -o libTailResultSwift.O.dylib
+
+echo "==> Swift functions whose body ends in a tail call: a String and an Int? forwarded whole, and a generic, a mismatched and a void control (tailvalue.swift, -O)"
+$SWIFTC -parse-as-library -O -emit-library -module-name TailValue tailvalue.swift -o libTailValue.O.dylib
+
+echo "==> C functions whose result cannot be spelled: a slot-built bool, a d0 result (creturn.c, -O0 and -O2)"
+xcrun clang -arch arm64 -O0 -dynamiclib -undefined dynamic_lookup creturn.c -o libCReturn.O0.dylib
+xcrun clang -arch arm64 -O2 -dynamiclib -undefined dynamic_lookup creturn.c -o libCReturn.O2.dylib
+
 echo "==> imported global addressors: no self, no arguments (importedaddressor.swift, -O)"
 $SWIFTC -parse-as-library -O -emit-library -Xlinker -undefined -Xlinker dynamic_lookup -module-name ImportedAddressor importedaddressor.swift -o libImportedAddressor.opt.dylib
 
@@ -195,6 +225,10 @@ $SWIFTC -parse-as-library -O -emit-library -module-name SelfTail selftail.swift 
 
 echo "==> a general register replicated into two- and four-lane vectors (dup_lanes.c, -O2)"
 $CLANG -O2 -dynamiclib dup_lanes.c -o libDupLanes.dylib
+
+echo "==> a signatureless C function passing its own argument to an int parameter (narrowpass.c, -O0 and -O2)"
+$CLANG -arch arm64 -O0 -dynamiclib narrowpass.c -o libNarrowPass.O0.dylib
+$CLANG -arch arm64 -O2 -dynamiclib narrowpass.c -o libNarrowPass.dylib
 
 echo "==> calls through function pointers in writable and read-only-after-fixup data (writablepointer.c, -O2)"
 $CLANG -arch arm64 -O2 -dynamiclib writablepointer.c -o libWritablePointer.dylib
@@ -334,9 +368,546 @@ $CLANG -arch arm64 -dynamiclib vectorcalleepreservation.s -o libVectorPreservati
 echo "==> an awaited typed-throws callee (typedthrowsawait.swift, -O)"
 $SWIFTC -parse-as-library -O -emit-library -module-name TypedThrowsAwait typedthrowsawait.swift -o libTypedThrowsAwait.opt.dylib
 
+echo "==> an await whose continuation is the funclet that issues it: a rotated loop (awaitselfresume.swift, -Onone and -O)"
+for opt in Onone O; do
+  $SWIFTC -parse-as-library -$opt -emit-library -module-name AwaitSelfResume awaitselfresume.swift -o libAwaitSelfResume.$opt.dylib
+done
+
+echo "==> an awaited typed-throws callee with no hop after it: the resume opens on the x20 test (typedawaitedge.swift, -Onone, -O and -Osize)"
+for opt in Onone O Osize; do
+  $SWIFTC -parse-as-library -$opt -emit-library -module-name TypedAwaitEdge typedawaitedge.swift -o libTypedAwaitEdge.$opt.dylib
+done
+
 echo "==> awaits whose result is not in x0 alone: generic, 5-word, String, Int?, Task.value, async let (awaitresults.swift, -O and -Onone)"
 $SWIFTC -parse-as-library -O -emit-library -module-name AwaitResults awaitresults.swift -o libAwaitResults.opt.dylib
 $SWIFTC -parse-as-library -Onone -emit-library -module-name AwaitResults awaitresults.swift -o libAwaitResults.onone.dylib
+
+echo "==> closed async startup operands (closed_await_hop.swift, -O)"
+$SWIFTC -target arm64-apple-macosx15.0 -swift-version 6 -parse-as-library -O -module-name ClosedAwaitHop closed_await_hop.swift -o closed-await-hop-oracle
+
+echo "==> a value struct's Int64 and UInt64 fields in registers (int64fields.swift, -O and -Onone)"
+$SWIFTC -parse-as-library -O -emit-library -module-name Int64Fields int64fields.swift -o libInt64Fields.dylib
+$SWIFTC -parse-as-library -Onone -emit-library -module-name Int64Fields int64fields.swift -o libInt64Fields.onone.dylib
+
+echo "==> subset tests lowered to bics (optionsubset.swift, -O)"
+$SWIFTC -parse-as-library -O -emit-library -module-name OptionSubset optionsubset.swift -o libOptionSubset.dylib
+
+echo "==> a metatype passed as a source argument (metatypeformals.swift, -O and -Onone)"
+$SWIFTC -parse-as-library -O -emit-library -module-name MetatypeFormals metatypeformals.swift -o libMetatypeFormals.dylib
+$SWIFTC -parse-as-library -Onone -emit-library -module-name MetatypeFormals metatypeformals.swift -o libMetatypeFormals.onone.dylib
+
+echo "==> cast targets with a parenthesis or a generic parameter (casttargets.swift, -O and -Onone)"
+$SWIFTC -parse-as-library -O -emit-library -module-name CastTargets casttargets.swift -o libCastTargets.dylib
+$SWIFTC -parse-as-library -Onone -emit-library -module-name CastTargets casttargets.swift -o libCastTargets.onone.dylib
+
+echo "==> a throw that shares its exit block with the return (deferthrow.swift, -O)"
+$SWIFTC -parse-as-library -O -emit-library -module-name DeferThrow deferthrow.swift -o libDeferThrow.dylib
+
+echo "==> a tail branch into a body that keeps x0 but may trap or loop (traptail.swift, -O, stripped)"
+$SWIFTC -parse-as-library -O -emit-library -module-name TrapTail traptail.swift -o libTrapTail.dylib
+cp libTrapTail.dylib libTrapTail.stripped.dylib
+strip -x libTrapTail.stripped.dylib 2>/dev/null || strip libTrapTail.stripped.dylib
+
+echo "==> accessors of function-typed storage, and a subscript as the control (functionstorage.swift, -O and -Onone)"
+$SWIFTC -parse-as-library -O -emit-library -module-name FunctionStorage functionstorage.swift -o libFunctionStorage.dylib
+$SWIFTC -parse-as-library -Onone -emit-library -module-name FunctionStorage functionstorage.swift -o libFunctionStorage.onone.dylib
+
+echo "==> a field read on both sides of an in-image twin of an access marker (accesstwin.swift + accesstwin.c, -O and -Onone)"
+$CLANG -O2 -c accesstwin.c -o accesstwin.o
+$SWIFTC -suppress-warnings -enforce-exclusivity=unchecked -parse-as-library -O -emit-library -module-name AccessTwin accesstwin.swift accesstwin.o -o libAccessTwin.dylib
+$SWIFTC -suppress-warnings -enforce-exclusivity=unchecked -parse-as-library -Onone -emit-library -module-name AccessTwin accesstwin.swift accesstwin.o -o libAccessTwin.onone.dylib
+rm -f accesstwin.o
+
+echo "==> throwing functions that call returning lookalikes of the error runtime (errorlookalike.s + errorlookalike.c, -O2)"
+$CLANG -O2 -dynamiclib errorlookalike.c errorlookalike.s -o libErrorLookalike.dylib
+
+echo "==> the throw hook on one path only (hookpath.s, linked against libswiftCore)"
+$CLANG -dynamiclib hookpath.s -L"$(xcrun --show-sdk-path)/usr/lib/swift" -lswiftCore -o libHookPath.dylib
+
+echo "==> stubs shaped like selector stubs that do not send (selectorstubshape.s)"
+$CLANG -arch arm64 -dynamiclib selectorstubshape.s -o libSelectorStubShape.dylib
+
+echo "==> a message whose selector the receiver's class inherits (inheritedsend.m, -O1)"
+$CLANG -arch arm64 -O1 -fobjc-arc -dynamiclib -framework Foundation inheritedsend.m -o libInheritedSend.dylib
+echo "==> an ordinary IMP with a method's symbol name and no method-list record (lateimp.m, -O1)"
+$CLANG -O1 -fobjc-arc -dynamiclib -framework Foundation lateimp.m -o libLateIMP.dylib
+
+echo "==> the sprint fixtures run natively: what each call returned, threw, trapped or hung (sprintnative.c)"
+$CLANG -O1 -fobjc-arc -framework Foundation sprintnative.c -o sprint-native-oracle
+
+echo "==> callees that store above their entry sp, directly and through a call (framereach.s)"
+$CLANG -arch arm64 -dynamiclib framereach.s -o libFrameReach.dylib
+
+echo "==> nested Optional results stay in registers until a tag makes a fifth piece (optionalnesting.swift, -O and -Onone)"
+$SWIFTC -parse-as-library -O -emit-library -module-name OptionalNesting optionalnesting.swift -o libOptionalNesting.dylib
+$SWIFTC -parse-as-library -Onone -emit-library -module-name OptionalNesting optionalnesting.swift -o libOptionalNesting.onone.dylib
+
+echo "==> a float between two integers of one 8-byte chunk keeps them in separate registers (fpbarrierpieces.swift, -O and -Onone)"
+$SWIFTC -parse-as-library -O -emit-library -module-name FPBarrierPieces fpbarrierpieces.swift -o libFPBarrierPieces.dylib
+$SWIFTC -parse-as-library -Onone -emit-library -module-name FPBarrierPieces fpbarrierpieces.swift -o libFPBarrierPieces.onone.dylib
+
+echo "==> callers of a callee whose result is Never: no value after the call is its result (nosuccess.swift, all levels)"
+for level in Onone O Osize; do
+    $SWIFTC -parse-as-library -$level -emit-library -module-name NoSuccess nosuccess.swift -o libNoSuccess.$level.dylib
+done
+
+echo "==> the same callers in the shapes that read x0 after the call, by hand (no_success.s)"
+$CLANG -arch arm64 -dynamiclib no_success.s -o libNoSuccessAsm.dylib
+
+echo "==> the address of a local as a stack argument past a padding word, past sixteen words, and packed (stackhole.s)"
+$CLANG -arch arm64 -dynamiclib stackhole.s -o libStackHole.dylib
+
+echo "==> a callee-saved register stored and never loaded back, reached through a relay (spill_carry.s)"
+$CLANG -arch arm64 -dynamiclib spill_carry.s -o libSpillCarry.dylib
+
+echo "==> a typed error is in x0 only beside a direct result: direct controls, and indirect results with x0 poisoned (errorcarrier.swift + errorcarrier.s, -Onone/-O/-Osize)"
+$CLANG -arch arm64 -c errorcarrier.s -o errorcarrier.o
+for level in Onone O Osize; do
+    $SWIFTC -parse-as-library -$level -emit-library -module-name ErrorCarrier errorcarrier.swift errorcarrier.o -o libErrorCarrier.$level.dylib
+done
+rm -f errorcarrier.o
+
+echo "==> x0 on the error edge of a typed-throwing call is the error, never the result (typedcatch.swift, -Onone, -O)"
+for level in Onone O; do
+    $SWIFTC -$level -parse-as-library -emit-library -module-name TypedCatch typedcatch.swift -o libTypedCatch.$level.dylib
+done
+
+echo "==> instructions past a Cortex-A72 that the emulator must run: LSE, pointer authentication, fjcvtzs (emucpu.s)"
+$CLANG -arch arm64 -march=armv8.5-a -dynamiclib emucpu.s -o libEmuCPU.dylib
+
+echo "==> what the emulator must get right about an image and about runs: fixups, clean starts, calls out (emuimage.s)"
+$CLANG -arch arm64 -dynamiclib emuimage.s -lobjc -o libEmuImage.dylib
+# The same image with the older bind opcodes in place of chained fixups.
+$CLANG -arch arm64 -dynamiclib emuimage.s -lobjc -Wl,-no_fixup_chains -o libEmuImage.opcodes.dylib
+
+echo "==> four more families, each function's result weighing what it was passed or which path it took: structs and tuples in registers (structfamily.swift), enums and Optionals (enumfam.swift, enumfam_big.swift), errors (f3errors.swift), closures (f4support.swift, f4closures.swift), classes and dispatch (f6classes.swift); -Onone, -O and -Osize"
+for FAMILY_LEVEL in Onone O Osize; do
+    $SWIFTC -parse-as-library -$FAMILY_LEVEL -emit-library -module-name StructFamily structfamily.swift -o libStructFamily.$FAMILY_LEVEL.dylib
+    $SWIFTC -parse-as-library -$FAMILY_LEVEL -emit-library -module-name EnumFam enumfam.swift enumfam_big.swift -o libEnumFam.$FAMILY_LEVEL.dylib
+    $SWIFTC -parse-as-library -$FAMILY_LEVEL -emit-library -module-name F3Errors f3errors.swift -o libF3Errors.$FAMILY_LEVEL.dylib
+    $SWIFTC -parse-as-library -$FAMILY_LEVEL -emit-library -module-name F4 f4support.swift f4closures.swift -o libF4.$FAMILY_LEVEL.dylib
+    $SWIFTC -parse-as-library -$FAMILY_LEVEL -emit-library -module-name F6 f6classes.swift -o libF6Classes.$FAMILY_LEVEL.dylib
+done
+
+echo "==> a family of generics and existentials in two images, the library and its user (genexlib.swift, genexuse.swift; -Onone, -O and -Osize)"
+for FAMILY_LEVEL in Onone O Osize; do
+    GENEX_MODULES=$(mktemp -d)
+    $SWIFTC -parse-as-library -$FAMILY_LEVEL -emit-library -emit-module -module-name GenExLib \
+        -emit-module-path "$GENEX_MODULES/GenExLib.swiftmodule" \
+        -Xlinker -install_name -Xlinker @rpath/libGenExLib.$FAMILY_LEVEL.dylib \
+        genexlib.swift -o libGenExLib.$FAMILY_LEVEL.dylib
+    $SWIFTC -parse-as-library -$FAMILY_LEVEL -emit-library -module-name GenExUse \
+        -I "$GENEX_MODULES" -L . -lGenExLib.$FAMILY_LEVEL -Xlinker -rpath -Xlinker @loader_path \
+        genexuse.swift -o libGenExUse.$FAMILY_LEVEL.dylib
+    rm -rf "$GENEX_MODULES"
+done
+
+echo "==> a family of branch conditions, arithmetic idioms and loops, each function's result naming its path (cfa.swift, -Onone, -O and -Osize)"
+for CFA_LEVEL in Onone O Osize; do
+    $SWIFTC -parse-as-library -$CFA_LEVEL -emit-library -module-name CFA cfa.swift -o libCFA.$CFA_LEVEL.dylib
+done
+
+echo "==> two conditional class casts in a row, the second accessor's request the first cast's nil (castchainkit.swift, castchainclient.swift, -O)"
+$SWIFTC -parse-as-library -O -emit-library -emit-module -module-name CastChainKit castchainkit.swift -o libCastChainKit.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name CastChainClient castchainclient.swift -I . -L . -lCastChainKit -o libCastChainClient.dylib
+
+echo "==> members an extension adds, called on an opened existential and on a value (extensionmemberkit.swift, extensionmemberclient.swift, -O)"
+$SWIFTC -parse-as-library -O -emit-library -emit-module -module-name ExtensionMemberKit extensionmemberkit.swift -o libExtensionMemberKit.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name ExtensionMemberClient extensionmemberclient.swift -I . -L . -lExtensionMemberKit -o libExtensionMemberClient.dylib
+
+echo "==> a generic free function of another image called with a caller's value in x20, beside a generic method (freegenerickit.swift, freegenericclient.swift, -O)"
+$SWIFTC -parse-as-library -O -emit-library -emit-module -module-name FreeGenericKit freegenerickit.swift -o libFreeGenericKit.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name FreeGenericClient freegenericclient.swift -I . -L . -lFreeGenericKit -o libFreeGenericClient.dylib
+
+echo "==> an imported type metadata accessor reached with the caller's formals still in x1 and x2 (metaaccessorkit.swift, metaaccessorclient.swift, -O)"
+$SWIFTC -parse-as-library -O -emit-library -emit-module -module-name MetaAccessorKit metaaccessorkit.swift -o libMetaAccessorKit.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name MetaAccessorClient metaaccessorclient.swift -I . -L . -lMetaAccessorKit -o libMetaAccessorClient.dylib
+
+echo "==> a standard library getter whose self is a float: nothing in the integer registers is its argument (bitpatterngetters.swift, -Onone)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name BitPatternGetters bitpatterngetters.swift -o libBitPatternGetters.onone.dylib
+
+echo "==> an existential metatype is a metadata pointer and a table per protocol, and the fifth word goes through x8 (existentialmetatypes.swift, -O and -Onone)"
+$SWIFTC -parse-as-library -O -emit-library -emit-module -module-name ExistentialMetatypes existentialmetatypes.swift -o libExistentialMetatypes.dylib
+$SWIFTC -parse-as-library -Onone -emit-library -module-name ExistentialMetatypes existentialmetatypes.swift -o libExistentialMetatypes.onone.dylib
+
+echo "==> callers of those makers from another image, where the maker has no body (existentialmetatypes_client.swift, existentialmetatypes_stale.s, -O and -Onone)"
+$CLANG -arch arm64 -c existentialmetatypes_stale.s -o existentialmetatypes_stale.o
+$SWIFTC -parse-as-library -O -emit-library -module-name ExistentialMetatypesClient existentialmetatypes_client.swift existentialmetatypes_stale.o -I . -L . -lExistentialMetatypes -o libExistentialMetatypesClient.dylib
+$SWIFTC -parse-as-library -Onone -emit-library -module-name ExistentialMetatypesClient existentialmetatypes_client.swift existentialmetatypes_stale.o -I . -L . -lExistentialMetatypes -o libExistentialMetatypesClient.onone.dylib
+rm -f existentialmetatypes_stale.o
+
+echo "==> x0 read after an in-image twin of a void runtime entry point (voidruntimetwin.s + voidruntimetwin.c, -O2)"
+$CLANG -arch arm64 -O2 -dynamiclib voidruntimetwin.c voidruntimetwin.s -o libVoidRuntimeTwin.dylib
+
+echo "==> callers of an in-image function named swift_willThrow that reads x0 (willthrowtwin.s + willthrowtwin.c, -O2)"
+$CLANG -arch arm64 -O2 -dynamiclib willthrowtwin.c willthrowtwin.s -o libWillThrowTwin.dylib
+
+echo "==> a result buffer across calls named like runtime entries, by declared result and by provider (resultrole.swift + .s + resultroleprovider.c, -O)"
+$CLANG -arch arm64 -O2 -dynamiclib resultroleprovider.c -install_name @rpath/libResultRoleProvider.dylib -o libResultRoleProvider.dylib
+$CLANG -arch arm64 -c resultrole.s -o resultrole.o
+$SWIFTC -parse-as-library -O -emit-library -module-name ResultRole resultrole.swift resultrole.o -L . -lResultRoleProvider -lobjc -o libResultRole.dylib
+rm -f resultrole.o
+
+echo "==> enum-only value-witness slots need a table proven an enum's (enum_slot_evidence.s; links libswiftCore for the metadata binds and accessors)"
+$CLANG -arch arm64 -mmacosx-version-min=15.0 -dynamiclib enum_slot_evidence.s -L"$(xcrun --show-sdk-path)/usr/lib/swift" -lswiftCore -o libEnumSlotEvidence.dylib
+
+echo "==> a resilient enum's witnesses beside the word past a struct's and a class's table (enumslotkit.swift -O resilient; enumslotclient.swift, -O and -Onone)"
+$SWIFTC -parse-as-library -O -enable-library-evolution -emit-library -emit-module -module-name EnumSlotKit enumslotkit.swift -o libEnumSlotKit.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name EnumSlotClient enumslotclient.swift -I . -L . -lEnumSlotKit -o libEnumSlotClient.dylib
+$SWIFTC -parse-as-library -Onone -emit-library -module-name EnumSlotClient enumslotclient.swift -I . -L . -lEnumSlotKit -o libEnumSlotClient.Onone.dylib
+
+echo "==> super calls into a resilient class through its method lookup function and descriptors, with hand-assembled mismatched metadata, descriptor and lookup (superkit.swift -O resilient; superclient.swift -Onone, -O, -Osize; superneg.s)"
+$SWIFTC -parse-as-library -O -enable-library-evolution -emit-library -emit-module -module-name SuperKit superkit.swift -o libSuperKit.dylib
+for opt in Onone O Osize; do
+    $SWIFTC -parse-as-library -$opt -emit-library -module-name SuperClient superclient.swift -I . -L . -lSuperKit -o libSuperClient.$opt.dylib
+done
+$CLANG -arch arm64 -dynamiclib superneg.s -L . -lSuperKit -o libSuperNeg.dylib
+
+echo "==> a witness call in a body function merging shares between an any P and an any R caller, and a body of its own (mergedwitness.swift, -O)"
+$SWIFTC -parse-as-library -O -emit-library -module-name MergedWitness mergedwitness.swift -o libMergedWitness.dylib
+
+echo "==> calls through each table of a protocol-composition existential, written out of canonical order, with class-bound and ObjC mixtures and an imported member (existcomp.swift, existcompkit.swift, -Onone, -O, -Osize)"
+$SWIFTC -parse-as-library -O -emit-library -emit-module -module-name AAKit existcompkit.swift -o libExistCompKit.dylib
+for opt in Onone O Osize; do
+    $SWIFTC -parse-as-library -$opt -emit-library -module-name ExistComp existcomp.swift -I . -L . -lExistCompKit \
+        -Xlinker -rpath -Xlinker @loader_path -o libExistComp.$opt.dylib
+done
+
+echo "==> a context slot across an awaited child that follows its Parent word, a child that does not, and an executor hop (async_child_seed.s)"
+$CLANG -arch arm64 -dynamiclib async_child_seed.s -L "$ASYNC_MERGE_SWIFT_LIB" -lswift_Concurrency -o libAsyncChildSeed.dylib
+
+echo "==> an awaited leaf child handed the caller's slot address, one that writes only its own stack and context, and one that runs dc zva (async_leaf_await.s)"
+$CLANG -arch arm64 -dynamiclib async_leaf_await.s -L "$ASYNC_MERGE_SWIFT_LIB" -lswift_Concurrency -o libAsyncLeafAwait.dylib
+
+echo "==> awaits of leaf async functions: child headers and the frame record's context word decline no chain (awaitleafslot.swift, -O)"
+$SWIFTC -parse-as-library -O -emit-library -module-name AwaitLeafSlot awaitleafslot.swift -o libAwaitLeafSlot.opt.dylib
+
+echo "==> x22 at a call to an imported callee, directly or through a veneer in the image: an async signature takes the context, any other name does not (async_edge_role.s, async_edge_role_provider.s)"
+$CLANG -arch arm64 -dynamiclib async_edge_role_provider.s \
+    -Wl,-install_name,@rpath/libAsyncEdgeRoleProvider.dylib -o libAsyncEdgeRoleProvider.dylib
+$CLANG -arch arm64 -dynamiclib async_edge_role.s -L. -lAsyncEdgeRoleProvider -Wl,-rpath,@loader_path -o libAsyncEdgeRole.dylib
+
+echo "==> a function value passed between two integers (thickfunction.swift, -Onone, -O and -Osize)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name ThickFunction thickfunction.swift -o libThickFunction.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name ThickFunction thickfunction.swift -o libThickFunction.opt.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name ThickFunction thickfunction.swift -o libThickFunction.size.dylib
+
+echo "==> a narrow C result by its declared width, and callers bound to another provider (cresultwidth.swift, cresultwidthtwin.swift, cresultwidthkit.c; -Onone, -O and -Osize)"
+$CLANG -O2 -dynamiclib cresultwidthkit.c -Wl,-install_name,@rpath/libCResultWidthKit.dylib -o libCResultWidthKit.dylib
+$SWIFTC -parse-as-library -Onone -emit-library -module-name CResultWidth cresultwidth.swift -o libCResultWidth.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name CResultWidth cresultwidth.swift -o libCResultWidth.opt.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name CResultWidth cresultwidth.swift -o libCResultWidth.size.dylib
+$SWIFTC -parse-as-library -Onone -emit-library -module-name CResultTwin cresultwidthtwin.swift -L. -lCResultWidthKit -o libCResultTwin.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name CResultTwin cresultwidthtwin.swift -L. -lCResultWidthKit -o libCResultTwin.opt.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name CResultTwin cresultwidthtwin.swift -L. -lCResultWidthKit -o libCResultTwin.size.dylib
+
+echo "==> a Float16 result widened for a C double, and a pair's first field (halfforward.swift, -Onone, -O and -Osize)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name HalfForward halfforward.swift -o libHalfForward.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name HalfForward halfforward.swift -o libHalfForward.opt.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name HalfForward halfforward.swift -o libHalfForward.size.dylib
+
+echo "==> a returned function value called through its code and context words (thickresult.swift + .s, -Onone, -O and -Osize)"
+THICK_RESULT_TMP=$(mktemp -d)
+$CLANG -arch arm64 -mmacosx-version-min=15.0 -c thickresult.s -o "$THICK_RESULT_TMP/entry.o"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name ThickResult thickresult.swift "$THICK_RESULT_TMP/entry.o" -o libThickResult.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name ThickResult thickresult.swift "$THICK_RESULT_TMP/entry.o" -o libThickResult.opt.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name ThickResult thickresult.swift "$THICK_RESULT_TMP/entry.o" -o libThickResult.size.dylib
+rm -rf "$THICK_RESULT_TMP"
+
+echo "==> a runtime call that never returns, and the same names bound to a library whose functions return (terminalcall.s, terminalcallkit.c; hand-written)"
+$CLANG -O2 -mmacosx-version-min=15.0 -dynamiclib terminalcallkit.c -Wl,-install_name,@rpath/libTerminalCallKit.dylib -o libTerminalCallKit.dylib
+$CLANG -arch arm64 -mmacosx-version-min=15.0 -dynamiclib terminalcall.s -L"$(xcrun --show-sdk-path)/usr/lib/swift" -lswiftCore -o libTerminalCall.dylib
+$CLANG -arch arm64 -mmacosx-version-min=15.0 -dynamiclib terminalcall.s -L. -lTerminalCallKit -o libTerminalCallShadow.dylib
+
+echo "==> a C call the SDK declares never to return, direct and through a .cold outline, and the same names bound to a library whose functions return (cnoreturn.c, cnoreturnkit.c, -O2; cnoreturnslot.s and cnoreturnbody.s hand-written)"
+$CLANG -O2 -fno-builtin -w -mmacosx-version-min=15.0 -dynamiclib cnoreturnkit.c -Wl,-install_name,@rpath/libCNoReturnKit.dylib -o libCNoReturnKit.dylib
+$CLANG -O2 -mmacosx-version-min=15.0 -c cnoreturn.c -o cnoreturn.o
+$CLANG -arch arm64 -mmacosx-version-min=15.0 -dynamiclib cnoreturn.o cnoreturnslot.s cnoreturnbody.s -undefined dynamic_lookup -o libCNoReturn.dylib
+$CLANG -arch arm64 -mmacosx-version-min=15.0 -dynamiclib cnoreturn.o cnoreturnslot.s cnoreturnbody.s -L. -lCNoReturnKit -o libCNoReturnShadow.dylib
+rm -f cnoreturn.o
+
+echo "==> a struct receiver passed by its ordered registers (orderedreceiver.swift, -Onone, -O and -Osize)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name OrderedReceiver orderedreceiver.swift -o libOrderedReceiver.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name OrderedReceiver orderedreceiver.swift -o libOrderedReceiver.opt.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name OrderedReceiver orderedreceiver.swift -o libOrderedReceiver.size.dylib
+
+echo "==> a struct formal with a Float16 field, by its ordered registers (halffield.swift, -Onone, -O and -Osize)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name HalfField halffield.swift -o libHalfField.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name HalfField halffield.swift -o libHalfField.opt.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name HalfField halffield.swift -o libHalfField.size.dylib
+
+echo "==> a partial-apply forwarder reading its closure context (closurecontext.swift, -Onone, -O and -Osize)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name ClosureContext closurecontext.swift -o libClosureContext.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name ClosureContext closurecontext.swift -o libClosureContext.opt.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name ClosureContext closurecontext.swift -o libClosureContext.size.dylib
+
+echo "==> rethrows with no hook, proven by the error edge of the test (erroredge.s, hand-written)"
+$CLANG -arch arm64 -dynamiclib erroredge.s -o libErrorEdge.dylib
+
+echo "==> class methods dispatching through the metadata in x20 (classmetatype.swift, -Onone, -O and -Osize)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name ClassMetatype classmetatype.swift -o libClassMetatype.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name ClassMetatype classmetatype.swift -o libClassMetatype.opt.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name ClassMetatype classmetatype.swift -o libClassMetatype.size.dylib
+
+echo "==> Unicode.Scalar as one 32-bit integer formal (unicodescalar.swift, -Onone, -O and -Osize)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name ScalarPiece unicodescalar.swift -o libScalarPiece.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name ScalarPiece unicodescalar.swift -o libScalarPiece.opt.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name ScalarPiece unicodescalar.swift -o libScalarPiece.size.dylib
+
+echo "==> a suspension-free async function's scalar return (asyncreturn.swift, -Onone, -O and -Osize)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name AsyncReturn asyncreturn.swift -o libAsyncReturn.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name AsyncReturn asyncreturn.swift -o libAsyncReturn.opt.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name AsyncReturn asyncreturn.swift -o libAsyncReturn.size.dylib
+
+echo "==> a running total kept in the async frame across an await (asyncsum.swift, -O)"
+$SWIFTC -parse-as-library -O -emit-library -module-name AsyncSum asyncsum.swift -o libAsyncSum.opt.dylib
+
+echo "==> a parameter carried across the entry hop to the generic executor (asyncplain.swift, -O)"
+$SWIFTC -parse-as-library -O -emit-library -module-name AsyncPlain asyncplain.swift -o libAsyncPlain.opt.dylib
+
+echo "==> a parameter carried across a funclet that saves x22 in its frame record (asyncga.swift, -O)"
+$SWIFTC -parse-as-library -O -emit-library -module-name AsyncGA asyncga.swift -o libAsyncGA.opt.dylib
+
+echo "==> an async rethrow and the success return through one exit (asyncthrow.swift, -O)"
+$SWIFTC -parse-as-library -O -emit-library -module-name AsyncThrow asyncthrow.swift -o libAsyncThrow.opt.dylib
+echo "==> a generic value bound to AnyObject is a reference in a register (classarchetype.swift, -Onone, -O and -Osize)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name ClassArchetype classarchetype.swift -o libClassArchetype.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name ClassArchetype classarchetype.swift -o libClassArchetype.opt.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name ClassArchetype classarchetype.swift -o libClassArchetype.size.dylib
+echo "==> narrow stack arguments packed to their own alignment (packedstackargs.swift, -Onone, -O and -Osize)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name PackedStackArgs packedstackargs.swift -o libPackedStackArgs.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name PackedStackArgs packedstackargs.swift -o libPackedStackArgs.opt.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name PackedStackArgs packedstackargs.swift -o libPackedStackArgs.size.dylib
+echo "==> a typed error stored through its buffer beside an indirect result, with authored controls (typederrorbuffer.swift + typederrorbuffer.s, -Onone, -O and -Osize)"
+$CLANG -arch arm64 -c typederrorbuffer.s -o typederrorbuffer.o
+$SWIFTC -parse-as-library -Onone -emit-library -module-name TypedErrorBuffer typederrorbuffer.swift typederrorbuffer.o -o libTypedErrorBuffer.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name TypedErrorBuffer typederrorbuffer.swift typederrorbuffer.o -o libTypedErrorBuffer.opt.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name TypedErrorBuffer typederrorbuffer.swift typederrorbuffer.o -o libTypedErrorBuffer.size.dylib
+rm -f typederrorbuffer.o
+echo "==> a generic function's witness table past the general registers (witnessstack.swift, -Onone, -O and -Osize)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name WitnessStack witnessstack.swift -o libWitnessStack.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name WitnessStack witnessstack.swift -o libWitnessStack.opt.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name WitnessStack witnessstack.swift -o libWitnessStack.size.dylib
+echo "==> one register bank full while the other still fills (bankspill.swift, -Onone, -O and -Osize)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name BankSpill bankspill.swift -o libBankSpill.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name BankSpill bankspill.swift -o libBankSpill.opt.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name BankSpill bankspill.swift -o libBankSpill.size.dylib
+echo "==> a call's result stored to memory (storedresult.swift, -Onone, -O and -Osize)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name StoredResult storedresult.swift -o libStoredResult.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name StoredResult storedresult.swift -o libStoredResult.opt.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name StoredResult storedresult.swift -o libStoredResult.size.dylib
+echo "==> an awaited two-word struct, one field per register (awaitedpair.swift, -Onone and -O)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name AwaitedPair awaitedpair.swift -o libAwaitedPair.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name AwaitedPair awaitedpair.swift -o libAwaitedPair.opt.dylib
+echo "==> a dispatch thunk's receiver in x20, set before an earlier call (thunkreceiver.swift, -Onone and -O)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name ThunkReceiver thunkreceiver.swift -o libThunkReceiver.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name ThunkReceiver thunkreceiver.swift -o libThunkReceiver.opt.dylib
+echo "==> generic tuple results with one or two leading buffers (tuplebuffer.swift, -Onone and -O)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name TupleBuffer tuplebuffer.swift -o libTupleBuffer.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name TupleBuffer tuplebuffer.swift -o libTupleBuffer.opt.dylib
+echo "==> a String split between x7 and the stack, and the formals after it (splitstring.swift, -Onone and -O)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name SplitString splitstring.swift -o libSplitString.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name SplitString splitstring.swift -o libSplitString.opt.dylib
+echo "==> a noncopyable struct's deinit beside a class's destroying destructor (valuedeinit.swift, -Onone and -O)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name ValueDeinit valuedeinit.swift -o libValueDeinit.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name ValueDeinit valuedeinit.swift -o libValueDeinit.opt.dylib
+echo "==> clones that drop an unused formal, and where the others land (deadformal.swift, -O)"
+$SWIFTC -parse-as-library -O -emit-library -module-name DeadFormal deadformal.swift -o libDeadFormal.dylib
+echo "==> a tuple formal, one register per element (tupleformal.swift, -Onone and -O)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name TupleFormal tupleformal.swift -o libTupleFormal.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name TupleFormal tupleformal.swift -o libTupleFormal.opt.dylib
+echo "==> integer formals after a native wide integer (wideinteger.swift, -Onone and -O)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name WideInteger wideinteger.swift -o libWideInteger.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name WideInteger wideinteger.swift -o libWideInteger.opt.dylib
+echo "==> an awaited struct of an integer and a Double, x0 and d0 (awaitedmixed.swift, -Onone and -O)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name AwaitedMixed awaitedmixed.swift -o libAwaitedMixed.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name AwaitedMixed awaitedmixed.swift -o libAwaitedMixed.opt.dylib
+echo "==> an awaited result passed by address (awaitedindirectbuffer.swift, -Onone, -O and -Osize)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name AwaitedIndirectBuffer awaitedindirectbuffer.swift -o libAwaitedIndirectBuffer.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name AwaitedIndirectBuffer awaitedindirectbuffer.swift -o libAwaitedIndirectBuffer.opt.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name AwaitedIndirectBuffer awaitedindirectbuffer.swift -o libAwaitedIndirectBuffer.size.dylib
+echo "==> a generic result sized by the metadata its caller passes, with an authored caller (genericresult.swift + genericresult.s, -Onone)"
+$CLANG -arch arm64 -c genericresult.s -o genericresult.o
+$SWIFTC -parse-as-library -Onone -emit-library -module-name GenericResult genericresult.swift genericresult.o -o libGenericResult.dylib
+rm -f genericresult.o
+echo "==> a word-sized integer formal on the stack, with authored frame-word controls (stackscalar.swift + stackscalar.s, -Onone, -O and -Osize)"
+$CLANG -arch arm64 -c stackscalar.s -o stackscalar.o
+$SWIFTC -parse-as-library -Onone -emit-library -module-name StackScalar stackscalar.swift stackscalar.o -o libStackScalar.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name StackScalar stackscalar.swift stackscalar.o -o libStackScalar.opt.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name StackScalar stackscalar.swift stackscalar.o -o libStackScalar.size.dylib
+rm -f stackscalar.o
+echo "==> a typed throw handed on through two selects on the flag, with authored controls (typedselectforward.swift + typedselectforward.s, -Onone, -O, -Osize, and -O with library evolution)"
+$CLANG -arch arm64 -c typedselectforward.s -o typedselectforward.o
+$SWIFTC -parse-as-library -Onone -emit-library -module-name TypedSelectForward typedselectforward.swift typedselectforward.o -o libTypedSelectForward.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name TypedSelectForward typedselectforward.swift typedselectforward.o -o libTypedSelectForward.opt.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name TypedSelectForward typedselectforward.swift typedselectforward.o -o libTypedSelectForward.size.dylib
+$SWIFTC -parse-as-library -O -enable-library-evolution -emit-library -module-name TypedSelectForward typedselectforward.swift typedselectforward.o -o libTypedSelectForward.evolution.dylib
+rm -f typedselectforward.o
+echo "==> a typed throw that joins the return's tail, with two authored bodies (typedthrowtail.swift + typedthrowtail.s, -Onone, -O and -Osize)"
+$CLANG -arch arm64 -c typedthrowtail.s -o typedthrowtail.o
+$SWIFTC -parse-as-library -Onone -emit-library -module-name TypedThrowTail typedthrowtail.swift typedthrowtail.o -o libTypedThrowTail.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name TypedThrowTail typedthrowtail.swift typedthrowtail.o -o libTypedThrowTail.opt.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name TypedThrowTail typedthrowtail.swift typedthrowtail.o -o libTypedThrowTail.size.dylib
+rm -f typedthrowtail.o
+echo "==> the metadata a generic struct's method receives for its own type (genericself.swift, -Onone, -O and -Osize)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name GenericSelf genericself.swift -o libGenericSelf.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name GenericSelf genericself.swift -o libGenericSelf.opt.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name GenericSelf genericself.swift -o libGenericSelf.size.dylib
+echo "==> a struct result that is one scalar field, with and without reflection metadata (onefieldresult.swift, -Onone, -O, -Osize, and -O without reflection)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name OneFieldResult onefieldresult.swift -o libOneFieldResult.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name OneFieldResult onefieldresult.swift -o libOneFieldResult.opt.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name OneFieldResult onefieldresult.swift -o libOneFieldResult.size.dylib
+$SWIFTC -parse-as-library -O -disable-reflection-metadata -emit-library -module-name OneFieldResult onefieldresult.swift -o libOneFieldResult.noreflection.dylib
+echo "==> a class's destroying and deallocating destructor entries (destroyingdeinit.swift, -Onone, -O and -Osize)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name DestroyingDeinit destroyingdeinit.swift -o libDestroyingDeinit.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name DestroyingDeinit destroyingdeinit.swift -o libDestroyingDeinit.opt.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name DestroyingDeinit destroyingdeinit.swift -o libDestroyingDeinit.size.dylib
+echo "==> an async body that proves its leading isolation words, and its @concurrent twin (nonsendingprefix.swift, -Onone, -O and -Osize)"
+NONSENDING_PREFIX_TMP=$(mktemp -d)
+sed 's/nonisolated(nonsending)/@concurrent/' nonsendingprefix.swift > "$NONSENDING_PREFIX_TMP/nonsendingprefix.swift"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name NonsendingPrefix nonsendingprefix.swift -o libNonsendingPrefix.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name NonsendingPrefix nonsendingprefix.swift -o libNonsendingPrefix.opt.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name NonsendingPrefix nonsendingprefix.swift -o libNonsendingPrefix.size.dylib
+$SWIFTC -parse-as-library -Onone -emit-library -module-name NonsendingPrefix "$NONSENDING_PREFIX_TMP/nonsendingprefix.swift" -o libNonsendingPrefix.concurrent.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name NonsendingPrefix "$NONSENDING_PREFIX_TMP/nonsendingprefix.swift" -o libNonsendingPrefix.concurrent.opt.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name NonsendingPrefix "$NONSENDING_PREFIX_TMP/nonsendingprefix.swift" -o libNonsendingPrefix.concurrent.size.dylib
+rm -rf "$NONSENDING_PREFIX_TMP"
+
+echo "==> a five-word struct receiver read and changed through its address (indirectself.swift, -Onone, -O and -Osize)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name IndirectSelf indirectself.swift -o libIndirectSelf.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name IndirectSelf indirectself.swift -o libIndirectSelf.opt.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name IndirectSelf indirectself.swift -o libIndirectSelf.size.dylib
+
+echo "==> Unmanaged as one reference word (unmanagedpiece.swift, -Onone, -O and -Osize)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name UnmanagedPiece unmanagedpiece.swift -o libUnmanagedPiece.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name UnmanagedPiece unmanagedpiece.swift -o libUnmanagedPiece.opt.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name UnmanagedPiece unmanagedpiece.swift -o libUnmanagedPiece.size.dylib
+
+echo "==> a typed pointer field, and a pointer's metatype (pointerfield.swift, -Onone, -O and -Osize)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name PointerField pointerfield.swift -o libPointerField.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name PointerField pointerfield.swift -o libPointerField.opt.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name PointerField pointerfield.swift -o libPointerField.size.dylib
+
+echo "==> closures the optimizer merged, with their appended constants (mergedclosure.swift, -Onone, -O and -Osize)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name MergedClosure mergedclosure.swift -o libMergedClosure.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name MergedClosure mergedclosure.swift -o libMergedClosure.opt.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name MergedClosure mergedclosure.swift -o libMergedClosure.size.dylib
+
+echo "==> the error a throwing call left, in its catch (callerror.swift against callerrorkit.swift, -Onone, -O and -Osize)"
+$SWIFTC -parse-as-library -O -emit-library -emit-module -module-name CallErrorKit callerrorkit.swift -o libCallErrorKit.dylib
+$SWIFTC -parse-as-library -Onone -emit-library -module-name CallError -I . -L . -lCallErrorKit callerror.swift -o libCallError.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name CallError -I . -L . -lCallErrorKit callerror.swift -o libCallError.opt.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name CallError -I . -L . -lCallErrorKit callerror.swift -o libCallError.size.dylib
+
+echo "==> a class's initializing entry beside its allocating one, and a nested type's (classinit.swift, -Onone, -O and -Osize)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name ClassInit classinit.swift -o libClassInit.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name ClassInit classinit.swift -o libClassInit.opt.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name ClassInit classinit.swift -o libClassInit.size.dylib
+
+echo "==> a struct that wraps a one-field struct, as a formal and a receiver (nestedfield.swift, -Onone, -O and -Osize)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name NestedField nestedfield.swift -o libNestedField.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name NestedField nestedfield.swift -o libNestedField.opt.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name NestedField nestedfield.swift -o libNestedField.size.dylib
+
+echo "==> narrow results of a byte swap and a shift by a register (narrowops.swift, -Onone, -O and -Osize)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name NarrowOps narrowops.swift -o libNarrowOps.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name NarrowOps narrowops.swift -o libNarrowOps.opt.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name NarrowOps narrowops.swift -o libNarrowOps.size.dylib
+
+echo "==> a generic function's witness calls with no method descriptors (witnessshape.swift, -Onone, -O and -Osize)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name WitnessShape witnessshape.swift -o libWitnessShape.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name WitnessShape witnessshape.swift -o libWitnessShape.opt.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name WitnessShape witnessshape.swift -o libWitnessShape.size.dylib
+
+echo "==> the metatype an allocating initializer is entered with (requiredinit.swift, -Onone, -O and -Osize)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name RequiredInit requiredinit.swift -o libRequiredInit.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name RequiredInit requiredinit.swift -o libRequiredInit.opt.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name RequiredInit requiredinit.swift -o libRequiredInit.size.dylib
+
+echo "==> more integer formals than argument registers (ninthformal.swift, -Onone and -Osize)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name NinthFormal ninthformal.swift -o libNinthFormal.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name NinthFormal ninthformal.swift -o libNinthFormal.size.dylib
+
+echo "==> an empty struct as a formal, with and without reflection metadata (emptystruct.swift, -Onone, -O, -Osize, and -Onone without reflection)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name EmptyStruct emptystruct.swift -o libEmptyStruct.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name EmptyStruct emptystruct.swift -o libEmptyStruct.opt.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name EmptyStruct emptystruct.swift -o libEmptyStruct.size.dylib
+$SWIFTC -parse-as-library -Onone -disable-reflection-metadata -emit-library -module-name EmptyStruct emptystruct.swift -o libEmptyStruct.noreflection.dylib
+
+echo "==> a method specialized to drop its dead self (deadself.swift, -O and -Osize)"
+$SWIFTC -parse-as-library -O -emit-library -module-name DeadSelf deadself.swift -o libDeadSelf.opt.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name DeadSelf deadself.swift -o libDeadSelf.size.dylib
+
+echo "==> a one-case enum between other parameters (singletonslot.swift, -Onone, -Osize, and -Onone with library evolution)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name SingletonSlot singletonslot.swift -o libSingletonSlot.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name SingletonSlot singletonslot.swift -o libSingletonSlot.size.dylib
+$SWIFTC -parse-as-library -Onone -enable-library-evolution -emit-library -module-name SingletonSlot singletonslot.swift -o libSingletonSlot.resilient.dylib
+
+echo "==> authenticated import stubs and the signed slots they load (authstub.m, arm64e -O2, in both pointer formats)"
+$CLANG -arch arm64e -O2 -fno-objc-arc -dynamiclib authstub.m -framework Foundation -o libAuthStub.arm64e.dylib
+# An older deployment target keeps the first arm64e pointer format, whose
+# binds carry a 16-bit ordinal where the current one carries 24.
+$CLANG -arch arm64e -O2 -fno-objc-arc -mmacosx-version-min=11.0 -dynamiclib authstub.m -framework Foundation -o libAuthStub.arm64e.macos11.dylib
+
+echo "==> where each member takes self, found by running it (receiverkit.swift plain and resilient, receivernative.c, receiveruse.swift at -Onone, -O and -Osize)"
+$SWIFTC -parse-as-library -O -emit-library -emit-module -module-name ReceiverKit receiverkit.swift \
+    -Xlinker -install_name -Xlinker @rpath/libReceiverKit.dylib -o libReceiverKit.dylib
+$SWIFTC -parse-as-library -O -enable-library-evolution -emit-library -emit-module -module-name ReceiverKitResilient receiverkit.swift \
+    -Xlinker -install_name -Xlinker @rpath/libReceiverKitResilient.dylib -o libReceiverKitResilient.dylib
+for RECEIVER_LEVEL in Onone O Osize; do
+    case "$RECEIVER_LEVEL" in
+        Onone) RECEIVER_SUFFIX="" ;;
+        O) RECEIVER_SUFFIX=".opt" ;;
+        Osize) RECEIVER_SUFFIX=".size" ;;
+    esac
+    $SWIFTC -parse-as-library -$RECEIVER_LEVEL -emit-library -module-name ReceiverUse receiveruse.swift \
+        -I . -L . -lReceiverKit -Xlinker -rpath -Xlinker @loader_path -o libReceiverUse$RECEIVER_SUFFIX.dylib
+    $SWIFTC -parse-as-library -$RECEIVER_LEVEL -D RESILIENT -emit-library -module-name ReceiverUseResilient receiveruse.swift \
+        -I . -L . -lReceiverKitResilient -Xlinker -rpath -Xlinker @loader_path -o libReceiverUseResilient$RECEIVER_SUFFIX.dylib
+done
+$CLANG -O1 receivernative.c -o receiver-native-oracle
+
+echo "==> an address kept in x20 across another module's struct member is no receiver (foreignvalueselfkit.swift -O; foreignvalueself.swift + .s, -Onone, -O and -Osize)"
+$SWIFTC -parse-as-library -O -emit-library -emit-module -module-name ForeignValueSelfKit foreignvalueselfkit.swift \
+    -Xlinker -install_name -Xlinker @rpath/libForeignValueSelfKit.dylib -o libForeignValueSelfKit.dylib
+FOREIGN_VALUE_SELF_TMP=$(mktemp -d)
+$CLANG -arch arm64 -mmacosx-version-min=15.0 -c foreignvalueself.s -o "$FOREIGN_VALUE_SELF_TMP/entry.o"
+for FOREIGN_VALUE_SELF_LEVEL in Onone O Osize; do
+    case "$FOREIGN_VALUE_SELF_LEVEL" in
+        Onone) FOREIGN_VALUE_SELF_SUFFIX="" ;;
+        O) FOREIGN_VALUE_SELF_SUFFIX=".opt" ;;
+        Osize) FOREIGN_VALUE_SELF_SUFFIX=".size" ;;
+    esac
+    $SWIFTC -parse-as-library -$FOREIGN_VALUE_SELF_LEVEL -emit-library -module-name ForeignValueSelf \
+        foreignvalueself.swift "$FOREIGN_VALUE_SELF_TMP/entry.o" -I . -L . -lForeignValueSelfKit \
+        -Xlinker -rpath -Xlinker @loader_path -o libForeignValueSelf$FOREIGN_VALUE_SELF_SUFFIX.dylib
+done
+rm -rf "$FOREIGN_VALUE_SELF_TMP"
+
+echo "==> a producer whose result is retained in the tail (tailretain.swift, -O)"
+$SWIFTC -parse-as-library -O -emit-library -module-name TailRetain tailretain.swift -o libTailRetain.dylib
+
+echo "==> bodies with no recovered statement, for three different reasons (emptycauses.swift + emptycauses.c, -O)"
+$CLANG -O2 -c emptycauses.c -o emptycauses.o
+$SWIFTC -parse-as-library -O -emit-library -module-name EmptyCauses emptycauses.swift emptycauses.o -o libEmptyCauses.dylib
+rm -f emptycauses.o
+
+echo "==> an Int captured by value and by address through a closure specialization (capturecategory.swift, -O and -Osize)"
+$SWIFTC -parse-as-library -O -emit-library -module-name CaptureCategory capturecategory.swift -o libCaptureCategory.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name CaptureCategory capturecategory.swift -o libCaptureCategory.osize.dylib
+
+echo "==> a task switch and a runtime wait, bound to the runtime, to in-image twins and to another image's (hoptwin.s)"
+$CLANG -dynamiclib -x assembler-with-cpp hoptwin.s -L"$(xcrun --show-sdk-path)/usr/lib/swift" -lswift_Concurrency -o libHopReal.dylib
+$CLANG -dynamiclib -DTWIN -x assembler-with-cpp hoptwin.s -o libHopTwin.dylib
+$CLANG -dynamiclib -DPROVIDER -x assembler-with-cpp hoptwin.s -install_name @rpath/libHopProvider.dylib -o libHopProvider.dylib
+$CLANG -dynamiclib -x assembler-with-cpp hoptwin.s -L. -lHopProvider -o libHopForeign.dylib
+
+echo "==> the emulator oracle: any address, any register, traps and loops as outcomes (emuoracle.c, needs Unicorn)"
+if pkg-config --exists unicorn 2>/dev/null; then
+    $CLANG -O1 $(pkg-config --cflags --libs unicorn) emuoracle.c -o emu-oracle
+else
+    echo "    skipped: Unicorn is not installed (brew install unicorn); the enforcing suite names emu-oracle as missing"
+fi
 
 echo "==> throws(Never) specializations serialized by an -O library and emitted by an -Onone client (typedthrowsnever_lib.swift -O, typedthrowsnever.swift -Onone)"
 $SWIFTC -parse-as-library -O -emit-library -emit-module -module-name TypedThrowsNeverLib typedthrowsnever_lib.swift -o libTypedThrowsNeverLib.dylib
@@ -455,7 +1026,7 @@ echo "==> inactive register in an indirect typed throw (TypedErrorProbe, all lev
 echo "==> conditions comparing against a literal holding a quote (quoted_conditions.swift, -O)"
 $SWIFTC -parse-as-library -O -emit-library -module-name QuotedConditions quoted_conditions.swift -o libQuotedConditions.dylib
 
-echo "==> literals holding a quote or a backslash (literal_escapes.swift, -O and -Onone; literal_escapes.m, -O2)"
+echo "==> literals holding a quote, a backslash or a scalar a reader cannot see (literal_escapes.swift, -O and -Onone; literal_escapes.m, -O2)"
 $SWIFTC -parse-as-library -O -emit-library -module-name LiteralEscapes literal_escapes.swift -o libLiteralEscapes.dylib
 $SWIFTC -parse-as-library -Onone -emit-library -module-name LiteralEscapes literal_escapes.swift -o libLiteralEscapes.Onone.dylib
 $CLANG -fobjc-arc -O2 -dynamiclib -framework Foundation literal_escapes.m -o libObjCLiteralEscapes.dylib
@@ -505,6 +1076,34 @@ $SWIFTC -parse-as-library -O -emit-library -module-name ValueSelfWords valueself
 echo "==> the platform register across a call (platformregister.s)"
 $CLANG -arch arm64 -dynamiclib -undefined dynamic_lookup platformregister.s -o libPlatformRegister.dylib
 
+echo "==> direct Objective-C methods nothing calls, beside late-installed IMPs (objcdirectentry.m, -O0 and -O1)"
+$CLANG -O0 -fobjc-arc -dynamiclib -framework Foundation objcdirectentry.m -o libObjCDirectEntry.O0.dylib
+$CLANG -O1 -fobjc-arc -dynamiclib -framework Foundation objcdirectentry.m -o libObjCDirectEntry.O1.dylib
+echo "==> a message that returns two doubles in d0 and d1 (objchfaresult.m, -O0 and -O1)"
+$CLANG -O0 -fobjc-arc -dynamiclib -framework Foundation objchfaresult.m -o libObjCHFAResult.O0.dylib
+$CLANG -O1 -fobjc-arc -dynamiclib -framework Foundation objchfaresult.m -o libObjCHFAResult.O1.dylib
+
+echo "==> an HFA that does not fit the v registers left spills whole, and the double after it too (objchfaspill.m, -O1/-O2)"
+for opt in O1 O2; do
+  $CLANG -$opt -fobjc-arc -dynamiclib -framework Foundation objchfaspill.m -o libObjCHFASpill.$opt.dylib
+done
+echo "==> a message that returns two integer words in x0 and x1 (objcpairresult.m, -O0 and -O1)"
+$CLANG -O0 -fobjc-arc -dynamiclib -framework Foundation objcpairresult.m -o libObjCPairResult.O0.dylib
+$CLANG -O1 -fobjc-arc -dynamiclib -framework Foundation objcpairresult.m -o libObjCPairResult.O1.dylib
+
+echo "==> a two-word message result handed on, stored, or dropped before another send (objcpairforward.m, -O0, -O1 and -Os)"
+$CLANG -O0 -fobjc-arc -dynamiclib -undefined dynamic_lookup -framework Foundation objcpairforward.m -o libObjCPairForward.O0.dylib
+$CLANG -O1 -fobjc-arc -dynamiclib -undefined dynamic_lookup -framework Foundation objcpairforward.m -o libObjCPairForward.O1.dylib
+$CLANG -Os -fobjc-arc -dynamiclib -undefined dynamic_lookup -framework Foundation objcpairforward.m -o libObjCPairForward.Os.dylib
+echo "==> a two-long struct passed by value to a typed send, and the shapes that stay declined (objcpairargument.m, -O0, -O1 and -Os, and with a clashing category)"
+for level in O0 O1 Os; do
+  $CLANG -arch arm64 -$level -fobjc-arc -dynamiclib -framework Foundation objcpairargument.m -o libObjCPairArgument.$level.dylib
+  $CLANG -arch arm64 -$level -fobjc-arc -dynamiclib -framework Foundation -DF05C_CLASH objcpairargument.m -o libObjCPairArgumentClash.$level.dylib
+done
+echo "==> a nil message's indirect result, with authored byte coverage controls (objcnilbuffer.m and .s, -O0, -O and -Os)"
+$CLANG -arch arm64 -O0 -fobjc-arc -dynamiclib -framework Foundation objcnilbuffer.m objcnilbuffer.s -o libObjCNilBuffer.O0.dylib
+$CLANG -arch arm64 -O -fobjc-arc -dynamiclib -framework Foundation objcnilbuffer.m objcnilbuffer.s -o libObjCNilBuffer.O.dylib
+$CLANG -arch arm64 -Os -fobjc-arc -dynamiclib -framework Foundation objcnilbuffer.m objcnilbuffer.s -o libObjCNilBuffer.Os.dylib
 echo "==> direct Objective-C methods, no _cmd (objcdirect.m, -O0 and -O1)"
 $CLANG -O0 -fobjc-arc -dynamiclib -framework Foundation objcdirect.m -o libObjCDirect.O0.dylib
 $CLANG -O1 -fobjc-arc -dynamiclib -framework Foundation objcdirect.m -o libObjCDirect.dylib
@@ -608,6 +1207,11 @@ $CLANG -O1 -dynamiclib -undefined dynamic_lookup stackargs.c -o libStackArgs.dyl
 $CLANG -O0 -dynamiclib -undefined dynamic_lookup stackargs.c -o libStackArgs.O0.dylib
 $CLANG -Oz -dynamiclib -undefined dynamic_lookup stackargs.c -o libStackArgs.Oz.dylib
 
+echo "==> an in-image C variadic: va_start makes the address of the incoming stack and loads nothing from it (vastartcallee.c, -O0, -O2 and -Os)"
+$CLANG -O0 -dynamiclib -undefined dynamic_lookup vastartcallee.c -o libVaStartCallee.O0.dylib
+$CLANG -O2 -dynamiclib -undefined dynamic_lookup vastartcallee.c -o libVaStartCallee.O2.dylib
+$CLANG -Os -dynamiclib -undefined dynamic_lookup vastartcallee.c -o libVaStartCallee.Os.dylib
+
 echo "==> SDK calls from their declarations: open, fcntl, ioctl, closedir, sysctl (variadic_calls.c, -O1)"
 $CLANG -O1 -dynamiclib variadic_calls.c -o libVariadicCalls.dylib
 
@@ -631,6 +1235,10 @@ echo "==> jump-table fixture (C, -O1) — compressed byte and halfword tables"
 $CLANG -O1 -dynamiclib switches.c -o libSwitches.dylib
 # arm64e lowers the same switches to the hardened form (csel clamp, ldrsw entries).
 $CLANG -arch arm64e -O1 -dynamiclib switches.c -o libSwitches.arm64e.dylib
+
+echo "==> a switch on a 32-bit subject: the table index is a zero-extended copy of the guarded word (wordswitch.c, -O1, arm64 and arm64e)"
+$CLANG -O1 -dynamiclib wordswitch.c -o libWordSwitch.dylib
+$CLANG -arch arm64e -O1 -dynamiclib wordswitch.c -o libWordSwitch.arm64e.dylib
 
 echo "==> ABI-source fixtures and native oracles (result and value-self registers)"
 ./build-abi-source.sh
@@ -803,6 +1411,14 @@ strip -x libValueMethod.stripped.dylib
 echo "==> a StaticString parameter's three words (statictext.swift, -O)"
 $SWIFTC -parse-as-library -O -emit-library -module-name StaticText statictext.swift -o libStaticText.dylib
 
+echo "==> a key path's subscript getter and setter helpers, whose names print the subscript's type (keypathhelper.swift, -Onone and -O)"
+for level in Onone O; do
+    $SWIFTC -parse-as-library -$level -emit-library -module-name KPH keypathhelper.swift -o libKeyPathHelper.$level.dylib
+done
+
+echo "==> a store through a register a pre- or post-indexed store moved (writeback.s)"
+$CLANG -arch arm64 -dynamiclib writeback.s -o libWriteback.dylib
+
 echo "==> the mangled-name metadata helper and two look-alikes, stripped (mangledhelper.s)"
 $CLANG -arch arm64 -dynamiclib mangledhelper.s -L"$(xcrun --show-sdk-path)/usr/lib/swift" -lswiftCore -o libMangledHelper.dylib
 cp libMangledHelper.dylib libMangledHelper.stripped.dylib
@@ -963,6 +1579,47 @@ $SWIFTC -parse-as-library -O -emit-library -module-name AccessorWitness accessor
 echo "==> unspecialized generic functions' metadata and witnesses (genericwitness.swift, -O)"
 $SWIFTC -parse-as-library -O -emit-library -module-name GenericWitness genericwitness.swift -o libGenericWitness.dylib
 
+echo "==> witness tables a constrained extension's method receives after Self's metadata, and controls (condwitness.swift, -Onone/-O)"
+for opt in Onone O; do
+  $SWIFTC -parse-as-library -$opt -emit-library -module-name CondWitness condwitness.swift -o libCondWitness.$opt.dylib
+done
+
+echo "==> class-method super through metaclasses, with a class and a metaclass superref swapped by hand (objc_super_meta.m, -O2)"
+# +[MetaSub swappedClass] loads the class superref (SUP_REFS_.1) where
+# clang loaded the metaclass's, -[MetaSub swappedInstance] the reverse.
+xcrun clang -fobjc-arc -O2 -S objc_super_meta.m -o objc_super_meta_patched.s
+awk '/^"\+\[MetaSub swappedClass\]":/ { fn = "class" }
+     /^"-\[MetaSub swappedInstance\]":/ { fn = "instance" }
+     /\.cfi_endproc/ { fn = "" }
+     fn == "class" && /SUP_REFS_\$_@/ { sub(/SUP_REFS_\$_@/, "SUP_REFS_$_.1@"); toClass++ }
+     fn == "instance" && /SUP_REFS_\$_\.1@/ { sub(/SUP_REFS_\$_\.1@/, "SUP_REFS_$_@"); toMeta++ }
+     { print }
+     END { if (toClass != 2 || toMeta != 2) exit 1 }' objc_super_meta_patched.s > objc_super_meta_patched.tmp.s
+mv objc_super_meta_patched.tmp.s objc_super_meta_patched.s
+xcrun clang -fobjc-arc -dynamiclib objc_super_meta_patched.s -framework Foundation -o libObjCSuperMeta.dylib
+
+echo "==> calls through an inherited protocol's witness table, one and two hops, and controls (inheritedwitness.swift, -Onone/-O/-Osize)"
+for opt in Onone O Osize; do
+  $SWIFTC -parse-as-library -$opt -emit-library -module-name InheritedWitness inheritedwitness.swift -o libInheritedWitness.$opt.dylib
+done
+echo "==> controls: a non-base word on a witness table path, a requirement signature that disagrees with the base words, and a base protocol from another image (inheritedwitness.swift patched, inheritedremote.swift, -O)"
+# callOne with its Base-table load moved to word 2, Child's own() method:
+# a load through a method word is no base table. Both's second
+# requirement-signature entry loses its key-argument flag, so one entry
+# takes a table against two base-protocol words: bothOne and bothOther
+# name nothing.
+$SWIFTC -parse-as-library -O -S -module-name InheritedWitness inheritedwitness.swift -o inheritedwitness_patched.s
+awk '/^_\$s16InheritedWitness7callOneySixAA5ChildRzlF:/ { inside = 1 }
+     inside && !done && /ldr\tx1, \[x2, #8\]/ { sub(/#8\]/, "#16]"); done = 1 }
+     /^_\$s16InheritedWitness4BothMp:/ { both = 1 }
+     both && /^\t\.long\t128 / { keys++; if (keys == 2) { sub(/128/, "0"); flagged = 1; both = 0 } }
+     { print }
+     END { if (!done || !flagged) exit 1 }' inheritedwitness_patched.s > inheritedwitness_patched.tmp.s
+mv inheritedwitness_patched.tmp.s inheritedwitness_patched.s
+xcrun clang -dynamiclib -arch arm64 inheritedwitness_patched.s -o libInheritedWitnessPatched.dylib -L "$(xcrun --show-sdk-path)/usr/lib/swift" -lswiftCore -Wl,-undefined,dynamic_lookup
+$SWIFTC -parse-as-library -O -emit-library -emit-module -module-name InheritedRemoteKit inheritedremotekit.swift -o libInheritedRemoteKit.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name InheritedRemote inheritedremote.swift -I . -L . -lInheritedRemoteKit -o libInheritedRemote.dylib
+
 echo "==> value-witness calls on a demangling cache variable's metadata (codablewitness.swift, -O)"
 $SWIFTC -parse-as-library -O -emit-library -module-name CodableWitness codablewitness.swift -o libCodableWitness.dylib
 
@@ -1009,6 +1666,9 @@ for level in Onone O Osize; do
         -module-name GenericClassPacks generic_class_packs.swift -o "libGenericClassPacks$suffix.dylib"
 done
 
+echo "==> one generic context of each trailing-record kind, for corrupting its kind word (descriptor_kinds.swift, -O; macOS 26 for the value parameter)"
+$SWIFTC -target arm64-apple-macosx26.0 -parse-as-library -O -emit-library -module-name DescriptorKinds descriptor_kinds.swift -o libDescriptorKinds.dylib
+
 echo "==> a generic class's protocol requirements through self's metadata (classprotowitness.swift, -O; resilient, and a fragile copy with no method descriptor symbols)"
 $SWIFTC -parse-as-library -O -enable-library-evolution -emit-library -module-name ClassProtoWitness classprotowitness.swift -o libClassProtoWitness.dylib
 $SWIFTC -parse-as-library -O -emit-library -module-name ClassProtoWitness classprotowitness.swift -o libClassProtoWitness.fragile.dylib
@@ -1033,6 +1693,10 @@ $SWIFTC -parse-as-library -O -enable-library-evolution -emit-library -module-nam
 
 echo "==> generic functions that pass fewer metadata arguments than parameters (metadatasource.swift, -O)"
 $SWIFTC -parse-as-library -O -emit-library -module-name MetadataSource metadatasource.swift -o libMetadataSource.dylib
+echo "==> the metadata arguments left when a class formal supplies some (classfulfill.swift, -Onone, -O and -Osize)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name ClassFulfill classfulfill.swift -o libClassFulfill.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name ClassFulfill classfulfill.swift -o libClassFulfill.opt.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name ClassFulfill classfulfill.swift -o libClassFulfill.size.dylib
 echo "==> two selects on one load with memory written between them (selectstore.swift, select_store.s, -O)"
 $CLANG -arch arm64 -c select_store.s -o select_store.o
 $SWIFTC -parse-as-library -O -emit-library -module-name SelectStore selectstore.swift select_store.o -o libSelectStore.dylib
@@ -1319,6 +1983,14 @@ $SWIFTC -O -parse-as-library -emit-library -module-name FrameSelf caller_frame_a
 $SWIFTC -Osize -parse-as-library -emit-library -module-name FrameSelf caller_frame_alias.swift "$CALLER_FRAME_ALIAS_TMP/entry.o" -o libCallerFrameAlias.size.dylib
 rm -rf "$CALLER_FRAME_ALIAS_TMP"
 
+echo "==> a tuple stored as one struct field, passed directly (tuplefield.swift, -Onone, -O and -Osize)"
+$SWIFTC -Onone -parse-as-library -emit-library -module-name TupleField tuplefield.swift -o libTupleField.Onone.dylib
+$SWIFTC -O -parse-as-library -emit-library -module-name TupleField tuplefield.swift -o libTupleField.O.dylib
+$SWIFTC -Osize -parse-as-library -emit-library -module-name TupleField tuplefield.swift -o libTupleField.Osize.dylib
+echo "==> an imported String method's receiver, after its formals (stringreceiverlabel.swift, -Onone, -O and -Osize)"
+$SWIFTC -Onone -parse-as-library -emit-library -module-name ReceiverLabel stringreceiverlabel.swift -o libStringReceiverLabel.Onone.dylib
+$SWIFTC -O -parse-as-library -emit-library -module-name ReceiverLabel stringreceiverlabel.swift -o libStringReceiverLabel.O.dylib
+$SWIFTC -Osize -parse-as-library -emit-library -module-name ReceiverLabel stringreceiverlabel.swift -o libStringReceiverLabel.Osize.dylib
 echo "==> Imported receiver ABI and unchanged ordinary self (imported_receiver.swift/.s, -Onone/-O/-Osize)"
 IMPORTED_RECEIVER_TMP=$(mktemp -d)
 $CLANG -arch arm64 -mmacosx-version-min=15.0 -c imported_receiver.s -o "$IMPORTED_RECEIVER_TMP/entry.o"
@@ -1371,3 +2043,550 @@ python3 build-swift-receiver-type-list.py
 # Prove outlined async context header setup without disabling the outliner.
 echo "==> outlined async context headers (own source, -Onone/-O/-Osize)"
 python3 build-async-outlined-context.py
+
+echo "==> a loop entered at two blocks has no single counter start (sideentry.swift, -O)"
+$SWIFTC -parse-as-library -O -emit-library -module-name SideEntry sideentry.swift -o libSideEntry.opt.dylib
+
+echo "==> a module named like a generic parameter (shortmodule.swift as M, P3 and A, -O)"
+for module in M P3 A; do
+  $SWIFTC -parse-as-library -O -emit-library -module-name $module shortmodule.swift -o libShortModule.$module.dylib
+done
+
+echo "==> a vtable call's receiver when the base body ignores self (slotreceiver.swift, -O)"
+$SWIFTC -parse-as-library -O -emit-library -module-name SlotReceiver slotreceiver.swift -o libSlotReceiver.opt.dylib
+
+echo "==> x21 as an ordinary callee-saved register in C (cx21.s)"
+$CLANG -arch arm64 -dynamiclib cx21.s -o libCX21.dylib
+
+echo "==> the shape of an async frame update through x22 in a synchronous function (x22update.s)"
+$CLANG -arch arm64 -dynamiclib x22update.s -o libX22Update.dylib
+
+echo "==> an async throwing function's shared exit: the rethrow split from the return, and four shapes that are not (asyncexitshapes.s)"
+$CLANG -arch arm64 -dynamiclib -undefined dynamic_lookup asyncexitshapes.s -o libAsyncExitShapes.dylib
+
+echo "==> read-only data shaped like an async function pointer record: a C table, an unnamed datum, a spawn's operation, a record (asyncrecordshape.s)"
+$CLANG -arch arm64 -dynamiclib asyncrecordshape.s -L"$(xcrun --show-sdk-path)/usr/lib/swift" -lswift_Concurrency -o libAsyncRecordShape.dylib
+
+echo "==> a call whose result feeds only a declined overflow test (condconsume.s)"
+$CLANG -arch arm64 -dynamiclib condconsume.s -o libCondConsume.dylib
+
+echo "==> an outlined copy helper as the assignment it performs (outlinedcopy.swift, -Onone/-O/-Osize)"
+for opt in Onone O Osize; do
+  $SWIFTC -$opt -parse-as-library -emit-library -module-name OutlinedCopy outlinedcopy.swift -o libOutlinedCopy.$opt.dylib
+done
+
+echo "==> a generic metadata accessor's request and key arguments (accessorkeys.swift, -Onone/-O/-Osize)"
+for opt in Onone O Osize; do
+  $SWIFTC -$opt -parse-as-library -emit-library -module-name AccessorKeys accessorkeys.swift -o libAccessorKeys.$opt.dylib
+done
+
+echo "==> a private type's accessor named whole where its value is an argument (privatetypename.swift, -Onone/-O/-Osize)"
+for opt in Onone O Osize; do
+  $SWIFTC -$opt -parse-as-library -emit-library -module-name PrivateTypeName privatetypename.swift -o libPrivateTypeName.$opt.dylib
+done
+
+echo "==> a branch decided by another function's closure (foreignclosure.s)"
+$CLANG -arch arm64 -dynamiclib foreignclosure.s -o libForeignClosure.dylib
+
+echo "==> a run-time sized stack buffer left in x0 at the return (vlareturn.s)"
+$CLANG -arch arm64 -dynamiclib vlareturn.s -o libVLAReturn.dylib
+
+echo "==> compiler-rt 128-bit division helpers with reserved names (fullwidthdivide.swift, -O and -Osize)"
+for o in O Osize; do
+  $SWIFTC -parse-as-library -$o -emit-library -module-name FullWidthDivide fullwidthdivide.swift -o libFullWidthDivide.$o.dylib
+done
+
+echo "==> a leaf whose lap prints though nothing else about it is known (lapleaf.swift, -O)"
+$SWIFTC -parse-as-library -O -emit-library -module-name LapLeaf lapleaf.swift -o libLapLeaf.opt.dylib
+
+echo "==> what a straight-line loop's registers hold after it: named, or declined where the register changed or another edge joins (lapexit.s)"
+$CLANG -arch arm64 -dynamiclib -undefined dynamic_lookup lapexit.s -o libLapExit.dylib
+
+echo "==> straight-line loops that leave early: each piece of the lap says what it updates (lapearly.s)"
+$CLANG -arch arm64 -dynamiclib -undefined dynamic_lookup lapearly.s -o libLapEarly.dylib
+
+echo "==> a value-type method taking self in x0, called with an unnamed x0 (bufferreceiver.swift, -O)"
+$SWIFTC -parse-as-library -O -emit-library -module-name BufferReceiver bufferreceiver.swift -o libBufferReceiver.opt.dylib
+
+echo "==> specializations that only re-own their result, Return = Owned To Guaranteed (reownresult.swift, -O)"
+$SWIFTC -parse-as-library -O -emit-library -module-name ReownResult reownresult.swift -o libReownResult.opt.dylib
+
+echo "==> closures emitted at a generic function's abstraction and their forwarders (hofclosure.swift, -Onone)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name HofClosure hofclosure.swift -o libHofClosure.dylib
+
+echo "==> subscript accessors: the setter's new value, the getter's self after its indices, the coroutine's buffer (subscriptabi.swift, -O)"
+$SWIFTC -parse-as-library -O -emit-library -module-name SubscriptABI subscriptabi.swift -o libSubscriptABI.dylib
+
+echo "==> a lazy witness table accessor's cache store of a hidden call's result (lazywitnesscache.swift, -O and -Onone)"
+$SWIFTC -parse-as-library -O -emit-library -module-name LazyWitnessCache lazywitnesscache.swift -o libLazyWitnessCache.dylib
+$SWIFTC -parse-as-library -Onone -emit-library -module-name LazyWitnessCache lazywitnesscache.swift -o libLazyWitnessCache.Onone.dylib
+
+echo "==> call argument layouts come from the callee's ABI, not leftover registers (layoutsound.swift over resilient layoutsoundbase.swift, -O)"
+xcrun swiftc -O -parse-as-library -enable-library-evolution -emit-module -emit-library layoutsoundbase.swift \
+    -module-name LayoutSoundBase -Xlinker -install_name -Xlinker @rpath/libLayoutSoundBase.dylib -o libLayoutSoundBase.dylib
+xcrun swiftc -O -parse-as-library -emit-library layoutsound.swift -module-name LayoutSound -I . -L . -lLayoutSoundBase \
+    -o libLayoutSound.dylib
+$CLANG -arch arm64 -mmacosx-version-min=15.0 -O2 -dynamiclib layoutsound_c.c -o libLayoutSoundC.dylib
+
+echo "==> signature facts read from the mangled tree: local deallocators, throwing and constrained methods, tail calls to a subscript, an operator and an extension member (entitysignature.swift, -Onone and -O)"
+for o in Onone O; do
+  $SWIFTC -parse-as-library -$o -emit-library -module-name EntitySignature entitysignature.swift -o libEntitySignature.$o.dylib
+done
+
+echo "==> a cast from Any passes its source metadata's address point, a parenthesised sum (anymeta.swift, -O)"
+$SWIFTC -parse-as-library -O -emit-library -module-name AnyMeta anymeta.swift -o libAnyMeta.O.dylib
+
+echo "==> a no-payload enum constant passed to a call is its case's tag, not its raw value (enumargs.swift, -Onone and -O)"
+for opt in Onone O; do
+  $SWIFTC -parse-as-library -$opt -emit-library -module-name EnumArgs enumargs.swift -o libEnumArgs.$opt.dylib
+done
+
+echo "==> a no-payload enum method takes self's tag after its formals, and a mutating one behind x20 (enumself.swift, -Onone, -O and -Osize)"
+for opt in Onone O Osize; do
+  $SWIFTC -parse-as-library -$opt -emit-library -module-name EnumSelf enumself.swift -o libEnumSelf.$opt.dylib
+done
+
+echo "==> a payload enum of one word is one integer register, and one with a tag byte or one case is not (wordenum.swift, -Onone and -O)"
+for opt in Onone O; do
+  $SWIFTC -parse-as-library -$opt -emit-library -module-name WordEnum wordenum.swift -o libWordEnum.$opt.dylib
+done
+
+echo "==> Objective-C super init adoption through ARC locals and strong stores (objc_super_local.m, -O0, -O1 and -Os, ARC and MRC)"
+for opt in O0 O1 Os; do
+  $CLANG -$opt -fobjc-arc -dynamiclib -undefined dynamic_lookup -framework Foundation objc_super_local.m -o libObjCSuperLocal.ARC.$opt.dylib
+  $CLANG -$opt -fno-objc-arc -dynamiclib -undefined dynamic_lookup -framework Foundation objc_super_local.m -o libObjCSuperLocal.MRC.$opt.dylib
+done
+
+echo "==> consuming value-self scalar snapshots cross deinit calls (arc_value_self_snapshot.swift, -Onone, -O and -Osize; native oracle)"
+for opt in Onone O Osize; do
+  $SWIFTC -parse-as-library -$opt -emit-library -module-name ARCSnapshot arc_value_self_snapshot.swift -o libARCValueSelf.$opt.dylib
+done
+$CLANG -arch arm64 -O2 arc_value_self_oracle.c -o arc-value-self-oracle
+
+echo "==> other scalar value-self entry snapshots across deinit calls (arc_snapshot_other_fields.swift, -Onone/-O/-Osize)"
+for opt in Onone O Osize; do
+  $SWIFTC -parse-as-library -$opt -emit-library -module-name ARCSnapshotOther arc_snapshot_other_fields.swift -o libARCSnapshotOther.$opt.dylib
+done
+
+echo "==> boxed Objective-C BOOL literals through exact CoreFoundation GOT binds (objcliteralboolean.m, -O0 and -Os)"
+for opt in O0 Os; do
+  $CLANG -$opt -fobjc-arc -dynamiclib -undefined dynamic_lookup -framework Foundation -mmacosx-version-min=14.0 objcliteralboolean.m -o libObjCLiteralBoolean.$opt.dylib
+done
+$CLANG -Os -fobjc-arc -dynamiclib -undefined dynamic_lookup -framework Foundation -mmacosx-version-min=11.0 objcliteralboolean.m -o libObjCLiteralBooleanLegacy.Os.dylib
+# The same symbol name from a library that is not CoreFoundation.
+$CLANG -Os -dynamiclib objcliteralboolean_fake.c -install_name @rpath/libObjCLiteralFake.dylib -o libObjCLiteralFake.dylib
+$CLANG -Os -fobjc-arc -dynamiclib -undefined dynamic_lookup objcliteralboolean_other.m libObjCLiteralFake.dylib -o libObjCLiteralBooleanOther.Os.dylib
+
+echo "==> static Objective-C constant-string arrays (objcstaticarray.m, -O0/-O2/-Os)"
+for opt in O0 O2 Os; do
+  $CLANG -$opt -fobjc-arc -dynamiclib -undefined dynamic_lookup -framework Foundation -mmacosx-version-min=14.0 objcstaticarray.m -o libObjCStaticArray.$opt.dylib
+done
+
+echo "==> static Objective-C constant-string dictionaries (objcstaticdictionary.m, -O0/-O2/-Os)"
+for opt in O0 O2 Os; do
+  $CLANG -$opt -fobjc-arc -dynamiclib -undefined dynamic_lookup -framework Foundation -mmacosx-version-min=14.0 objcstaticdictionary.m -o libObjCStaticDictionary.$opt.dylib
+done
+
+echo "==> a pair result's members stored one word apart: hand-edited assembly (objcpairgap.s)"
+$CLANG -dynamiclib -undefined dynamic_lookup -framework Foundation objcpairgap.s -o libObjCPairGap.dylib
+
+echo "==> imported Objective-C async completion block and continuation (objcasynccompletion.swift, -Onone/-O/-Osize)"
+$CLANG -c -fobjc-arc -O1 objcasynccompletion.m -o objcasynccompletion.o
+for opt in Onone O Osize; do
+  $SWIFTC -parse-as-library -$opt -emit-library -module-name ObjCAsyncCompletion \
+      -import-objc-header objcasynccompletion.h objcasynccompletion.swift objcasynccompletion.o \
+      -o libObjCAsyncCompletion.$opt.dylib
+done
+
+echo "==> imported async completion blocks with a success flag of either sense, and formals that are not one general register (objcasyncflag.swift, -Onone/-O/-Osize)"
+$CLANG -c -fobjc-arc -O1 objcasyncflag.m -o objcasyncflag.o
+for opt in Onone O Osize; do
+  $SWIFTC -parse-as-library -$opt -emit-library -module-name ObjCAsyncFlag \
+      -import-objc-header objcasyncflag.h objcasyncflag.swift objcasyncflag.o \
+      -o libObjCAsyncFlag.$opt.dylib
+done
+
+echo "==> a loop over an awaited Objective-C completion-handler method: resume funclets the chain misses (asyncloopcount.swift, -Onone/-O)"
+for opt in Onone O; do
+  $SWIFTC -parse-as-library -$opt -emit-library -module-name AsyncLoopCount \
+      -import-objc-header objcasynccompletion.h asyncloopcount.swift objcasynccompletion.o \
+      -o libAsyncLoopCount.$opt.dylib
+done
+
+echo "==> enum tags stored to and compared in enum-typed fields (enumstore.swift, -Onone/-O/-Osize)"
+for opt in Onone O Osize; do
+  $SWIFTC -parse-as-library -$opt -emit-library -module-name EnumStore enumstore.swift -o libEnumStore.$opt.dylib
+done
+
+echo "==> Objective-C global block literals and false headers (objcglobalblocks.m, -O0/-O1/-O2/-Os; objcglobalblocks_other.c binds another library's class symbol)"
+$CLANG -arch arm64 -O1 -fblocks -dynamiclib objcglobalblocks_support.c -o libObjCGlobalBlocksSupport.dylib -install_name @rpath/libObjCGlobalBlocksSupport.dylib
+for opt in O0 O1 O2 Os; do
+  $CLANG -arch arm64 -fobjc-arc -fblocks -$opt -dynamiclib -framework Foundation objcglobalblocks.m -L. -lObjCGlobalBlocksSupport -o libObjCGlobalBlocks.$opt.dylib
+  strip -x -o libObjCGlobalBlocks.$opt.stripped.dylib libObjCGlobalBlocks.$opt.dylib
+done
+$CLANG -arch arm64 -O1 -dynamiclib objcglobalblocks_fakeruntime.c -o libObjCGlobalBlocksFakeRuntime.dylib -install_name @rpath/libObjCGlobalBlocksFakeRuntime.dylib
+$CLANG -arch arm64 -O1 -dynamiclib objcglobalblocks_other.c -L. -lObjCGlobalBlocksFakeRuntime -o libObjCGlobalBlocksOther.dylib
+
+echo "==> Objective-C stack block headers built by reaching frame stores (objcstackblocks.c, -O0/-O1/-Os)"
+for opt in O0 O1 Os; do
+  $CLANG -arch arm64 -$opt -fblocks -dynamiclib -undefined dynamic_lookup -mmacosx-version-min=14.0 objcstackblocks.c -o libObjCStackBlocks.$opt.dylib
+done
+$CLANG -arch arm64 -O1 -dynamiclib objcstackblocks_fake.c -install_name @rpath/libObjCStackBlocksFake.dylib -o libObjCStackBlocksFake.dylib
+$CLANG -arch arm64 -O0 -fblocks -dynamiclib objcstackblocks_other.c -L. -lObjCStackBlocksFake -o libObjCStackBlocksOther.dylib
+
+echo "==> super2 floating result with a known superclass declaration (objc_super_scale.m, -O0/-O2/-Os)"
+for opt in O0 O2 Os; do
+  $CLANG -fobjc-arc -$opt -dynamiclib -framework Foundation objc_super_scale.m -o libObjCSuperScale.$opt.dylib
+done
+
+echo "==> super sends whose objc_super pair is or is not super: legacy, wrong class, other receiver, a C function (objc_super_pair.m, -O0/-O2/-Os)"
+for opt in O0 O2 Os; do
+  $CLANG -fobjc-arc -$opt -dynamiclib -framework Foundation objc_super_pair.m -o libObjCSuperPair.$opt.dylib
+done
+$CLANG -arch arm64 -dynamiclib -framework Foundation objc_super_pair_patched.s -o libObjCSuperPairPatched.dylib
+
+echo "==> an awaited typed-throws callee whose error goes through a buffer: five words, and the four-word and Double controls (indirecttypedawait.swift, -Onone, -O and -Osize)"
+for opt in Onone O Osize; do
+  $SWIFTC -parse-as-library -$opt -emit-library -module-name IndirectTypedAwait indirecttypedawait.swift -o libIndirectTypedAwait.$opt.dylib
+done
+
+echo "==> a signature-optimized method whose re-owned self is an ordinary argument after the formals, with Dead, Exploded, struct and throwing controls (thinself.swift, -O)"
+$SWIFTC -O -emit-library -module-name ThinSelf thinself.swift -o libThinSelf.O.dylib
+
+echo "==> a generic result filled by one initializeWithCopy through T's own witness table, and a Box<T> control (copyresult.swift, -Onone)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name CopyResult copyresult.swift -o libCopyResult.Onone.dylib
+$CLANG -arch arm64 -dynamiclib copyresult_other.s -o libCopyResultOther.dylib
+echo "==> initializeWithCopy's returned result pointer passed on to a call, and a control that passes nil (copyresult_escape.s, hand-assembled)"
+$CLANG -arch arm64 -dynamiclib copyresult_escape.s -o libCopyResultEscape.dylib
+
+echo "==> two closures that differ in a Double and an Int constant: the merged body's appended float and word (mergedfloatconst.swift, -O)"
+$SWIFTC -parse-as-library -O -emit-library -module-name MergedFloatConst mergedfloatconst.swift -o libMergedFloatConst.opt.dylib
+
+echo "==> members an extension adds to Double, Float and Float16, called with a stale later register (floatself.swift, -Onone, -O and -Osize)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name FloatSelf floatself.swift -o libFloatSelf.Onone.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name FloatSelf floatself.swift -o libFloatSelf.O.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name FloatSelf floatself.swift -o libFloatSelf.Osize.dylib
+
+echo "==> two generic wrappers that differ in a constant, specialized for Double and merged: the merged specialization's own entry (mergedspec.swift, -O and -Osize)"
+$SWIFTC -parse-as-library -O -emit-library -module-name MergedSpec mergedspec.swift -o libMergedSpec.opt.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name MergedSpec mergedspec.swift -o libMergedSpec.size.dylib
+
+echo "==> a @frozen struct beside a resilient one of the same storage, and their client (frozenkit.swift, frozenuse.swift, library evolution, -Onone, -O and -Osize)"
+for level in Onone O Osize; do
+    $SWIFTC -parse-as-library -$level -enable-library-evolution -emit-library -emit-module -module-name FrozenKit frozenkit.swift \
+        -Xlinker -install_name -Xlinker @rpath/libFrozenKit.$level.dylib -o libFrozenKit.$level.dylib
+    $SWIFTC -parse-as-library -$level -emit-library -module-name FrozenUse frozenuse.swift \
+        -I . -L . -lFrozenKit.$level -Xlinker -rpath -Xlinker @loader_path -o libFrozenUse.$level.dylib
+done
+
+echo "==> immutable Objective-C Double objects and near misses (objcstaticdouble.m, -O0/-O2/-Os)"
+for opt in O0 O2 Os; do
+  $CLANG -arch arm64 -$opt -fobjc-arc -dynamiclib -undefined dynamic_lookup -framework Foundation objcstaticdouble.m -o libObjCStaticDouble.$opt.dylib
+  strip -x libObjCStaticDouble.$opt.dylib
+done
+$CLANG -arch arm64 -O1 -dynamiclib objcstaticdouble_fake.c -o libObjCStaticDoubleFake.dylib -install_name @rpath/libObjCStaticDoubleFake.dylib
+$CLANG -arch arm64 -Os -fobjc-arc -dynamiclib -undefined dynamic_lookup objcstaticdouble_other.m -L. -lObjCStaticDoubleFake -o libObjCStaticDoubleOther.Os.dylib
+strip -x libObjCStaticDoubleOther.Os.dylib
+$CLANG -arch arm64 -Os -fobjc-arc -dynamiclib -undefined dynamic_lookup -framework Foundation -Wl,-no_data_const objcstaticdouble.m -o libObjCStaticDoubleWritable.Os.dylib
+strip -x libObjCStaticDoubleWritable.Os.dylib
+$CLANG -arch arm64 -dynamiclib -undefined dynamic_lookup -framework Foundation objcstaticdouble_short.s -o libObjCStaticDoubleShort.dylib
+
+echo "==> a specialization returning a generic struct of two fields, its first word used alone (generictwofield.swift, -Onone, -O and -Osize)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name GenericTwoField generictwofield.swift -o libGenericTwoField.Onone.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name GenericTwoField generictwofield.swift -o libGenericTwoField.O.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name GenericTwoField generictwofield.swift -o libGenericTwoField.Osize.dylib
+
+echo "==> a C function returning a struct of two longs, its first member used alone beside callers that read the second (cpairresult.c, -O0, -O1 and -Os)"
+xcrun clang -arch arm64 -O0 -dynamiclib cpairresult.c -o libCPairResult.O0.dylib
+xcrun clang -arch arm64 -O1 -dynamiclib cpairresult.c -o libCPairResult.O1.dylib
+xcrun clang -arch arm64 -Os -dynamiclib cpairresult.c -o libCPairResult.Os.dylib
+
+echo "==> two async functions whose last resume funclet is one body, the second reaching it through a thunk (sharedresume.swift, -O)"
+$SWIFTC -parse-as-library -O -emit-library -module-name SharedResume sharedresume.swift -o libSharedResume.opt.dylib
+
+echo "==> three async functions with one last resume funclet, two of them reaching it through one thunk of two symbols (sharedresumethree.swift, -O)"
+$SWIFTC -parse-as-library -O -emit-library -module-name SharedResumeThree sharedresumethree.swift -o libSharedResumeThree.opt.dylib
+
+echo "==> two modify accessors of function-typed properties whose resume halves are one body (resumename.swift, -O)"
+$SWIFTC -parse-as-library -O -emit-library -module-name ResumeName resumename.swift -o libResumeName.opt.dylib
+
+echo "==> Float16? formals: one general register each, called with constants and passed on (optionalfloat16.swift, -Onone, -O and -Osize)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name OptionalFloat16 optionalfloat16.swift -o libOptionalFloat16.Onone.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name OptionalFloat16 optionalfloat16.swift -o libOptionalFloat16.O.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name OptionalFloat16 optionalfloat16.swift -o libOptionalFloat16.Osize.dylib
+
+echo "==> a @convention(block) formal ahead of other formals, called and passed on (blockformal.swift, -Onone, -O and -Osize)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name BlockFormal blockformal.swift -o libBlockFormal.Onone.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name BlockFormal blockformal.swift -o libBlockFormal.O.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name BlockFormal blockformal.swift -o libBlockFormal.Osize.dylib
+
+echo "==> an Optional scalar whose callee never reads the payload, called with the tag alone at -O (optionalunreadpayload.swift, -Onone, -O and -Osize)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name OptionalUnreadPayload optionalunreadpayload.swift -o libOptionalUnreadPayload.Onone.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name OptionalUnreadPayload optionalunreadpayload.swift -o libOptionalUnreadPayload.O.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name OptionalUnreadPayload optionalunreadpayload.swift -o libOptionalUnreadPayload.Osize.dylib
+
+echo "==> a metatype cast to a generic system type instantiated with a forwarded parameter (genericmetatypecast.swift, -Onone, -O and -Osize)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name GenericMetatypeCast genericmetatypecast.swift -o libGenericMetatypeCast.Onone.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name GenericMetatypeCast genericmetatypecast.swift -o libGenericMetatypeCast.O.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name GenericMetatypeCast genericmetatypecast.swift -o libGenericMetatypeCast.Osize.dylib
+
+echo "==> single-payload enums of one word-sized scalar and a tag byte, beside a class payload and two payload cases (wordtagenum.swift, -Onone, -O and -Osize)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name WordTagEnum wordtagenum.swift -o libWordTagEnum.Onone.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name WordTagEnum wordtagenum.swift -o libWordTagEnum.O.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name WordTagEnum wordtagenum.swift -o libWordTagEnum.Osize.dylib
+
+echo "==> payload enums with several word-scalar payload cases, beside a class payload and narrow payloads (twopayloadenum.swift, -Onone, -O and -Osize)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name TwoPayloadEnum twopayloadenum.swift -o libTwoPayloadEnum.Onone.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name TwoPayloadEnum twopayloadenum.swift -o libTwoPayloadEnum.O.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name TwoPayloadEnum twopayloadenum.swift -o libTwoPayloadEnum.Osize.dylib
+
+echo "==> a generic result copied on the success path only, the throw sharing its ret at -O (outcomeresult.swift, -Onone, -O and -Osize)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name OutcomeResult outcomeresult.swift -o libOutcomeResult.Onone.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name OutcomeResult outcomeresult.swift -o libOutcomeResult.O.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name OutcomeResult outcomeresult.swift -o libOutcomeResult.Osize.dylib
+
+echo "==> a copied block's invoke beside calls through the same load that are not one (blockinvoke.c, -O0, -O1 and -Os, and arm64e -O1; blockinvoke_own.c, -O1)"
+$CLANG -arch arm64 -O0 -dynamiclib blockinvoke.c -o libBlockInvoke.O0.dylib
+$CLANG -arch arm64 -O1 -dynamiclib blockinvoke.c -o libBlockInvoke.O1.dylib
+$CLANG -arch arm64 -Os -dynamiclib blockinvoke.c -o libBlockInvoke.Os.dylib
+$CLANG -arch arm64e -O1 -dynamiclib blockinvoke.c -o libBlockInvoke.arm64e.dylib
+$CLANG -arch arm64 -O1 -dynamiclib blockinvoke_own.c -o libBlockInvokeOwn.dylib
+
+echo "==> two await results joined with another value kept across the first await, so the child context is spilled (awaitdiamond.swift, -O)"
+$SWIFTC -parse-as-library -O -emit-library -module-name AwaitDiamond awaitdiamond.swift -o libAwaitDiamond.opt.dylib
+
+echo "==> a @convention(c) function pointer formal ahead of other formals, called and passed on (cfunctionpointer.swift, -Onone, -O and -Osize)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name CFunctionPointer cfunctionpointer.swift -o libCFunctionPointer.Onone.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name CFunctionPointer cfunctionpointer.swift -o libCFunctionPointer.O.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name CFunctionPointer cfunctionpointer.swift -o libCFunctionPointer.Osize.dylib
+
+echo "==> one generic tuple-result buffer ahead of call formals, with ABI decline controls (tuplecall_provider.swift, tuplecall_client.swift, -Onone, -O and -Osize)"
+for level in Onone O Osize; do
+    $SWIFTC -parse-as-library -$level -emit-library -emit-module -module-name Prov tuplecall_provider.swift \
+        -o libTupleCallProvider.$level.dylib
+    $SWIFTC -parse-as-library -$level -emit-library -module-name Cli -I . -L . -lTupleCallProvider.$level \
+        tuplecall_client.swift -o libTupleCallClient.$level.dylib
+done
+
+echo "==> reabstraction thunk names through a partial apply forwarder (reabstractionname.swift, -Onone, -O and -Osize)"
+for level in Onone O Osize; do
+    $SWIFTC -parse-as-library -$level -emit-library -module-name Repro reabstractionname.swift \
+        -o libReabstractionName.$level.dylib
+done
+
+echo "==> a stack-promoted object's last release runs its deinit (stackrelease.swift, -Onone, -O and -Osize)"
+for level in Onone O Osize; do
+    $SWIFTC -parse-as-library -$level -emit-library -module-name StackRelease stackrelease.swift \
+        -o libStackRelease.$level.dylib
+done
+
+echo "==> a release of libswiftCore's swift_initStackObject result, beside a library that only shares its name (stackreleaseclient.c, stackreleasefake.c, clang -O1)"
+$CLANG -O1 -dynamiclib stackreleasefake.c -install_name @rpath/libStackReleaseFake.dylib -o libStackReleaseFake.dylib
+$CLANG -O1 -dynamiclib stackreleaseclient.c -L"$(xcrun --show-sdk-path)/usr/lib/swift" -lswiftCore -o libStackReleaseCore.dylib
+$CLANG -O1 -dynamiclib stackreleaseclientfake.c -L. -lStackReleaseFake -L"$(xcrun --show-sdk-path)/usr/lib/swift" -lswiftCore \
+    -o libStackReleaseFakeClient.dylib
+
+echo "==> a SIMD2<Float> in one vector register, the formals after it placed (simdtwo.swift, -Onone, -O and -Osize)"
+for level in Onone O Osize; do
+    $SWIFTC -parse-as-library -$level -emit-library -module-name SIMDTwo simdtwo.swift -o libSIMDTwo.$level.dylib
+done
+
+echo "==> a resilient struct in a module with no other library-evolution symbol, and its plain twin (privateresilient.swift, -Onone, -O and -Osize)"
+for level in Onone O Osize; do
+    $SWIFTC -parse-as-library -$level -emit-library -enable-library-evolution -module-name PrivRes privateresilient.swift \
+        -o libPrivateResilient.$level.dylib
+done
+$SWIFTC -parse-as-library -O -emit-library -module-name PrivRes privateresilient.swift -o libPrivateResilientPlain.dylib
+
+echo "==> a yielding borrow/mutate ramp yields at each ret, also split on x23 under corocc (coroyield.swift, -Onone; -O with -enable-arm64-corocc)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name CoroYield -enable-experimental-feature CoroutineAccessors \
+    coroyield.swift -o libCoroYield.Onone.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name CoroYield -enable-experimental-feature CoroutineAccessors \
+    -Xfrontend -enable-arm64-corocc coroyield.swift -o libCoroYield.cc.O.dylib
+echo "==> a yield_many coroutine yields at its ramp and again at its first continuation (yieldmany.sil, -O)"
+$SWIFTC -parse-as-library -O -emit-library -module-name YieldMany -Xlinker -undefined -Xlinker dynamic_lookup \
+    yieldmany.sil -o libYieldMany.dylib
+echo "==> a coroutine accessor's ramp yields at its ret, beside a field yield and a plain getter (coroutineramp.swift, -Onone, -O and -Osize)"
+for level in Onone O Osize; do
+    $SWIFTC -parse-as-library -$level -emit-library -module-name CoroRamp coroutineramp.swift -o libCoroutineRamp.$level.dylib
+done
+
+echo "==> a dynamic member's call keeps its receiver though the original body ignores it (dynamicreplace.swift, -Onone, -O and -Osize)"
+for level in Onone O Osize; do
+    $SWIFTC -parse-as-library -$level -emit-library -module-name DynRepl dynamicreplace.swift -o libDynamicReplace.$level.dylib
+done
+
+echo "==> a same-type extension's method takes no Self metadata (sametypeext.swift, -Onone, -O and -Osize)"
+for level in Onone O Osize; do
+    $SWIFTC -parse-as-library -$level -emit-library -module-name SameTypeExt sametypeext.swift -o libSameTypeExt.$level.dylib
+done
+
+echo "==> a back-deployment thunk takes its function's arguments, not its caller's registers (backdeploylib.swift, backdeploy.swift, macOS 15 target, -Onone, -O and -Osize)"
+$SWIFTC -parse-as-library -O -enable-library-evolution -emit-library -emit-module -module-name BackDeployLib \
+    -target arm64-apple-macosx15.0 backdeploylib.swift -o libBackDeployLib.dylib
+for level in Onone O Osize; do
+    $SWIFTC -parse-as-library -$level -emit-library -module-name BackDeploy -target arm64-apple-macosx15.0 \
+        -I . -L . -lBackDeployLib backdeploy.swift -o libBackDeploy.$level.dylib
+done
+
+echo "==> a return keeps what x0 holds when callers read only x0 and a forwarded x21 (undecidedresult.c, -O1)"
+$CLANG -O1 -dynamiclib -undefined dynamic_lookup undecidedresult.c -o libUndecidedResult.dylib
+
+echo "==> a store through a register an mrs wrote names the system register (sysregstore.s)"
+$CLANG -arch arm64 -dynamiclib sysregstore.s -o libSysRegStore.dylib
+
+echo "==> a vtable call through a class parameter whose class has no stored property (emptyclassdispatch.swift, -Onone/-O/-Osize, and library evolution)"
+for level in Onone O Osize; do
+    $SWIFTC -$level -emit-library -module-name EmptyClass emptyclassdispatch.swift -o libEmptyClassDispatch.$level.dylib
+done
+$SWIFTC -O -enable-library-evolution -emit-library -module-name EmptyClass emptyclassdispatch.swift -o libEmptyClassDispatch.resilient.dylib
+
+echo "==> value witnesses that return a value keep what x0 holds at a return (witnessreturn.swift, -O)"
+$SWIFTC -O -emit-library -module-name WitnessReturn witnessreturn.swift -o libWitnessReturn.dylib
+
+echo "==> a partial-apply forwarder takes only its closure's formals (forwarderformals.swift, -Osize)"
+$SWIFTC -Osize -emit-library -module-name ForwarderFormals forwarderformals.swift -o libForwarderFormals.Osize.dylib
+
+echo "==> a body floor that may read more ends in an unknown tail (blockthunk.swift, -Onone)"
+$SWIFTC -Onone -emit-library -module-name BlockThunk blockthunk.swift -o libBlockThunk.dylib
+
+echo "==> a key path index equality operator returns a value (keypathops.swift, -Onone and -O)"
+$SWIFTC -Onone -emit-library -module-name KeyPathOps keypathops.swift -o libKeyPathOps.dylib
+$SWIFTC -O -emit-library -module-name KeyPathOps keypathops.swift -o libKeyPathOps.O.dylib
+
+echo "==> an Objective-C method imported as throwing, by BOOL and by nil result, and an NSError** that is data (foreignerror.h/.m/.swift, -Onone and -O)"
+$CLANG -O1 -fobjc-arc -mmacosx-version-min=15.0 -c foreignerror.m -o foreignerror.o
+$SWIFTC -Onone -emit-library -module-name ForeignError -import-objc-header foreignerror.h foreignerror.swift foreignerror.o -o libForeignError.dylib
+$SWIFTC -O -emit-library -module-name ForeignError -import-objc-header foreignerror.h foreignerror.swift foreignerror.o -o libForeignError.O.dylib
+rm -f foreignerror.o
+
+echo "==> a throwing Swift method exported to Objective-C: the thunk's error-out store and failure sentinel (exportedthrows.swift, -Onone and -O)"
+$SWIFTC -Onone -emit-library -module-name ExportedThrows exportedthrows.swift -o libExportedThrows.dylib
+$SWIFTC -O -emit-library -module-name ExportedThrows exportedthrows.swift -o libExportedThrows.O.dylib
+
+echo "==> Swift calling a C++ struct's member, static and free functions through C++ interop (cxxmember/, cxxmemberuse.swift, -Onone and -O)"
+xcrun clang++ -arch arm64 -c -O1 cxxmember/cxxmember.cpp -o cxxmember/cxxmember.o
+for level in Onone O; do
+  $SWIFTC -$level -cxx-interoperability-mode=default -I cxxmember -emit-library -module-name CxxMemberUse cxxmemberuse.swift cxxmember/cxxmember.o -o libCxxMemberUse.$level.dylib
+done
+
+echo "==> Swift constructing, copying and destroying C++ values with nontrivial lifetimes, and a virtual call through a second base (cxxlife/, cxxlifeuse.swift, -Onone and -O)"
+xcrun clang++ -arch arm64 -std=c++17 -c -O1 cxxlife/cxxlife.cpp -o cxxlife/cxxlife.o
+for level in Onone O; do
+  $SWIFTC -$level -cxx-interoperability-mode=default -I cxxlife -emit-library -module-name CxxLifeUse cxxlifeuse.swift cxxlife/cxxlife.o -o libCxxLifeUse.$level.dylib
+done
+
+echo "==> @objc async methods exported with a completion handler: the thunk copies the block and starts a task, and the method's type encoding carries the block's extended signature (exportedasync.swift, -Onone, -O and -Osize)"
+for level in Onone O Osize; do
+  $SWIFTC -$level -emit-library -module-name ExportedAsync exportedasync.swift -o libExportedAsync.$level.dylib
+done
+
+echo "==> a distributed actor method's local implementation and its thunk, called from inside and outside the actor (distributedlocal.swift, -Onone and -O)"
+$SWIFTC -Onone -emit-library -module-name DistributedLocal distributedlocal.swift -o libDistributedLocal.dylib
+$SWIFTC -O -emit-library -module-name DistributedLocal distributedlocal.swift -o libDistributedLocal.O.dylib
+
+echo "==> a _read accessor's scalar yield, and yields that are not one integer word loaded from self (readyield.swift, readyieldfake.s hand-written, -Onone and -O)"
+$CLANG -arch arm64 -mmacosx-version-min=15.0 -c readyieldfake.s -o readyieldfake.o
+$SWIFTC -Onone -emit-library -module-name ReadYield readyield.swift readyieldfake.o -o libReadYield.dylib
+$SWIFTC -O -emit-library -module-name ReadYield readyield.swift readyieldfake.o -o libReadYield.O.dylib
+rm -f readyieldfake.o
+
+echo "==> a caller resuming a _modify accessor: normal, abort and two nested accesses, beside hand-written calls that are no resume (cororesume.swift, cororesumefake.s, -Onone and -O)"
+$CLANG -arch arm64 -mmacosx-version-min=15.0 -c cororesumefake.s -o cororesumefake.o
+$SWIFTC -parse-as-library -Onone -emit-library -module-name CoroResume cororesume.swift cororesumefake.o -o libCoroResume.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name CoroResume cororesume.swift cororesumefake.o -o libCoroResume.O.dylib
+rm -f cororesumefake.o
+
+echo "==> a caller completing a yielding mutate access on its normal and throwing arms, beside hand-written calls that are no completion (corofinish.swift, corofinishfake.s, -Onone and -O)"
+$CLANG -arch arm64 -mmacosx-version-min=15.0 -c corofinishfake.s -o corofinishfake.o
+$SWIFTC -parse-as-library -Onone -emit-library -module-name CoroFinish -enable-experimental-feature CoroutineAccessors corofinish.swift corofinishfake.o -o libCoroFinish.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name CoroFinish -enable-experimental-feature CoroutineAccessors corofinish.swift corofinishfake.o -o libCoroFinish.O.dylib
+rm -f corofinishfake.o
+
+echo "==> a yielding mutate accessor dispatched through a vtable slot that holds a coro record, beside code and async slots and hand-written near misses (corodesc.swift, corodescfake.s, -Onone and -O)"
+$CLANG -arch arm64 -mmacosx-version-min=15.0 -c corodescfake.s -o corodescfake.o
+$SWIFTC -parse-as-library -Onone -emit-library -module-name CoroDesc -enable-experimental-feature CoroutineAccessors corodesc.swift corodescfake.o -o libCoroDesc.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name CoroDesc -enable-experimental-feature CoroutineAccessors corodesc.swift corodescfake.o -o libCoroDesc.O.dylib
+rm -f corodescfake.o
+
+echo "==> the count of a native Array parameter read from its storage, beside arrays and words that are no such read (arraycount.swift, -O, -Osize, -Onone)"
+xcrun swiftc -O -parse-as-library -emit-library arraycount.swift -module-name ArrayCount -o libArrayCount.dylib
+xcrun swiftc -Osize -parse-as-library -emit-library arraycount.swift -module-name ArrayCount -o libArrayCount.Osize.dylib
+xcrun swiftc -Onone -parse-as-library -emit-library arraycount.swift -module-name ArrayCount -o libArrayCount.Onone.dylib
+
+echo "==> the count of a native Dictionary parameter read from its storage, beside dictionaries and words that are no such read (dictcount.swift, -O, -Osize, -Onone)"
+xcrun swiftc -O -parse-as-library -emit-library dictcount.swift -module-name DictCount -o libDictCount.dylib
+xcrun swiftc -Osize -parse-as-library -emit-library dictcount.swift -module-name DictCount -o libDictCount.Osize.dylib
+xcrun swiftc -Onone -parse-as-library -emit-library dictcount.swift -module-name DictCount -o libDictCount.Onone.dylib
+
+echo "==> the count of a native Set parameter read from its storage, beside sets and words that are no such read (setcount.swift, -O, -Osize, -Onone)"
+xcrun swiftc -O -parse-as-library -emit-library setcount.swift -module-name SetCount -o libSetCount.dylib
+xcrun swiftc -Osize -parse-as-library -emit-library setcount.swift -module-name SetCount -o libSetCount.Osize.dylib
+xcrun swiftc -Onone -parse-as-library -emit-library setcount.swift -module-name SetCount -o libSetCount.Onone.dylib
+
+echo "==> a dynamic function's link entry, read by its lookup and by a replacement in another image (dynreplbase.swift, dynreplprovider.swift, -O and -Onone)"
+for level in O Onone; do
+    $SWIFTC -parse-as-library -$level -emit-library -emit-module -module-name DynReplBase dynreplbase.swift -o libDynReplBase.$level.dylib
+    $SWIFTC -parse-as-library -$level -emit-library -module-name DynReplProvider dynreplprovider.swift -I . -L . -lDynReplBase.$level -o libDynReplProvider.$level.dylib
+    rm -f DynReplBase.swiftmodule DynReplBase.swiftdoc DynReplBase.swiftsourceinfo DynReplBase.abi.json
+done
+echo "==> dynamic functions replaced in their own image, the records naming each key directly, with thunk-shaped and entry-shaped bodies that are neither (dynreplsame.swift, dynreplraw.s, -O and -Onone)"
+for level in O Onone; do
+    $CLANG -arch arm64 -mmacosx-version-min=15.0 -c dynreplraw.s -o dynreplraw.o
+    $SWIFTC -parse-as-library -$level -emit-library -module-name DynReplSame dynreplsame.swift dynreplraw.o -o libDynReplSame.$level.dylib
+    rm -f dynreplraw.o
+done
+echo "==> a dynamic async function and yielding accessors replaced in their own image: the async record names an async function pointer (dynreplasync.swift, -O and -Onone)"
+for level in O Onone; do
+    $SWIFTC -parse-as-library -$level -emit-library -module-name DynReplAsync dynreplasync.swift -o libDynReplAsync.$level.dylib
+done
+
+echo "==> the count of a collection whose element is a struct or enum of the image, beside elements that prove nothing (valueelementcount.swift, -O and -Osize)"
+xcrun swiftc -O -parse-as-library -emit-library valueelementcount.swift -module-name ValueElementCount -o libValueElementCount.dylib
+xcrun swiftc -Osize -parse-as-library -emit-library valueelementcount.swift -module-name ValueElementCount -o libValueElementCount.Osize.dylib
+
+echo "==> a C string referred to by address, as a call argument, by a byte read, through a data slot and through a constant string object, with look-alikes that are other strings (strxrefs.c, strxrefsobjc.m, strxrefsraw.s, -O1)"
+$CLANG -arch arm64 -mmacosx-version-min=15.0 -O1 -dynamiclib strxrefs.c strxrefsobjc.m strxrefsraw.s -framework CoreFoundation -o libStrXrefs.dylib
+
+echo "==> a selector sent through its stub and through a selref, loaded without a send, and never loaded (selxrefs.m with stubs, selxrefsold.m without, selxrefsraw.s, -O1)"
+$CLANG -arch arm64 -mmacosx-version-min=15.0 -O1 -fobjc-msgsend-selector-stubs -c selxrefs.m -o selxrefs.o
+$CLANG -arch arm64 -mmacosx-version-min=15.0 -O1 -fno-objc-msgsend-selector-stubs -c selxrefsold.m -o selxrefsold.o
+$CLANG -arch arm64 -mmacosx-version-min=15.0 -dynamiclib selxrefs.o selxrefsold.o selxrefsraw.s -framework Foundation -o libSelXrefs.dylib
+rm -f selxrefs.o selxrefsold.o
+echo "==> the same on arm64e, whose selector stubs end adrp x17; add; ldr x16, [x17]; braa x16, x17, with three stubs of that opening that are no send (selxrefsauth.s)"
+$CLANG -arch arm64e -mmacosx-version-min=15.0 -O1 -fobjc-msgsend-selector-stubs -c selxrefs.m -o selxrefs.o
+$CLANG -arch arm64e -mmacosx-version-min=15.0 -O1 -fno-objc-msgsend-selector-stubs -c selxrefsold.m -o selxrefsold.o
+$CLANG -arch arm64e -mmacosx-version-min=15.0 -dynamiclib selxrefs.o selxrefsold.o selxrefsraw.s selxrefsauth.s -framework Foundation -o libSelXrefs.arm64e.dylib
+rm -f selxrefs.o selxrefsold.o
+
+echo "==> x0 left by a call's first argument at a return, beside results written after the call (staleresultregister.c, -O0 and -O1)"
+$CLANG -arch arm64 -mmacosx-version-min=15.0 -O0 -fno-stack-protector -dynamiclib staleresultregister.c -o libStaleResultRegister.O0.dylib
+$CLANG -arch arm64 -mmacosx-version-min=15.0 -O1 -fno-stack-protector -dynamiclib staleresultregister.c -o libStaleResultRegister.dylib
+
+echo "==> stores to and addresses of defined global variables, with an interior store, a const, an aliased word and a stripped copy (globaldata.c, globaldataalias.s, -O1; globaldataswift.swift, -O)"
+$CLANG -arch arm64 -mmacosx-version-min=15.0 -O1 -dynamiclib globaldata.c globaldataalias.s -o libGlobalData.dylib
+cp libGlobalData.dylib libGlobalData.stripped.dylib && strip -x libGlobalData.stripped.dylib 2>/dev/null
+$SWIFTC -O -emit-library -module-name GlobalDataSwift globaldataswift.swift -o libGlobalDataSwift.dylib
+
+echo "==> a _read ramp yielding two integer words, and yields of three words, a computed piece, mixed banks and an address (multiyield.swift, -Onone and -O)"
+$SWIFTC -Onone -emit-library -module-name MultiYield multiyield.swift -o libMultiYield.dylib
+$SWIFTC -O -emit-library -module-name MultiYield multiyield.swift -o libMultiYield.O.dylib
+
+echo "==> a key path index equality operator that ends one arm in a tail call (keypathstringindex.swift, -O and -Osize)"
+$SWIFTC -O -emit-library -module-name KeyPathStringIndex keypathstringindex.swift -o libKeyPathStringIndex.O.dylib
+$SWIFTC -Osize -emit-library -module-name KeyPathStringIndex keypathstringindex.swift -o libKeyPathStringIndex.Osize.dylib
+
+echo "==> a function's value generic parameter prints with its let (valuegenerics.swift, -Onone)"
+$SWIFTC -Onone -emit-library -module-name ValueGenerics valuegenerics.swift -o libValueGenerics.dylib
+
+echo "==> a lazy witness table accessor returns the table (lazywitness.swift, -Onone)"
+$SWIFTC -Onone -emit-library -module-name LazyWitness lazywitness.swift -o libLazyWitness.dylib
+
+echo "==> a specialization header that is not a full signature says so (specheader.swift, -O)"
+$SWIFTC -O -emit-library -module-name SpecHeader specheader.swift -o libSpecHeader.dylib
+
+echo "==> a weak import tested by its address (weakaddress.c, -O2)"
+xcrun clang -arch arm64 -O2 -dynamiclib -Wl,-U,_weakValue -Wl,-U,_weakFunction weakaddress.c -o libWeakAddress.dylib
+
+echo "==> an imported symbol's address returned, stored and passed, beside its value (boundaddress.c, -O2)"
+xcrun clang -arch arm64 -O2 -dynamiclib -Wl,-undefined,dynamic_lookup boundaddress.c -o libBoundAddress.dylib

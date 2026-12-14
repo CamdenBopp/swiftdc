@@ -21,8 +21,8 @@ func aDirectObjCMethodTakesItsArgumentsFromX1IfPresent(path: String) async throw
     #expect(variable.contains("mix:arg1 with:arg2") || variable.contains("mix:(arg1 & 0xffffffff) with:(arg2 & 0xffffffff)"),
             Comment(rawValue: variable))
     guard path.hasSuffix(".O0.dylib") else { return }
-    #expect(try await structured("_useTwo").contains("[? mix:5 with:9]"))
-    #expect(try await structured("_useExtra").contains("[? extra:7]"))
+    #expect(try await structured("_useTwo").contains("[arg0 mix:5 with:9]"))
+    #expect(try await structured("_useExtra").contains("[arg0 extra:7]"))
     let body = try await structured("-[DMBox mix:with:]")
     #expect(body.contains("[self mix:(((arg0 & 0xffffffff) - 100) & 0xffffffff) with:(((arg1 & 0xffffffff) + 1) & 0xffffffff)]"),
             Comment(rawValue: body))

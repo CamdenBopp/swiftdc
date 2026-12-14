@@ -111,6 +111,99 @@ struct MetadataSymbolizer: Sendable {
         return claims
     }
 
+    /// The addresses of the metadata accessors this image's enum
+    /// descriptors point at (`TypeContextDescriptor.accessFunctionPtr`): a
+    /// call to one returns an enum's metadata, whatever names the callee.
+    /// An address a struct's or a class's descriptor also points at is
+    /// claimed by two kinds and proves neither.
+    static func enumAccessorAddresses(in machO: MachOFile) -> Set<UInt64> {
+        var enums: Set<UInt64> = []
+        var others: Set<UInt64> = []
+        for type in UnrecordedTypes.all(in: machO) {
+            let target: Int?
+            let isEnum: Bool
+            switch type {
+            case .struct(let m): target = accessorOffset(of: m.descriptor, in: machO); isEnum = false
+            case .enum(let m): target = accessorOffset(of: m.descriptor, in: machO); isEnum = true
+            case .class(let m): target = accessorOffset(of: m.descriptor, in: machO); isEnum = false
+            }
+            guard let target, let address = machO.imageAddress(ofOffset: target) else { continue }
+            if isEnum { enums.insert(address) } else { others.insert(address) }
+        }
+        return enums.subtracting(others)
+    }
+
+    /// `enumAccessorAddresses`, read once on the first query: only a call
+    /// through an enum-only value-witness slot asks. Lock-guarded, as
+    /// functions are analysed across the cores.
+    final class EnumAccessorIndex: @unchecked Sendable {
+        private let lock = NSLock()
+        private var addresses: Set<UInt64>?
+
+        func contains(_ address: UInt64, in machO: MachOFile) -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            let built = addresses ?? MetadataSymbolizer.enumAccessorAddresses(in: machO)
+            addresses = built
+            return built.contains(address)
+        }
+    }
+
+    /// The key-argument count (`GenericContextDescriptorHeader.
+    /// NumKeyArguments`) of each generic type whose descriptor points at a
+    /// metadata accessor in this image, by the accessor's address. Its
+    /// accessor takes the request, then the key arguments as one flat
+    /// list (a pack's length and pointer, a value parameter's value and
+    /// a conformance's table each count): up to three directly, past
+    /// three one pointer to them all (IRGen,
+    /// `NumDirectGenericTypeMetadataAccessFunctionArgs`). A non-generic
+    /// type is absent, and so is an address two descriptors claim with
+    /// different counts.
+    static func accessorKeyCounts(in machO: MachOFile) -> [UInt64: Int] {
+        var claims: [(address: UInt64, keys: Int)] = []
+        for type in UnrecordedTypes.all(in: machO) {
+            let target: Int?
+            let generic: TypeGenericContext?
+            switch type {
+            case .struct(let m): target = accessorOffset(of: m.descriptor, in: machO); generic = m.genericContext
+            case .enum(let m): target = accessorOffset(of: m.descriptor, in: machO); generic = m.genericContext
+            case .class(let m): target = accessorOffset(of: m.descriptor, in: machO); generic = m.genericContext
+            }
+            guard let target, let address = machO.imageAddress(ofOffset: target) else { continue }
+            claims.append((address, generic.map { Int($0.header.layout.numKeyArguments) } ?? 0))
+        }
+        return accessorKeyCounts(claims: claims)
+    }
+
+    /// Each accessor address's key count from its descriptors' claims. A
+    /// count of zero (a non-generic type) gives no layout, and an address
+    /// claimed with two counts is declined: either could be its callers'.
+    static func accessorKeyCounts(claims: [(address: UInt64, keys: Int)]) -> [UInt64: Int] {
+        var counts: [UInt64: Int] = [:]
+        var conflicted: Set<UInt64> = []
+        for (address, keys) in claims {
+            if let seen = counts[address], seen != keys { conflicted.insert(address) }
+            counts[address] = keys
+        }
+        for address in conflicted { counts[address] = nil }
+        return counts.filter { $0.value > 0 }
+    }
+
+    /// `accessorKeyCounts`, read once on the first query. Lock-guarded, as
+    /// functions are analysed across the cores.
+    final class AccessorKeyCountIndex: @unchecked Sendable {
+        private let lock = NSLock()
+        private var counts: [UInt64: Int]?
+
+        func keyCount(at address: UInt64, in machO: MachOFile) -> Int? {
+            lock.lock()
+            defer { lock.unlock() }
+            let built = counts ?? MetadataSymbolizer.accessorKeyCounts(in: machO)
+            counts = built
+            return built[address]
+        }
+    }
+
     // MARK: - Value witnesses
 
     /// The value witness table's functions in order
@@ -341,7 +434,7 @@ struct MetadataSymbolizer: Sendable {
         for type in UnrecordedTypes.all(in: machO) {
             guard case .class(let model) = type,
                   let name = contextName(of: model, type: type, in: machO),
-                  let owner = try? model.descriptor.name(in: machO)
+                  let owner = try? model.descriptor.name(in: machO.context)
             else { continue }
             classes.append((name, owner, model))
         }
@@ -361,11 +454,12 @@ struct MetadataSymbolizer: Sendable {
             for method in model.methodDescriptors {
                 let relative = Int(method.layout.implementation.relativeOffset)
                 // A null relative pointer is a resilient / externally-defined slot.
-                guard relative != 0 else { continue }
+                // A kind the flags do not spell is not named.
+                guard relative != 0, let kind = method.layout.flags.kind else { continue }
                 guard let address = machO.relativeAddress(fromOffset: method.offset + implementationDelta, displacement: relative)
                 else { continue }
                 record(address, isData: method.layout.flags.isData,
-                       Self.label(typeName, methodKindLabel(method.layout.flags.kind),
+                       Self.label(typeName, methodKindLabel(kind),
                                   isInstance: method.layout.flags.isInstance))
             }
             for override in model.methodOverrideDescriptors {
@@ -377,9 +471,10 @@ struct MetadataSymbolizer: Sendable {
                 // labelled only as the override it is. Its flags, which say
                 // whether the field is code, are then unknown too: the field
                 // is named only when it already lies in code.
-                if case .element(let base)? = try? override.methodDescriptor(in: machO.context) {
+                if case .element(let base)? = try? override.methodDescriptor(in: machO.context),
+                   let baseKind = base.layout.flags.kind {
                     record(address, isData: base.layout.flags.isData,
-                           Self.label(typeName, methodKindLabel(base.layout.flags.kind),
+                           Self.label(typeName, methodKindLabel(baseKind),
                                       isInstance: base.layout.flags.isInstance))
                 } else {
                     record(address, isData: false, "\(typeName).override")
@@ -415,7 +510,7 @@ struct MetadataSymbolizer: Sendable {
             }
         }
         guard contexts.isEmpty else { return nil }
-        return FieldMapBuilder.qualifiedName(of: type, in: machO) ?? (try? model.descriptor.name(in: machO))
+        return FieldMapBuilder.qualifiedName(of: type, in: machO) ?? (try? model.descriptor.name(in: machO.context))
     }
 
     /// `T.kind`, or `static T.kind` for a class or static member, as
@@ -423,13 +518,18 @@ struct MetadataSymbolizer: Sendable {
     /// instance getter for `static pluginExtension`. An initializer is never
     /// spelled static.
     static func label(_ owner: String, _ kind: String, isInstance: Bool) -> String {
-        isInstance || kind == "init" ? "\(owner).\(kind)" : "static \(owner).\(kind)"
+        isInstance || kind == "__allocating_init" ? "\(owner).\(kind)" : "static \(owner).\(kind)"
     }
 
+    /// A class vtable's init slot holds the allocating entry point
+    /// (`SILDeclRef::Kind::Allocator`), which swift-demangle spells
+    /// `T.__allocating_init(…)`. The plain `T.init(…)` is a different
+    /// function at another address: libAccessTwin 0x8bc is
+    /// `Meter.__allocating_init()`, and `Meter.init()` is 0x8e0.
     private func methodKindLabel(_ kind: MethodDescriptorKind) -> String {
         switch kind {
         case .method: return "method"
-        case .`init`: return "init"
+        case .`init`: return "__allocating_init"
         case .getter: return "getter"
         case .setter: return "setter"
         case .readCoroutine: return "read"
@@ -450,13 +550,14 @@ struct MetadataSymbolizer: Sendable {
         for conformance in conformances {
             guard let protocolDescriptor = conformance.protocol?.resolved,
                   let pattern = conformance.witnessTablePattern,
-                  let proto = try? MachOSwiftSection.Protocol(descriptor: protocolDescriptor, in: machO)
+                  let proto = try? MachOSwiftSection.Protocol(descriptor: protocolDescriptor, in: machO.context)
             else { continue }
             let protocolName = proto.name
             let typeName = conformingTypeName(conformance, in: machO)
             let label = typeName.map { "\($0): \(protocolName)" } ?? protocolName
             for (index, requirement) in proto.requirements.enumerated() {
-                guard let kind = functionKindLabel(requirement.layout.flags.kind) else { continue }
+                guard let requirementKind = requirement.layout.flags.kind,
+                      let kind = functionKindLabel(requirementKind) else { continue }
                 slots.append((pattern.offset + pointerSize * (index + 1),
                               Self.label(label, kind, isInstance: requirement.layout.flags.isInstance), typeName ?? label,
                               Self.isData(requirement.layout.flags)))
@@ -527,7 +628,7 @@ struct MetadataSymbolizer: Sendable {
         _ conformance: ProtocolConformance,
         in machO: MachOFile
     ) -> String? {
-        guard let resolved = try? conformance.descriptor.resolvedTypeReference(in: machO) else {
+        guard let resolved = try? conformance.descriptor.resolvedTypeReference(in: machO.context) else {
             return nil
         }
         switch resolved {
@@ -543,9 +644,9 @@ struct MetadataSymbolizer: Sendable {
     private func typeName(of wrapper: ContextDescriptorWrapper, in machO: MachOFile) -> String? {
         guard case .type(let typeWrapper) = wrapper else { return nil }
         switch typeWrapper {
-        case .enum(let descriptor): return try? descriptor.name(in: machO)
-        case .struct(let descriptor): return try? descriptor.name(in: machO)
-        case .class(let descriptor): return try? descriptor.name(in: machO)
+        case .enum(let descriptor): return try? descriptor.name(in: machO.context)
+        case .struct(let descriptor): return try? descriptor.name(in: machO.context)
+        case .class(let descriptor): return try? descriptor.name(in: machO.context)
         }
     }
 

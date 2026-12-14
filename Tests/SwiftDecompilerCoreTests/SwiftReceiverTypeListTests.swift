@@ -63,8 +63,11 @@ func receiverExtractionKeepsFormalTypesAlignedAcrossAllAPIsIfPresent(level: Stri
             let site = try #require(sites.first)
             let argument = name == "gpFloatCaller" ? "3.5" : name == "gpBoolCaller" ? "true" : "((arg0 << 56) >>ˢ 56)"
             let receiver: String
-            if level == "Onone" { receiver = name == "gp2Caller" ? "(?, ?)" : "?" }
-            else if name == "gp2Caller" { receiver = "(arg1, arg2)" }
+            // -Onone builds the receiver by a call to its initializer. A
+            // one-field struct's result is one register (sprint L07-a), and
+            // the initializer leaves it as it found it: the formal, as
+            // optimized. A two-field one is still unknown.
+            if name == "gp2Caller" { receiver = level == "Onone" ? "(?, ?)" : "(arg1, arg2)" }
             else { receiver = name == "gpFloatCaller" || name == "gpBoolCaller" ? "arg0" : "arg1" }
             let context = Comment(rawValue: image.path + " API \(stage)\n" + function.renderStructured())
             #expect(site.callArguments == [argument], context)

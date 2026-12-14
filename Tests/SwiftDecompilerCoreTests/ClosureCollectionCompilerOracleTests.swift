@@ -96,6 +96,8 @@ private func oracleAgrees(_ lowering: SwiftLowering, _ words: ArraySlice<OracleW
     case .zeroSized: words.isEmpty
     case .oneInteger: words.elementsEqual([.integer])
     case .oneFloat: words.elementsEqual([.float])
+    // The IR oracle reads scalar words; no fixture type is a vector.
+    case .oneVector: false
     case .direct: words.count >= 2
     case .unknown: false
     }

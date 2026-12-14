@@ -77,10 +77,10 @@ import Testing
     /// `f`, `d`, `D<n>` or `F<n>` for a struct of `n` doubles or floats
     /// passed in `n` v registers (an HFA such as CGRect, `D4`), or `s` for
     /// any other struct or a type that could not be classified), with `...`
-    /// for a variadic one. A parameter narrower than a register carries its
-    /// width and signedness instead of `i`: `w` int, `u` unsigned, `h` short,
-    /// `H` unsigned short, `b` char (signed on arm64), `B` unsigned char,
-    /// `z` bool.
+    /// for a variadic one. A parameter or result narrower than a register
+    /// carries its width and signedness instead of `i`: `w` int, `u`
+    /// unsigned, `h` short, `H` unsigned short, `b` char (signed on arm64),
+    /// `B` unsigned char, `z` bool.
     enum SDKCPrototypes {
         /// The declaration of `name`, by binary search over `data`'s lines,
         /// which are sorted bytewise by name. A dictionary of every entry,
@@ -455,7 +455,12 @@ private enum CPrototypeDump {
             // parenthesis opens the declarator of a function pointer it
             // returns, not its parameters.
             let declarator = decl.type[decl.type.index(after: open)...].first
-            let result = declarator == "*" || declarator == "^" ? "i" : bank(String(decl.type[..<open])) ?? "x"
+            // A narrow integer result carries its declared width as a
+            // parameter does: the callee leaves the rest of x0 undefined.
+            let resultType = String(decl.type[..<open])
+            let resultBank = bank(resultType)
+            let result = declarator == "*" || declarator == "^" ? "i"
+                : resultBank == "i" ? narrowInteger(resultType) ?? "i" : resultBank ?? "x"
             let variadic = decl.type.contains("...")
             let prototype = "\(result) \(parameters)\(variadic ? "..." : "")"
             if let earlier = prototypes[decl.name], earlier != prototype { conflicting.insert(decl.name) }

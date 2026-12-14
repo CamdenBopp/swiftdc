@@ -77,8 +77,12 @@ private func inlinedPlan(_ outcome: OutlinedFragment.Outcome) -> OutlinedFragmen
     #expect(declineReason(try plan(try fragment([0xF900_0280, 0xAA01_03E0, 0xD65F_03C0]), call: true)) == "memory")
     // An epilogue that sets the result: `mov x0, x1; ret` by `b`.
     #expect(declineReason(try plan(try fragment([0xAA01_03E0, 0xD65F_03C0]), call: false)) == "result-register")
-    // x21, Swift's error register: `mov x21, #0; b …`.
-    #expect(declineReason(try plan(try fragment([0xD280_0015, 0x1400_0100]), call: true)) == "error-or-context-register")
+    // x21, Swift's error register, given a value: `mov x21, x0; b …`.
+    // Arming it (`mov x21, #0; b …`) is carried: the tracer runs it.
+    #expect(declineReason(try plan(try fragment([0xAA00_03F5, 0x1400_0100]), call: true)) == "error-or-context-register")
+    #expect(inlinedPlan(try plan(try fragment([0xD280_0015, 0x1400_0100]), call: true)) != nil)
+    // x22, the async context: `mov x22, #0; b …`.
+    #expect(declineReason(try plan(try fragment([0xD280_0016, 0x1400_0100]), call: true)) == "error-or-context-register")
     // A callee-saved register written ahead of a value: `mov x29, sp; mov x1, x0; ret`.
     #expect(declineReason(try plan(try fragment([0x9100_03FD, 0xAA00_03E1, 0xD65F_03C0]), call: true)) == "callee-saved")
     // sp moved for a caller that goes on: `add sp, sp, #0x30; ret`, `add sp, sp, #16; b …`.

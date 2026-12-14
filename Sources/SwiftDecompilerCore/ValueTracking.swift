@@ -156,6 +156,19 @@ public enum AbstractUnaryOperator: Equatable, Sendable {
     /// that the rest of its low 64-bit register word is zero in every FPCR
     /// merging mode; it makes no claim about the high 64 bits of Vn.
     case floatResult(bits: Int, upperZero: Bool)
+    /// The one stored scalar a call's nominal result is made of, by its
+    /// field path (`d`, `i.n`): the operand is the call's result, and the
+    /// register holds this field of it, not a scalar the callee returns.
+    case resultField(String)
+    /// The signed 32-bit word at the start of the record the operand
+    /// points to (`ldrsw x8, [x12]` where x12 is a vtable slot's value):
+    /// a relative pointer, meaningful only added back to the operand.
+    case relativeWord
+    /// The code a coro function pointer record names: the operand, a
+    /// vtable slot's value, plus its own first word (`ldrsw x8, [x12];
+    /// add x8, x8, x12`). A callee-allocated coroutine's slot holds the
+    /// record, not code.
+    case descriptorCode
 }
 
 /// A small abstract-value lattice for CFG-aware data-flow. Alongside constants
@@ -173,6 +186,30 @@ public indirect enum AbstractValue: Equatable, Sendable {
     /// address, for a callee whose signature returns a `Swift.String`: with
     /// `.callResult` of the same call in x0, the whole String.
     case callResultHigh(UInt64)
+    /// What the untyped-throwing call at this instruction address left in
+    /// x21 (swifterror): that call's error, or nil when it returned. Nothing
+    /// is known of the error itself.
+    case callError(UInt64)
+    /// What the typed-throwing call at this instruction address left in
+    /// x21: non-zero where it threw, zero where it returned. A flag and
+    /// nothing else: the error itself travels in the result's registers
+    /// or through a buffer, so this names no value and renders as none.
+    /// It exists so two selects on the same flag can be read as one
+    /// outcome (`forward`: `csel x21, …; csinc x0, …` on `cmp x21, #0`).
+    case callThrew(UInt64)
+    /// What the call at this instruction address left in x21, where x21
+    /// was zero before it and the callee is not shown to keep it: non-zero
+    /// where the call threw, zero where it returned. A callee that throws
+    /// nothing hands the zero back, so this holds whatever the callee is.
+    /// Whether a non-zero is the error or a typed call's flag is not
+    /// known, so this names no value and renders as none.
+    case callLeftError(UInt64)
+    /// The error register with no one call's error in it: zero, or
+    /// non-zero where a call before this point threw. x21 holds it on
+    /// entry to a function whose signature throws, where the caller armed
+    /// it, and a register holds it where paths meet with different error
+    /// register values. It names no call and no value, and renders as none.
+    case armedErrorRegister
     /// A named source-level method argument. Objective-C's explicit arguments
     /// begin in x2 (after `self` and `_cmd`), so metadata can seed these without
     /// guessing and keep `arg0` alive through register moves and stack spills.
@@ -231,6 +268,11 @@ public indirect enum AbstractValue: Equatable, Sendable {
     /// is the field's address; this lets an ivar/object value flow into a later
     /// message-send argument as `self->_name`.
     case selfFieldValue(offset: Int)
+    /// An entry field of a register-passed value `self`, saved across a call.
+    /// It is the incoming scalar, not necessarily the current field of a
+    /// consuming method: `self.a = x` can change what `self.a` means later.
+    /// Renderers bind this value at entry before using it after the call.
+    case entrySelfFieldValue(offset: Int)
     /// The function pointer at a byte offset into `self`'s class metadata vtable —
     /// the target of a `ldr x8,[x20]; ldr x8,[x8,#off]; blr x8` dispatch. Named
     /// against `self`'s type via `VTableIndex` at enrichment time.
@@ -291,6 +333,22 @@ public indirect enum AbstractValue: Equatable, Sendable {
     /// use x8 as data. It matters only once read; a body that writes x8 first
     /// simply overwrites the seed.
     case indirectResultPointer
+    /// The buffer a typed-throwing function's caller passes for the error,
+    /// where the error does not travel in the result's registers: beside
+    /// an indirect result it is a pointer after the formals, and a throw
+    /// stores the error through it (swift/lib/IRGen/GenCall.cpp, the
+    /// `addOpaquePointerParameter` after the error result). Unknown as a
+    /// value; a store through it is the error thrown.
+    case typedErrorBuffer
+    /// The incoming destination for one tuple result element. It arrives
+    /// ahead of the formals, either alone beside a direct result or with
+    /// another destination in the following register.
+    case tupleResultBuffer(element: Int)
+    /// The address of a stack buffer whose size is computed at run time:
+    /// what a register holds when sp is moved to it after a
+    /// `___chkstk_darwin` probe (`sub x22, x9, x8; mov sp, x22`). Named by
+    /// the address of that move.
+    case stackBuffer(UInt64)
     /// `x8 + constant`: the address of a byte offset inside the result buffer.
     case indirectResultField(offset: Int)
     /// The eight bytes at `offset` of the value the call at `site` returned
@@ -318,6 +376,17 @@ public indirect enum AbstractValue: Equatable, Sendable {
     /// `ordinal` continues: x0 (or v0) at that funclet's entry, seeded only when
     /// the awaited callee's signature proves a single-register result.
     case awaitResult(Int)
+    /// x20 at the entry of the await-return funclet numbered `ordinal`,
+    /// where the awaited callee's signature throws an untyped error: that
+    /// error, or nil where the callee returned. An async function hands its
+    /// error back in x20.
+    case awaitError(Int)
+    /// x20 at the entry of the await-return funclet numbered `ordinal`,
+    /// where the awaited callee's signature throws a typed error: a flag,
+    /// nonzero where the callee threw. On that path x0 is the error's
+    /// payload, or undefined where the error went through a buffer, and
+    /// never the result (`AbstractValue.awaitResult`).
+    case awaitThrew(Int)
 }
 
 /// What is known about how a callee delivers its result, keyed by call site.
@@ -343,6 +412,13 @@ public struct IndirectResultExit: Equatable, Sendable {
     /// Set when the whole buffer was filled by the call at this site (the caller
     /// forwarded its own x8 to a callee proven to write through it).
     public var whole: UInt64? = nil
+    /// Set when the whole buffer was initialized by the `initializeWithCopy`
+    /// value witness called at this site, with the incoming result pointer
+    /// as its destination and nothing known in the buffer before. It says
+    /// the storage is initialized, never what value it holds: the source
+    /// can change after the copy. The witness's type is the consumer's to
+    /// compare with the declared result.
+    public var copyInitialized: UInt64? = nil
     /// Byte offset → the store reaching the exit. Partial on purpose: a field
     /// stored on only one path is absent, and the consumer must decline.
     public var stores: [Int: Store] = [:]
@@ -359,7 +435,11 @@ public enum MethodEntryConvention: Sendable, Equatable {
     /// (register key → source argument index — integers in x0…, floats in v0…).
     /// The map is empty when any parameter isn't provably single-register (they
     /// are left unseeded rather than mislabeled).
-    case swiftInstance(scalarArguments: [String: Int], existentialTables: [String: Int] = [:])
+    /// `genericMetadata` names a register holding type metadata the method
+    /// receives after its formals (register key -> name): `Self` for the
+    /// metadata of a generic struct whose `self` arrives by address.
+    case swiftInstance(scalarArguments: [String: Int], existentialTables: [String: Int] = [:],
+                       genericMetadata: [String: String] = [:], genericWitnessTables: [String: Int] = [:])
     /// Objective-C class or instance method: `self` is x0, `_cmd` is x1, and
     /// explicit selector arguments begin in x2.
     case objectiveC(argumentCount: Int, scalarArguments: [String: Int]? = nil)
@@ -399,6 +479,18 @@ public enum MethodEntryConvention: Sendable, Equatable {
     }
 }
 
+/// The five header words of a stack block literal (Block_private.h:
+/// isa, flags and reserved, invoke, descriptor) as the frame holds them
+/// just before a call receives the block's address.
+struct StackBlockHeader: Equatable, Sendable {
+    let isa: AbstractValue
+    let flagsWord: AbstractValue
+    let flags: AbstractValue
+    let reserved: AbstractValue
+    let invoke: AbstractValue
+    let descriptor: AbstractValue
+}
+
 /// The values reaching one call, snapshotted just before it executes.
 public struct CallSite: Equatable, Sendable {
     /// x0–x7, trailing unknowns trimmed.
@@ -417,6 +509,11 @@ public struct CallSite: Equatable, Sendable {
     /// merges their stores into one: a slot is one argument only where its
     /// store matches it.
     public var stackArgumentWidths: [Int] = []
+    /// The stores that begin inside one of those slots and not at its
+    /// start, by byte offset from sp, each with the bytes it wrote: a
+    /// UInt16 at sp + 2 behind a UInt8 at sp. Only within the slots
+    /// `stackArguments` holds.
+    public var packedStackArguments: [Int: PackedStackArgument] = [:]
     /// x20 — `self` under the Swift calling convention. Meaningless for a
     /// non-Swift callee, where x20 is just another callee-saved register, so
     /// only render it once the callee is known to be Swift.
@@ -434,9 +531,21 @@ public struct CallSite: Equatable, Sendable {
     /// A provider-bound super send from an initializer, with a resolved
     /// init-family selector and the current receiver in the objc_super pair.
     var isObjCSuperInitCandidate = false
+    /// The immediate superclass named by a bound Super2 send's proven
+    /// objc_super header. Nil if the header or its class reference is unknown.
+    var objcSuperReceiverClass: String?
+    /// A bound Super2 send whose objc_super pair is proven `super`: self,
+    /// and the method's own class (its metaclass in a class method) loaded
+    /// from `__objc_superrefs`. Any other pair is no `super` send: a legacy
+    /// objc_msgSendSuper searches from the pair's class itself, and the
+    /// receiver or class can be anything (sprint #128).
+    var provesObjCSuperSend = false
     var savesOriginalObjCSelf = false
     /// The caller also uses the result as its replacement receiver.
     var adoptsObjCSuperResult = false
+    /// Complete frame words at a block address passed to this call. A later
+    /// call cannot reuse this witness after an intervening write or escape.
+    var stackBlockHeaders: [Int64: StackBlockHeader] = [:]
 
     /// Whether nothing at all was inferred (so there's nothing worth showing).
     public var isEmpty: Bool {
@@ -455,6 +564,22 @@ public struct CallSite: Equatable, Sendable {
 /// `displacement + index * bytes`. A register index makes the address
 /// unknown, recorded as `indexed`. The register names are the instruction's,
 /// for a value the tracer did not prove.
+/// One store into the outgoing stack area: what it wrote, and how many
+/// bytes.
+public struct PackedStackArgument: Sendable, Equatable {
+    public var value: AbstractValue
+    public var bytes: Int
+}
+
+/// One access to a constant address: a load from it, a store to it, or
+/// its formation as a value (`adrp` then `add`). A page base alone
+/// (`adrp`) forms no address: the access that follows names it.
+public struct DataReference: Sendable, Equatable {
+    public enum Kind: String, Sendable { case read, write, address }
+    public let address: UInt64
+    public let kind: Kind
+}
+
 public struct MemoryWrite: Sendable, Equatable {
     /// What the tracer proved the address is: `frame` (sp, or a register it
     /// followed from sp), `context` (an async context), `array` (an array
@@ -543,6 +668,11 @@ public struct FunctionAnalysis: Sendable {
     var objcOriginalSelfFrame = [FrameMemoryExtent]()
     var objcOriginalSelfMayBeAnywhereInFrame = false
     var objcFrameReadEffects: [UInt64: FrameMemoryEffect] = [:]
+    /// The whole-word loads of one frame slot that delivered a call's
+    /// result: every store reaching the slot wrote that result, and nothing
+    /// that could rewrite the slot ran in between. Which call is not kept:
+    /// the reader asks only whether the load could have read the receiver.
+    var objcFrameLoadsOfCallResult: Set<UInt64> = []
     var objcFrameAddressMayHaveEscaped = false
     var objcPrivateFrameAddressSpilled = false
     var objcCallMayReadIncomingStack = false
@@ -571,6 +701,12 @@ public struct FunctionAnalysis: Sendable {
     /// linear/accumulator recurrences
     /// (see `resolveLoopInductions`).
     public var loopUpdates: [UInt64: [String]] = [:]
+    /// For the branch that closes a straight-line loop: what each register
+    /// the loop carries becomes on every lap, in terms of the registers'
+    /// values when the lap began (`x0 = (x0 + mem64[x8])`), in an order
+    /// that reads each register before it is assigned
+    /// (`ValueTracer.loopRegisterUpdates`).
+    public var loopRegisterUpdates: [UInt64: [String]] = [:]
     /// Entry bindings keyed by the header branch. Render immediately before
     /// entering its structured loop, including each nested-loop invocation.
     public var loopInitializations: [UInt64: [LoopInitialization]] = [:]
@@ -582,8 +718,16 @@ public struct FunctionAnalysis: Sendable {
     /// pass uses Objective-C return types and resolved tail helpers to decide
     /// which of these are honest source-level returns.
     public var exitValues: [UInt64: AbstractValue] = [:]
+    /// Per whole-word load from a slot of this frame: the slot's frame
+    /// offset. The load is a fact, whatever wrote the slot (a callee given
+    /// its address) and whether or not its content is known.
+    public var frameWordReads: [UInt64: Int64] = [:]
     /// x21 at each `ret`: in a throwing Swift function, the error it returns.
     public var exitErrorValues: [UInt64: AbstractValue] = [:]
+    /// The calls whose x21 afterwards is a `.callError` token: the
+    /// function's untyped-throwing calls. With more than one, a renderer
+    /// numbers their errors, since a flat listing does not scope them.
+    public var callErrorSites: Set<UInt64> = []
     /// For a `ret` whose block several paths reach: x21 at the `ret` along each
     /// path, keyed by the last instruction of the predecessor block it comes
     /// from. A throw that falls into the normal epilogue merges with the
@@ -593,6 +737,17 @@ public struct FunctionAnalysis: Sendable {
     /// throwing path's x0 is no result, so the normal paths alone give it.
     public var exitValuesByPredecessor: [UInt64: [UInt64: AbstractValue]] = [:]
     public var exitFloatValuesByPredecessor: [UInt64: [UInt64: AbstractValue]] = [:]
+    /// The result buffer at the same `ret` along each path that wrote it,
+    /// escaped it or poisoned it, keyed the same way. A path that left it
+    /// alone has no entry. A throwing path never initializes the buffer,
+    /// so the normal paths alone say what the success outcome returns.
+    public var exitIndirectResultsByPredecessor: [UInt64: [UInt64: IndirectResultExit]] = [:]
+    /// x20 at a proven async return whose block several paths reach, along
+    /// each path, keyed like `exitErrorValuesByPredecessor`: a rethrow and
+    /// the success return can share one `br` through ResumeParent.
+    public var exitAsyncErrorValuesByPredecessor: [UInt64: [UInt64: AbstractValue]] = [:]
+    /// Every proven async return, whatever x20 held there.
+    public var asyncReturnBranches: Set<UInt64> = []
     /// x20 at each proven async return (a `br` through ResumeParent): an
     /// async throwing function hands its error back in x20, zero for none.
     public var exitAsyncErrorValues: [UInt64: AbstractValue] = [:]
@@ -607,6 +762,14 @@ public struct FunctionAnalysis: Sendable {
     /// stored-property `_modify` that value is `&self.field`, so the enrichment
     /// pass reads this to render the yield.
     public var exitYieldValues: [UInt64: AbstractValue] = [:]
+    /// x2 immediately before a return: the second direct piece of a
+    /// `yield_once` ramp's yield, after x1 (IRGen expands each yield in
+    /// order behind the continuation). Read only for such a ramp.
+    public var exitSecondYieldValues: [UInt64: AbstractValue] = [:]
+    /// Call address → the address x23 holds there, when it is one: the
+    /// allocator a callee-allocated (`yield_once_2`) coroutine's ramp and
+    /// continuation both take. Absent for any other x23.
+    public var coroutineAllocators: [UInt64: UInt64] = [:]
     /// Instruction address → the access it makes into `self`.
     public var selfFieldAccesses: [UInt64: SelfFieldAccess] = [:]
     /// Offset of `self` → the widths of the stores that left their source
@@ -619,6 +782,9 @@ public struct FunctionAnalysis: Sendable {
     public var arrayElements: [UInt64: [Int: AbstractValue]] = [:]
     /// Store address → the write, for stores no other fact describes.
     public var memoryWrites: [UInt64: MemoryWrite] = [:]
+    /// Instruction address → the constant addresses it reads, writes or
+    /// forms (`DataReference`). A pair access has one entry per word.
+    public var dataReferences: [UInt64: [DataReference]] = [:]
     /// `ret` address → the stores through the incoming x8 that reach it. Only
     /// meaningful for a function that reads its incoming x8 (the enrichment pass
     /// checks that separately); for any other function the map is empty.
@@ -722,6 +888,10 @@ public struct ValueTracer: Sendable {
     /// class argument may name (`Disassembler.wholeWordFieldWidths`). Only a
     /// load of exactly a field's width reads that field.
     var argumentObjectFields: [Int: [Int: Int]] = [:]
+    /// Trivial scalar fields of a register-passed value `self` whose incoming
+    /// values may be bound at entry when a later call invalidates the current
+    /// field name. Only a complete local field layout supplies these offsets.
+    var valueSelfSnapshotOffsets: Set<Int> = []
     /// Loader-owned slots bound to `___chkstk_darwin`: a `blr` through one
     /// is the stack probe, which preserves everything but x9 and the flags.
     var stackProbeSlots: Set<UInt64> = []
@@ -741,6 +911,12 @@ public struct ValueTracer: Sendable {
     /// (`CalleeRegisterSummary.readsFramePointer`): a call to one may write
     /// anywhere in this frame, above or below the frame record x29 holds.
     var framePointerUsers: Set<UInt64> = []
+    /// Callees that may write above their entry sp, with how many bytes
+    /// (`CalleeRegisterSummary.callerFrameReach`), or make an address there
+    /// (`frameReachPoints`): a call to one may write this frame's
+    /// `[sp, sp + bytes)`, and the slot at each `sp + point` escapes, with
+    /// no address of either passed.
+    var callerFrameReach: [UInt64: (bytes: Int64, points: [Int64])] = [:]
 
     /// Call targets that are functions of this image. The known C arity a
     /// callee's name gives is evidence only for the library function of
@@ -756,9 +932,55 @@ public struct ValueTracer: Sendable {
     /// Objective-C receiver's declared signature. A selector name alone is
     /// never proof of its return convention.
     var voidCallSites = Set<UInt64>()
+    /// The calls proven to reach a class's destroying destructor, which
+    /// returns its receiver. Nil where no image says (a bare tracer): the
+    /// printed name then decides.
+    var classDeinitCallSites: Set<UInt64>?
     var callReturnsVoid: (@Sendable (_ callee: String, CallSite) -> Bool)?
+    /// Whether the call's result is a struct of two 64-bit integers, its
+    /// first word in x0 and its second in x1.
+    var callReturnsTwoIntegerWords: (@Sendable (_ callee: String, CallSite) -> Bool)?
+    /// Whether the call's result is a struct of two doubles, its first
+    /// member in d0 and its second in d1.
+    var callReturnsTwoDoubles: (@Sendable (_ callee: String, CallSite) -> Bool)?
+    /// The names a two-word result's members get. An Objective-C method's
+    /// type encoding gives their types and order, never their names, and
+    /// the method's printed signature calls them `x0` and `x1`:
+    /// `- (struct { long long x0; long long x1; })pair`.
+    static let resultWordNames = ["x0", "x1"]
     /// Checks the selector and search-class provenance of an objc_super pair.
     var provesObjCSuperInitializer: (@Sendable (_ selectorSlot: UInt64, _ searchClass: AbstractValue) -> Bool)?
+    var provenObjCSuperReceiverClass: (@Sendable (_ searchClass: AbstractValue) -> String?)?
+    /// Whether a Super2 pair's class is the method's own class (or
+    /// metaclass) loaded from one of its `__objc_superrefs` slots.
+    var provesObjCSuperSearchClass: (@Sendable (_ searchClass: AbstractValue) -> Bool)?
+
+    /// A generic witness table, or a table reached from one through at
+    /// most three base-protocol words (`.loadedFrom(table, word)`).
+    static func isGenericWitnessTablePath(_ value: AbstractValue, depth: Int = 0) -> Bool {
+        switch value {
+        case .genericWitnessTable: return true
+        case .loadedFrom(let inner, let word):
+            return depth < 3 && word >= 8 && word % 8 == 0 && isGenericWitnessTablePath(inner, depth: depth + 1)
+        default: return false
+        }
+    }
+
+    static func objcSuperHeaderOffset(
+        bound: Bool, callee: String?, address: AbstractValue
+    ) -> Int64? {
+        guard bound, callee == "objc_msgSendSuper2",
+              case .frame(let offset) = address, offset <= Int64.max - 8 else { return nil }
+        return offset
+    }
+
+    static func objcSuperHeaderClass(
+        receiver: AbstractValue, searchClass: AbstractValue,
+        resolve: (AbstractValue) -> String?
+    ) -> String? {
+        guard receiver == .selfPointer else { return nil }
+        return resolve(searchClass)
+    }
     var objcInitializerSelectors: [UInt64: String] = [:]
     var objcProvenNullaryStubSites: Set<UInt64> = []
     var objcSuperResultAdoptions: Set<UInt64> = []
@@ -766,16 +988,34 @@ public struct ValueTracer: Sendable {
     /// Where a Swift callee's printed result type puts the whole result.
     enum CallResultBank: Sendable, Equatable {
         case integer, floating, scalarFloating(bits: Int), notOneRegister, unknown
+        /// A struct whose whole value is one 8-byte integer field, down a
+        /// path of such wrappers: x0 is that field of the result.
+        case integerField(path: String)
+        /// The same for one floating-point field of `bits`, in v0.
+        case floatingField(path: String, bits: Int)
 
         var isFloating: Bool {
             switch self {
-            case .floating, .scalarFloating: true
+            case .floating, .scalarFloating, .floatingField: true
             default: false
+            }
+        }
+
+        /// What x0 holds after the call at `site`.
+        func integerValue(at site: UInt64) -> AbstractValue {
+            switch self {
+            case .floating, .scalarFloating, .floatingField: .unknown
+            case .integerField(let path): .unary(.resultField(path), .callResult(site))
+            case .integer, .notOneRegister, .unknown: .callResult(site)
             }
         }
 
         func floatingValue(at site: UInt64) -> AbstractValue? {
             switch self {
+            case .floatingField(let path, let bits):
+                guard [16, 32, 64].contains(bits) else { return .unknown }
+                return .unary(.floatResult(bits: bits, upperZero: bits == 64),
+                              .unary(.resultField(path), .callResult(site)))
             case .scalarFloating(let bits):
                 guard [16, 32, 64].contains(bits) else { return .unknown }
                 // The ABI promises the scalar, not zeroes in unused upper bits.
@@ -789,6 +1029,46 @@ public struct ValueTracer: Sendable {
     /// alone, or neither one register (a struct's words, a payload enum, a
     /// generic value). `.unknown` claims nothing.
     var callResultBank: (@Sendable (_ callee: String) -> CallResultBank)?
+    /// The name `.genericMetadata` carries for the metadata of a method's
+    /// own generic `Self`.
+    static let selfMetadataName = "Self"
+    /// The words of an opaque existential container that hold witness
+    /// tables: +0x20 for one protocol, then one more per protocol of a
+    /// composition, up to eight.
+    static let existentialTableWords = 0x20 ..< 0x60
+    /// Self's type parameters by the byte offset of each one's metadata in
+    /// Self's metadata (`VTableIndex.valueGenericParameters`), for a load
+    /// through a seeded `Self`.
+    var selfMetadataArguments: [Int: String] = [:]
+    /// The general register an entry receives its typed-error buffer in
+    /// (`AbstractValue.typedErrorBuffer`), where that is proven.
+    var typedErrorBufferRegister: Int?
+
+    /// Call sites whose callee is `swift_task_alloc`, for a pass that traces
+    /// a funclet before its calls are named.
+    var taskAllocationSites: Set<UInt64> = []
+
+    /// The size of the function's own async context, from its async
+    /// function pointer record: a write inside it cannot reach another
+    /// allocation, the child context included.
+    var ownContextSize: Int?
+
+    /// Whether x21 on entry is the caller's armed error register: the
+    /// function's own signature throws.
+    var entryArmsErrorRegister = false
+
+    private func seedingTypedErrorBuffer(_ state: State) -> State {
+        var state = state
+        if entryArmsErrorRegister { state[.x(21)] = .armedErrorRegister }
+        if let register = typedErrorBufferRegister { state[.x(register)] = .typedErrorBuffer }
+        for (register, element) in tupleResultBufferElements.enumerated() {
+            state[.x(register)] = .tupleResultBuffer(element: element)
+        }
+        return state
+    }
+    /// The tuple element for each proven leading destination register,
+    /// starting at x0. The element index need not equal the register index.
+    var tupleResultBufferElements: [Int] = []
 
     public init(calleeConventions: [UInt64: CalleeResultConvention] = [:], asyncContextSlots: [Int: AbstractValue] = [:],
                 entryHasResultBuffer: Bool = true) {
@@ -1105,19 +1385,41 @@ public struct ValueTracer: Sendable {
         let writesNoFields: Bool
         /// The registers that may hand the callee a pointer: the parameters of
         /// a runtime entry point with a fixed C arity, anything else's x0–x8
-        /// and x20.
+        /// and x20, and x22 for a callee whose own signature is `async`
+        /// (`takesAsyncContext`).
         let passedRegisters: [Location]
+        /// The callee's printed signature carries the `async` effect, so it
+        /// takes its context in x22 (`swiftasync`). The storage x22 points at
+        /// is the callee's to write, whether it is an allocated context or
+        /// the caller's frame. An `async` inside a parameter or result type
+        /// is not the callee's effect, and a callee with no signature has no
+        /// such role: for both x22 stays callee-saved state.
+        let takesAsyncContext: Bool
         let passesNoStackArguments: Bool
         /// The demangled name carries ` throws`.
         let throwsByName: Bool
+        /// The signature prints a thrown type (`throws(E)`): a concrete or
+        /// generic error, which comes back in x0 or through a buffer, with
+        /// x21 only the flag. Plain `throws` returns the error in x21.
+        let throwsTypedError: Bool
+        /// The callee's own signature is plain `throws` (or throws an
+        /// existential error) and it is not async: its error, if any, is
+        /// the box it leaves in x21.
+        let throwsUntypedError: Bool
         let provablyDoesNotThrow: Bool
         /// A runtime call that returns its x0 argument (`objc_retain`).
         let returnsArgument: Bool
+        /// A destroying `deinit`: it returns the object it took in x20.
+        let returnsReceiver: Bool
         /// `objc_retain_xN`: the register it retains and returns.
         let retainedRegister: Int?
         let allocatesArray: Bool
         /// A Swift signature returning `()`, or a setter.
         let returnsVoidByName: Bool
+        /// A Swift signature whose result is `Never`: the callee has no
+        /// success value. The result, not the thrown type: `throws(Never)
+        /// -> Int` returns an Int.
+        let returnsNeverByName: Bool
         let hasTupleResult: Bool
         /// A Swift signature returning a String (or `String?`), whose second
         /// word comes back in x1.
@@ -1145,12 +1447,21 @@ public struct ValueTracer: Sendable {
             self.namedABIContract = namedABI
             readsOnly = bodyProjectsBoxedExistential
             let knownArity = applies ? DisassembledFunction.knownCArity(of: callee, namedABIContract: namedABI) : nil
+            let asyncSignature = callee.contains(" async")
+                && DisassembledFunction.splitSignature(callee)?.isAsync == true
+            takesAsyncContext = asyncSignature
+            var unboundedInputs: [Location] = [.x(0), .x(1), .x(2), .x(3), .x(4), .x(5), .x(6), .x(7), .x(8), .x(20)]
+            if asyncSignature { unboundedInputs.append(.x(22)) }
             passedRegisters = knownArity.map { arity in
                 (0..<arity).map { Location.x($0) }
                     + (SwiftIntrinsicSignatures.resultThroughX8.contains(callee) ? [Location.x(8)] : [])
-            } ?? [.x(0), .x(1), .x(2), .x(3), .x(4), .x(5), .x(6), .x(7), .x(8), .x(20)]
+            } ?? unboundedInputs
             passesNoStackArguments = applies && ValueTracer.passesNoStackArguments(callee, namedABIContract: namedABI)
             throwsByName = callee.contains(" throws")
+            throwsTypedError = DisassembledFunction.splitSignature(callee)?.thrownType
+                .map { !Self.existentialErrorTypes.contains($0) } ?? false
+            throwsUntypedError = !throwsTypedError && !asyncSignature
+                && DisassembledFunction.splitSignature(callee)?.isThrowing == true
             provablyDoesNotThrow = bodyPreservesSwiftError || ((!DisassembledFunction.isARCReferenceHelper(callee) || arcIdentityContract)
                 && (ValueTracer.hasNonThrowingLanguageContract(callee)
                     || ((nonThrowingABIContract || arcIdentityContract)
@@ -1158,12 +1469,19 @@ public struct ValueTracer: Sendable {
             let runtimeName = callee.hasPrefix("_") ? String(callee.dropFirst()) : callee
             returnsArgument = applies && arcIdentityContract && DisassembledFunction.returnsItsArgument(callee)
             retainedRegister = applies && arcIdentityContract ? ValueTracer.retainedRegister(runtimeName) : nil
+            returnsReceiver = DisassembledFunction.isDestroyingDeinit(callee)
+            // The name's contract is the library function's. A function
+            // that only shares the name (`swift_endAccess` defined in the
+            // image and writing a field) has none: across a call to one,
+            // `c.n &- old` read `(arg0.n - arg0.n)`.
             writesNoFields = readsOnly || (applies && (retainedRegister != nil
-                || ValueTracer.fieldPreservingRuntimeCalls.contains(runtimeName)))
+                || (namedABI && ValueTracer.fieldPreservingRuntimeCalls.contains(runtimeName))))
             allocatesArray = callee.contains("_allocateUninitializedArray")
             returnsVoidByName = DisassembledFunction.splitSignature(callee)?.result == "()"
                 || DisassembledFunction.swiftAccessorProperty(callee)?.isGetter == false
                 || ValueTracer.voidRuntimeCalls.contains(runtimeName)
+            returnsNeverByName = DisassembledFunction.splitSignature(callee)
+                .map { $0.result == "Swift.Never" || $0.result == "Never" } ?? false
             hasTupleResult = DisassembledFunction.hasTupleResult(callee)
             // A getter prints its type after ` : `, with no arrow:
             // `CustomStringConvertible.description.getter : Swift.String`.
@@ -1173,6 +1491,10 @@ public struct ValueTracer: Sendable {
                 .map { Disassembler.twoWordStringTypes.contains($0) } ?? false
             cResult = applies ? Self.result(of: DisassembledFunction.cPrototype(of: callee, namedABIContract: namedABI)) : nil
         }
+
+        /// Spellings of the untyped error: thrown as one of these, the error
+        /// is the box in x21.
+        static let existentialErrorTypes: Set<String> = ["any Swift.Error", "Swift.Error", "Error", "any Error"]
 
         /// A declaration's result, or nil for one the table could not
         /// classify (`x`), which claims nothing about x0 or v0.
@@ -1272,8 +1594,12 @@ public struct ValueTracer: Sendable {
         var state: State = [.sp: .frame(0)]
         if entryHasResultBuffer { state[.x(8)] = .indirectResultPointer }
         switch entry {
-        case .swiftInstance(let scalarArguments, let existentialTables):
+        case .swiftInstance(let scalarArguments, let existentialTables, let genericMetadata, let genericWitnessTables):
             state[.x(20)] = .selfPointer
+            for (register, name) in genericMetadata { if let location = Location(key: register) { state[location] = .genericMetadata(name) } }
+            for (register, index) in genericWitnessTables {
+                if let location = Location(key: register) { state[location] = .genericWitnessTable(index) }
+            }
             // Parameters occupy x0…/v0… independently of the `self` register
             // (x20), so an instance method's scalar arguments are seeded the same
             // way a free function's are.
@@ -1321,7 +1647,9 @@ public struct ValueTracer: Sendable {
             for (register, argument) in scalarArguments { if let location = Location(key: register) { state[location] = .argument(argument) } }
             for (register, name) in genericMetadata { if let location = Location(key: register) { state[location] = .genericMetadata(name) } }
             for (register, index) in genericWitnessTables {
-                if let location = Location(key: register) { state[location] = .genericWitnessTable(index) }
+                if let location = Location(key: register) ?? Self.incomingStackLocation(key: register) {
+                    state[location] = .genericWitnessTable(index)
+                }
             }
             for (register, argument) in existentialTables {
                 if let location = Location(key: register) { state[location] = .existentialWitnessTable(argument: argument) }
@@ -1442,6 +1770,20 @@ public struct ValueTracer: Sendable {
         // exact frame slot with nothing writing either since: the edge where
         // that register is zero, on which the slot is zero too.
         var zeroEdges: [UInt64: ZeroEdge] = [:]
+        // Per block that calls a typed-throwing function and closes on a
+        // test of x21: the edge the error takes. It depends on the
+        // instructions alone, so it is fixed before the first lap.
+        var errorEdges = Dictionary(blocks.compactMap { block in
+            Self.errorEdge(of: block, facts: facts).map { (block.startAddress, $0) }
+        }, uniquingKeysWith: { first, _ in first })
+        // An await-return funclet of a typed-throwing callee: the edge its
+        // x20 test sends the thrown outcome down, where x0 and its copies
+        // are not the awaited result.
+        if case .asyncFunclet(_, let seeds)? = entry, case .awaitThrew(let ordinal)? = seeds["x20"],
+           let outcome = Self.awaitOutcomeBranch(in: function.instructions),
+           let block = blocks.first(where: { $0.instructions.last?.address == outcome.branch }) {
+            errorEdges[block.startAddress] = ErrorEdge(result: .awaitResult(ordinal), successor: outcome.thrown)
+        }
         var worklist = blocks.map(\.startAddress)
         var queued = Set(worklist)
         var iterations = 0
@@ -1473,9 +1815,9 @@ public struct ValueTracer: Sendable {
             var incoming: [State] = []
             if reached.contains(addr) {
                 incoming = preds.compactMap { pred in
-                    outState[pred].map { Self.refined($0, along: zeroEdges[pred], to: addr) }
+                    outState[pred].map { Self.refined($0, along: zeroEdges[pred], error: errorEdges[pred], to: addr) }
                 }
-                if addr == function.startAddress { incoming.append(Self.initialState(entry: entry, asyncContextSlots: asyncContextSlots, floatWidths: entryFloatWidths, entryHasResultBuffer: entryHasResultBuffer)) }
+                if addr == function.startAddress { incoming.append(seedingTypedErrorBuffer(Self.initialState(entry: entry, asyncContextSlots: asyncContextSlots, floatWidths: entryFloatWidths, entryHasResultBuffer: entryHasResultBuffer))) }
                 // None of its predecessors has run: not reached yet, so its
                 // entry is unconstrained, not empty. Run from nothing, it
                 // gained facts once a predecessor ran, entry states grew
@@ -1540,18 +1882,31 @@ public struct ValueTracer: Sendable {
         resolveAcyclicSelects(
             blocks: blocks, entryAddress: function.startAddress, predecessors: predecessors,
             blockByStart: blockByStart, inState: &inState, outState: outState,
-            entry: entry, facts: facts, zeroEdges: zeroEdges
+            entry: entry, facts: facts, zeroEdges: zeroEdges, errorEdges: errorEdges
         )
         // Loop-carried induction variables: a header slot with a proven constant
         // initial value and a proven `i ± c` recurrence across the back-edge is
         // named `.local(i)`, so the loop's exit comparison reconstructs with a
         // name (`i < n`) instead of raw registers, and its body update `i += c` is
         // recorded. Declines anything unproven.
+        let convergedBeforeNaming = inState
         let loopBindings = resolveLoopInductions(
             blocks: blocks, predecessors: predecessors,
             blockByStart: blockByStart, inState: &inState, outState: outState,
             facts: facts
         )
+        var loopExits: [UInt64: [Int]] = [:]
+        let registerUpdates = loopRegisterUpdates(
+            blocks: blocks, predecessors: predecessors, blockByStart: blockByStart,
+            converged: convergedBeforeNaming, outState: outState, facts: facts,
+            named: Set(loopBindings.updates.keys), exits: &loopExits)
+        // After such a loop, a register it carries is named for itself where
+        // the fixpoint lost it: `return x0` for the sum the lap builds in x0.
+        let namesLoopExitRegisters = !loopExits.isEmpty
+        if namesLoopExitRegisters {
+            seedLoopExitRegisters(loopExits, predecessors: predecessors, blockByStart: blockByStart,
+                                  inState: &inState, facts: facts)
+        }
 
         // Snapshot pass: replay from each block's fixed entry state, recording
         // call arguments and self-field accesses.
@@ -1559,6 +1914,7 @@ public struct ValueTracer: Sendable {
         result.asyncBranchWitnesses = asyncBranchWitnesses
         result.asyncUnboundedMemoryWrites = false
         result.loopUpdates = loopBindings.updates
+        result.loopRegisterUpdates = registerUpdates
         result.loopInitializations = loopBindings.initializations
         result.loopEntryDeclarations = loopBindings.entries
         for block in blocks {
@@ -1581,12 +1937,31 @@ public struct ValueTracer: Sendable {
                    let read = objcFrameReadEffect(detail, in: registers) {
                     result.objcFrameReadEffects[insn.address] = read
                 }
+                // `ldr|ldur xN, […]`: one word into one general register,
+                // the only register the load writes. What it delivered is
+                // read after the transfer, as `overwrittenSelf` is. The
+                // reader asks about loads from the frame only.
+                let wordLoad: Location? = if captureObjCSelf, let detail = insn.detail,
+                   detail.id == AARCH64_INS_LDR || detail.id == AARCH64_INS_LDUR,
+                   let destination = detail.operands.first?.operand.register, destination.widthBits == 64,
+                   case .x = Location(destination) {
+                    Location(destination)
+                } else { nil }
                 if captureObjCSelf, insn.controlFlow == .call {
                     let reads = objcCallReadEffects(facts.call(insn), at: insn.address, in: registers)
                     if reads.originalSelf { result.objcSelfReads.insert(insn.address) }
                     if !reads.frame.isEmpty { result.objcFrameReadEffects[insn.address] = reads.frame }
                     result.objcFrameAddressMayHaveEscaped = result.objcFrameAddressMayHaveEscaped || reads.publishesFrame
                     result.objcCallMayReadIncomingStack = result.objcCallMayReadIncomingStack || reads.stack
+                    // The word a strong store releases, when it is a
+                    // call's result: the replacement, not the receiver.
+                    if let slot = Self.strongStoreSlot(facts.call(insn), in: registers),
+                       case .callResult = Self.stackValue(at: slot, bytes: 8, in: registers) {
+                        result.objcFrameLoadsOfCallResult.insert(insn.address)
+                    }
+                }
+                if insn.controlFlow == .call, case .address(let allocator)? = registers[.x(23)] {
+                    result.coroutineAllocators[insn.address] = allocator
                 }
                 if insn.branchTarget == nil,
                    insn.controlFlow == .call || insn.controlFlow == .branch,
@@ -1602,6 +1977,9 @@ public struct ValueTracer: Sendable {
                    let value = registers[.x(21)], value != .unknown {
                     result.exitErrorValues[insn.address] = value
                 }
+                if insn.controlFlow == .call, Self.leavesCallError(facts.call(insn)) {
+                    result.callErrorSites.insert(insn.address)
+                }
                 // Also at a proven async return (a `br` through the context's
                 // ResumeParent): a Double-returning async function delivers in
                 // v0 there. Not at other branches: a recorded v0 would make the
@@ -1609,6 +1987,7 @@ public struct ValueTracer: Sendable {
                 // before an ordinary tail call is the callee's argument.
                 let isAsyncReturn = insn.controlFlow == .branch
                     && Self.indirectTarget(of: insn, in: registers) == .asyncResumeParent
+                if isAsyncReturn { result.asyncReturnBranches.insert(insn.address) }
                 if isAsyncReturn, let value = registers[.x(20)], value != .unknown {
                     result.exitAsyncErrorValues[insn.address] = value
                 }
@@ -1625,9 +2004,13 @@ public struct ValueTracer: Sendable {
                    let value = registers[.x(1)], value != .unknown {
                     result.exitYieldValues[insn.address] = value
                 }
+                if insn.controlFlow == .return,
+                   let value = registers[.x(2)], value != .unknown {
+                    result.exitSecondYieldValues[insn.address] = value
+                }
                 if insn.controlFlow == .return {
                     let exit = Self.indirectResultExit(registers)
-                    if exit.poisoned || exit.whole != nil || !exit.stores.isEmpty {
+                    if exit.poisoned || exit.whole != nil || exit.copyInitialized != nil || !exit.stores.isEmpty {
                         result.exitIndirectResults[insn.address] = exit
                     }
                 }
@@ -1652,6 +2035,10 @@ public struct ValueTracer: Sendable {
                         let producers = unresolvedBranchCallResults(insn, in: registers)
                         if !producers.isEmpty { result.unresolvedBranchCallResults[insn.address] = producers }
                     }
+                }
+                if let detail = insn.detail {
+                    let references = dataReferences(detail, in: registers)
+                    if !references.isEmpty { result.dataReferences[insn.address] = references }
                 }
                 if let detail = insn.detail, let write = memoryWrite(detail, in: registers) {
                     result.memoryWrites[insn.address] = write
@@ -1704,30 +2091,50 @@ public struct ValueTracer: Sendable {
                     recordSlotStore: { result.asyncSlotStores[$0, default: []].append($1) },
                     recordUnboundedMemoryWrite: { result.asyncUnboundedMemoryWrites = true },
                     recordFieldAlias: { result.selfFieldAliasWidths[$0, default: []].insert($1) },
+                    recordFrameRead: { result.frameWordReads[$0] = $1 },
                     initializerEntry: entry?.isObjectiveCInitializer == true,
                     facts: facts
                 ) }
+                if namesLoopExitRegisters { Self.dropStaleLoopExitRegisters(&registers) }
                 if let overwrittenSelf, case .callResult(let site)? = registers[overwrittenSelf] {
                     result.objcSelfRebindings[insn.address] = site
+                }
+                if let wordLoad, case .callResult? = registers[wordLoad] {
+                    result.objcFrameLoadsOfCallResult.insert(insn.address)
                 }
                 if let before, let writes { Self.checkWritesModelled(insn, before: before, written: writes.keys) }
             }
         }
-        for block in blocks where block.instructions.contains(where: { $0.controlFlow == .return }) {
+        let asyncReturnBranches = result.asyncReturnBranches
+        for block in blocks where block.instructions.contains(where: {
+            $0.controlFlow == .return || asyncReturnBranches.contains($0.address)
+        }) {
             let preds = predecessors[block.startAddress] ?? []
             guard preds.count > 1 else { continue }
             for predecessor in preds {
                 guard var registers = outState[predecessor].map({
-                          Self.refined($0, along: zeroEdges[predecessor], to: block.startAddress)
+                          Self.refined($0, along: zeroEdges[predecessor], error: errorEdges[predecessor],
+                                       to: block.startAddress)
                       }),
                       let end = blockByStart[predecessor]?.instructions.last?.address else { continue }
                 for insn in block.instructions {
+                    if asyncReturnBranches.contains(insn.address) {
+                        result.exitAsyncErrorValuesByPredecessor[insn.address, default: [:]][end] = registers[.x(20)] ?? .unknown
+                        result.exitValuesByPredecessor[insn.address, default: [:]][end] = registers[.x(0)] ?? .unknown
+                        result.exitFloatValuesByPredecessor[insn.address, default: [:]][end] = Self.scalarView(registers[.v(0)] ?? .unknown, bits: 64, interpretResult: false)
+                        break
+                    }
                     if insn.controlFlow == .return {
                         // Every path is recorded, unknown included, so a
                         // consumer can tell "all paths throw" from "some do".
                         result.exitErrorValuesByPredecessor[insn.address, default: [:]][end] = registers[.x(21)] ?? .unknown
                         result.exitValuesByPredecessor[insn.address, default: [:]][end] = registers[.x(0)] ?? .unknown
                         result.exitFloatValuesByPredecessor[insn.address, default: [:]][end] = Self.scalarView(registers[.v(0)] ?? .unknown, bits: 64, interpretResult: false)
+                        // Recorded on the same terms as `exitIndirectResults`.
+                        let buffer = Self.indirectResultExit(registers)
+                        if buffer.poisoned || buffer.whole != nil || buffer.copyInitialized != nil || !buffer.stores.isEmpty {
+                            result.exitIndirectResultsByPredecessor[insn.address, default: [:]][end] = buffer
+                        }
                         break
                     }
                     transfer(insn, into: &registers, record: nil, recordAccess: nil,
@@ -1881,6 +2288,113 @@ public struct ValueTracer: Sendable {
         return false
     }
 
+    /// Whether x21 after the call is that call's own error token.
+    static func leavesCallError(_ call: CallFacts) -> Bool {
+        call.throwsByName && !call.provablyDoesNotThrow && call.throwsUntypedError
+    }
+
+    /// Whether x21 before a throwing call can be the nil it is armed with:
+    /// a zero, an earlier call's error register (nil wherever execution
+    /// goes on to another call), or nothing known. A callee that returns
+    /// normally leaves x21 as it found it, so over any other value the
+    /// register afterwards is not the call's error alone.
+    static func mayBeArmed(_ value: AbstractValue?) -> Bool {
+        switch value {
+        case nil, .unknown?, .immediate(0)?, .callError?, .callThrew?, .callLeftError?, .armedErrorRegister?: true
+        // Where two paths meet: the catch's re-armed zero and the error
+        // register of the call that returned.
+        case .select(_, let whenTrue, let whenFalse)?: mayBeArmed(whenTrue) && mayBeArmed(whenFalse)
+        default: false
+        }
+    }
+
+    /// Whether a value is proven to be what the error register holds: the
+    /// zero it is armed with, or what a call left in it.
+    static func isErrorRegisterValue(_ value: AbstractValue?) -> Bool {
+        switch value {
+        case .immediate(0)?, .callError?, .callThrew?, .callLeftError?, .armedErrorRegister?: true
+        default: false
+        }
+    }
+
+    /// Whether a value is the error register with no call's own error or
+    /// typed flag in it: zero, or non-zero where some earlier call threw.
+    /// A call entered with it leaves the same kind of value. A named
+    /// error or a typed flag stays that call's, for the catch that reads it.
+    static func isUnnamedErrorRegisterValue(_ value: AbstractValue?) -> Bool {
+        switch value {
+        case .immediate(0)?, .callLeftError?, .armedErrorRegister?: true
+        default: false
+        }
+    }
+
+    /// Whether a call leaves no result in x0 or v0 because of where its
+    /// callee puts it. A callee whose body writes through its incoming x8
+    /// returns its whole result there (a tuple that mixes direct and
+    /// indirect elements is never one register anyway). A closure or a
+    /// local function needs its body's word that it does not: its printed
+    /// type is its source type, and one passed to a generic function is
+    /// emitted at that function's abstraction. Any other callee whose
+    /// declared result is one register keeps it: its declared type is its
+    /// convention, and x8 is also a scratch register its body may read.
+    static func leavesNoRegisterResult(
+        callee: String, convention: CalleeResultConvention?, declaresOneRegister: Bool = false
+    ) -> Bool {
+        let local = DisassembledFunction.isLocalFunctionName(callee)
+        switch convention {
+        case .indirect?: return local || !declaresOneRegister
+        case .direct?: return false
+        case nil: return local
+        }
+    }
+
+    /// Whether a result bank names one register: x0 or v0, or one field in
+    /// either.
+    static func declaresOneRegister(_ bank: CallResultBank?) -> Bool {
+        switch bank {
+        case .integer?, .floating?, .scalarFloating?, .integerField?, .floatingField?: true
+        case .notOneRegister?, .unknown?, nil: false
+        }
+    }
+
+    /// The callee-saved registers a function keeps its error register in
+    /// across a join (`mov x19, x21` … `mov x21, x19`), x21 among them.
+    private static let errorRegisterHomes: [Location] = (19...28).map { .x($0) }
+
+    /// Where every incoming path holds an error register value in the same
+    /// register and the paths disagree on which, the register still holds
+    /// one: the plain intersection dropped it.
+    private static func keepErrorRegister(from states: [State], into accumulator: inout State) {
+        guard states.count > 1 else { return }
+        for key in errorRegisterHomes where accumulator[key] == nil {
+            if states.allSatisfy({ isErrorRegisterValue($0[key]) }) { accumulator[key] = .armedErrorRegister }
+        }
+    }
+
+    /// Whether a value is, or is built from, the error token of the call
+    /// at `site`.
+    static func mentionsCallError(_ value: AbstractValue, of site: UInt64) -> Bool {
+        switch value {
+        case .callError(let own): own == site
+        case .loadedFrom(let base, _): mentionsCallError(base, of: site)
+        case .unary(_, let operand): mentionsCallError(operand, of: site)
+        case .binary(_, let lhs, let rhs): mentionsCallError(lhs, of: site) || mentionsCallError(rhs, of: site)
+        case .select(let condition, let whenTrue, let whenFalse):
+            mentionsCallError(condition, of: site) || mentionsCallError(whenTrue, of: site)
+                || mentionsCallError(whenFalse, of: site)
+        case .aggregate(let parts): parts.contains { mentionsCallError($0, of: site) }
+        default: false
+        }
+    }
+
+    /// A call run again (a loop) leaves a new error under the same token:
+    /// whatever still holds its earlier one becomes unknown, so a token
+    /// names one execution's error.
+    static func forgetCallError(of site: UInt64, in registers: inout State) {
+        let stale = registers.filter { mentionsCallError($0.value, of: site) }.keys.map { $0 }
+        for key in stale { registers[key] = .unknown }
+    }
+
     /// Whether a call cannot return a Swift error in x21: an independently
     /// identified ABI contract, or a demangled Swift signature without
     /// `throws`. A symbol's spelling alone does not identify its ABI:
@@ -2024,13 +2538,41 @@ public struct ValueTracer: Sendable {
         recordSlotStore: ((Int, AbstractValue) -> Void)? = nil,
         recordUnboundedMemoryWrite: (() -> Void)? = nil,
         recordFieldAlias: ((Int, Int) -> Void)? = nil,
+        recordFrameRead: ((UInt64, Int64) -> Void)? = nil,
         initializerEntry: Bool = false,
         facts: FunctionFacts = FunctionFacts()
     ) {
         if insn.controlFlow == .call {
             let call = facts.call(insn)
             var site = Self.snapshot(registers, saveSlots: facts.frame.saveSlots)
+            for argument in site.arguments {
+                guard case .frame(let offset) = argument,
+                      offset <= -32,
+                      case .frame(let stackPointer)? = registers[.sp], offset >= stackPointer
+                else { continue }
+                let header = StackBlockHeader(
+                    isa: Self.stackValue(at: offset, bytes: 8, in: registers),
+                    flagsWord: Self.stackValue(at: offset + 8, bytes: 8, in: registers),
+                    flags: Self.stackValue(at: offset + 8, bytes: 4, in: registers),
+                    reserved: Self.stackValue(at: offset + 12, bytes: 4, in: registers),
+                    invoke: Self.stackValue(at: offset + 16, bytes: 8, in: registers),
+                    descriptor: Self.stackValue(at: offset + 24, bytes: 8, in: registers))
+                if header.isa != .unknown && header.invoke != .unknown && header.descriptor != .unknown {
+                    site.stackBlockHeaders[offset] = header
+                }
+            }
             if let source = call.retainedRegister { site.retainedValue = registers[.x(source)] ?? .unknown }
+            if let offset = Self.objcSuperHeaderOffset(
+                bound: call.namedABIContract, callee: call.callee,
+                address: registers[.x(0)] ?? .unknown) {
+                let receiver = Self.stackValue(at: offset, bytes: 8, in: registers)
+                let searchClass = Self.stackValue(at: offset + 8, bytes: 8, in: registers)
+                site.objcSuperReceiverClass = Self.objcSuperHeaderClass(
+                    receiver: receiver, searchClass: searchClass,
+                    resolve: { provenObjCSuperReceiverClass?($0) })
+                site.provesObjCSuperSend = receiver == .selfPointer
+                    && provesObjCSuperSearchClass?(searchClass) == true
+            }
             if initializerEntry, call.namedABIContract,
                call.callee == "objc_msgSendSuper2",
                case .loaded(let slot)? = registers[.x(1)],
@@ -2133,6 +2675,16 @@ public struct ValueTracer: Sendable {
             }
             let handledAsMemoryHelper = memory == nil && call.knownArityApplies && call.namedABIContract
                 && applyMemoryHelper(callee: call.callee, site: site, into: &registers)
+            // `initializeWithCopy(dest, src, T)` through T's own value
+            // witness table, with this function's result pointer as dest.
+            let initializesResultByCopy = memory == nil
+                && Self.copyWitnessInitializesResult(
+                    target: Self.indirectTarget(of: insn, in: beforeCall), site: site, in: beforeCall)
+            let borrowsSuperHeader = call.namedABIContract && call.callee == "objc_msgSendSuper2"
+            // `objc_storeStrong(id *location, id value)` (objc4 NSObject.mm)
+            // retains `value`, stores it at `*location` and releases the
+            // word it replaced. It keeps no copy of `location`.
+            let strongSlot = memory == nil ? Self.strongStoreSlot(call, in: beforeCall) : nil
             // A local whose address the call receives may be written by it: an
             // NSError out-parameter (`str xzr, [sp]; mov x3, sp; bl …error:`),
             // an `inout` struct, an x8 result buffer, a `mutating` self in x20.
@@ -2168,6 +2720,22 @@ public struct ValueTracer: Sendable {
                         // result buffer forwarded to its producer. Other
                         // argument/context aliases can escape independently.
                         if location == .x(8), Self.isResultPointer(value) { continue }
+                        // The copy witness initializes its destination and
+                        // keeps no copy of the address: the buffer is filled
+                        // below (`applyCallToResultBuffers`), not poisoned.
+                        if location == .x(0), initializesResultByCopy { continue }
+                        // The bound Super2 entry loads the receiver and the
+                        // class from the `objc_super` header and replaces
+                        // x0 with that receiver before it reaches any IMP
+                        // (the host arm64e `_objc_msgSendSuper2` starts with
+                        // `ldp x0, x17, [x0]`). It keeps no copy of the
+                        // header's address and writes nothing through it,
+                        // so the address is borrowed for the call. Escaped,
+                        // it reached every local above the header, and the
+                        // next call or store through a result forgot them:
+                        // -O0's `self` local after `self = [super init]`.
+                        if location == .x(0), borrowsSuperHeader, case .frame = value { continue }
+                        if location == .x(0), strongSlot != nil { continue }
                         Self.markEscape(value, into: &registers, keepingProjected: keepsProjectedInputs,
                                         keepingContextBorrowed: borrowsContextInputs)
                     }
@@ -2192,6 +2760,19 @@ public struct ValueTracer: Sendable {
                    case .frame? = registers[.x(29)] {
                     registers[Self.frameEscapeAllKey] = .immediate(1)
                 }
+                if let target = insn.branchTarget, let reach = callerFrameReach[target] {
+                    if reach.bytes != CallerFrameReach.unbounded, case .frame(let top)? = registers[.sp],
+                       case let (upper, overflow) = top.addingReportingOverflow(reach.bytes), !overflow,
+                       !reach.points.contains(where: { top.addingReportingOverflow($0).overflow }) {
+                        if reach.bytes > 0 {
+                            Self.forgetFrame(in: &registers, effect: FrameMemoryEffect(
+                                [.finite(lower: top, upper: upper)], arithmetic: .wrapping))
+                        }
+                        for point in reach.points { registers[.frameEscaped(top + point)] = .immediate(1) }
+                    } else {
+                        registers[Self.frameEscapeAllKey] = .immediate(1)
+                    }
+                }
                 // The same for x22: preserving the register does not preserve
                 // the context it points at.
                 if let target = insn.branchTarget, contextRegisterUsers.contains(target),
@@ -2199,14 +2780,14 @@ public struct ValueTracer: Sendable {
                     Self.markEscape(context, into: &registers, keepingProjected: keepsProjectedInputs,
                                     keepingContextBorrowed: borrowsContextInputs)
                 }
-                // Stack arguments are the words stored upward from sp at the
-                // call (`snapshot`); only a callee that can take any reads them,
-                // and never from the prologue's register save area.
-                if !call.passesNoStackArguments, case .frame(let base)? = registers[.sp] {
-                    for slot in 0..<16 {
-                        let offset = base + Int64(slot * 8)
-                        guard !facts.frame.saveSlots.contains(offset), let value = registers.frame[offset, .outgoing]
-                        else { break }
+                // Stack arguments are bytes from sp upward at the call, and
+                // no extent is proved here: only a callee that can take any
+                // reads them. A word nothing stored (the padding in front of
+                // a 16-byte-aligned argument, a store that is not modelled)
+                // does not end them, and neither does a count of words.
+                // A witness takes its three operands in registers.
+                if !call.passesNoStackArguments, !initializesResultByCopy, case .frame(let base)? = registers[.sp] {
+                    for value in Self.possibleStackArguments(from: base, in: registers, saveSlots: facts.frame.saveSlots) {
                         Self.markEscape(value, into: &registers, keepingProjected: keepsProjectedInputs,
                                         keepingContextBorrowed: borrowsContextInputs)
                     }
@@ -2245,6 +2826,17 @@ public struct ValueTracer: Sendable {
                     registers[Self.calleeParentKey] = nil
                 }
             }
+            if let strongSlot {
+                // The release of the old word runs after the store, and a
+                // `dealloc` it starts can write through any address that
+                // escaped earlier. A slot such an address reaches holds
+                // nothing provable afterwards.
+                let reachable = Self.escapedReach(registers, evidence: facts.frame.escapeEvidence)?
+                    .mayInvalidate(FrameMemoryExtent(start: strongSlot, bytes: 8)) ?? false
+                Self.clearStack(from: strongSlot, to: strongSlot + 8, in: &registers)
+                Self.storeStack(reachable ? .unknown : beforeCall[.x(1)] ?? .unknown, at: strongSlot, bytes: 8,
+                                outgoing: false, into: &registers)
+            }
             // A register that held a field of self held its value before the
             // call, and the call may write the field: `let old = a; bumpA();
             // b = old` rendered `bumpA(); self.b = self.a`, the new a, and
@@ -2253,10 +2845,17 @@ public struct ValueTracer: Sendable {
             // marker, a memory helper included, since its destination may be
             // a field.
             if !call.writesNoFields, !(insn.branchTarget.map(fieldPreservingCallees.contains) ?? false) {
-                Self.invalidateSelfFieldAliases(in: &registers)
+                if valueSelfSnapshotOffsets.isEmpty {
+                    Self.invalidateSelfFieldAliases(in: &registers)
+                } else {
+                    Self.freezeValueSelfFieldAliases(in: &registers, offsets: valueSelfSnapshotOffsets)
+                }
                 if !argumentObjectFields.isEmpty { invalidateArgumentFieldAliases(in: &registers) }
             }
-            if !handledAsMemoryHelper { applyCallToResultBuffers(insn, site: site, into: &registers) }
+            if !handledAsMemoryHelper {
+                applyCallToResultBuffers(insn, site: site, initializesResultByCopy: initializesResultByCopy,
+                                         into: &registers)
+            }
             // Snapshot after memory/field invalidation: an unchanged register
             // does not make a symbolic field alias current after a store.
             var unwrittenResults = insn.branchTarget.flatMap { calleeUnwrittenResults[$0] } ?? []
@@ -2287,10 +2886,17 @@ public struct ValueTracer: Sendable {
             // rendered `return 7`.
             for index in 1...18 { registers[.x(index)] = .unknown }
             registers[.x(30)] = .unknown
-            // A callee handed the context (in an argument register; a call
-            // reached with `bl` gets x22 only as callee-saved state) may write
-            // it. `site` is the argument snapshot taken above.
-            if site.arguments.contains(.asyncContext) || site.selfValue == .asyncContext {
+            // A callee handed the context in an argument register may write
+            // it. x22 itself is callee-saved state at a `bl`, and an input
+            // only where `passedRegisters` carries it. A runtime entry point
+            // with a fixed C arity takes only its parameters: x20 holding
+            // the context at `swift_task_dealloc` is not handed to it. A
+            // callee whose body reads only some registers takes only those.
+            let readMask = insn.branchTarget.flatMap { calleeReadRegisters[$0] }
+            if call.passedRegisters.contains(where: { location in
+                if let readMask, case .x(let number) = location, number <= 28, readMask & (1 << number) == 0 { return false }
+                return beforeCall[location] == .asyncContext
+            }) {
                 for key in registers.keys where Self.isContextSlot(key) { registers[key] = nil }
             }
             if let target = insn.branchTarget, let clobbered = calleeClobbers[target] {
@@ -2318,8 +2924,19 @@ public struct ValueTracer: Sendable {
             // carrying a live value across the call, is untouched.
             // A declared throws signature does not defeat an exact proof
             // that this particular body hands the error register back.
+            // Where the callee's own signature is untyped `throws`, x21
+            // after the call is that call's error and no other: a token
+            // of this site, so the catch's operand is nameable.
             if call.throwsByName && !call.provablyDoesNotThrow {
-                registers[.x(21)] = .unknown
+                if Self.leavesCallError(call), Self.mayBeArmed(registers[.x(21)]) {
+                    Self.forgetCallError(of: insn.address, in: &registers)
+                    registers[.x(21)] = .callError(insn.address)
+                } else if call.throwsTypedError, Self.mayBeArmed(registers[.x(21)]) {
+                    // A typed error leaves x21 a flag of this call alone.
+                    registers[.x(21)] = .callThrew(insn.address)
+                } else {
+                    registers[.x(21)] = .unknown
+                }
             }
             // The same convention when the name cannot say. Zeroing x21 right
             // before a call is how a caller arms swifterror, so unless the
@@ -2327,8 +2944,8 @@ public struct ValueTracer: Sendable {
             // not that 0. Measured in SwiftData: an `@objc` thunk calling a
             // stripped throwing method rendered its error check `if (0 != 0)`
             // and its result `return 1`.
-            if registers[.x(21)] == .immediate(0), !call.provablyDoesNotThrow {
-                registers[.x(21)] = .unknown
+            if Self.isUnnamedErrorRegisterValue(registers[.x(21)]), !call.provablyDoesNotThrow {
+                registers[.x(21)] = .callLeftError(insn.address)
             }
             if call.returnsArgument, incomingX0 != .unknown {
                 // An unknown object handed through stays the call's result:
@@ -2343,12 +2960,41 @@ public struct ValueTracer: Sendable {
                 // x0: an `@objc` thunk passed the wrong receiver and `self`.
                 let copied = beforeCall.registerFacts.snapshotForCopy(.x(source))
                 registers.registerFacts.installCopy(copied, at: .x(0), fallback: .unknown)
+            } else if call.returnsReceiver, classDeinitCallSites?.contains(insn.address) ?? true,
+                      beforeCall[.x(20)] ?? .unknown != .unknown {
+                // A destroying destructor hands back the object it was
+                // given. Taken as an opaque result, a subclass's release of
+                // its own field after `super`'s destructor read
+                // `[r + 32]`, and its own `return self` was lost.
+                let copied = beforeCall.registerFacts.snapshotForCopy(.x(20))
+                registers.registerFacts.installCopy(copied, at: .x(0), fallback: .unknown)
             } else if call.allocatesArray {
                 // Returns the array in x0 (and its element buffer in x1); the
                 // caller fills it next, so tag it with this site and its count —
                 // the first argument — so those element stores can be gathered.
                 let count: Int = { if case .immediate(let n) = incomingX0 { return Int(n) } else { return -1 } }()
                 registers[.x(0)] = .arrayLiteral(site: insn.address, count: count)
+            } else if call.returnsNeverByName {
+                // A callee whose result is `Never` hands back no value. One
+                // that throws still comes back, on its error path alone, and
+                // x0 there is what it left or a typed error's payload
+                // (lib/IRGen/GenCall.cpp, the combined result and error
+                // schema), never a result: `bl stop; ret` in a `throws ->
+                // Int` function read `return try stop(arg0)`, and a catch's
+                // `error.code &+ 1` read `return (halt(arg0) + 1)`.
+                registers[.x(0)] = .unknown
+            } else if Self.leavesNoRegisterResult(
+                callee: call.callee, convention: calleeConventions[insn.address],
+                declaresOneRegister: Self.declaresOneRegister(callResultBank?(call.callee))
+            ) {
+                // The callee's body writes its result through x8, so x0 and
+                // v0 hold whatever it left. A closure's printed type is not
+                // its convention: one passed to a generic function is emitted
+                // at that function's abstraction (`str x8, [x9]; ret` for an
+                // Int), and its forwarder rendered `return closure #1 (arg0,
+                // arg1, context[0x10])`.
+                registers[.x(0)] = .unknown
+                registers[.v(0)] = nil
             } else if call.returnsVoidByName
                         || voidCallSites.contains(insn.address)
                         || callReturnsVoid?(call.callee, site) == true {
@@ -2358,6 +3004,20 @@ public struct ValueTracer: Sendable {
                 // that takes nothing after `_combine(Swift.UInt) -> ()`.
                 registers[.x(0)] = .unknown
                 registers[.v(0)] = nil
+            } else if callReturnsTwoDoubles?(call.callee, site) == true {
+                // `[self pointFrom:x].y` is `bl; fmov d0, d1`: d0 alone is
+                // one member, and x0 is no part of the result.
+                registers[.x(0)] = .unknown
+                for (index, name) in Self.resultWordNames.enumerated() {
+                    registers[.v(index)] = .unary(.floatResult(bits: 64, upperZero: true),
+                                                  .unary(.resultField(name), .callResult(insn.address)))
+                }
+            } else if callReturnsTwoIntegerWords?(call.callee, site) == true {
+                // Neither register is the struct: `[o pairFrom:x].b - 5` is
+                // `bl; sub x0, x1, #5`, and x0 read as the whole result
+                // made a sum of both words `([o pairFrom:x] + ?)`.
+                registers[.x(0)] = .unary(.resultField(Self.resultWordNames[0]), .callResult(insn.address))
+                registers[.x(1)] = .unary(.resultField(Self.resultWordNames[1]), .callResult(insn.address))
             } else if call.hasTupleResult {
                 // A register can be a tuple component, not the complete call
                 // expression. Project it only when its ABI layout is proven.
@@ -2383,7 +3043,7 @@ public struct ValueTracer: Sendable {
                 // A result that is not one register keeps x0 and x1 as this
                 // call's words, as a String's are: passed on together they
                 // are the value; x0 alone is one part, which renders `?`.
-                registers[.x(0)] = bank.isFloating ? .unknown : .callResult(insn.address)
+                registers[.x(0)] = bank.integerValue(at: insn.address)
                 registers[.v(0)] = bank.floatingValue(at: insn.address)
                 if bank == .notOneRegister { registers[.x(1)] = .callResultHigh(insn.address) }
             } else {
@@ -2398,6 +3058,11 @@ public struct ValueTracer: Sendable {
             if let keptGPResult {
                 registers.registerFacts.installCopy(keptGPResult, at: .x(0), fallback: .unknown)
             }
+            // The copy witness returns its destination, here the caller's
+            // result buffer. Kept as an opaque call result, the pointer
+            // escaped unseen: `sinkPtr(initializeWithCopy(&result, arg0))`
+            // still ended `return result` (sprint #134).
+            if initializesResultByCopy { registers[.x(0)] = .indirectResultPointer }
             if let keptFPResult {
                 registers.registerFacts.installCopy(keptFPResult, at: .v(0), fallback: .unknown)
             }
@@ -2467,7 +3132,9 @@ public struct ValueTracer: Sendable {
         if !argumentObjectFields.isEmpty, let detail = insn.detail { noteArgumentObjectWrite(detail, into: &registers) }
         apply(insn, into: &registers, recordAccess: recordAccess,
               recordArrayElement: recordArrayElement, recordSlotStore: recordSlotStore,
-              recordUnboundedMemoryWrite: recordUnboundedMemoryWrite, recordFieldAlias: recordFieldAlias)
+              recordUnboundedMemoryWrite: recordUnboundedMemoryWrite, recordFieldAlias: recordFieldAlias,
+              recordFrameRead: recordFrameRead,
+              writesFreshAllocation: storesIntoTaskAllocation(insn, registers: registers, facts: facts))
         // A frame address or context pointer transformed beyond the tracer's
         // arithmetic still points where it did, at an offset nothing tracks.
         if inputs.frame || inputs.context, let detail = insn.detail {
@@ -2524,6 +3191,7 @@ public struct ValueTracer: Sendable {
         let args = (0...7).map { registers[.x($0)] ?? .unknown }
         var stackArguments: [AbstractValue] = []
         var stackArgumentWidths: [Int] = []
+        var packedStackArguments: [Int: PackedStackArgument] = [:]
         if case .frame(let stackBase)? = registers[.sp] {
             for slot in 0..<16 {
                 let offset = stackBase + Int64(slot * 8)
@@ -2535,6 +3203,15 @@ public struct ValueTracer: Sendable {
                     stackArgumentWidths.append(0)
                 }
             }
+            // Apple arm64 packs stack arguments to their own alignment, so
+            // a narrow one can begin inside a slot.
+            for byte in 0 ..< stackArguments.count * 8 where byte % 8 != 0 {
+                let offset = stackBase + Int64(byte)
+                guard let value = registers.frame[offset, .outgoing],
+                      case .immediate(let bytes)? = registers.frame[offset, .width], bytes > 0, bytes < 8
+                else { continue }
+                packedStackArguments[byte] = PackedStackArgument(value: value, bytes: Int(bytes))
+            }
         }
         return CallSite(
             arguments: trimTrailingUnknown(args) ?? [],
@@ -2543,12 +3220,16 @@ public struct ValueTracer: Sendable {
             floatArguments: (0...7).map { scalarView(registers[.v($0)] ?? .unknown, bits: 64, interpretResult: false) },
             stackArguments: stackArguments,
             stackArgumentWidths: stackArgumentWidths,
+            packedStackArguments: packedStackArguments,
             // Only when freshly set for *this* Swift call — see selfFreshKey.
             // The result pointer parked in callee-saved x20 (`mov x20, x8`) is
             // never a receiver, however fresh the write.
             selfValue: registers[selfFreshKey] != nil && !isResultPointer(registers[.x(20)])
                 ? (registers[.x(20)] ?? .unknown) : .unknown,
-            errorValue: registers[.x(21)] ?? .unknown,
+            // An error register that names no error renders as none, and
+            // alone it is no state for the site: recorded, it changed how
+            // the arguments of a callee of unproven arity were laid out.
+            errorValue: isUnnamedErrorRegisterValue(registers[.x(21)]) ? .unknown : registers[.x(21)] ?? .unknown,
             indirectResult: registers[.x(8)] ?? .unknown,
             x20Value: isResultPointer(registers[.x(20)]) ? .unknown : (registers[.x(20)] ?? .unknown)
         )
@@ -2639,7 +3320,24 @@ public struct ValueTracer: Sendable {
         for state in states.dropFirst() {
             accumulator = accumulator.intersecting(with: state)
         }
+        // One path may have crossed a call and frozen an incoming value-self
+        // field while another has not. Both still carry the same entry word;
+        // the joined name must be the snapshot, never the current field.
+        if states.count > 1, let first = states.first {
+            for key in first.keys where accumulator[key] == nil && holdsValue(key) {
+                let values = states.compactMap { $0[key] }
+                guard values.count == states.count else { continue }
+                let offsets = values.reduce(into: Set<Int>()) { $0.formUnion(entrySnapshotOffsets(in: $1)) }
+                guard !offsets.isEmpty else { continue }
+                let normalized = values.compactMap { entrySnapshot($0, offsets: offsets) }
+                if normalized.count == values.count, let value = normalized.first,
+                   normalized.allSatisfy({ $0 == value }) {
+                    accumulator[key] = value
+                }
+            }
+        }
         keepSelfIsa(from: states, into: &accumulator)
+        keepErrorRegister(from: states, into: &accumulator)
         if states.contains(where: { $0[resultPoisonKey] != nil }) {
             accumulator[resultPoisonKey] = .immediate(1)
         }
@@ -2770,6 +3468,7 @@ public struct ValueTracer: Sendable {
         var exit = IndirectResultExit()
         exit.poisoned = registers[resultPoisonKey] != nil
         if case .callResult(let site)? = registers[resultWholeKey] { exit.whole = site }
+        if case .loadedFrom(.callResult(let site), offset: 0)? = registers[resultWholeKey] { exit.copyInitialized = site }
         for (key, value) in registers {
             guard let location = resultOffset(from: key) else { continue }
             exit.stores[location.offset] = IndirectResultExit.Store(bytes: location.bytes, value: value)
@@ -2843,6 +3542,28 @@ public struct ValueTracer: Sendable {
         }
     }
 
+    /// Whether a call is `initializeWithCopy(dest, src, T)` loaded from the
+    /// value witness table of a generic parameter's metadata (`ldur x8, [T,
+    /// #-8]; ldr x8, [x8, #0x10]; blr x8`, ValueWitness.def), passed that
+    /// same metadata as T, with the function's whole incoming result pointer
+    /// as dest. The witness leaves dest initialized and src valid. Declined
+    /// when the buffer already has contents (a store, a fill, a poison: a
+    /// copy witness needs an uninitialized destination), when a field of the
+    /// result is the destination, and when any other argument register
+    /// holds a result pointer (an overlapping source, or a stale alias).
+    private static func copyWitnessInitializesResult(
+        target: AbstractValue?, site: CallSite, in registers: State
+    ) -> Bool {
+        guard case .loadedFrom(.loadedFrom(let metadata, offset: -8), offset: 0x10)? = target,
+              case .genericMetadata = metadata,
+              site.arguments.count >= 3, site.arguments[0] == .indirectResultPointer,
+              site.arguments[2] == metadata,
+              !site.arguments.dropFirst().contains(where: { isResultPointer($0) }),
+              !hasResultContents(registers)
+        else { return false }
+        return true
+    }
+
     /// What a call does to the result buffers in play:
     ///
     /// - The caller's OWN result pointer in an argument register escapes (the
@@ -2857,7 +3578,20 @@ public struct ValueTracer: Sendable {
     ///   writes its result there: those slots become words of the call's result
     ///   when the size is known. (The escaped-local invalidation in `transfer`
     ///   has already forgotten the slots any callee could have written.)
-    private func applyCallToResultBuffers(_ insn: Instruction, site: CallSite, into registers: inout State) {
+    private func applyCallToResultBuffers(
+        _ insn: Instruction, site: CallSite, initializesResultByCopy: Bool = false, into registers: inout State
+    ) {
+        // A proved copy witness wrote one whole value of its type at the
+        // result pointer and returned that pointer. The buffer is what the
+        // returned pointer addresses, which is no callee's x8 result
+        // (`.callResult` under this key). x8 is no input of a witness, so a
+        // result pointer left there is not forwarded. The buffer can lie in
+        // the caller's frame, as for any store through the pointer.
+        if initializesResultByCopy {
+            Self.forgetCallerOwnedFrame(into: &registers)
+            registers[Self.resultWholeKey] = .loadedFrom(.callResult(insn.address), offset: 0)
+            return
+        }
         // Only the argument registers can hand the pointer to a callee: Swift
         // never passes an indirect-result address on the stack, so a spill of
         // it at `[sp]` (which the snapshot speculatively lists as a possible
@@ -3247,7 +3981,7 @@ public struct ValueTracer: Sendable {
         blocks: [BasicBlock], entryAddress: UInt64, predecessors: [UInt64: [UInt64]],
         blockByStart: [UInt64: BasicBlock], inState: inout [UInt64: State],
         outState: [UInt64: State], entry: MethodEntryConvention?, facts: FunctionFacts,
-        zeroEdges: [UInt64: ZeroEdge] = [:]
+        zeroEdges: [UInt64: ZeroEdge] = [:], errorEdges: [UInt64: ErrorEdge] = [:]
     ) {
         let rawInState = inState
         resolveDiamondSelects(blocks: blocks, entryAddress: entryAddress, predecessors: predecessors,
@@ -3266,9 +4000,9 @@ public struct ValueTracer: Sendable {
                 guard let block = blockByStart[address] else { continue }
                 // The same edge-refined inputs as the fixpoint's meet.
                 var inputs = (predecessors[address] ?? []).compactMap { pred in
-                    forwarded[pred].map { Self.refined($0, along: zeroEdges[pred], to: address) }
+                    forwarded[pred].map { Self.refined($0, along: zeroEdges[pred], error: errorEdges[pred], to: address) }
                 }
-                if address == blocks.first?.startAddress { inputs.append(Self.initialState(entry: entry, asyncContextSlots: asyncContextSlots, floatWidths: entryFloatWidths)) }
+                if address == blocks.first?.startAddress { inputs.append(seedingTypedErrorBuffer(Self.initialState(entry: entry, asyncContextSlots: asyncContextSlots, floatWidths: entryFloatWidths))) }
                 let prior = rawInState[address]
                 inState[address] = Self.meet(inputs)
                 resolveDiamondSelects(blocks: [block], entryAddress: entryAddress, predecessors: predecessors,
@@ -3564,6 +4298,13 @@ public struct ValueTracer: Sendable {
                 header: header, backFrom: backFrom,
                 predecessors: predecessors, blockByStart: blockByStart
             ) else { continue }
+            // A loop that is also entered past its header has no single
+            // starting value: `for i in stride(from: n - 1, through: 0,
+            // by: -1)` at -O jumps into the middle with the counter at
+            // n - 1 and enters at the top with 0, and read `var i = 0`.
+            guard Self.isEnteredOnlyAtHeader(
+                body: body, header: header, entry: blocks.first?.startAddress, predecessors: predecessors
+            ) else { continue }
             let headerIn = inState[header] ?? [:]
             // Candidate slots (deterministic by key): a constant value on loop
             // entry that `meet` dropped at the header (loop-carried / divergent).
@@ -3703,6 +4444,463 @@ public struct ValueTracer: Sendable {
         return (updates, initializations, entries)
     }
 
+    /// The first placeholder id the register pass uses, above any the
+    /// induction pass gives out.
+    private static let registerPlaceholderBase = 1 << 20
+
+    /// What each register a loop carries becomes on every lap, for a loop
+    /// whose body is one straight line of blocks: from its header, each
+    /// block leads to the next, and any other way out of it is a trap,
+    /// until the block whose conditional branch goes back to the header.
+    /// Such a lap runs every instruction of the body, once, before the test
+    /// that repeats it. A loop whose counter the induction pass named
+    /// (`named`, by the header's branch) is left to it.
+    ///
+    /// Every general register the body writes is seeded with a placeholder
+    /// for its value at the top of the lap and the body is traced once. A
+    /// register whose value at the back edge is built from its own
+    /// placeholder is carried: `adds x0, x0, x10` with x10 loaded through
+    /// x8 is `x0 = (x0 + mem64[x8])`. Nothing is claimed when the body
+    /// stores to memory or makes a call (a statement printed in the body
+    /// would read a register at a point inside the lap, and these name it
+    /// at the top), when an update reads a register the body writes and does
+    /// not carry, when an update does not render, or when no order of the
+    /// updates reads every register before assigning it. A straight lap
+    /// with a way out other than a trap is cut at each
+    /// (`segmentedLapUpdates`).
+    private func loopRegisterUpdates(
+        blocks: [BasicBlock], predecessors: [UInt64: [UInt64]], blockByStart: [UInt64: BasicBlock],
+        converged: [UInt64: State], outState: [UInt64: State], facts: FunctionFacts, named: Set<UInt64>,
+        exits: inout [UInt64: [Int]]
+    ) -> [UInt64: [String]] {
+        var result: [UInt64: [String]] = [:]
+        var sourcesByHeader: [UInt64: [UInt64]] = [:]
+        for (from, header) in Self.backEdges(blocks: blocks, blockByStart: blockByStart) {
+            sourcesByHeader[header, default: []].append(from)
+        }
+        for header in sourcesByHeader.keys.sorted() {
+            guard let sources = sourcesByHeader[header], sources.count == 1, let backFrom = sources.first,
+                  let headerBranch = blockByStart[header]?.instructions.last?.address, !named.contains(headerBranch),
+                  let closing = blockByStart[backFrom]?.instructions.last,
+                  closing.controlFlow == .conditionalBranch, closing.branchTarget == header,
+                  !(predecessors[header] ?? []).filter({ $0 != backFrom }).isEmpty,
+                  let body = Self.naturalLoopBody(header: header, backFrom: backFrom,
+                                                  predecessors: predecessors, blockByStart: blockByStart),
+                  Self.isEnteredOnlyAtHeader(body: body, header: header, entry: blocks.first?.startAddress,
+                                             predecessors: predecessors),
+                  let lap = Self.straightLap(body: body, header: header, backFrom: backFrom, blockByStart: blockByStart)
+            else { continue }
+            if !lap.leaving.isEmpty {
+                if let pieces = segmentedLapUpdates(
+                    lap: lap.blocks, cuts: Set(lap.leaving), header: header, closing: closing,
+                    blockByStart: blockByStart, converged: converged, facts: facts) {
+                    result.merge(pieces) { $1 }
+                }
+                continue
+            }
+            let instructions = body.sorted().flatMap { blockByStart[$0]?.instructions ?? [] }
+            // A store or a call: a statement in the body would name a
+            // register at its own point in the lap.
+            guard !instructions.contains(where: { insn in
+                insn.controlFlow == .call
+                    || (insn.detail?.operands.contains { $0.operand.isMemory && $0.isWritten } ?? true)
+            }) else { continue }
+            var written: [Int] = []
+            for insn in instructions {
+                for key in insn.detail?.writtenRegisterKeys ?? [] {
+                    guard key.hasPrefix("x"), let number = Int(key.dropFirst()), number <= 28,
+                          !written.contains(number) else { continue }
+                    written.append(number)
+                }
+            }
+            written.sort()
+            guard !written.isEmpty else { continue }
+            var seed = converged[header] ?? [:]
+            var registerOf: [Int: Int] = [:]
+            for (index, number) in written.enumerated() {
+                seed[.x(number)] = .local(Self.registerPlaceholderBase + index)
+                registerOf[Self.registerPlaceholderBase + index] = number
+            }
+            guard let bodyOut = retransferBody(
+                body: body, header: header, headerSeed: seed,
+                blockByStart: blockByStart, predecessors: predecessors, facts: facts
+            ), let backOut = bodyOut[backFrom] else { continue }
+            // A register the lap reads before it writes it carries a value
+            // from one lap to the next. One it writes first is scratch.
+            let carriedRegisters = Self.upwardExposedRegisters(instructions).intersection(written)
+            var carried: [(register: Int, value: AbstractValue, reads: Set<Int>)] = []
+            for (index, number) in written.enumerated() where carriedRegisters.contains(number) {
+                let own = Self.registerPlaceholderBase + index
+                let value = backOut[.x(number)] ?? .unknown
+                guard value != .local(own) else { continue }
+                carried.append((number, value, Self.placeholders(in: value)))
+            }
+            guard !carried.isEmpty, let ordered = Self.orderedLapUpdates(carried, registerOf: registerOf)
+            else { continue }
+            let order = ordered.map(\.register)
+            // A floating or vector register the lap carries is not traced
+            // here: a vectorised sum keeps its total in q registers, and
+            // with only the pointer and counter printed the loop read as if
+            // it summed nothing.
+            let vectors = Self.carriedVectorRegisters(instructions).sorted { $0.key < $1.key }.map { "\($0.value) = ?" }
+            result[closing.address] = vectors + ordered.map(\.text)
+            // The way out at the closing branch, when nothing else enters it,
+            // holds each carried register as the last lap left it.
+            if let exit = Set(blockByStart[backFrom]?.successors ?? []).subtracting(body).first,
+               blockByStart[backFrom]?.successors.filter({ !body.contains($0) }).count == 1,
+               predecessors[exit] == [backFrom] {
+                exits[exit] = order.sorted()
+            }
+        }
+        return result
+    }
+
+    /// Each update as text (`x0 = (x0 + mem64[x8])`), in an order that
+    /// prints every update before any update to a register it reads, so
+    /// that every read sees the value the placeholders stand for. Nil when
+    /// no such order exists (a swap).
+    static func orderedLapUpdates(
+        _ updates: [(register: Int, value: AbstractValue, reads: Set<Int>)], registerOf: [Int: Int]
+    ) -> [(register: Int, text: String)]? {
+        var carried = updates
+        var rendered: [Int: String] = [:]
+        for (position, update) in carried.enumerated() {
+            // Each register an update reads means its value at the top of
+            // the lap: one written before it is read is no placeholder by
+            // then. An update that does not render still changes on every
+            // lap, and says so: left out, the loop read as if only the
+            // others changed.
+            if expressionDepth(update.value) < 6,
+               let text = renderLapValue(update.value, registerOf: registerOf) {
+                rendered[update.register] = "x\(update.register) = \(text)"
+            } else {
+                rendered[update.register] = "x\(update.register) = ?"
+                carried[position].reads = []
+            }
+        }
+        // Each update is printed before any update to a register it
+        // reads, so that every read sees the value at the top of the lap.
+        var order: [(register: Int, text: String)] = []
+        var remaining = carried
+        while !remaining.isEmpty {
+            guard let next = remaining.firstIndex(where: { candidate in
+                !remaining.contains { other in
+                    other.register != candidate.register
+                        && other.reads.contains { registerOf[$0] == candidate.register }
+                }
+            }) else { return nil }
+            let register = remaining[next].register
+            order.append((register, rendered[register] ?? "x\(register) = ?"))
+            remaining.remove(at: next)
+        }
+        return order
+    }
+
+    /// The first placeholder id for a general register's value where a
+    /// loop with register updates leaves: this base plus the register's
+    /// number. It renders as the register's name (`x0`), the name the
+    /// loop's updates assign.
+    static let loopExitRegisterBase = 1 << 21
+
+    /// The register a loop-exit placeholder names, or nil for any other id.
+    static func loopExitRegister(_ id: Int) -> Int? {
+        let number = id - loopExitRegisterBase
+        return (0...28).contains(number) ? number : nil
+    }
+
+    /// Seeds each loop's way out with the registers it carries, where the
+    /// fixpoint knows nothing of them, and carries them on through blocks
+    /// that only that path enters. The fixpoint's meet at the header
+    /// loses a register the lap changes; at the exit it holds the value
+    /// the last lap's update gave it, which is what the update's own name
+    /// means after the loop. A block another edge enters keeps what it had.
+    private func seedLoopExitRegisters(
+        _ exits: [UInt64: [Int]], predecessors: [UInt64: [UInt64]], blockByStart: [UInt64: BasicBlock],
+        inState: inout [UInt64: State], facts: FunctionFacts
+    ) {
+        for exit in exits.keys.sorted() {
+            guard let registers = exits[exit], var entry = inState[exit] else { continue }
+            for number in registers where (entry[.x(number)] ?? .unknown) == .unknown {
+                entry[.x(number)] = .local(Self.loopExitRegisterBase + number)
+            }
+            var pending: [(UInt64, State)] = [(exit, entry)]
+            var visited: Set<UInt64> = []
+            while let (address, seeded) = pending.popLast() {
+                guard visited.insert(address).inserted, let block = blockByStart[address],
+                      var known = inState[address] else { continue }
+                // Only what the fixpoint lost is filled in.
+                for (key, value) in seeded where (known[key] ?? .unknown) == .unknown
+                    && Self.mentionsLoopExitRegister(value) {
+                    known[key] = value
+                }
+                inState[address] = known
+                var state = known
+                for insn in block.instructions {
+                    transfer(insn, into: &state, record: nil, recordAccess: nil, facts: facts)
+                    Self.dropStaleLoopExitRegisters(&state)
+                }
+                for successor in block.successors.sorted() where predecessors[successor] == [address] {
+                    pending.append((successor, state))
+                }
+            }
+        }
+    }
+
+    /// Forgets every value that names a register at a loop's exit once
+    /// that register no longer holds it: `x0` then means both the
+    /// register here and the loop's last value of it, never one alone.
+    static func dropStaleLoopExitRegisters(_ state: inout State) {
+        var stale: Set<Int> = []
+        for value in state.values { collectLoopExitRegisters(value, into: &stale) }
+        guard !stale.isEmpty else { return }
+        stale = stale.filter { state[.x($0)] != .local(loopExitRegisterBase + $0) }
+        guard !stale.isEmpty else { return }
+        let staleKeys = state.compactMap { entry -> Location? in
+            var named: Set<Int> = []
+            collectLoopExitRegisters(entry.value, into: &named)
+            return named.isDisjoint(with: stale) ? nil : entry.key
+        }
+        for key in staleKeys { state[key] = .unknown }
+    }
+
+    static func mentionsLoopExitRegister(_ value: AbstractValue) -> Bool {
+        var named: Set<Int> = []
+        collectLoopExitRegisters(value, into: &named)
+        return !named.isEmpty
+    }
+
+    /// The registers whose loop-exit placeholders a value reads, through
+    /// every case that holds another value.
+    static func collectLoopExitRegisters(_ value: AbstractValue, into named: inout Set<Int>) {
+        switch value {
+        case .local(let id): if let number = loopExitRegister(id) { named.insert(number) }
+        case .binary(_, let lhs, let rhs):
+            collectLoopExitRegisters(lhs, into: &named); collectLoopExitRegisters(rhs, into: &named)
+        case .unary(_, let operand), .loadedFrom(let operand, _): collectLoopExitRegisters(operand, into: &named)
+        case .select(let condition, let yes, let no):
+            collectLoopExitRegisters(condition, into: &named)
+            collectLoopExitRegisters(yes, into: &named); collectLoopExitRegisters(no, into: &named)
+        case .aggregate(let values): for v in values { collectLoopExitRegisters(v, into: &named) }
+        default: break
+        }
+    }
+
+    /// The floating and vector registers a straight run of instructions
+    /// reads before it writes them, and writes.
+    /// Each is named for the widest access to it in the run (`d0` for a
+    /// Double sum, `q0` for a vector one).
+    static func carriedVectorRegisters(_ instructions: [Instruction]) -> [Int: String] {
+        var exposed = Set<Int>(), defined = Set<Int>(), written = Set<Int>(), widest: [Int: Int] = [:]
+        for insn in instructions {
+            guard let detail = insn.detail else { continue }
+            for info in detail.operands {
+                guard case .register(let register) = info.operand, register.kind == .vector else { continue }
+                widest[register.number] = max(widest[register.number] ?? 0, register.widthBits)
+                if info.isRead, !defined.contains(register.number) { exposed.insert(register.number) }
+            }
+            for info in detail.operands {
+                guard case .register(let register) = info.operand, register.kind == .vector, info.isWritten else { continue }
+                defined.insert(register.number)
+                written.insert(register.number)
+            }
+        }
+        let prefix = [8: "b", 16: "h", 32: "s", 64: "d", 128: "q"]
+        return Dictionary(uniqueKeysWithValues: exposed.intersection(written).map { number in
+            (number, "\(prefix[widest[number] ?? 128] ?? "v")\(number)")
+        })
+    }
+
+    /// The general registers a straight run of instructions reads before it
+    /// writes them.
+    static func upwardExposedRegisters(_ instructions: [Instruction]) -> Set<Int> {
+        var exposed = Set<Int>(), defined = Set<Int>()
+        func number(_ key: String) -> Int? {
+            guard key.hasPrefix("x"), let n = Int(key.dropFirst()), n <= 28 else { return nil }
+            return n
+        }
+        for insn in instructions {
+            guard let detail = insn.detail else { continue }
+            for key in detail.readRegisterKeys { if let n = number(key), !defined.contains(n) { exposed.insert(n) } }
+            for key in detail.writtenRegisterKeys { if let n = number(key) { defined.insert(n) } }
+        }
+        return exposed
+    }
+
+    /// A loop's body as one straight line of blocks from `header` to
+    /// `backFrom`, each but the last with one successor in the body, and
+    /// the blocks whose one other successor leaves the loop other than to
+    /// a trap. Nil when the body is not such a line, or a block has two
+    /// ways out.
+    static func straightLap(
+        body: Set<UInt64>, header: UInt64, backFrom: UInt64, blockByStart: [UInt64: BasicBlock]
+    ) -> (blocks: [UInt64], leaving: [UInt64])? {
+        var current = header
+        var seen: Set<UInt64> = []
+        var blocks: [UInt64] = []
+        var leaving: [UInt64] = []
+        while current != backFrom {
+            guard seen.insert(current).inserted, let block = blockByStart[current] else { return nil }
+            blocks.append(current)
+            let inside = Set(block.successors).filter(body.contains)
+            guard inside.count == 1, let next = inside.first, next != header else { return nil }
+            let outside = Set(block.successors).subtracting(body)
+            for exit in outside {
+                guard blockByStart[exit]?.instructions.contains(where: \.isTrap) == true,
+                      blockByStart[exit]?.successors.isEmpty == true else {
+                    guard outside.count == 1, block.instructions.last?.controlFlow == .conditionalBranch
+                    else { return nil }
+                    leaving.append(current)
+                    continue
+                }
+            }
+            current = next
+        }
+        seen.insert(backFrom)
+        blocks.append(backFrom)
+        return seen == body ? (blocks, leaving) : nil
+    }
+
+    /// The updates of a straight lap that leaves early, one statement at
+    /// each way out. The lap is cut after each block that leaves, and ends
+    /// at the closing branch. Each piece's statement, printed before the
+    /// test that ends the piece, says what the registers the piece writes
+    /// become, in terms of the registers at the piece's start: for each
+    /// register read later in the lap before it is written again, read by
+    /// that test, or carried to the next lap and not written again before
+    /// it. So a way out sees every update before it and none after:
+    /// `x9 = mem64[x0]; x0 = (x0 + 8)`, then `if (x9 == 0) break`, then
+    /// `x1 = (x1 - 1); x5 = (x5 + x9)` before the closing test.
+    ///
+    /// Nothing is claimed for a lap that stores or calls, or that carries
+    /// a floating or vector register (its change would have no piece to
+    /// be printed in), or when any piece's updates do not order.
+    private func segmentedLapUpdates(
+        lap: [UInt64], cuts: Set<UInt64>, header: UInt64, closing: Instruction,
+        blockByStart: [UInt64: BasicBlock], converged: [UInt64: State], facts: FunctionFacts
+    ) -> [UInt64: [String]]? {
+        var pieces: [[Instruction]] = [[]]
+        for start in lap {
+            guard let block = blockByStart[start] else { return nil }
+            pieces[pieces.count - 1] += block.instructions
+            if cuts.contains(start) { pieces.append([]) }
+        }
+        guard pieces.count >= 2, pieces.allSatisfy({ !$0.isEmpty }),
+              pieces.last?.last?.address == closing.address else { return nil }
+        let all = pieces.flatMap { $0 }
+        guard !all.contains(where: { insn in
+            insn.controlFlow == .call
+                || (insn.detail?.operands.contains { $0.operand.isMemory && $0.isWritten } ?? true)
+        }), Self.carriedVectorRegisters(all).isEmpty else { return nil }
+        func writes(_ instructions: some Sequence<Instruction>) -> Set<Int> {
+            var numbers = Set<Int>()
+            for insn in instructions {
+                for key in insn.detail?.writtenRegisterKeys ?? [] {
+                    if key.hasPrefix("x"), let number = Int(key.dropFirst()), number <= 28 { numbers.insert(number) }
+                }
+            }
+            return numbers
+        }
+        let written = writes(all).sorted()
+        guard !written.isEmpty else { return nil }
+        let carriedRegisters = Self.upwardExposedRegisters(all).intersection(written)
+        var state = converged[header] ?? [:]
+        var result: [UInt64: [String]] = [:]
+        for (k, piece) in pieces.enumerated() {
+            // Each piece names the registers at its own start.
+            var registerOf: [Int: Int] = [:]
+            var own: [Int: Int] = [:]
+            for (index, number) in written.enumerated() {
+                let id = Self.registerPlaceholderBase + k * written.count + index
+                state[.x(number)] = .local(id)
+                registerOf[id] = number
+                own[number] = id
+            }
+            for insn in piece {
+                transfer(insn, into: &state, record: nil, recordAccess: nil, facts: facts)
+            }
+            let later = Array(pieces[(k + 1)...].joined())
+            var live = Self.upwardExposedRegisters(later)
+            live.formUnion(Self.testedRegisters(piece))
+            live.formUnion(carriedRegisters.subtracting(writes(later)))
+            var updates: [(register: Int, value: AbstractValue, reads: Set<Int>)] = []
+            for number in writes(piece).intersection(live).sorted() {
+                let value = state[.x(number)] ?? .unknown
+                guard let id = own[number], value != .local(id) else { continue }
+                updates.append((number, value, Self.placeholders(in: value)))
+            }
+            guard let end = piece.last else { return nil }
+            if updates.isEmpty { continue }
+            guard let ordered = Self.orderedLapUpdates(updates, registerOf: registerOf) else { return nil }
+            result[end.address] = ordered.map(\.text)
+        }
+        return result.isEmpty ? nil : result
+    }
+
+    /// The general registers the test that ends a straight run reads: the
+    /// branch's own, and for a flags branch those of the instruction that
+    /// last set the flags.
+    static func testedRegisters(_ instructions: [Instruction]) -> Set<Int> {
+        guard let branch = instructions.last, let detail = branch.detail else { return [] }
+        var keys = detail.readRegisterKeys
+        if branch.text.hasPrefix("b."),
+           let setter = instructions.dropLast().last(where: { $0.detail?.updatesFlags == true }) {
+            keys.formUnion(setter.detail?.readRegisterKeys ?? [])
+        }
+        return Set(keys.compactMap { key in
+            guard key.hasPrefix("x"), let number = Int(key.dropFirst()), number <= 28 else { return nil }
+            return number
+        })
+    }
+
+    /// The placeholder ids a value reads.
+    static func placeholders(in value: AbstractValue) -> Set<Int> {
+        switch value {
+        case .local(let id): return [id]
+        case .binary(_, let lhs, let rhs): return placeholders(in: lhs).union(placeholders(in: rhs))
+        case .unary(_, let operand), .loadedFrom(let operand, _): return placeholders(in: operand)
+        case .select(let condition, let yes, let no):
+            return placeholders(in: condition).union(placeholders(in: yes)).union(placeholders(in: no))
+        default: return []
+        }
+    }
+
+    /// A lap's value as text, each register placeholder by its register's
+    /// name, or nil where a part has no text of its own here.
+    static func renderLapValue(_ value: AbstractValue, registerOf: [Int: Int]) -> String? {
+        switch value {
+        case .local(let id): return registerOf[id].map { "x\($0)" }
+        case .immediate(let bits): return Disassembler.renderImmediate(bits)
+        case .argument(let index): return "arg\(index)"
+        case .binary(let op, let lhs, let rhs):
+            // `symbol` spells an unsigned compare like a signed one and both
+            // divisions alike: an unsigned test says so, and a division or
+            // remainder, whose signedness the spelling loses, is not shown.
+            let spelled: String
+            switch op {
+            case .unsignedLess: spelled = "<\u{1D41}"
+            case .unsignedLessEqual: spelled = "<=\u{1D41}"
+            case .unsignedGreater: spelled = ">\u{1D41}"
+            case .unsignedGreaterEqual: spelled = ">=\u{1D41}"
+            case .divide, .unsignedDivide, .remainder, .unsignedRemainder: return nil
+            default: spelled = op.symbol
+            }
+            guard let l = renderLapValue(lhs, registerOf: registerOf), let r = renderLapValue(rhs, registerOf: registerOf)
+            else { return nil }
+            return "(\(l) \(spelled) \(r))"
+        case .loadedFrom(let base, let offset):
+            guard let address = renderLapValue(base, registerOf: registerOf) else { return nil }
+            return offset == 0 ? "mem64[\(address)]"
+                : offset > 0 ? "mem64[\(address) + 0x\(String(offset, radix: 16))]"
+                : "mem64[\(address) - 0x\(String(-offset, radix: 16))]"
+        case .select(let condition, let yes, let no):
+            guard let c = renderLapValue(condition, registerOf: registerOf),
+                  let y = renderLapValue(yes, registerOf: registerOf), let n = renderLapValue(no, registerOf: registerOf)
+            else { return nil }
+            return "(\(c) ? \(y) : \(n))"
+        default: return nil
+        }
+    }
+
     private static func renameInductionFact(_ value: AbstractValue, from: Int, to: Int) -> AbstractValue? {
         var found = false
         func rename(_ value: AbstractValue) -> AbstractValue {
@@ -3840,6 +5038,18 @@ public struct ValueTracer: Sendable {
 
     /// The natural loop of back-edge `backFrom → header`: `{header}` plus every
     /// node that can reach `backFrom` without passing through `header`.
+    /// Whether control reaches the body's blocks only through the header:
+    /// no other block of the body has a predecessor outside it, and the
+    /// function does not start inside it.
+    static func isEnteredOnlyAtHeader(
+        body: Set<UInt64>, header: UInt64, entry: UInt64?, predecessors: [UInt64: [UInt64]]
+    ) -> Bool {
+        if let entry, entry != header, body.contains(entry) { return false }
+        return body.allSatisfy { block in
+            block == header || (predecessors[block] ?? []).allSatisfy(body.contains)
+        }
+    }
+
     private static func naturalLoopBody(
         header: UInt64, backFrom: UInt64,
         predecessors: [UInt64: [UInt64]], blockByStart: [UInt64: BasicBlock]
@@ -4064,7 +5274,9 @@ public struct ValueTracer: Sendable {
         recordArrayElement: ((UInt64, Int, AbstractValue) -> Void)? = nil,
         recordSlotStore: ((Int, AbstractValue) -> Void)? = nil,
         recordUnboundedMemoryWrite: (() -> Void)? = nil,
-        recordFieldAlias: ((Int, Int) -> Void)? = nil
+        recordFieldAlias: ((Int, Int) -> Void)? = nil,
+        recordFrameRead: ((UInt64, Int64) -> Void)? = nil,
+        writesFreshAllocation: Bool = false
     ) {
         guard let detail = insn.detail else {
             // Capstone couldn't decode what objdump printed — data in __text, or
@@ -4075,7 +5287,7 @@ public struct ValueTracer: Sendable {
             return
         }
         if detail.operands.contains(where: { $0.operand.isMemory }),
-           !Self.readOnlyMemoryIDs.contains(detail.id.rawValue) {
+           !Self.readOnlyMemoryIDs.contains(detail.id.rawValue), !writesFreshAllocation {
             let target = memoryTarget(detail, in: registers)
             let bytes = Self.accessBytes(detail)
             if invalidateAsyncMemoryForWrite(target, bytes: bytes, into: &registers) {
@@ -4139,6 +5351,17 @@ public struct ValueTracer: Sendable {
             }
             let lhs = source(detail.operands[1], in: registers)
             let rhs = source(detail.operands[2], in: registers)
+            // A record's relative word added back to the record's address
+            // is the code it names. In any other expression the word
+            // renders `?` (`aRelativeWordIsNoValueIfPresent`).
+            if detail.id == AARCH64_INS_ADD, dest.kind == .gpr, dest.widthBits == 64, detail.operands.count == 3 {
+                if case .unary(.relativeWord, let record) = lhs, rhs == record {
+                    write(dest, .unary(.descriptorCode, record), into: &registers); return
+                }
+                if case .unary(.relativeWord, let record) = rhs, lhs == record {
+                    write(dest, .unary(.descriptorCode, record), into: &registers); return
+                }
+            }
             let op: AbstractBinaryOperator = (detail.id == AARCH64_INS_ADD || detail.id == AARCH64_INS_ADDS)
                 ? .add : .subtract
             // `shiftedImmediate` is the fix for `sub sp, sp, #0x2, lsl #12`:
@@ -4227,6 +5450,14 @@ public struct ValueTracer: Sendable {
                 // destination can also be a shifted right-hand source.
                 registers[Self.flagsKey] = testFlags(source(detail.operands[1], in: registers),
                                                      source(detail.operands[2], in: registers), value: result)
+                registers[Self.flagsWidthKey] = .immediate(UInt64(effect.destination.widthBits))
+            }
+            if detail.id == AARCH64_INS_BICS {
+                // `bics d, n, m` sets the flags `tst n, ~m` would: N and Z
+                // of the result, C and V clear. It is how `-O` lowers a
+                // subset test (`OptionSet.contains` is `bics xzr, need,
+                // have; cset eq`), usually with xzr for a destination.
+                registers[Self.flagsKey] = testFlags(result, .immediate(.max), value: result)
                 registers[Self.flagsWidthKey] = .immediate(UInt64(effect.destination.widthBits))
             }
             write(effect.destination, result, into: &registers)
@@ -4572,6 +5803,10 @@ public struct ValueTracer: Sendable {
              AARCH64_INS_LDRH, AARCH64_INS_LDURH, AARCH64_INS_LDRSB, AARCH64_INS_LDURSB,
              AARCH64_INS_LDRSH, AARCH64_INS_LDURSH, AARCH64_INS_LDRSW, AARCH64_INS_LDURSW:
             guard let dest = destinationRegister(detail) else { clobber(detail, into: &registers); return }
+            if let word = descriptorRelativeWord(detail, dest: dest, in: registers) {
+                write(dest, word, into: &registers)
+                return
+            }
             noteFieldAccess(insn, detail, in: registers, recordAccess)
             let target = memoryTarget(detail, in: registers)
             let objectField = argumentObjectAccess(detail, in: registers).flatMap { access in
@@ -4619,6 +5854,18 @@ public struct ValueTracer: Sendable {
                     }
                 }
                 if dest.kind == .gpr {
+                    // A word load can read the upper half of an eight-byte
+                    // zero store. Require its stored width as well as its
+                    // value. The stack state has already forgotten stores
+                    // that a call or an overlapping write could clobber.
+                    if value == .unknown, let offset,
+                       bytes == MemoryLayout<UInt32>.size,
+                       detail.id == AARCH64_INS_LDR || detail.id == AARCH64_INS_LDUR,
+                       case let (start, overflow) = offset.subtractingReportingOverflow(Int64(bytes)), !overflow,
+                       registers.frame[start] == .immediate(0),
+                       registers.frame[start, .width] == .immediate(UInt64(MemoryLayout<UInt64>.size)) {
+                        value = .immediate(0)
+                    }
                     value = Self.integerRegisterValue(value, bits: min(bytes * 8, 64))
                     switch detail.id {
                     case AARCH64_INS_LDRSB, AARCH64_INS_LDURSB,
@@ -4627,6 +5874,7 @@ public struct ValueTracer: Sendable {
                         value = signExtended(value, bits: bytes * 8)
                     default: value = narrowed(value, bits: min(bytes * 8, 64))
                     }
+                    if bytes == 8, dest.widthBits == 64, let offset { recordFrameRead?(insn.address, offset) }
                 }
                 write(dest, Self.reloadedFloat(value, bits: dest.kind == .vector ? dest.widthBits : nil), into: &registers)
             case .absolute(let address):
@@ -4661,7 +5909,14 @@ public struct ValueTracer: Sendable {
             case .throughValue(let base, let offset):
                 let isPointerLoad = (detail.id == AARCH64_INS_LDR || detail.id == AARCH64_INS_LDUR)
                     && dest.kind == .gpr && dest.widthBits == 64
-                write(dest, isPointerLoad ? .loadedFrom(base, offset: offset) : .unknown, into: &registers)
+                if isPointerLoad, base == .genericMetadata(Self.selfMetadataName),
+                   let parameter = selfMetadataArguments[offset] {
+                    // A generic argument read out of Self's own metadata is
+                    // that parameter's metadata, which never changes.
+                    write(dest, .genericMetadata(parameter), into: &registers)
+                } else {
+                    write(dest, isPointerLoad ? .loadedFrom(base, offset: offset) : .unknown, into: &registers)
+                }
             case .vtableMethod(let offset):
                 // The dispatch loads the vtable slot only through a pointer-width
                 // read; a narrower load isn't a method pointer.
@@ -4716,7 +5971,12 @@ public struct ValueTracer: Sendable {
                 }
                 if case .resultSlot(let offset)? = target {
                     let bytes = Self.accessBytes(detail) ?? 8
-                    Self.storeResult(value, at: offset, bytes: bytes, into: &registers)
+                    // A store narrower than its general register keeps only
+                    // the low bytes: `strh w0` into an Int16 field of the
+                    // result is not the `arg0 & 0xffffffff` that w0 holds.
+                    let general = first.operand.register?.kind == .gpr
+                    let stored = general && bytes < 8 ? narrowed(value, bits: bytes * 8) : value
+                    Self.storeResult(stored, at: offset, bytes: bytes, into: &registers)
                 }
                 if case .asyncSlot(let offset)? = target {
                     // -Onone stores x22 into its own context (`str x9, [x22,
@@ -6082,6 +7342,54 @@ public struct ValueTracer: Sendable {
         for key in keys { registers[key] = registers[key] == .selfFieldValue(offset: 0) ? .selfIsaSnapshot : nil }
     }
 
+    /// A by-value `self` arrives as scalar register words. Its incoming
+    /// fields remain physical values across a call when saved in preserved
+    /// registers, but the name `self.a` may now denote a different value.
+    /// Preserve only the proven trivial entry scalars under explicit bindings;
+    /// all other self-field expressions retain the ordinary invalidation.
+    private static func freezeValueSelfFieldAliases(in registers: inout State, offsets: Set<Int>) {
+        for key in registers.keys {
+            guard let value = registers[key], containsSelfFieldValue(value) else { continue }
+            registers[key] = entrySnapshot(value, offsets: offsets)
+        }
+    }
+
+    static func entrySnapshot(_ value: AbstractValue, offsets: Set<Int>) -> AbstractValue? {
+        switch value {
+        case .selfFieldValue(let offset):
+            return offsets.contains(offset) ? .entrySelfFieldValue(offset: offset) : nil
+        case .unary(let op, let operand):
+            return entrySnapshot(operand, offsets: offsets).map { .unary(op, $0) }
+        case .binary(let op, let lhs, let rhs):
+            guard let lhs = entrySnapshot(lhs, offsets: offsets),
+                  let rhs = entrySnapshot(rhs, offsets: offsets) else { return nil }
+            return .binary(op, lhs, rhs)
+        case .select(let condition, let yes, let no):
+            guard let condition = entrySnapshot(condition, offsets: offsets),
+                  let yes = entrySnapshot(yes, offsets: offsets),
+                  let no = entrySnapshot(no, offsets: offsets) else { return nil }
+            return .select(condition: condition, whenTrue: yes, whenFalse: no)
+        case .aggregate(let words):
+            let frozenWords = words.compactMap { entrySnapshot($0, offsets: offsets) }
+            return frozenWords.count == words.count ? .aggregate(frozenWords) : nil
+        default:
+            return value
+        }
+    }
+
+    private static func entrySnapshotOffsets(in value: AbstractValue) -> Set<Int> {
+        switch value {
+        case .entrySelfFieldValue(let offset): return [offset]
+        case .unary(_, let operand): return entrySnapshotOffsets(in: operand)
+        case .binary(_, let lhs, let rhs): return entrySnapshotOffsets(in: lhs).union(entrySnapshotOffsets(in: rhs))
+        case .select(let condition, let yes, let no):
+            return entrySnapshotOffsets(in: condition).union(entrySnapshotOffsets(in: yes)).union(entrySnapshotOffsets(in: no))
+        case .aggregate(let words):
+            return words.reduce(into: Set<Int>()) { $0.formUnion(entrySnapshotOffsets(in: $1)) }
+        default: return []
+        }
+    }
+
     /// Forget every value read from a field of a class argument. Unlike
     /// `self`'s, these fields can be reached through other names: two
     /// parameters may be one object, and a pointer of unknown origin may be
@@ -6208,6 +7516,16 @@ public struct ValueTracer: Sendable {
         return FrameMemoryEffect(.finite(lower: offset, upper: end), arithmetic: .checked)
     }
 
+    /// The frame word a bound `objc_storeStrong(id *location, id value)`
+    /// writes: its `location` is an exact address in this frame. Only the
+    /// imported runtime function has this contract; a function of the
+    /// image that shares the name is an ordinary call.
+    private static func strongStoreSlot(_ call: CallFacts, in registers: State) -> Int64? {
+        guard call.knownArityApplies, call.namedABIContract, call.callee == "objc_storeStrong",
+              case .frame(let slot)? = registers[.x(0)], slot <= Int64.max - 8 else { return nil }
+        return slot
+    }
+
     private func objcCallReadEffects(
         _ call: CallFacts, at address: UInt64, in registers: State
     ) -> (originalSelf: Bool, frame: FrameMemoryEffect, publishesFrame: Bool, stack: Bool) {
@@ -6240,6 +7558,7 @@ public struct ValueTracer: Sendable {
         }
         var originalSelf = false
         var publishesFrame = false
+        let strongSlot = Self.strongStoreSlot(call, in: registers)
         for (register, value) in registers.registerFacts.selected(passed) {
             guard let value else { continue }
             originalSelf = originalSelf || Self.referencesOriginalObjCSelf(value)
@@ -6249,6 +7568,11 @@ public struct ValueTracer: Sendable {
                 // Super2 consumes the header itself and sends the installed
                 // object receiver to the IMP. Other frame inputs can escape.
                 effect = effect.union(FrameMemoryEffect(.finite(lower: offset, upper: end), arithmetic: .checked))
+            } else if register == .x(0), let strongSlot {
+                // The helper reads the one word it replaces, to release
+                // it, and does not keep the address.
+                effect = effect.union(FrameMemoryEffect(.finite(lower: strongSlot, upper: strongSlot + 8),
+                                                        arithmetic: .checked))
             } else {
                 effect = wholeFrame
                 publishesFrame = true
@@ -6475,10 +7799,14 @@ public struct ValueTracer: Sendable {
         if Self.isPrivateFrameWrite(target, bytes: bytes) { return false }
         if case .asyncSlot(let offset)? = target, let bytes, bytes > 0 {
             // Relative offsets do not establish disjoint allocations. A write
-            // through the parent can also reach the child's cached parent word.
-            let mayReachCallee = registers[Self.calleeParentKey] != nil
-                || registers.values.contains(.asyncCalleeContext)
-            registers[Self.calleeParentKey] = nil
+            // through the parent can also reach the child's cached parent word,
+            // unless it lies inside the context its record says every caller
+            // allocates: distinct live allocations do not overlap.
+            let (end, overflow) = offset.addingReportingOverflow(bytes)
+            let insideOwn = ownContextSize.map { !overflow && offset >= 0 && end <= $0 } ?? false
+            let mayReachCallee = !insideOwn && (registers[Self.calleeParentKey] != nil
+                || registers.values.contains(.asyncCalleeContext))
+            if !insideOwn { registers[Self.calleeParentKey] = nil }
             for key in registers.keys {
                 guard case .contextSlot(let start) = key else { continue }
                 if Self.byteRangesOverlap(start, 8, offset, bytes) { registers[key] = nil }
@@ -6495,6 +7823,22 @@ public struct ValueTracer: Sendable {
         }
         for key in registers.keys where Self.isContextSlot(key) { registers[key] = nil }
         registers[Self.calleeParentKey] = nil
+        return true
+    }
+
+    /// Whether a store writes the block the last `swift_task_alloc` call
+    /// returned, at or past its start, through the unchanged result: an
+    /// awaited callee's context being filled in (`stp x22, x8, [x0]`, its
+    /// Parent and ResumeParent words). The block is new, so the store
+    /// reaches neither this function's own context nor its result.
+    func storesIntoTaskAllocation(_ insn: Instruction, registers: State, facts: FunctionFacts) -> Bool {
+        guard let detail = insn.detail, !detail.writeback,
+              detail.operands.contains(where: { $0.operand.isMemory && $0.isWritten }),
+              let memory = detail.operands.first(where: { $0.operand.isMemory }),
+              case .memory(let base?, nil, let displacement) = memory.operand, base.kind == .gpr, displacement >= 0,
+              case .callResult(let site)? = registers[Location(base)],
+              facts.calls[site]?.callee == "swift_task_alloc" || taskAllocationSites.contains(site)
+        else { return false }
         return true
     }
 
@@ -6515,6 +7859,39 @@ public struct ValueTracer: Sendable {
     /// The write a plain store makes, and which proven target it lands in:
     /// the frame, the async contexts, an array literal and the indirect
     /// result are each modelled by their own pass.
+    static let plainLoadIDs: Set<UInt32> = Set([
+        AARCH64_INS_LDR, AARCH64_INS_LDUR, AARCH64_INS_LDRB, AARCH64_INS_LDURB,
+        AARCH64_INS_LDRH, AARCH64_INS_LDURH, AARCH64_INS_LDRSB, AARCH64_INS_LDURSB,
+        AARCH64_INS_LDRSH, AARCH64_INS_LDURSH, AARCH64_INS_LDRSW, AARCH64_INS_LDURSW,
+        AARCH64_INS_LDP, AARCH64_INS_LDNP, AARCH64_INS_LDPSW,
+    ].map(\.rawValue))
+
+    /// The constant addresses `detail` reads, writes or forms, from the
+    /// state before it. An access is one whose base is a proven address
+    /// with no index; a pair access touches one word per register.
+    private func dataReferences(_ detail: StructuredInsn, in registers: State) -> [DataReference] {
+        if detail.id == AARCH64_INS_ADD {
+            guard detail.operands.count == 3,
+                  case .address(let base) = source(detail.operands[1], in: registers),
+                  case .immediate(let offset) = source(detail.operands[2], in: registers)
+            else { return [] }
+            return [DataReference(address: base &+ offset, kind: .address)]
+        }
+        let kind: DataReference.Kind
+        if Self.plainStoreIDs.contains(detail.id.rawValue) {
+            kind = .write
+        } else if Self.plainLoadIDs.contains(detail.id.rawValue) {
+            kind = .read
+        } else {
+            return []
+        }
+        guard case .absolute(let address)? = memoryTarget(detail, in: registers) else { return [] }
+        let words = detail.operands.prefix { !$0.operand.isMemory }.compactMap(\.operand.register)
+        guard let first = words.first else { return [] }
+        let bytes = UInt64(first.widthBits / 8)
+        return words.indices.map { DataReference(address: address &+ UInt64($0) * bytes, kind: kind) }
+    }
+
     private func memoryWrite(_ detail: StructuredInsn, in registers: State) -> MemoryWrite? {
         guard Self.plainStoreIDs.contains(detail.id.rawValue),
               let operand = detail.operands.first(where: { $0.operand.isMemory }),
@@ -6577,6 +7954,24 @@ public struct ValueTracer: Sendable {
     /// Where a memory operand points, when its base is a known frame offset or a
     /// known absolute address. A register index (`[x0, w1, uxtw #3]`) is left
     /// unresolved rather than guessed.
+    /// `ldrsw xN, [xM]` where xM holds what a class's vtable slot held:
+    /// the first word of the record that slot points to. Only a plain
+    /// 64-bit load at displacement 0 from a slot of self's vtable or of
+    /// the vtable of an object loaded at +0 qualifies.
+    private func descriptorRelativeWord(_ detail: StructuredInsn, dest: PhysReg, in registers: State) -> AbstractValue? {
+        guard detail.id == AARCH64_INS_LDRSW, dest.kind == .gpr, dest.widthBits == 64, !detail.postIndex,
+              let operand = detail.operands.first(where: { $0.operand.isMemory }),
+              case .memory(let base, let index, let displacement) = operand.operand,
+              let base, index == nil, displacement == 0, let record = registers[Location(base)]
+        else { return nil }
+        switch record {
+        case .selfVTableMethod, .loadedFrom(.loadedFrom(_, offset: 0), offset: _):
+            return .unary(.relativeWord, record)
+        default:
+            return nil
+        }
+    }
+
     private func memoryTarget(_ detail: StructuredInsn, in registers: State) -> MemoryTarget? {
         guard let operand = detail.operands.first(where: { $0.operand.isMemory }),
               case .memory(let base, let index, let displacement) = operand.operand,
@@ -6615,12 +8010,12 @@ public struct ValueTracer: Sendable {
                  && !detail.postIndex && !detail.writeback,
              // The same through an argument: its isa, then the slot.
              .argument where effective == 0 && !detail.postIndex && !detail.writeback,
-             // An opaque existential argument's metadata and witness table
-             // (words 3 and 4 of its container); named only for a call
-             // that hands both on (`existentialWitnessCall`).
-             .argument where (effective == 0x18 || effective == 0x20) && !detail.postIndex && !detail.writeback,
-             .loadedFrom(.argument, 0x20) where effective >= 8 && effective % 8 == 0
-                 && !detail.postIndex && !detail.writeback,
+             // An opaque existential argument's metadata and witness tables
+             // (word 3 of its container, then one table per protocol of a
+             // composition, up to eight); named only for a call that hands
+             // the metadata and its table on (`existentialWitnessCall`).
+             .argument where (effective == 0x18 || Self.existentialTableWords.contains(Int(effective)))
+                 && effective % 8 == 0 && !detail.postIndex && !detail.writeback,
              // Its metadata's value-witness table (the word before the
              // metadata) and that table's function slots, as for metadata
              // passed as an argument.
@@ -6636,7 +8031,26 @@ public struct ValueTracer: Sendable {
                  && !detail.postIndex && !detail.writeback,
              .argument where effective == -8,
              .loadedFrom(.argument, -8) where effective % 8 == 0
-                 && ((0 ... 0x40).contains(effective) || (0x58 ... 0x68).contains(effective)):
+                 && ((0 ... 0x40).contains(effective) || (0x58 ... 0x68).contains(effective)),
+             // A loop pass's pointer register at the top of a lap: a load
+             // through it is the word there. The pass claims nothing for a
+             // lap that stores, so the word is the same all lap.
+             .local(Self.registerPlaceholderBase...) where effective % 8 == 0:
+            return .throughValue(registers[Location(base)] ?? .unknown, offset: Int(effective))
+        // A requirement word of one of an opaque existential argument's
+        // tables (`ldr x8, [x1, #8]` after `ldr x1, [x0, #0x28]`).
+        case .loadedFrom(.argument, let table)? where Self.existentialTableWords.contains(table)
+                && table % 8 == 0 && effective >= 8 && effective % 8 == 0
+                && !detail.postIndex && !detail.writeback:
+            return .throughValue(registers[Location(base)] ?? .unknown, offset: Int(effective))
+        // A word of a generic witness table, and down its base-protocol
+        // words: a base protocol's table (`ldr x1, [x2, #8]`), then a
+        // requirement of it. Unknown as values; only a call through one is
+        // named, when every word is proven a base-protocol word
+        // (`genericWitnessCall`).
+        case .loadedFrom(let table, let word)? where Self.isGenericWitnessTablePath(table)
+                && word >= 8 && word % 8 == 0 && effective >= 8 && effective % 8 == 0
+                && !detail.postIndex && !detail.writeback:
             return .throughValue(registers[Location(base)] ?? .unknown, offset: Int(effective))
         case .selfPointer: return .selfField(Int(effective))
         case .selfField(let field): return .selfField(field + Int(effective))
@@ -6744,6 +8158,15 @@ public struct ValueTracer: Sendable {
 
     /// Stack slots share the register map, under a key no register can collide with.
     private static func stackKey(_ frameOffset: Int64) -> Location { .stack(frameOffset) }
+
+    /// The key an entry convention gives an argument word on the stack:
+    /// `stack0` for the eight bytes at the entry sp, `stack1` the next.
+    static func incomingStackKey(slot: Int) -> String { "stack\(slot)" }
+    /// The slot such a key names, as a location in entry-sp coordinates.
+    static func incomingStackLocation(key: String) -> Location? {
+        guard key.hasPrefix("stack"), let slot = Int(key.dropFirst("stack".count)), slot >= 0 else { return nil }
+        return stackKey(Int64(slot) * 8)
+    }
     private static func stackWidthKey(_ frameOffset: Int64) -> Location { .stackWidth(frameOffset) }
     private static func stackFileKey(_ frameOffset: Int64) -> Location { .stackFile(frameOffset) }
 
@@ -7081,6 +8504,20 @@ public struct ValueTracer: Sendable {
         // 0x100858518 makes seven, one per keyed container). A deep chain
         // is rebased to "some amount below its base", which names no size
         // and keeps the base the proof needs.
+        // The register sp was moved from holds the buffer's address, and
+        // the function reaches the buffer through it from here on. sp
+        // keeps its arithmetic, which the next allocation is proven from.
+        // Unoptimized code spills the address first (`stur x4, [x29,
+        // #-0xb0]; mov sp, x4`), so a frame word that holds it is renamed
+        // with the registers.
+        if let allocated = sp {
+            for (location, value) in registers where value == allocated {
+                switch location {
+                case .x, .stack: registers[location] = .stackBuffer(insn.address)
+                default: break
+                }
+            }
+        }
         guard let current = sp, let base = chainBase(current) else {
             registers[.probedAllocation] = sp
             return
@@ -7177,11 +8614,90 @@ public struct ValueTracer: Sendable {
                         successor: detail.id == AARCH64_INS_CBZ ? target : next)
     }
 
+    /// The error edge of a block's closing `cbz`/`cbnz` on x21, for the
+    /// typed-throwing call at `site` whose flag that x21 is.
+    struct ErrorEdge: Equatable {
+        /// What the callee did not produce on this edge: the call's
+        /// result, or the awaited one.
+        let result: AbstractValue
+        let successor: UInt64
+    }
+
+    /// The conditional branch on which an await-return funclet separates
+    /// its awaited callee's two outcomes, and the address the thrown one
+    /// continues at: a 64-bit `cbz`/`cbnz` of x20 that closes the
+    /// straight line from the funclet's first instruction, with nothing
+    /// in that line writing x20 and no branch of the funclet landing in
+    /// it. x20 there is still the flag the funclet was entered with. Nil
+    /// for any other shape (a `csel` on x20, a spill and reload): the
+    /// outcomes are not separated, and the awaited value is not seeded.
+    static func awaitOutcomeBranch(in instructions: [Instruction]) -> (branch: UInt64, thrown: UInt64)? {
+        let targets = Set(instructions.compactMap(\.branchTarget))
+        for insn in instructions {
+            guard let detail = insn.detail, !targets.contains(insn.address) else { return nil }
+            switch insn.controlFlow {
+            case nil, .sequential?, .call?:
+                if detail.writtenRegisterKeys.contains("x20") { return nil }
+            case .conditionalBranch?:
+                guard detail.id == AARCH64_INS_CBZ || detail.id == AARCH64_INS_CBNZ,
+                      let tested = detail.operands.first?.operand.register,
+                      tested.widthBits == 64, tested.key == "x20", let target = insn.branchTarget
+                else { return nil }
+                let next = insn.address &+ 4
+                guard target != next else { return nil }
+                return (insn.address, detail.id == AARCH64_INS_CBNZ ? target : next)
+            default:
+                return nil
+            }
+        }
+        return nil
+    }
+
+    /// The edge on which a block's closing 64-bit `cbz`/`cbnz` finds x21
+    /// set by the block's last call, where that call is to a function whose
+    /// signature throws a typed error: the target of a `cbnz`, the
+    /// fallthrough of a `cbz`. On that edge the callee produced no result:
+    /// x0 is the error where both the result and the error are direct
+    /// (swift/lib/IRGen/GenCall.cpp, `combineResultAndTypedErrorType`: the
+    /// error shares the result's integer registers) and undefined where
+    /// either is indirect (`hasIndirectTypedErrorResultSlot`). None when
+    /// anything but that call may have written x21 since, when the callee
+    /// is proven not to throw, or when both edges reach the same block.
+    private static func errorEdge(of block: BasicBlock, facts: FunctionFacts) -> ErrorEdge? {
+        guard let last = block.instructions.last, let detail = last.detail,
+              detail.id == AARCH64_INS_CBZ || detail.id == AARCH64_INS_CBNZ,
+              let tested = detail.operands.first?.operand.register, tested.kind == .gpr,
+              tested.widthBits == 64, tested.key == "x21", let target = last.branchTarget
+        else { return nil }
+        let next = last.address &+ 4
+        guard target != next else { return nil }
+        for insn in block.instructions.dropLast().reversed() {
+            if insn.controlFlow == .call {
+                let call = facts.call(insn)
+                guard call.throwsTypedError, !call.provablyDoesNotThrow else { return nil }
+                return ErrorEdge(result: .callResult(insn.address), successor: detail.id == AARCH64_INS_CBNZ ? target : next)
+            }
+            guard let written = insn.detail?.writtenRegisterKeys, !written.contains("x21") else { return nil }
+        }
+        return nil
+    }
+
     /// A predecessor's state along one edge: on its zero edge, the tested
-    /// register and the slot it was spilled to are both zero.
-    private static func refined(_ state: State, along edge: ZeroEdge?, to successor: UInt64) -> State {
-        guard let edge, edge.successor == successor, let register = Location(key: edge.register) else { return state }
+    /// register and the slot it was spilled to are both zero; on its error
+    /// edge, nothing is the call's result, in a register or spilled.
+    private static func refined(
+        _ state: State, along edge: ZeroEdge?, error: ErrorEdge?, to successor: UInt64
+    ) -> State {
+        let onErrorEdge = error?.successor == successor
+        let zeroRegister = edge.flatMap { $0.successor == successor ? Location(key: $0.register) : nil }
+        guard onErrorEdge || zeroRegister != nil else { return state }
         var refined = state
+        if onErrorEdge, let error {
+            for key in state.compactMap({ key, value in contains(error.result, in: value) ? key : nil }) {
+                refined[key] = nil
+            }
+        }
+        guard let edge, let register = zeroRegister else { return refined }
         refined[register] = .immediate(0)
         refined[.stack(edge.slot)] = .immediate(0)
         return refined
@@ -7342,6 +8858,29 @@ public struct ValueTracer: Sendable {
         return registers <= 8
     }
 
+    /// What a callee entered at `base` may read as stack arguments: every
+    /// frame word stored since the last call (`.outgoing`) at or above
+    /// `base` and below the prologue's register save area, in offset order.
+    /// The save area ends them: the arguments run upward from sp without a
+    /// gap in bytes, and a register saved on entry is not one. They begin
+    /// at sp: after that first word the rest need not be contiguous, 8-byte
+    /// aligned to sp, or few. Words below
+    /// `base` are the callee's own stack (`forgetCalleeStack`).
+    private static func possibleStackArguments(
+        from base: Int64, in registers: State, saveSlots: Set<Int64>
+    ) -> [AbstractValue] {
+        let end = saveSlots.lazy.filter { $0 >= base }.min()
+        var words: [(offset: Int64, value: AbstractValue)] = []
+        for component in registers.frame.components where component.field == .outgoing {
+            guard component.offset >= base, end.map({ component.offset < $0 }) ?? true else { continue }
+            words.append((component.offset, component.value))
+        }
+        // The first stack argument is at sp. With nothing stored there, a
+        // word further up is this frame's own local, not an argument.
+        guard words.contains(where: { $0.offset == base }) else { return [] }
+        return words.sorted { $0.offset < $1.offset }.map(\.value)
+    }
+
     /// The stores `apply` writes into a frame slot exactly.
     private static let modelledStackStoreIDs: Set<UInt32> = Set([
         AARCH64_INS_STR, AARCH64_INS_STUR, AARCH64_INS_STRB, AARCH64_INS_STURB,
@@ -7371,6 +8910,18 @@ public struct ValueTracer: Sendable {
         case let value? where base.kind == .stackPointer && Self.chainBase(value) != nil && delta != Int64.min:
             registers[Location(base)] = expression(
                 delta < 0 ? .subtract : .add, value, .immediate(UInt64(delta.magnitude)))
+        // A loop pass's placeholder for a pointer register at the top of a
+        // lap: `ldr x10, [x8], #8` leaves x8 eight bytes on.
+        case .local(let id)? where id >= Self.registerPlaceholderBase && delta != Int64.min:
+            registers[Location(base)] = expression(
+                delta < 0 ? .subtract : .add, .local(id), .immediate(UInt64(delta.magnitude)))
+        // A pre-indexed block-header store advances a copy of the current
+        // async context in an outgoing argument register. Carry that address
+        // to the Objective-C send. Callee-saved registers such as x20 can
+        // hold an indirect result buffer across an unrelated call; publishing
+        // their context alias would discard the ResumeParent return fact.
+        case .asyncContext? where delta > 0 && base.kind == .gpr && (0...7).contains(base.number):
+            registers[Location(base)] = expression(.add, .asyncContext, .immediate(UInt64(delta)))
         default: registers[Location(base)] = .unknown
         }
     }

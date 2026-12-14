@@ -88,14 +88,15 @@ The pipeline:
 
 Stages hand facts to each other as notes in `Instruction.annotation`, each
 note separated by **two spaces**: `→ name`, `args(…)`, `self=…`, `await=…`,
-`cond: …`, `return …`, `let r0 = …`, `jump=…`. A call's or branch's callee
+`cond: …`, `return …`, `let r0 = …`, `jump=…`, `through=…`, `virtual=…`, `invoke=…`, `resume=…`, `resume-abort=…`, `complete=…`, `error-edge=…`. A call's or branch's
+callee
 is a typed fact, `Instruction.callee`, fixed where its target is named:
 a rebuild that only appends notes passes `callee: .kept(insn.callee)`.
 Notes still must not look like a name where the fact is derived
 (`parsedCalleeName`). Every other note a renderer needs is a typed fact
 in `Instruction.facts`, written beside its note: exits, bindings,
 `then throw ?`, statements (field writes, `self = …`, `yield`, the
-executor hop), `await=`, `jump=`, `cond:`, the loop notes, field reads
+executor hop), `await=`, `jump=`, `through=`, `virtual=`, `invoke=`, `resume=`, `resume-abort=`, `complete=`, `error-edge=`, `cond:`, the loop notes, field reads
 and `dispatch=self`. Renderers read only the facts, and a note-only
 rebuild passes `facts: insn.facts`. Never find a note by splitting or
 searching the annotation: a piece of it can be a rendered string
@@ -176,18 +177,23 @@ around what a rebuild costs:
 | no-op `swift build` | 7 s, nearly all manifest loading and planning |
 | body edit, `swift build --build-tests` | about 20 s: one Core object, no test files recompile |
 | internal signature edit, `--build-tests` | about 24 s |
-| full enforcing suite | about 145 s; `--parallel` changes nothing (Swift Testing already runs concurrently) |
+| full enforcing suite | about 13 min (787 s, 2026-11-27, 2,228 tests, 6,030 CPU-seconds). `--parallel` changes nothing (Swift Testing already runs concurrently) |
+| `Tools/test.sh quick` | about 12 min: the suite without the dyld-cache memory test |
+| `Tools/test.sh go` | the 13 Go tests, which nothing else runs (`SWIFTDC_GO_TESTS=1`); with them the suite took 44 min |
 | one test file, `--filter 'NameTests\.swift'` | 1.7 s plus its tests |
 | `swift build -c release --scratch-path .build-release` after a change | about 70 s |
 | release in the shared `.build` after a debug build | about 5 min: every dependency rebuilds |
 
 - **Two scratch paths, always.** Debug and tests in `.build`, release in
   `.build-release`. Never switch configurations in one scratch path.
-- **Batch the mutation proofs.** Save the changed files, then one loop:
-  apply a mutation by exact string replacement (assert the old text occurs
-  once), rebuild, run the filtered tests, restore the saved files. End with
-  one rebuild and a green run. A mutation that does not compile proves
-  nothing: check the build for `error:` before reading the test result.
+- **Batch the mutation proofs** with `Tools/mutate.py <table.json>
+  --filter '<tests>'`. The table lists each mutation as a file, the exact
+  old text (it must occur once) and the new text. The tool applies one,
+  rebuilds, runs the filtered tests, restores the file, and ends on a
+  rebuild and a green run. It prints `killed`, `SURVIVED` (write the test
+  or remove the code) or `BUILDERR` (a mutant that does not compile proves
+  nothing) for each, and exits 1 unless every entry was killed. Keep the
+  table beside the work until the commit message names what it showed.
 - **Blast radius:** `Tools/blast-radius.sh <base> <new> <outdir> --real`
   renders every fixture Mach-O and the toolchain's swift-syntax dylibs in
   all four views with both binaries and diffs them. Renders are cached by
@@ -335,6 +341,76 @@ the one right after:
 
 Also update `docs/INSTRUMENTATION.md` when the event catalogue changes.
 
+## Tracking files
+
+Three files in `docs/` say where every known problem stands. They are
+updated as part of the work, never afterwards from memory:
+
+- [docs/issues.md](docs/issues.md): everything open that nobody is
+  working on, outside the sprints: the sweep triage and anything found
+  in passing. It does not list the sprints. A sprint's status lives only
+  in [docs/ABI-SPRINTS.md](docs/ABI-SPRINTS.md), and a reader looking
+  for the next sprint goes there.
+- [docs/in_flight.md](docs/in_flight.md): work that has started and has
+  not landed.
+- [docs/fixed.md](docs/fixed.md): what landed, newest first, with its
+  commit.
+
+The procedure:
+
+1. **Before starting an item**, move it from issues.md to in_flight.md
+   (a sprint is not in issues.md: mark its ABI-SPRINTS.md row in flight):
+   its id, where it came from, the date, what was reproduced and on which
+   commit.
+2. **While working**, keep the in-flight entry current: the change so
+   far, the files it touches, what is verified, what is left. Update it
+   when the state changes, and before any long-running step, so a session
+   that dies leaves a true record.
+3. **When the commit lands**, add a row to fixed.md (date, hash, id,
+   behaviour, guarding test), delete the in-flight entry, and put any
+   remainder back in issues.md. These edits go in the code commit or the
+   one right after, with the readiness entry.
+4. **Anything noticed in passing** gets an issues.md entry the same day,
+   under "Found in passing". Record it and keep going: a side finding is
+   fixed out of order only when it blocks the item in hand, and the
+   in-flight entry says so.
+5. **A lead that does not reproduce** is recorded as checked, with the
+   date and commit, so it is not chased twice.
+
+Annotate every entry. It names its id, its source (a sprint card, a
+sweep, a file read), the evidence (fixture, function, the render), and a
+status with the date and commit it was last checked at. "Open" without a
+reproduction says "not reproduced". Never mark something fixed on the
+strength of a missing symptom: say the symptom was not seen and that no
+commit cites it.
+
+The order of work is the sprint queue in
+[docs/ABI-SPRINTS.md](docs/ABI-SPRINTS.md), with soundness items from
+issues.md jumping it as phase 1 does. PRODUCTION-READINESS.md stays the
+engineering record of each fix; these three files are the index of what
+is open, moving and done.
+
+## Scoring cadence
+
+The fixture suite only checks what a test pins. The Ghidra comparison
+(`Tools/ghidra-compare/`) scores 2,601 builds against the disassembly,
+and it catches what no test pins: the 2026-12-08 re-score found a WRONG
+render (`Wrap.double`, from 17dbfc33) that 30 commits and a green suite
+had carried.
+
+- **Re-score every 30 code commits** since the last `scores/<date>/`
+  (count with `git log --oneline <rev>.. -- Sources | grep -vc '(docs)'`,
+  where `<rev>` is the `revision` in its RUN.tsv), and before asking the
+  owner to merge dev into master. Check the count when starting a slice.
+- Re-score only the rows whose render changed (RUBRIC.md, the
+  2026-12-08 SUMMARY.md says how), copy Ghidra's columns, total with
+  `tally.py`, and commit the new dated directory as a docs commit.
+- Every row that goes down is checked against the listing by the
+  integrator. A new WRONG is a soundness item: it goes in issues.md the
+  same day and jumps the sprint queue.
+- A lost detail that stays true (a raw register becoming `?`) is noted in
+  the summary, not filed as a regression.
+
 ## Privacy: this repository is public
 
 - Never commit a private app's code, string literals, function bodies or
@@ -378,6 +454,9 @@ deployment; the full fixture-enforced suite is verified with Swift 6.4 /
 Xcode 27.1. `Tools/ci/environment.sh` requires Swift 6.4 or newer: 6.2.4
 fails while building fixtures, and 6.3 is untried.
 
-The Go fixtures (`Fixtures/Sample/gofunctions`) need `go` on the path;
-without it `build.sh` skips them and the enforcing suite names them.
+The emulator oracle (`Fixtures/Sample/emu-oracle`) needs Unicorn
+(`brew install unicorn pkgconf`); without it `build.sh` skips it and the
+enforcing suite names it. The Go fixtures (`Fixtures/Sample/gofunctions`) need `go` on the path;
+without it `build.sh` skips them and the enforcing suite names them. The
+tests that analyse them are opt-in (`Tools/test.sh go`): Go is not a target.
 `brew install openssl@3` is needed only for the device commands.

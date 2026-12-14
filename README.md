@@ -49,7 +49,7 @@ swiftdc objc MyApp.app --methods         # ObjC headers and recovered bodies
 `swiftdc <path>` with no subcommand runs `analyze`.
 
 The examples below run on the test fixtures in `Fixtures/Sample/`, which
-aren't checked in. Install Go if needed and run `Tools/fixtures.sh` from the
+aren't checked in. Install Go and Unicorn (`brew install go unicorn pkgconf`) if needed and run `Tools/fixtures.sh` from the
 repository root. See the [fixture prerequisites](CONTRIBUTING.md#setup).
 
 ### What the output looks like
@@ -142,7 +142,7 @@ fixture scoring, manifest defaults and the Swift API.
 | `interface` | A full `.swiftinterface`-style view, more faithful than `dump` |
 | `objc` | Objective-C headers, and optionally method bodies |
 | `disasm` | Annotated ARM64, with `--cfg`, `--pseudo` and `--structured` views |
-| `xrefs` | Callers and callees of a function, from the recovered call graph |
+| `xrefs` | Callers and callees of a function, from the recovered call graph; with `--data`, the functions that read, write or take the address of a global; with `--selector`, the calls that send an Objective-C selector and the loads of its selref; with `--string`, the references to a C string literal |
 | `layout` | Byte offset to Swift stored property, per type |
 | `swift-version` | The Swift version that built the binary, when the binary carries evidence |
 | `devices` | Attached iPhones and iPads |
@@ -208,6 +208,9 @@ swiftdc layout Binary --self-index                 # address to the type of its 
 swiftdc xrefs Binary --function "Circle.describe"
 swiftdc xrefs App.app --function 'objc_msgSend$standardUserDefaults'
 swiftdc xrefs Binary --unreferenced                # nothing calls these statically
+swiftdc xrefs Binary --data gCounter               # who reads, writes or takes the address of a global
+swiftdc xrefs Binary --selector 'setFrame:display:' # who sends a selector, by stub or selref, and who only loads it
+swiftdc xrefs Binary --string 'usage: %s'           # who forms, passes or reads a C string literal, and which data slots hold it
 ```
 
 `-f` is short for `--function`, `-s` for `--sections` and `-t` for `--type`.
@@ -533,19 +536,19 @@ rule rather than by hand.
 
 Both tools decompiled a pinned corpus of 173 builds (2,601 function
 builds, twelve Swift, Objective-C and C areas), scored per function
-against ground truth, swiftdc twice
+against ground truth, swiftdc three times, last on 2026-11-30
 ([details and method](docs/research/ghidra-comparison-2026-11-13.md)):
 
-| | swiftdc 3837ea3 | swiftdc 5f012f8 | Ghidra 12.2 |
-|---|---|---|---|
-| Swift areas: interface wrong | 1% | 1% | 12% |
-| Swift areas: body wrong | 14% | 13% | 35% |
-| Swift areas: body correct | 21% | 24% | 40% |
-| All areas: interface correct | 67% | 67% | 78% |
-| All areas: interface wrong | 14% | 10% | 10% |
-| All areas: body correct | 26% | 33% | 54% |
-| All areas: body wrong | 23% | 18% | 30% |
-| All areas: body partial or declined | 51% | 49% | 16% |
+| | swiftdc 3837ea3 | swiftdc 5f012f8 | swiftdc c2d82b6 | Ghidra 12.2 |
+|---|---|---|---|---|
+| Swift areas: interface wrong | 1% | 1% | 1% | 12% |
+| Swift areas: body wrong | 14% | 13% | 12% | 35% |
+| Swift areas: body correct | 21% | 24% | 28% | 40% |
+| All areas: interface correct | 67% | 67% | 68% | 78% |
+| All areas: interface wrong | 14% | 10% | 10% | 10% |
+| All areas: body correct | 26% | 33% | 34% | 54% |
+| All areas: body wrong | 23% | 18% | 17% | 30% |
+| All areas: body partial or declined | 51% | 49% | 48% | 16% |
 
 On Swift, swiftdc is wrong far less often and leaves far more partial or
 declined; Ghidra recovers more and is confidently wrong more. On plain C
@@ -571,7 +574,7 @@ evidence showed.
 
 | Document | Subject |
 |---|---|
-| [ghidra-comparison-2026-11-13.md](docs/research/ghidra-comparison-2026-11-13.md) | swiftdc and Ghidra 12.2 scored against ground truth on 2,601 function builds: interface and body correct, wrong or declined, by ABI area |
+| [ghidra-comparison-2026-11-13.md](docs/research/ghidra-comparison-2026-11-13.md) | swiftdc and Ghidra 12.2 scored against ground truth on 2,601 function builds: interface and body correct, wrong or declined, by ABI area; swiftdc re-scored at c2d82b6 on 2026-11-30 |
 | [abi-probe-2026-11-13.md](docs/research/abi-probe-2026-11-13.md), [abi-probe-2-2026-11-13.md](docs/research/abi-probe-2-2026-11-13.md) | Two rounds of ABI gap probes, 32 areas, ranked by defect class |
 | [decompiler-comparison.md](docs/research/decompiler-comparison.md) | Ghidra, Malimite and LittleSwift compared: where swiftdc wins and loses, and the list of architectural debt |
 | [phase1-type-lattice.md](docs/research/phase1-type-lattice.md) | Per-value type lattice (width and signedness), which fixed the signed/unsigned comparison defect |

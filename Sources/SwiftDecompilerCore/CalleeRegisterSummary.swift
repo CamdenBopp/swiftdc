@@ -86,6 +86,13 @@ struct CalleeRegisterSummary: Sendable, Equatable {
     /// allocation there whose size it holds only as an unknown: a size read
     /// from a class's generic-argument metadata in an unnamed body.
     var provenAllocationSites: [UInt64] = []
+    /// Nil when the body may return to its caller. Otherwise every way
+    /// control leaves the body other than a trap: the targets of its
+    /// branches out of itself and of the call it ends on. The body never
+    /// returns when each of those never returns
+    /// (`CalleeRegisterFacts.finish`), and an empty list is a body that
+    /// only traps or loops.
+    var terminalTargets: [UInt64]? = nil
 
     struct ResultRead: OptionSet, Sendable, Hashable {
         let rawValue: UInt8
@@ -145,9 +152,11 @@ struct CalleeRegisterSummary: Sendable, Equatable {
     let clobberedCalleeSaved: Set<String>
     /// Every unproved vector low-lane clobber carries through calls, even
     /// when the body stored it without restoring it. For general registers,
-    /// only those never stored carry through (an outlined fragment writing
-    /// x19). A general register the body saves but whose save slot the
-    /// analysis cannot prove intact (a frame address passed to a callee)
+    /// those never stored carry through (an outlined fragment writing
+    /// x19), and so do those stored and never loaded back: a body that
+    /// spills x19 and overwrites it keeps no convention that preserves it.
+    /// A general register the body saves and reloads but whose save slot
+    /// the analysis cannot prove intact (a frame address passed to a callee)
     /// is clobbered for its direct callers, as before, and goes no further:
     /// carried up the call graph, that caution cost thousands of correct
     /// lines on real apps. x21 is left out too: it is Swift's error
@@ -162,6 +171,24 @@ struct CalleeRegisterSummary: Sendable, Equatable {
     /// The other functions this body calls or tail-branches to directly, in
     /// address order: the ones whose clobbers can reach through it.
     var callees: [UInt64] = []
+    /// How many bytes above the sp it was entered with the body, or a body
+    /// it reaches by a direct call or branch, may write with no pointer
+    /// passed (`CallerFrameReach`): the caller's `[sp, sp + n)` at the call.
+    /// 0 for none, and for a body nothing decoded;
+    /// `CallerFrameReach.unbounded` for the whole frame.
+    var callerFrameReach: Int64 = 0
+    /// The body's direct calls and branches out with the depth of sp below
+    /// its entry value at each (-1 when nothing bounds it), for the
+    /// closure: a callee's reach above this body's own frame is its reach
+    /// less that depth.
+    var frameReachCalls: [FrameReachCall] = []
+    /// Offsets above the entry sp the body, or a body it reaches, makes an
+    /// address of: the caller's slot at `sp + k` escapes at the call.
+    var frameReachPoints: [Int64] = []
+    struct FrameReachCall: Sendable, Equatable {
+        let target: UInt64
+        let depth: Int64
+    }
     /// Every call and tail branch out of the body, by target (nil when
     /// indirect), and whether every store the body makes is through
     /// sp, into its own stack. `closeOverFieldWrites` decides from these
@@ -235,6 +262,14 @@ struct CalleeRegisterSummary: Sendable, Equatable {
     /// True when nothing is known.
     var readsSelfRegister = true
     var storesOnlyToStack = false
+    /// The body has no trap instruction and no branch back into itself (a
+    /// loop need not end). With no call and no branch out, which
+    /// `mayWriteResult` already records, it returns once entered. A body
+    /// that keeps x0 but
+    /// can trap is not its caller's `return` of x0: a tail branch into
+    /// `precondition(x != 0); return x` rendered `return arg0`. False until
+    /// proven.
+    var leavesOnlyThroughReturn = false
     /// The body writes no field of any object, nor does anything it calls
     /// (`closeOverFieldWrites`): an outlined fragment that tail-calls
     /// `swift_beginAccess`. False until proven.
@@ -334,6 +369,22 @@ struct CalleeRegisterSummary: Sendable, Equatable {
             else { inputForwardFlags &= ~4 }
         }
     }
+    /// On some path the body leaves, by a call or a tail branch, to an
+    /// import stub of unknown arity with the x22 it was entered with still
+    /// in x22. Whether that hands the caller's context on depends on the
+    /// import: one whose own signature is `async` takes its context in x22,
+    /// any other receives x22 as callee-saved state. The body does not know
+    /// its imports' names, so the edge waits here, as an in-image call
+    /// waits in `pendingReads`, until `closeOverReads` is given the role of
+    /// each import in `callees` and resolves it into `readsContextRegister`.
+    /// False again after that.
+    var handsContextToImport: Bool {
+        get { inputForwardFlags & 32 != 0 }
+        set {
+            if newValue { inputForwardFlags |= 32 }
+            else { inputForwardFlags &= ~32 }
+        }
+    }
 
     init(
         argumentReads: RegisterSet, provenArgumentReads: RegisterSet = [], provenFloatArgumentReads: RegisterSet = [],
@@ -347,7 +398,7 @@ struct CalleeRegisterSummary: Sendable, Equatable {
         memoryEffect: CalleeMemoryEffect = .unknown, inputProofEntry: UInt64? = nil, pureTailTarget: UInt64? = nil,
         framedCallTarget: UInt64? = nil, hasOpaqueInputTransfer: Bool = false,
         hasProvenReturnTargets: Bool = false, needsReturnPreservation: Bool = false,
-        hasUnresolvedSwiftErrorCall: Bool = true
+        hasUnresolvedSwiftErrorCall: Bool = true, leavesOnlyThroughReturn: Bool = false
     ) {
         self.floatArgumentWidths = floatArgumentWidths
         self.resultReads = resultReads
@@ -384,6 +435,7 @@ struct CalleeRegisterSummary: Sendable, Equatable {
         self.hasProvenReturnTargets = hasProvenReturnTargets
         self.needsReturnPreservation = needsReturnPreservation
         self.hasUnresolvedSwiftErrorCall = hasUnresolvedSwiftErrorCall
+        self.leavesOnlyThroughReturn = leavesOnlyThroughReturn
     }
 
     /// Each call once, indirect calls first, then by target.
@@ -453,6 +505,10 @@ struct CalleeRegisterSummary: Sendable, Equatable {
     /// clobbers it through `bl clobber` or `b clobber`, and one whose
     /// epilogue is an outlined fragment still restores what it saved.
     ///
+    /// `isMessageSend` says a call target is libobjc's messenger or a
+    /// selector stub for it, by its binding: such a call proves a read of
+    /// x0, the receiver.
+    ///
     /// `calleeArity` gives, for a call target, how many argument registers it
     /// takes when that is known (`DisassembledFunction.knownCArity`). A call to
     /// it reads only those. A call to a target `isFunction` names waits in
@@ -462,10 +518,12 @@ struct CalleeRegisterSummary: Sendable, Equatable {
         calleeArity: (UInt64) -> Int? = { _ in nil },
         isFunction: (UInt64) -> Bool = { _ in false },
         isImportStub: (UInt64) -> Bool = { _ in false },
-        isStackProbe: (UInt64) -> Bool = { _ in false }
+        isStackProbe: (UInt64) -> Bool = { _ in false },
+        isMessageSend: (UInt64) -> Bool = { _ in false }
     ) -> CalleeRegisterSummary? {
         analyze(function, calleeEffects: calleeEffects, calleeArity: calleeArity,
-                isFunction: isFunction, isImportStub: isImportStub, isStackProbe: isStackProbe, retainingReads: nil)
+                isFunction: isFunction, isImportStub: isImportStub, isStackProbe: isStackProbe,
+                isMessageSend: isMessageSend, retainingReads: nil)
     }
 
     /// The address a call reaches the stack probe through: a direct `bl`'s
@@ -510,6 +568,7 @@ struct CalleeRegisterSummary: Sendable, Equatable {
         isFunction: (UInt64) -> Bool = { _ in false },
         isImportStub: (UInt64) -> Bool = { _ in false },
         isStackProbe: (UInt64) -> Bool = { _ in false },
+        isMessageSend: (UInt64) -> Bool = { _ in false },
         retainingReads readFacts: CalleeRegisterSummary?, reusingPreservation: Bool = false,
         rebuildingEntryRoles: Bool = true
     ) -> CalleeRegisterSummary? {
@@ -535,6 +594,8 @@ struct CalleeRegisterSummary: Sendable, Equatable {
         var writesFloatResult = readFacts?.mayWriteFloatResult ?? false
         var readsFramePointer = readFacts?.readsFramePointer ?? false
         var readsContextRegister = readFacts?.readsContextRegister ?? false
+        // Closed reads have resolved it already (`closeOverReads`).
+        var handsContextToImport = false
         var mayRead: UInt32 = readFacts?.mayReadRegisters ?? 0
         var mayReadFloat: UInt8 = readFacts?.mayReadFloatArguments ?? 0
         // By call address: a block revisited with fewer registers written
@@ -572,6 +633,13 @@ struct CalleeRegisterSummary: Sendable, Equatable {
                 let leavesThroughCall = insn.controlFlow == .call
                     || ((insn.controlFlow == .branch || insn.controlFlow == .conditionalBranch)
                         && !internalBranch && block.switchCases == nil)
+                // A message send reads its receiver: `objc_msgSend`, and a
+                // selector stub that jumps to it, test x0 before anything
+                // else. So x0 still holding the incoming value at a send is
+                // an argument of this function, whatever the method takes
+                // after it. Unproved, a signatureless `long viaStub(SX *o)
+                // { return [o ping:1] + 2; }` had no entry and sent to `?`.
+                if leavesThroughCall, let target = insn.branchTarget, isMessageSend(target) { read("x0") }
                 if leavesThroughCall {
                     // The callee may read any argument register still holding
                     // this function's incoming value, or only its parameters:
@@ -611,6 +679,12 @@ struct CalleeRegisterSummary: Sendable, Equatable {
                             else if insn.branchTarget.map(isImportStub) ?? true { Preservation.abiCallInputs }
                             else { Set(Self.registerNumbers.keys) }
                         for key in inputs { if let number = Self.registerNumbers[key], !written.contains(key) { mayRead |= 1 << number } }
+                        // x22 is not among the ABI's inputs, but an import
+                        // whose signature is `async` takes its context
+                        // there. Which import this is has no answer here.
+                        if known == nil, !written.contains("x22"), insn.branchTarget.map(isImportStub) == true {
+                            handsContextToImport = true
+                        }
                     }
                 }
                 // Operands without access flags are counted as read, so a gap
@@ -658,9 +732,14 @@ struct CalleeRegisterSummary: Sendable, Equatable {
 
         var writtenCalleeSaved = Set<String>()
         var storedGeneralCalleeSaved = Set<String>()
+        // Stored registers the body can still hand back: one of its own
+        // instructions loads the register from memory, or a callee changes
+        // it, and a callee's change can be a reload of this body's save.
+        var reloadableGeneralCalleeSaved = Set<String>()
         var callees = Set(preservedFacts?.callees ?? [])
         var outgoingCalls: [OutgoingCall] = preservedFacts?.outgoingCalls ?? []
         var storesOnlyToStack = preservedFacts?.storesOnlyToStack ?? true
+        var leavesOnlyThroughReturn = preservedFacts?.leavesOnlyThroughReturn ?? true
         var hasUnmodelledFallthrough = false
         var writesResult = preservedFacts?.mayWriteResult ?? false
         for insn in preservedFacts == nil ? instructions : [] {
@@ -668,6 +747,16 @@ struct CalleeRegisterSummary: Sendable, Equatable {
             if insn.controlFlow != .return && insn.controlFlow != .branch {
                 let (next, overflow) = insn.address.addingReportingOverflow(4)
                 if overflow || !addresses.contains(next) { hasUnmodelledFallthrough = true }
+            }
+            if [AARCH64_INS_BRK, AARCH64_INS_UDF, AARCH64_INS_HLT].contains(detail.id) {
+                leavesOnlyThroughReturn = false
+            }
+            // A target at or before the branch, inside the body, closes a
+            // loop. A branch out of the body, or through a register, is
+            // already a possible result write (`writesResult`).
+            if insn.controlFlow == .branch || insn.controlFlow == .conditionalBranch,
+               let target = insn.branchTarget, addresses.contains(target), target <= insn.address {
+                leavesOnlyThroughReturn = false
             }
             if detail.writtenRegisterKeys.contains("x0")
                 || insn.controlFlow == .call
@@ -694,6 +783,15 @@ struct CalleeRegisterSummary: Sendable, Equatable {
                     }
                 }
             }
+            // Missing access flags cannot prove an operand was not loaded.
+            if detail.operands.contains(where: { if case .memory = $0.operand { $0.isRead || $0.access == 0 } else { false } }) {
+                for info in detail.operands where info.isWritten || info.access == 0 {
+                    if case .register(let register) = info.operand, register.kind == .gpr,
+                       calleeSavedKeys.contains(register.key) {
+                        reloadableGeneralCalleeSaved.insert(register.key)
+                    }
+                }
+            }
             if insn.controlFlow == .call || insn.controlFlow == .branch || insn.controlFlow == .conditionalBranch,
                let target = insn.branchTarget,
                !addresses.contains(target) || (insn.controlFlow == .call && target == entry) {
@@ -701,6 +799,7 @@ struct CalleeRegisterSummary: Sendable, Equatable {
                 let effect = calleeEffects(target)
                 writtenCalleeSaved.formUnion(effect.clobbers)
                 writtenCalleeSaved.formUnion(effect.restores.keys)
+                reloadableGeneralCalleeSaved.formUnion(effect.clobbers)
             }
         }
         func external(_ insn: Instruction) -> UInt64? {
@@ -803,8 +902,12 @@ struct CalleeRegisterSummary: Sendable, Equatable {
         }
         // The save-slot escape exception belongs to GPRs only. A stored but
         // unrestored vector must still invalidate its callers' low lanes.
+        // It needs a reload whose slot might be intact: a register the body
+        // stores and nothing loads back is handed to the caller changed,
+        // whatever convention the body keeps.
+        let unprovedSaves = storedGeneralCalleeSaved.intersection(reloadableGeneralCalleeSaved)
         let definitelyClobbered = preservedFacts?.definitelyClobbered
-            ?? clobbered.subtracting(storedGeneralCalleeSaved).subtracting(["x21"])
+            ?? clobbered.subtracting(unprovedSaves).subtracting(["x21"])
         var summary = CalleeRegisterSummary(
             argumentReads: reads,
             provenArgumentReads: provenReads,
@@ -830,12 +933,27 @@ struct CalleeRegisterSummary: Sendable, Equatable {
             pureTailTarget: readFacts?.pureTailTarget ?? pureTailTarget(of: function, isFunction: isFunction),
             framedCallTarget: readFacts?.framedCallTarget ?? framedCallTarget(of: function, isFunction: isFunction),
             hasProvenReturnTargets: hasProvenReturnTargets, needsReturnPreservation: needsReturnPreservation)
+        summary.leavesOnlyThroughReturn = leavesOnlyThroughReturn
+        summary.handsContextToImport = handsContextToImport
+        if let preservedFacts {
+            summary.callerFrameReach = preservedFacts.callerFrameReach
+            summary.frameReachCalls = preservedFacts.frameReachCalls
+            summary.frameReachPoints = preservedFacts.frameReachPoints
+        } else {
+            let scan = CallerFrameReach.scan(instructions)
+            summary.callerFrameReach = scan.own
+            summary.frameReachPoints = scan.points.sorted()
+            summary.frameReachCalls = scan.calls.keys.sorted().map {
+                FrameReachCall(target: $0, depth: (scan.calls[$0] ?? nil) ?? -1)
+            }
+        }
         summary.hasUnresolvedSwiftErrorCall = preservedFacts?.hasUnresolvedSwiftErrorCall
             ?? (hasUnmodelledFallthrough || outgoingCalls.contains { call in
                 guard let target = call.target else { return true }
                 return !callees.contains(target)
             })
         summary.provenAllocationSites = allocationSites
+        summary.terminalTargets = Self.terminalTargets(of: instructions)
         summary.readsIncomingStack = Self.readsIncomingStack(instructions)
         summary.hasOpaqueInputTransfer = readFacts?.hasOpaqueInputTransfer ?? instructions.contains { insn in
             if insn.controlFlow == .branch {
@@ -998,11 +1116,13 @@ struct CalleeRegisterSummary: Sendable, Equatable {
     /// mov x3, #0; b swift_beginAccess`), and a call to it forgot every field
     /// of self the caller held.
     /// `name` gives a stub's name: the summaries are built before any call
-    /// is named. ARC calls also need the resolver's exact provider proof;
-    /// the default keeps an unproved retain opaque.
+    /// is named. ARC calls also need the resolver's exact provider proof,
+    /// and an access marker its library binding; the defaults keep an
+    /// unproved retain or marker opaque.
     static func closeOverFieldWrites(
         _ summaries: inout [UInt64: CalleeRegisterSummary],
         arcIdentityContract: (UInt64, String) -> Bool = { _, _ in false },
+        namedABIContract: (UInt64, String) -> Bool = { _, _ in false },
         name: (UInt64) -> String?
     ) {
         let starts = summaries.keys.sorted()
@@ -1016,7 +1136,8 @@ struct CalleeRegisterSummary: Sendable, Equatable {
                     if call.isFunction { return summaries[target]?.writesNoFields ?? false }
                     return name(target).map { callee in
                         ValueTracer.CallFacts(callee: callee,
-                            arcIdentityContract: arcIdentityContract(target, callee)).writesNoFields
+                            arcIdentityContract: arcIdentityContract(target, callee),
+                            namedABIContract: namedABIContract(target, callee)).writesNoFields
                     } ?? false
                 }
                 if preserving {
@@ -1037,15 +1158,112 @@ struct CalleeRegisterSummary: Sendable, Equatable {
             readsContextRegister: readsContextRegister, clobberedCalleeSaved: Self.calleeSavedKeys,
             definitelyClobbered: Self.calleeSavedKeys, callees: callees, memoryEffect: memoryEffect,
             inputProofEntry: inputProofEntry, pureTailTarget: pureTailTarget, framedCallTarget: framedCallTarget, hasOpaqueInputTransfer: hasOpaqueInputTransfer, hasUnresolvedSwiftErrorCall: hasUnresolvedSwiftErrorCall)
-            .keepingReadRegisters(mayReadRegisters, readsIncomingStack: readsIncomingStack)
+            .keepingReadRegisters(mayReadRegisters, readsIncomingStack: readsIncomingStack,
+                                  handsContextToImport: handsContextToImport)
+            .keepingCallerFrameReach(callerFrameReach, calls: frameReachCalls, points: frameReachPoints)
+            .keepingTerminalTargets(terminalTargets)
     }
 
+    private func keepingTerminalTargets(_ targets: [UInt64]?) -> CalleeRegisterSummary {
+        var summary = self
+        summary.terminalTargets = targets
+        return summary
+    }
+
+    private static func savesOrRestoresLinkRegisterInFrame(_ insn: Instruction) -> Bool {
+        let mnemonic = insn.text.prefix { $0 != " " && $0 != "\t" }
+        return ["stp", "str", "ldp", "ldr"].contains(String(mnemonic)) && insn.text.contains("[sp")
+    }
+
+    /// How control leaves a body that has no return in it, or nil when it
+    /// may return: it has a `ret`, an indirect branch, or an end that is
+    /// neither a trap, a call nor an unconditional branch (it runs into
+    /// what follows), or it uses its return address as a value. A call in the middle is taken to come back; whether
+    /// it does is the callee's own answer, not this body's.
+    static func terminalTargets(of instructions: [Instruction]) -> [UInt64]? {
+        guard let first = instructions.first, let last = instructions.last else { return nil }
+        let body = first.address ... last.address
+        var targets: [UInt64] = []
+        for insn in instructions {
+            // A body that uses its return address as a value can hand it
+            // to whatever resumes the caller (Go's `runtime.morestack`
+            // stores x30 in the goroutine and never executes a `ret`).
+            // Only the frame's own save and restore are not that.
+            if insn.text.contains("x30"), !Self.savesOrRestoresLinkRegisterInFrame(insn) { return nil }
+            switch insn.controlFlow {
+            case .return: return nil
+            case .branch, .conditionalBranch:
+                guard let target = insn.branchTarget else { return nil }
+                if !body.contains(target) { targets.append(target) }
+            default: break
+            }
+        }
+        if last.isTrap || last.controlFlow == .branch { return targets }
+        guard last.controlFlow == .call, let target = last.branchTarget else { return nil }
+        targets.append(target)
+        return targets
+    }
+
+    private func keepingCallerFrameReach(
+        _ reach: Int64, calls: [FrameReachCall], points: [Int64]
+    ) -> CalleeRegisterSummary {
+        var summary = self
+        summary.callerFrameReach = reach
+        summary.frameReachCalls = calls
+        summary.frameReachPoints = points
+        return summary
+    }
+
+
     /// The facts a rebuild from the initializer would otherwise reset.
-    private func keepingReadRegisters(_ bits: UInt32, readsIncomingStack: Bool) -> CalleeRegisterSummary {
+    private func keepingReadRegisters(
+        _ bits: UInt32, readsIncomingStack: Bool, handsContextToImport: Bool
+    ) -> CalleeRegisterSummary {
         var summary = self
         summary.mayReadRegisters = bits
         summary.readsIncomingStack = readsIncomingStack
+        summary.handsContextToImport = handsContextToImport
         return summary
+    }
+
+    /// A callee's reach above its own entry sp starts that far down this
+    /// body's frame: what is left above this body's entry sp is the
+    /// callee's reach less the depth of sp at the call. With no bound on
+    /// the depth, any reach of the callee is this body's whole reach.
+    static func closeOverCallerFrameReach(_ summaries: inout [UInt64: CalleeRegisterSummary]) {
+        var callers: [UInt64: [UInt64]] = [:]
+        for start in summaries.keys.sorted() {
+            for call in summaries[start]?.frameReachCalls ?? [] { callers[call.target, default: []].append(start) }
+        }
+        var worklist = summaries.keys.filter {
+            summaries[$0]?.callerFrameReach != 0 || summaries[$0]?.frameReachPoints.isEmpty == false
+        }.sorted()
+        while let start = worklist.popLast() {
+            guard let callee = summaries[start], callee.callerFrameReach > 0 || !callee.frameReachPoints.isEmpty
+            else { continue }
+            let reach = callee.callerFrameReach
+            for caller in callers[start] ?? [] {
+                guard let summary = summaries[caller] else { continue }
+                var passed = summary.callerFrameReach
+                var points = Set(summary.frameReachPoints)
+                for call in summary.frameReachCalls where call.target == start {
+                    guard reach != CallerFrameReach.unbounded, call.depth >= 0 else {
+                        passed = CallerFrameReach.unbounded
+                        continue
+                    }
+                    passed = max(passed, reach - call.depth)
+                    // A point below this body's entry sp is one of its own slots.
+                    points.formUnion(callee.frameReachPoints.filter { $0 >= call.depth }.map { $0 - call.depth })
+                }
+                if points.count > CallerFrameReach.pointLimit { passed = CallerFrameReach.unbounded }
+                if passed == CallerFrameReach.unbounded { points = [] }
+                let sorted = points.sorted()
+                guard passed != summary.callerFrameReach || sorted != summary.frameReachPoints else { continue }
+                summaries[caller]?.callerFrameReach = passed
+                summaries[caller]?.frameReachPoints = sorted
+                worklist.append(caller)
+            }
+        }
     }
 
     /// Initial read/preservation analyses precede the callee summaries. Once
@@ -1129,6 +1347,34 @@ struct CalleeRegisterSummary: Sendable, Equatable {
         }
     }
 
+    /// The functions some caller reads x1 after calling: each returns
+    /// something there, so its x0 is one part of its result.
+    static func secondWordResults(_ summaries: [UInt64: CalleeRegisterSummary]) -> Set<UInt64> {
+        var results = Set<UInt64>()
+        for summary in summaries.values {
+            for (callee, read) in summary.resultReads where read.contains(.x1) { results.insert(callee) }
+        }
+        return results
+    }
+
+    /// The functions whose callers read x21 only as a possible forwarded
+    /// error (`resultReads`: a caller that returns right after the call
+    /// with x21 untouched) and at most x0 besides, whose own body leaves
+    /// x21 alone. The x21 read keeps `callerProvenResults` from proving
+    /// x0, but nothing in the image disproves a lone x0 result: clang's
+    /// `bl pick2; add w0, w0, #1; ret` reads {x0, x21}, and `bl csum; ldp
+    /// x29, x30, …; ret` reads {x21}.
+    static func undecidedLoneResults(_ summaries: [UInt64: CalleeRegisterSummary]) -> Set<UInt64> {
+        var seen: [UInt64: ResultRead] = [:]
+        for caller in summaries.keys.sorted() {
+            for (callee, read) in summaries[caller]?.resultReads ?? [:] { seen[callee, default: []].formUnion(read) }
+        }
+        return Set(seen.compactMap { callee, read in
+            read.contains(.x21) && read.isSubset(of: [.x0, .x21])
+                && summaries[callee]?.clobberedCalleeSaved.contains("x21") == false ? callee : nil
+        })
+    }
+
     /// The functions the image says anything about the result of: a caller
     /// reads a register after calling it, or the body leaves x21 changed.
     static func resultEvidence(_ summaries: [UInt64: CalleeRegisterSummary]) -> Set<UInt64> {
@@ -1138,6 +1384,15 @@ struct CalleeRegisterSummary: Sendable, Equatable {
         }
         for (start, summary) in summaries where summary.clobberedCalleeSaved.contains("x21") { evidence.insert(start) }
         return evidence
+    }
+
+    /// A callee's printed name says it takes its async context in x22: the
+    /// function's own effects include `async` (`swiftasync`). An `async`
+    /// inside a parameter or result type is not the callee's effect, and a
+    /// name with no signature has no such role.
+    static func isAsyncSignature(_ name: String?) -> Bool {
+        guard let name, name.contains(" async") else { return false }
+        return DisassembledFunction.splitSignature(name)?.isAsync == true
     }
 
     /// Carries argument reads through calls to in-image functions: each
@@ -1153,8 +1408,29 @@ struct CalleeRegisterSummary: Sendable, Equatable {
     /// reading every unwritten register, and its callers passed it whatever
     /// those held: a Terminal helper reached x4 and x5 only through such a
     /// call, and a caller rendered it with two of its own arguments.
-    static func closeOverReads(_ summaries: inout [UInt64: CalleeRegisterSummary]) {
+    ///
+    /// `takesAsyncContext` gives the role of an import stub: true when the
+    /// function bound to it takes its async context in x22
+    /// (`isAsyncSignature`). A body that reaches an import with its
+    /// caller's x22 (`handsContextToImport`) reads the context register when
+    /// one of the imports it reaches has that role, before the fixpoint, so
+    /// its callers inherit the read as they do any other: a veneer `b
+    /// <async import>` hid the import from `bl veneer`, and the caller kept
+    /// the context slot the import wrote. Which of several imports the
+    /// unwritten x22 reached is not kept, so one with the role anywhere in
+    /// the body counts. With no role given, no import takes x22.
+    static func closeOverReads(
+        _ summaries: inout [UInt64: CalleeRegisterSummary],
+        takesAsyncContext: (UInt64) -> Bool = { _ in false }
+    ) {
         let starts = summaries.keys.sorted()
+        for start in starts where summaries[start]?.handsContextToImport == true {
+            if summaries[start]?.callees.contains(where: takesAsyncContext) == true {
+                summaries[start]?.readsContextRegister = true
+                summaries[start]?.mayReadRegisters |= contextRegisterBit
+            }
+            summaries[start]?.handsContextToImport = false
+        }
         var callers: [UInt64: [UInt64]] = [:]
         for start in starts {
             for target in Set((summaries[start]?.pendingReads ?? []).map(\.target)).sorted() {
@@ -1292,11 +1568,16 @@ struct CalleeRegisterSummary: Sendable, Equatable {
             outgoingCalls: outgoingCalls, storesOnlyToStack: storesOnlyToStack, memoryEffect: memoryEffect,
             inputProofEntry: inputProofEntry, pureTailTarget: pureTailTarget, framedCallTarget: framedCallTarget,
             hasProvenReturnTargets: hasProvenReturnTargets, needsReturnPreservation: needsReturnPreservation,
-            hasUnresolvedSwiftErrorCall: hasUnresolvedSwiftErrorCall)
+            hasUnresolvedSwiftErrorCall: hasUnresolvedSwiftErrorCall,
+            leavesOnlyThroughReturn: leavesOnlyThroughReturn)
         summary.mayWriteResult = mayWriteResult
         summary.resultReads = resultReads
         summary.provenAllocationSites = provenAllocationSites
+        summary.terminalTargets = terminalTargets
         summary.mayReadRegisters = mayReadRegisters
+        summary.callerFrameReach = callerFrameReach
+        summary.frameReachCalls = frameReachCalls
+        summary.frameReachPoints = frameReachPoints
         // Its body's stack reads are its own, whatever its callees read: a
         // callee whose register reads were widened by its calls lost the
         // flag here, so `fg(…)` read `fg()`.
@@ -1473,13 +1754,18 @@ struct CalleeRegisterSummary: Sendable, Equatable {
                 inputProofEntry: old.inputProofEntry, pureTailTarget: old.pureTailTarget, framedCallTarget: old.framedCallTarget,
                 hasOpaqueInputTransfer: old.hasOpaqueInputTransfer,
                 hasProvenReturnTargets: rebuilt.hasProvenReturnTargets, needsReturnPreservation: rebuilt.needsReturnPreservation,
-                hasUnresolvedSwiftErrorCall: old.hasUnresolvedSwiftErrorCall)
+                hasUnresolvedSwiftErrorCall: old.hasUnresolvedSwiftErrorCall,
+                leavesOnlyThroughReturn: old.leavesOnlyThroughReturn)
             // The sites change no other summary, so they take no part in
             // the fixpoint's comparison: a change to them alone updates in
             // place.
             new.provenAllocationSites = old.provenAllocationSites
+            new.terminalTargets = old.terminalTargets
             new.mayReadRegisters = old.mayReadRegisters
             new.readsIncomingStack = old.readsIncomingStack
+            new.callerFrameReach = old.callerFrameReach
+            new.frameReachCalls = old.frameReachCalls
+            new.frameReachPoints = old.frameReachPoints
             guard new != old else {
                 summaries[start]?.provenAllocationSites = rebuilt.provenAllocationSites
                 continue

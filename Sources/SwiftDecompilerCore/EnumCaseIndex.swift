@@ -2,6 +2,7 @@ import Foundation
 import MachOKit
 import MachOSwiftSection
 import Demangling
+import SwiftLayout
 // `SymbolicDemangler` is SPI, as in FieldMap and MetadataSymbolizer.
 @_spi(Internals) import SwiftInspection
 
@@ -38,15 +39,41 @@ public struct EnumCaseIndex: Sendable {
     /// which is how its own members see it through x20.
     private let resilientEnums: Set<String>
 
+    /// The payload enums that are one word, by qualified name
+    /// (`oneWordPayloadEnums(in:)`).
+    private let oneWordPayloadEnums: Set<String>
+
+    /// The payload enums that are one word-sized integer payload and a
+    /// ninth tag byte, by qualified name (`wordAndTagPayloadEnums(in:)`).
+    private let wordAndTagPayloadEnums: Set<String>
+
     /// Whether `typeName` is passed by address whatever its cases.
     func isResilient(_ typeName: String) -> Bool { resilientEnums.contains(typeName) }
 
+    /// Whether `typeName` names a payload enum this image proves is one
+    /// word with its tag inside that word: it lowers to one i64, one
+    /// integer register.
+    func isOneWordPayloadEnum(_ typeName: String) -> Bool {
+        oneWordPayloadEnums.contains(typeName) && !resilientEnums.contains(typeName)
+    }
+
+    /// Whether `typeName` names a single-payload enum this image proves is
+    /// a word-sized integer payload and then a tag byte: it lowers to
+    /// `{ i64, i8 }`, the payload in one integer register and the tag in
+    /// the next.
+    func isWordAndTagPayloadEnum(_ typeName: String) -> Bool {
+        wordAndTagPayloadEnums.contains(typeName) && !resilientEnums.contains(typeName)
+    }
+
     public init(byName: [String: [String]?] = [:], byQualifiedName: [String: [String]] = [:],
-                importedIntegerBits: [String: Int] = [:], resilientEnums: Set<String> = []) {
+                importedIntegerBits: [String: Int] = [:], resilientEnums: Set<String> = [],
+                oneWordPayloadEnums: Set<String> = [], wordAndTagPayloadEnums: Set<String> = []) {
         self.byName = byName
         self.byQualifiedName = byQualifiedName
         self.importedIntegerBits = importedIntegerBits
         self.resilientEnums = resilientEnums
+        self.oneWordPayloadEnums = oneWordPayloadEnums
+        self.wordAndTagPayloadEnums = wordAndTagPayloadEnums
     }
 
     /// Whether `typeName` is an imported C type this image proves an integer
@@ -115,10 +142,10 @@ public struct EnumCaseIndex: Sendable {
             // No-payload enums only: a payload enum's tags don't index the case
             // list, so its bare immediate is not a declaration index.
             guard descriptor.numberOfPayloadCases == 0 else { continue }
-            guard let name = try? descriptor.name(in: machO),
-                  let records = try? descriptor.fieldDescriptor(in: machO).records(in: machO)
+            guard let name = try? descriptor.name(in: machO.context),
+                  let records = try? descriptor.fieldDescriptor(in: machO.context).records(in: machO.context)
             else { continue }
-            let cases = records.compactMap { try? $0.fieldName(in: machO) }
+            let cases = records.compactMap { try? $0.fieldName(in: machO.context) }
             // Every case name must have resolved and the count must match the
             // descriptor, or the tag→index mapping has a hole and can't be
             // trusted for any index.
@@ -145,7 +172,126 @@ public struct EnumCaseIndex: Sendable {
         for name in ambiguousQualifiedNames { byQualifiedName.removeValue(forKey: name) }
         return EnumCaseIndex(byName: byName, byQualifiedName: byQualifiedName,
                              importedIntegerBits: importedIntegerBits(in: machO),
-                             resilientEnums: LibraryEvolutionEvidence.resilientEnums(in: machO))
+                             resilientEnums: LibraryEvolutionEvidence.resilientEnums(in: machO),
+                             oneWordPayloadEnums: oneWordPayloadEnums(in: machO),
+                             wordAndTagPayloadEnums: wordAndTagPayloadEnums(in: machO))
+    }
+
+    /// The bytes of one integer register.
+    static let wordBytes = 8
+
+    /// The qualified names of the payload enums that are one word.
+    ///
+    /// A payload enum lowers to its payload area as integers and then any
+    /// extra tag bits as one more (GenEnum.cpp, the payload strategies'
+    /// explosion schema): `Wide { signed(Int); unsigned(UInt) }` is
+    /// `{ i64, i8 }`, two registers. One whose whole size is a word and
+    /// that has a payload of a whole word has no room for extra tag bits:
+    /// the tag is in the payload's spare bits or extra inhabitants, the
+    /// value is one i64, and it is one integer register. An `indirect`
+    /// case's payload is its box, one pointer, whatever it holds.
+    ///
+    /// Left out: a one-case enum, which lowers as its payload and so may
+    /// be a floating register (`Lone { only(Double) }` is d0), and two
+    /// enums that share a qualified name. A generic enum's name here has
+    /// no arguments, so no formal's type (`Tree<Swift.Int>`) matches it.
+    static func oneWordPayloadEnums(in machO: MachOFile) -> Set<String> {
+        var candidates: [(name: String, descriptor: EnumDescriptor)] = []
+        for type in UnrecordedTypes.all(in: machO) {
+            guard case .enum(let model) = type else { continue }
+            let descriptor = model.descriptor
+            guard descriptor.numberOfPayloadCases > 0, descriptor.numberOfCases >= 2,
+                  let records = try? descriptor.fieldDescriptor(in: machO.context).records(in: machO.context),
+                  records.contains(where: { record in
+                      record.layout.flags.contains(.isIndirectCase)
+                          || (try? record.mangledTypeName(in: machO.context)).flatMap {
+                              PayloadEnumCaseIndex.wordScalarTupleArity(mangled: $0.typeString)
+                          } == 1
+                  }),
+                  let qualified = FieldMapBuilder.qualifiedName(of: type, in: machO)
+            else { continue }
+            candidates.append((qualified, descriptor))
+        }
+        // Most images have none, and the calculator is not free to build.
+        guard !candidates.isEmpty, let calculator = try? StaticLayoutCalculator(machO: machO) else { return [] }
+        return oneWordNames(candidates.map { name, descriptor in
+            (name, (try? calculator.typeLayout(forDescriptor: .enum(descriptor)))?.size)
+        })
+    }
+
+    /// The candidates whose size is one word, less any name two of them
+    /// share: which enum a formal of that name is cannot be told.
+    static func oneWordNames(_ candidates: [(name: String, size: Int?)]) -> Set<String> {
+        names(candidates, ofSize: wordBytes)
+    }
+
+    /// The candidates of exactly `bytes` bytes, less any name two of them
+    /// share.
+    static func names(_ candidates: [(name: String, size: Int?)], ofSize bytes: Int) -> Set<String> {
+        var found: Set<String> = [], seen: Set<String> = [], repeated: Set<String> = []
+        for (name, size) in candidates {
+            if !seen.insert(name).inserted { repeated.insert(name) }
+            if size == bytes { found.insert(name) }
+        }
+        return found.subtracting(repeated)
+    }
+
+    /// The standard word scalars a payload record may name through a
+    /// symbolic reference.
+    static let wordScalarPayloadTypes: Set<String> = [
+        "Swift.Int", "Swift.UInt", "Swift.Int64", "Swift.UInt64", "Swift.Double",
+    ]
+
+    /// The qualified names of the payload enums that are a word and a tag
+    /// byte.
+    ///
+    /// One payload case whose payload is a single word-sized standard
+    /// scalar, any number of empty cases, and a size of nine bytes: the
+    /// payload has no extra inhabitant to spend (an `Int`, a `UInt64`, a
+    /// `Double`), so the empty cases take one extra tag byte after it
+    /// (GenEnum.cpp, the single-payload strategy: the payload's bits as one
+    /// integer, then the extra tag bits). `E { value(UInt64); absent }`
+    /// is `{ i64, i8 }`, as `UInt64?` is: x0 and w1, and the formal after
+    /// it is x2. The size is the proof. A pointer payload has extra
+    /// inhabitants and the enum is eight bytes; an `indirect` case is its
+    /// box.
+    ///
+    /// Several payload cases, each a word scalar, lower the same way
+    /// (the multi-payload strategy: the payload area as integer chunks,
+    /// then the extra tag byte, with no common spare bits to use):
+    /// `Pair { a(UInt64); b(UInt64); empty }` is `{ i64, i8 }` too. Only
+    /// the footprint is claimed; the tag's meaning differs between the
+    /// two strategies. A narrower payload beside a word one is left out.
+    ///
+    /// Left out, as `oneWordPayloadEnums(in:)` leaves them: two enums that
+    /// share a qualified name, and a generic enum.
+    static func wordAndTagPayloadEnums(in machO: MachOFile) -> Set<String> {
+        // A payload record names its type in mangled text (`Sd`) or, for a
+        // type another image defines (`Swift.UInt64`), through a symbolic
+        // reference, which is resolved before its name is compared.
+        func isWordScalarPayload(_ record: FieldRecord) -> Bool {
+            guard let mangled = try? record.mangledTypeName(in: machO.context) else { return false }
+            if PayloadEnumCaseIndex.wordScalarTupleArity(mangled: mangled.typeString) == 1 { return true }
+            guard let node = try? SymbolicDemangler.demangleType(for: mangled, in: machO.context) else { return false }
+            return wordScalarPayloadTypes.contains(node.print(using: .default))
+        }
+        var candidates: [(name: String, descriptor: EnumDescriptor)] = []
+        for type in UnrecordedTypes.all(in: machO) {
+            guard case .enum(let model) = type else { continue }
+            let descriptor = model.descriptor
+            guard descriptor.numberOfPayloadCases >= 1, descriptor.numberOfCases >= 2,
+                  let records = try? descriptor.fieldDescriptor(in: machO.context).records(in: machO.context),
+                  records.count == descriptor.numberOfCases,
+                  !records.contains(where: { $0.layout.flags.contains(.isIndirectCase) }),
+                  records.count(where: { isWordScalarPayload($0) }) == descriptor.numberOfPayloadCases,
+                  let qualified = FieldMapBuilder.qualifiedName(of: type, in: machO)
+            else { continue }
+            candidates.append((qualified, descriptor))
+        }
+        guard !candidates.isEmpty, let calculator = try? StaticLayoutCalculator(machO: machO) else { return [] }
+        return names(candidates.map { name, descriptor in
+            (name, (try? calculator.typeLayout(forDescriptor: .enum(descriptor)))?.size)
+        }, ofSize: wordBytes + 1)
     }
 
     /// Imported types the image's foreign metadata proves integers. A foreign

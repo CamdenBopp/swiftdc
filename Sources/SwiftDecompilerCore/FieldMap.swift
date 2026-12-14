@@ -97,8 +97,9 @@ public struct FieldMap: Sendable {
     /// its fields start at 0x10. Nil for a map built without a descriptor.
     public internal(set) var isStruct: Bool?
 
-    /// Whether the type may be resilient: an exported struct, or an enum
-    /// with case descriptors, of an image compiled with library evolution
+    /// Whether the type may be resilient: an exported struct its value
+    /// witness table does not prove `@frozen`, or an enum with case
+    /// descriptors, of an image compiled with library evolution
     /// (`LibraryEvolutionEvidence`). Such a type is passed and returned by
     /// address, so nothing lowers it to registers. Its field offsets are
     /// still exact: inside its own module the layout is fixed.
@@ -314,6 +315,10 @@ public struct FieldMap: Sendable {
         let integers: Set<String> = [
             "Si", "Su", "Sb", "Swift.Int", "Swift.UInt", "Swift.Bool", "s5Int32V", "s6UInt32V", "s5Int16V",
             "s6UInt16V", "s4Int8V", "s5UInt8V", "Swift.Int32", "Swift.UInt32", "Swift.Int16", "Swift.UInt16", "Swift.Int8", "Swift.UInt8",
+            // `Int64` and `UInt64` are one i64 each, as `Int` and `UInt` are.
+            // Only the resolved spelling: no fixture's field record carries
+            // the mangled one, so it stays declined until one does.
+            "Swift.Int64", "Swift.UInt64",
         ]
         var units = Set<Int>()
         var result: [(offset: Int, isFloat: Bool)] = []
@@ -354,10 +359,29 @@ public enum FieldMapBuilder {
     /// `Date`/`UUID` field. Since it either crashes or changes nothing, it is
     /// not wired up. The single-image path degrades honestly instead, reporting
     /// the field it could not lay out.
+    /// Whether a type with no laid-out fields is a struct that has none.
+    /// The type's own context descriptor counts its stored properties
+    /// (`NumFields`), whatever reflection metadata the image kept: a
+    /// struct built without property reflection lays out no fields either
+    /// and is not empty. A generic struct's layout depends on its
+    /// arguments; a class is an instance; an enum has cases, not fields.
+    static func isProvenEmptyStruct(_ type: TypeContextWrapper, layout: AggregateFieldLayout) -> Bool {
+        guard case .struct(let model) = type else { return false }
+        return isProvenEmptyStruct(
+            fieldCount: Int(model.descriptor.layout.numFields), isGeneric: model.descriptor.layout.flags.isGeneric,
+            laidOutFields: layout.fields.count, size: layout.size)
+    }
+
+    static func isProvenEmptyStruct(fieldCount: Int, isGeneric: Bool, laidOutFields: Int, size: Int) -> Bool {
+        fieldCount == 0 && !isGeneric && laidOutFields == 0 && size == 0
+    }
+
     public static func build(in machO: MachOFile) throws -> [String: FieldMap] {
         let calculator = try StaticLayoutCalculator(machO: machO)
         let exportedTypes = LibraryEvolutionEvidence.exportedTypes(in: machO)
         let resilientEnums = exportedTypes.isEmpty ? [] : LibraryEvolutionEvidence.resilientEnums(in: machO)
+        let frozenStructs = exportedTypes.isEmpty
+            ? [] : LibraryEvolutionEvidence.frozenStructs(among: exportedTypes, in: machO)
 
         var built: [(name: String, qualified: String?, map: FieldMap)] = []
         for type in UnrecordedTypes.all(in: machO) {
@@ -366,7 +390,8 @@ public enum FieldMapBuilder {
             else { continue }
             // Per-type isolation: one type that fails to lay out must not take
             // the whole image with it.
-            guard let layout = try? calculator.fieldLayout(of: descriptor), !layout.fields.isEmpty
+            guard let layout = try? calculator.fieldLayout(of: descriptor),
+                  !layout.fields.isEmpty || Self.isProvenEmptyStruct(type, layout: layout)
             else { continue }
             var map = FieldMap(typeName: name, layout: layout)
                 .withFieldTypeNames(Self.fieldTypeNames(of: type, in: machO))
@@ -380,8 +405,12 @@ public enum FieldMapBuilder {
             switch type {
             // A class is a reference whatever its module's resilience.
             case .class: break
-            // An exported struct may be resilient; nothing marks `@frozen`.
-            case .struct: map.mayBeResilient = qualified.map(exportedTypes.contains) ?? !exportedTypes.isEmpty
+            // An exported struct is resilient unless its value witness
+            // table proves it `@frozen`. Without a qualified name there is
+            // no table to ask.
+            case .struct:
+                map.mayBeResilient = qualified.map { exportedTypes.contains($0) && !frozenStructs.contains($0) }
+                    ?? !exportedTypes.isEmpty
             // An enum is resilient exactly when its cases have descriptors.
             case .enum: map.mayBeResilient = qualified.map(resilientEnums.contains) ?? !exportedTypes.isEmpty
             }
@@ -447,14 +476,14 @@ public enum FieldMapBuilder {
     private static func fieldTypeNames(of type: TypeContextWrapper, in machO: MachOFile) -> [String: String] {
         let records: [FieldRecord]
         switch type {
-        case .struct(let model): records = (try? model.descriptor.fieldDescriptor(in: machO).records(in: machO)) ?? []
-        case .class(let model): records = (try? model.descriptor.fieldDescriptor(in: machO).records(in: machO)) ?? []
+        case .struct(let model): records = (try? model.descriptor.fieldDescriptor(in: machO.context).records(in: machO.context)) ?? []
+        case .class(let model): records = (try? model.descriptor.fieldDescriptor(in: machO.context).records(in: machO.context)) ?? []
         case .enum: return [:]
         }
         var names: [String: String] = [:]
         for record in records {
-            guard let field = try? record.fieldName(in: machO),
-                  let mangled = try? record.mangledTypeName(in: machO),
+            guard let field = try? record.fieldName(in: machO.context),
+                  let mangled = try? record.mangledTypeName(in: machO.context),
                   let demangled = try? SymbolicDemangler.demangleType(for: mangled, in: machO.context),
                   let node = try? ExtendedExistentials.resolve(demangled)
             else { continue }
@@ -474,9 +503,9 @@ public enum FieldMapBuilder {
 
     private static func name(of type: TypeContextWrapper, in machO: MachOFile) -> String? {
         switch type {
-        case .enum(let model): return try? model.descriptor.name(in: machO)
-        case .struct(let model): return try? model.descriptor.name(in: machO)
-        case .class(let model): return try? model.descriptor.name(in: machO)
+        case .enum(let model): return try? model.descriptor.name(in: machO.context)
+        case .struct(let model): return try? model.descriptor.name(in: machO.context)
+        case .class(let model): return try? model.descriptor.name(in: machO.context)
         }
     }
 
@@ -489,9 +518,9 @@ public enum FieldMapBuilder {
         var components = [own]
         var next: SymbolOrElement<ContextWrapper>?
         switch type {
-        case .enum(let m): next = try? m.parent(in: machO)
-        case .struct(let m): next = try? m.parent(in: machO)
-        case .class(let m): next = try? m.parent(in: machO)
+        case .enum(let m): next = try? m.parent(in: machO.context)
+        case .struct(let m): next = try? m.parent(in: machO.context)
+        case .class(let m): next = try? m.parent(in: machO.context)
         }
         var hops = 0
         while let link = next, hops < 16 {
@@ -499,13 +528,13 @@ public enum FieldMapBuilder {
             guard case .element(let wrapper) = link else { return nil }
             switch wrapper {
             case .module(let module):
-                guard let name = try? module.descriptor.name(in: machO) else { return nil }
+                guard let name = try? module.descriptor.name(in: machO.context) else { return nil }
                 components.append(name)
                 return components.reversed().joined(separator: ".")
             case .type(let parentType):
                 guard let name = name(of: parentType, in: machO) else { return nil }
                 components.append(name)
-                next = try? wrapper.parent(in: machO)
+                next = try? wrapper.parent(in: machO.context)
             default:
                 return nil   // extension / anonymous / protocol / opaque — can't qualify
             }

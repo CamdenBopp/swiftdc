@@ -116,6 +116,21 @@ public struct PayloadEnumCaseIndex: Sendable {
         return matched.count == 1 ? matched[0] : nil
     }
 
+    /// Every case of `typeName` with the value its encoding fixes the byte at
+    /// `offset` to, in declaration order; nil when the enum is unknown or
+    /// ambiguous, or when any case leaves a bit of that byte free (a payload
+    /// byte, or a tag in spare bits). `Tally { count(UInt64); missing }`
+    /// fixes its ninth byte to 0 for `count` and 1 for `missing`.
+    func casesByFixedByte(ofEnum typeName: String, offset: Int) -> [(name: String, byte: UInt8)]? {
+        guard let entry = resolve(typeName), !entry.cases.isEmpty else { return nil }
+        var result: [(name: String, byte: UInt8)] = []
+        for candidate in entry.cases {
+            guard let value = candidate.fixedBytes[offset], (candidate.masks[offset] ?? 0xFF) == 0xFF else { return nil }
+            result.append((candidate.name, value))
+        }
+        return result
+    }
+
     /// The case an indirectly returned (x8) payload enum holds, from the stores
     /// that reach the `ret`: `stores` maps byte offset → (store width, the
     /// stored value when it is an immediate). Nil (decline) when the enum is
@@ -188,7 +203,7 @@ public struct PayloadEnumCaseIndex: Sendable {
             // Payload enums only: a no-payload enum is `EnumCaseIndex`'s domain
             // (its bare tag IS the declaration index).
             guard descriptor.numberOfPayloadCases > 0 else { continue }
-            guard let name = try? descriptor.name(in: machO) else { continue }
+            guard let name = try? descriptor.name(in: machO.context) else { continue }
 
             guard let size = (try? calculator.typeLayout(forDescriptor: .enum(descriptor)))?.size,
                   let layout = calculator.enumCaseLayoutResult(forDescriptor: .enum(descriptor))
@@ -241,14 +256,14 @@ public struct PayloadEnumCaseIndex: Sendable {
     private static func payloadWordCounts(
         of descriptor: EnumDescriptor, in machO: MachOFile
     ) -> [String: Int?] {
-        guard let records = try? descriptor.fieldDescriptor(in: machO).records(in: machO) else { return [:] }
+        guard let records = try? descriptor.fieldDescriptor(in: machO.context).records(in: machO.context) else { return [:] }
         var counts: [String: Int?] = [:]
         for record in records {
-            guard let caseName = try? record.fieldName(in: machO) else { continue }
+            guard let caseName = try? record.fieldName(in: machO.context) else { continue }
             // The record's mangled type text, read directly: no demangling, so no
             // symbolic-reference resolution through the image's fixup tables (a
             // shared, lazily built cache that concurrent analyses raced on).
-            counts[caseName] = (try? record.mangledTypeName(in: machO)).flatMap { wordScalarTupleArity(mangled: $0.typeString) }
+            counts[caseName] = (try? record.mangledTypeName(in: machO.context)).flatMap { wordScalarTupleArity(mangled: $0.typeString) }
         }
         return counts
     }

@@ -111,11 +111,25 @@ public struct Instruction: Sendable {
     public var thenThrows: Bool { factBox?.facts.thenThrows ?? false }
     /// `facts.statement`.
     public var statement: Statement? { factBox?.facts.statement }
+    /// Whether the instruction's statement is a coroutine's yield.
+    var yields: Bool { if case .yield? = statement { true } else { false } }
     var callBeforeReturn: String? { factBox?.facts.callBeforeReturn }
     /// `facts.awaitBinding`.
     public var awaitBinding: String? { factBox?.facts.awaitBinding }
     /// `facts.indirectJumpTarget`.
     public var indirectJumpTarget: String? { factBox?.facts.indirectJumpTarget }
+    /// `facts.functionValueTarget`.
+    public var functionValueTarget: String? { factBox?.facts.functionValueTarget }
+    /// `facts.virtualCallTarget`.
+    public var virtualCallTarget: String? { factBox?.facts.virtualCallTarget }
+    /// `facts.blockInvokeTarget`.
+    public var blockInvokeTarget: String? { factBox?.facts.blockInvokeTarget }
+    /// `facts.coroutineResume`.
+    public var coroutineResume: String? { factBox?.facts.coroutineResume }
+    /// `facts.coroutineCompletion`.
+    public var coroutineCompletion: String? { factBox?.facts.coroutineCompletion }
+    /// `facts.coroutineResumeAborts`.
+    public var coroutineResumeAborts: Bool { factBox?.facts.coroutineResumeAborts ?? false }
     /// `facts.condition`.
     public var condition: String? { factBox?.facts.condition }
     /// `facts.loopUpdates`.
@@ -147,10 +161,16 @@ public struct Instruction: Sendable {
         /// the shared epilogue, so the statement is followed by `throw ?`
         /// (`then throw ?`).
         public var thenThrows: Bool
+        /// With `thenThrows`: the error that path throws, where it is
+        /// proven (`then throw M.E.b`). Nil renders `?`.
+        public var thrownValue: String?
         /// A statement this instruction performs that is not a call, an exit
         /// or a binding: an assignment to self's storage, `self = …`, a
         /// yield or an executor hop. The note is the statement.
         public var statement: Statement?
+        /// Scalar entry fields of a register-passed value `self` that a
+        /// later call preserved as snapshots, not as current self fields.
+        var entrySnapshotBindings: [EntrySnapshotBinding] = []
         /// For a suspension's tail call (`await=…`): the name its result is
         /// read under in the resume funclet, empty when that is not proven.
         /// Nil for a call that is not a suspension.
@@ -158,9 +178,43 @@ public struct Instruction: Sendable {
         /// For a `br` through a register to no known function (`jump=…`):
         /// the rendered target, `?` when not proven.
         public var indirectJumpTarget: String?
+        /// For a `blr` through a function value another call returned
+        /// (`through=…`): that call, rendered. Set only when the register
+        /// called is the call's code word and x20 its context word.
+        public var functionValueTarget: String?
+        /// For a `blr` through a word of the vtable of the object a C++
+        /// function was handed (`virtual=…`): the member its class
+        /// declares there, as `virtual T::member()`.
+        public var virtualCallTarget: String?
+        /// For a `blr` through the invoke word of a block `_Block_copy`
+        /// returned (`invoke=…`): that block, rendered. Set only when the
+        /// register called was loaded from the block's invoke field and
+        /// x0 at the call is the same block, its implicit first argument,
+        /// which stays first in `callArguments`.
+        public var blockInvokeTarget: String?
+        /// For a `blr` to the continuation a legacy coroutine accessor's
+        /// ramp returned (`resume=…`): that ramp's name. Set only when
+        /// the register called is that call's x0, x0 at the `blr` is the
+        /// frame buffer the ramp took, and x1 is a constant abort flag:
+        /// 0 for a normal completion, 1 with `coroutineResumeAborts`.
+        public var coroutineResume: String?
+        /// With `coroutineResume`: x1 is the constant 1, the abort flag of
+        /// the caller's unwind path (`resume-abort=…`), not 0.
+        public var coroutineResumeAborts = false
+        /// For a `blr` to the continuation a `yielding` accessor's ramp
+        /// returned (`complete=…`): that ramp's name. Such a
+        /// continuation takes its frame and the allocator in x23 and no
+        /// abort flag, so a throwing caller completes it on both arms.
+        public var coroutineCompletion: String?
         /// For a conditional branch whose comparison the tracer rebuilt with
         /// real operands: that comparison, rendered (`cond: …`).
         public var condition: String?
+        /// For a branch that tests a value against zero and is not baked
+        /// as `condition`: that value as the tracer has it, rendered. The
+        /// structurer's own substitution stops at a register where the
+        /// value was copied across a call or computed. Not set for a test
+        /// of a call's result, which the structurer inlines.
+        public var zeroTestOperand: String?
         /// For a loop header's branch: the proven induction updates, in the
         /// order the back edge runs them (`loop-update: a | b`).
         public var loopUpdates: [String]
@@ -173,15 +227,30 @@ public struct Instruction: Sendable {
         public var loopEntryDeclarations: [String] = []
         /// For a read of a field of self: the field's path (`self.x`).
         public var fieldRead: String?
+        /// For a call whose struct result is one integer field in x0: the
+        /// field's path (`u`, `i.u`). x0 after the call is that field of
+        /// the result, never the call itself.
+        public var resultField: String?
         /// For a call through self's own vtable slot (`dispatch=self`): an
         /// override in a subclass runs instead when self is one.
         public var isSelfDispatch: Bool
+        /// For a self dispatch whose entry takes the class's metatype (a
+        /// class method or an allocating initializer) from a caller whose
+        /// `self` is an instance: its receiver is `type(of: self)`. In a
+        /// class method `self` already is the metatype.
+        public var selfDispatchTakesTypeOfSelf: Bool = false
         /// For a call to a direct Objective-C method (`objc-direct`): it takes
         /// no `_cmd`, so its keyword arguments start at x1.
         public var isDirectObjCMethod: Bool = false
+        /// The successor this conditional branch reaches only with a
+        /// proven error in x21, where that successor is an exit other paths
+        /// share: the edge is a throw, and the block it enters is not.
+        public var errorEdge: UInt64?
         /// For a call through a protocol witness table (`<requirement>
         /// witness for A`): the requirement's printed signature, which
         /// gives the call its parameters. The note is the callee's name.
+        /// A class method found by its method lookup function carries its
+        /// own signature here too: both take self in x20, then the formals.
         public var witnessRequirement: String?
         /// The site was a `bl` or `b` to an outlined fragment, and is now
         /// what the fragment does there (`inlined …`). The call graph reads
@@ -193,21 +262,56 @@ public struct Instruction: Sendable {
         /// conforming type's witness, in this image or another, so the call
         /// graph counts it unresolved, not as an import.
         public var isWitnessDispatch: Bool = false
+        /// The call is to the implementation the named declaration had
+        /// before this image's replacement of it: the result of
+        /// `swift_getOrigOfReplaceable` on that replacement's link entry.
+        /// It takes the declaration's arguments and is not its entry,
+        /// which would run the replacement again.
+        public var previousImplementation: Bool = false
+        /// The call is to whatever replacement the named `dynamic`
+        /// declaration has now: the non-null result of
+        /// `swift_getFunctionReplacement` on that declaration's own link
+        /// entry. It takes the declaration's arguments; which code it is
+        /// is decided when images load.
+        public var currentReplacement: Bool = false
+        /// What a callee named for a declaration is of it, when it is
+        /// not that declaration's entry; nil for an ordinary callee.
+        public var calleeRole: String? {
+            previousImplementation ? "previous implementation of " : currentReplacement ? "replacement of " : nil
+        }
         /// The exact call target was resolved to an ARC entry point in its
         /// runtime image. A matching symbol spelling alone proves no contract.
         public var arcIdentityContract: Bool = false
+        /// A `swift_release` of the result of a bound `swift_initStackObject`
+        /// in this function: it can be the object's last release and run its
+        /// deinit, so it is no bookkeeping.
+        var releasesStackObject: Bool = false
+        /// A super send whose objc_super pair is proven `super`
+        /// (`CallSite.provesObjCSuperSend`). Only then does a renderer print
+        /// `[super sel]`; any other objc_msgSendSuper call stays the call.
+        var provesObjCSuperSend: Bool = false
         /// The exact target has a known ABI without a Swift error result.
         /// This is not a source arity, result-bank or general effect proof.
         var nonThrowingABIContract: Bool = false
         /// Exact symbol/provider binding for a supported ABI. Consumers still
         /// need a declaration before claiming parameters, results or effects.
         var namedABIContract: Bool = false
+        /// The exact target is a runtime entry point whose declaration says
+        /// it never returns (`SwiftRuntimeSignatures.neverReturns`), bound to
+        /// its own provider. Nothing follows such a call: no fall-through
+        /// edge, result or later effect. A matching spelling alone, or a
+        /// function that merely returns nothing, proves none of that.
+        var neverReturns: Bool = false
         /// The exact in-image body preserves x21, including every outgoing
         /// transfer. No source ABI, arity or memory contract is implied.
         var bodyPreservesSwiftError: Bool = false
         /// The exact target body matches a load-only boxed-existential
         /// projection. Its spelling or provider supplies no memory proof.
         var bodyProjectsBoxedExistential: Bool = false
+        /// For a call or branch to a closure that is not the caller's own:
+        /// the closure's owner, which its rendered name keeps
+        /// (`DisassembledFunction.foreignClosureOwner`).
+        var closureOwner: String?
 
         public init(
             exit: Exit? = nil,
@@ -279,6 +383,13 @@ public struct Instruction: Sendable {
         }
     }
 
+    struct EntrySnapshotBinding: Sendable, Equatable {
+        let offset: Int
+        let name: String
+        let expression: String
+        var statement: String { "let \(name) = \(expression)" }
+    }
+
     /// How a path ends. A `ret` that no rule classifies has no exit.
     public enum Exit: Sendable, Equatable {
         /// A return. The value is rendered, `?` when not proven; nil for a
@@ -293,6 +404,11 @@ public struct Instruction: Sendable {
         /// the result if the function has one, which nothing proves. A bare
         /// `return` read as void, and a C function returning 42 said nothing.
         case unprovenResult(String)
+        /// A `ret` of such a function where an instruction of the function
+        /// wrote x0 or d0 after the last call on every path, with a value
+        /// that cannot be spelled: the registers written, each `= ?`
+        /// (`x0 = ?`, `d0 = ?`). A bare `return`, or none, read as void.
+        case unprovenRegisters(String)
         /// A throwing function's exit that hands on a throwing call's
         /// outcome, its error in x21 or the rendered value of its result:
         /// `return try value`.
@@ -307,6 +423,7 @@ public struct Instruction: Sendable {
             case .unclassified: DisassembledFunction.unresolvedSwiftExitNote
             case .forwarded(let value): "return try \(value)"
             case .unprovenResult(let value): "return // x0 = \(value)"
+            case .unprovenRegisters(let registers): "return // \(registers)"
             }
         }
 
@@ -326,6 +443,7 @@ public struct Instruction: Sendable {
             case .unclassified: DisassembledFunction.unresolvedSwiftExitStatement
             case .forwarded(let value): "return try \(value)"
             case .unprovenResult(let value): "return // x0 = \(value)"
+            case .unprovenRegisters(let registers): "return // \(registers)"
             }
         }
     }
@@ -472,6 +590,10 @@ public struct DisassembledFunction: Sendable {
     /// signature says so (`CalleeRegisterSummary.callerProvenResults`). Set by
     /// analysis; every rebuild carries it.
     var callerProvenResult = false
+    /// The declaration this function is the dynamic replacement for, by
+    /// the image's replacement records (`DynamicReplacementRecords`). Set
+    /// by analysis; `@_dynamicReplacement(for:)` is in no symbol.
+    var replacedDeclaration: String?
 
     /// Legacy/manual functions safely recover their graph on demand without
     /// changing the public initializer or introducing mutable shared storage.
@@ -533,6 +655,7 @@ public struct DisassembledFunction: Sendable {
             switchTargets: switchTargets, semanticName: semanticName, boundary: boundary
         )
         result.callerProvenResult = callerProvenResult
+        result.replacedDeclaration = replacedDeclaration
         return result
     }
 
@@ -547,6 +670,7 @@ public struct DisassembledFunction: Sendable {
             switchTargets: switchTargets, semanticName: semanticName, boundary: boundary, retainedCFG: retainedCFG
         )
         result.callerProvenResult = callerProvenResult
+        result.replacedDeclaration = replacedDeclaration
         retainedCFG?.observeUse(of: result, consumer: "instruction-payload-copy")
         return result
     }
@@ -561,6 +685,7 @@ public struct DisassembledFunction: Sendable {
             switchTargets: switchTargets, semanticName: semanticName, boundary: boundary, retainedCFG: cfg
         )
         result.callerProvenResult = callerProvenResult
+        result.replacedDeclaration = replacedDeclaration
         return result
     }
 
@@ -573,6 +698,7 @@ public struct DisassembledFunction: Sendable {
             switchTargets: tables, semanticName: semanticName, boundary: boundary
         )
         result.callerProvenResult = callerProvenResult
+        result.replacedDeclaration = replacedDeclaration
         return result
     }
 
@@ -602,9 +728,22 @@ public struct DisassembledFunction: Sendable {
         func hex(_ a: UInt64) -> String { "0x" + String(a, radix: 16) }
         if info.isEntry {
             let resumes = info.chain.dropFirst()
-            if resumes.isEmpty { return "// async function: no suspension point" }
+            if resumes.isEmpty {
+                return info.suspendsNowhere
+                    ? "// async function: no suspension point"
+                    : "// async function: suspension points, if any, were not recovered"
+            }
             let list = resumes.enumerated().map { "resume #\($0.offset + 1) @\(hex($0.element))" }
-            return "// async function: \(resumes.count) resume funclet(s): \(list.joined(separator: ", "))"
+            // A chain is what the handoffs found. Its length is the
+            // function's count only where every declared resume funclet of
+            // the image has a parent: a loop over an awaited Objective-C
+            // completion-handler method at -Onone read `1 resume
+            // funclet(s)` over three, the other two printed below it as
+            // funclets whose parent was not recovered.
+            let count = info.chainIsWhole
+                ? "\(resumes.count) resume funclet(s)"
+                : "\(resumes.count) resume funclet(s) recovered, more may exist"
+            return "// async function: \(count): \(list.joined(separator: ", "))"
         }
         guard let parent = info.parent else {
             let kind = info.kind.map { " (\($0.rawValue))" } ?? ""
@@ -650,9 +789,60 @@ public struct DisassembledFunction: Sendable {
     /// and its printed list calls that a Double.
     var layoutName: String? {
         if case .proven(let layout) = specializationClause { return layout.signature }
+        // A merged specialization's body is its first original's, with
+        // that one's formals in their registers. Only the body reads
+        // this: a call to it passes more than the list.
+        if let analysisName,
+           let merged = Self.mergedSpecializationSignature(symbol: symbol, printedName: analysisName) {
+            return merged
+        }
         return analysisName
     }
     var analysisDisplayName: String { analysisName ?? symbol }
+
+    /// For a specialization whose registers follow a list that numbers a
+    /// parameter differently from the printed one: that list. The printed
+    /// name is the unspecialized declaration's, so `float<Int8>(A.Type,
+    /// Swift.Double, Swift.Int)` takes no metatype and its `arg0` is the
+    /// Double. Nil where the two lists number every parameter alike.
+    func specializedLayoutLine() -> String? {
+        guard case .proven(let layout) = specializationClause, layout.renumbers else { return nil }
+        return "// arguments are numbered as it takes them: \(layout.shown ?? layout.signature)"
+    }
+
+    /// The one comment line under the header: the async chain's, or the
+    /// specialized argument list's.
+    /// `annotation` with a callee that is not its declaration's entry
+    /// (`Facts.calleeRole`) named as what it is: the note carries the
+    /// declaration's name for its signature, and shown bare it reads as
+    /// a call to the declaration's entry.
+    static func namingCalleeRole(in annotation: String?, of insn: Instruction) -> String? {
+        guard var shown = annotation, let role = insn.facts.calleeRole, let semantic = calleeName(of: insn),
+              let range = shown.range(of: "→ " + semantic)
+        else { return annotation }
+        shown.replaceSubrange(range, with: "→ " + role + semantic)
+        return shown
+    }
+
+    /// The notes under a function's header. An async replacement is both
+    /// an async function and a replacement, and says both.
+    func headerNoteLines() -> [String] {
+        let lines = [cxxDeclarationLine(), asyncHeaderLine(), replacementLine()].compactMap { $0 }
+        return lines.isEmpty ? [specializedLayoutLine()].compactMap { $0 } : lines
+    }
+
+    /// For a function whose symbol is a C++ mangling: its declaration.
+    /// The header keeps the symbol, which is the function's name
+    /// everywhere else (`-f`, `xrefs`); the note says what it declares.
+    func cxxDeclarationLine() -> String? {
+        guard symbol.hasPrefix("__Z") else { return nil }
+        return ItaniumName.declaration(of: String(symbol.dropFirst())).map { "// C++: \($0)" }
+    }
+
+    /// For a dynamic replacement: the declaration it replaces.
+    func replacementLine() -> String? {
+        replacedDeclaration.map { "// replaces \($0)  [dynamic replacement record]" }
+    }
 
     /// Render this function as annotated assembly text.
     /// The body of a function boundary with no instruction in its span: a
@@ -661,6 +851,17 @@ public struct DisassembledFunction: Sendable {
     /// as an empty body, as a leaf with no calls.
     static let noDecodedInstructionNote =
         "// no instruction decodes here: the image marks a function, but its bytes are not code"
+
+    /// The symbols a folded address declines to choose between, as comment
+    /// lines; empty for any other function. Every view prints them: without
+    /// them `sub_ba0` reads as a function no symbol names, when the image
+    /// names it twice.
+    func foldedSymbolNote(indent: String) -> [String] {
+        guard source == .foldedSymbols, let foldedCandidates else { return [] }
+        let address = String(startAddress, radix: 16)
+        return ["\(indent)// \(foldedCandidates.count) symbols folded onto 0x\(address) by identical code folding; none can be attributed"]
+            + foldedCandidates.map { "\(indent)//   \($0)" }
+    }
 
     public func render() -> String {
         var lines: [String] = []
@@ -677,16 +878,15 @@ public struct DisassembledFunction: Sendable {
             if source == .symbol { lines.append("  // \(symbol)") }
         } else if demangledName != nil {
             lines.append("  // \(symbol)  @ 0x\(String(startAddress, radix: 16))\(tag)")
-        } else if source == .foldedSymbols, let foldedCandidates {
-            lines.append("  // \(foldedCandidates.count) symbols folded onto 0x\(String(startAddress, radix: 16)) by identical code folding; none can be attributed")
-            for candidate in foldedCandidates { lines.append("  //   \(candidate)") }
+        } else if source == .foldedSymbols, foldedCandidates != nil {
+            lines += foldedSymbolNote(indent: "  ")
         } else if source == .address {
             lines.append("  // unnamed function  @ 0x\(String(startAddress, radix: 16))  [\(boundary.note)]")
         }
         if source != .foldedSymbols, foldedCandidates != nil {
             lines.append("  // a body this short can be shared after strip: references to 0x\(String(startAddress, radix: 16)) decline this name")
         }
-        if let asyncLine = asyncHeaderLine() { lines.append("  \(asyncLine)") }
+        lines += headerNoteLines().map { "  \($0)" }
         if instructions.isEmpty { lines.append("  \(Self.noDecodedInstructionNote)") }
         for insn in instructions {
             let addr = String(insn.address, radix: 16)
@@ -696,6 +896,7 @@ public struct DisassembledFunction: Sendable {
                let range = annotation?.range(of: semantic) {
                 annotation?.replaceSubrange(range, with: display)
             }
+            if insn.facts.calleeRole != nil { annotation = Self.namingCalleeRole(in: annotation, of: insn) }
             if let annotation, !insn.text.contains(annotation) {
                 line += "  ; \(annotation)"
             }
@@ -1003,14 +1204,17 @@ public struct Disassembler: Sendable {
         let isFunction = { (target: UInt64) in callableStarts.contains(target) }
         let arcReferences = arcFunctionReferences(in: machO)
         let namedABIReferences = nonThrowingABIFunctionReferences(in: machO)
+        let importedFunctions = importedStubFunctions(in: machO)
         // Names and function membership are fixed for this summary pass.
         // Remember unknown arities too; sharing an address across images
         // must never share this image-local result.
         var summaryArities: [UInt64: Int?] = [:]
         let arity = { [names] target in
             if let cached = summaryArities[target] { return cached }
-            let result = self.knownArity(ofCallTarget: target, names: names, cacheSymbols: cacheSymbols,
-                                         arcFunctions: arcReferences, abiFunctions: namedABIReferences, isFunction: isFunction)
+            let result = self.summaryRegisterArity(
+                ofCallTarget: target, names: names, cacheSymbols: cacheSymbols,
+                arcFunctions: arcReferences, abiFunctions: namedABIReferences,
+                importedFunctions: importedFunctions, isFunction: isFunction)
             summaryArities[target] = .some(result)
             return result
         }
@@ -1018,6 +1222,8 @@ public struct Disassembler: Sendable {
         let importStubs = CodeSection.importStubRanges(of: machO)
         let isImportStub = { (target: UInt64) in importStubs.contains { $0.contains(target) } }
         let isStackProbe = stackProbeRecognizer(in: machO, importStubs: importStubs)
+        let messageSends = messageSendTargets(in: machO, importedFunctions: importedFunctions)
+        let isMessageSend = { (target: UInt64) in messageSends.contains(target) }
         var swiftTargets = Set(labelByAddress.compactMap { address, symbol in
             Self.isSwiftMangled(symbol) ? address : nil
         })
@@ -1066,7 +1272,8 @@ public struct Disassembler: Sendable {
                 }
                 registerSummaries[boundaries[index]] = CalleeRegisterSummary.of(
                     Self.withJumpTables(function, machO: machO, ranges: fileRanges),
-                    calleeArity: arity, isFunction: isFunction, isImportStub: isImportStub, isStackProbe: isStackProbe)
+                    calleeArity: arity, isFunction: isFunction, isImportStub: isImportStub, isStackProbe: isStackProbe,
+                    isMessageSend: isMessageSend)
             }
         }
         // Reads first: whether a callee uses the caller's x29 is part of
@@ -1079,10 +1286,12 @@ public struct Disassembler: Sendable {
                     labelByAddress: labelByAddress, foldedByAddress: foldedByAddress,
                     metadataNames: metadataNames, objcIndex: objcIndex, in: machO)
                 return CalleeRegisterSummary.of(Self.withJumpTables(function, machO: machO, ranges: fileRanges),
-                    calleeEffects: effects, calleeArity: arity, isFunction: isFunction, isImportStub: isImportStub, isStackProbe: isStackProbe)
+                    calleeEffects: effects, calleeArity: arity, isFunction: isFunction, isImportStub: isImportStub, isStackProbe: isStackProbe, isMessageSend: isMessageSend)
             }
         }
-        CalleeRegisterSummary.closeOverReads(&registerSummaries)
+        CalleeRegisterSummary.closeOverReads(&registerSummaries, takesAsyncContext: { target in
+            isImportStub(target) && CalleeRegisterSummary.isAsyncSignature(names[target])
+        })
         // Keep the arity closure's original name snapshot. The complete name
         // index is needed here only to decide whether positive entry-role
         // proofs have any possible consumer in this image.
@@ -1132,10 +1341,15 @@ public struct Disassembler: Sendable {
             specializationSymbols: ReferenceResolver.specializationSymbols(
                 labels: labelByAddress, names: names, folded: referenceFolds),
             compilerHelperGPInputPrefixes: ReferenceResolver.compilerHelperGPInputPrefixes(
+                labels: labelByAddress, names: names, folded: referenceFolds),
+            outlinedCopyOperations: ReferenceResolver.outlinedCopyOperations(
                 labels: labelByAddress, names: names, folded: referenceFolds)
         )
+        CalleeRegisterSummary.closeOverCallerFrameReach(&registerSummaries)
         CalleeRegisterSummary.closeOverFieldWrites(&registerSummaries, arcIdentityContract: { target, callee in
             resolver.arcIdentityContract(at: target, named: callee)
+        }, namedABIContract: { target, callee in
+            resolver.namedABIContract(at: target, named: callee)
         }) { names[$0] }
 
         // Async funclet chains, from the hint sections plus a decode of just the
@@ -1149,6 +1363,7 @@ public struct Disassembler: Sendable {
         let classTypeIndex = ClassTypeIndex.build(in: machO).adding(demangleCache.nominalTypes)
         // The chain pass decodes each chain's funclets once more, on demand, so
         // it still holds nothing beyond one chain at a time.
+        var asyncUpdatedSlots: [UInt64: Set<Int64>] = [:]
         let chainSlots = asyncChainSlots(
             index: asyncIndex,
             function: { address in
@@ -1159,10 +1374,15 @@ public struct Disassembler: Sendable {
                     labelByAddress: labelByAddress, foldedByAddress: foldedByAddress,
                     metadataNames: metadataNames, objcIndex: objcIndex, in: machO
                 )
+                // Named calls, as the main pass has them: a call the tracer
+                // cannot name is taken to receive every argument register.
+                let named = annotateCallTargets(in: function, resolver: resolver)
                 return asyncIndex.info(for: address, parentName: { names[$0] })
-                    .map(function.attachingAsyncFunclet) ?? function
+                    .map(named.attachingAsyncFunclet) ?? named
             },
-            enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex
+            enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex,
+            contextSize: { resolver.asyncContextSize(of: $0) },
+            updatedSlots: { asyncUpdatedSlots[$0] = $1 }
         )
         let fieldMaps = (try? FieldMapBuilder.build(in: machO)) ?? [:]
         // Every closure is done: analysis reads only the facts.
@@ -1170,13 +1390,13 @@ public struct Disassembler: Sendable {
                     guard let callee = resolver.callTargetName(at: target) else { return false }
                     return ValueTracer.hasNonThrowingLanguageContract(callee)
                         || resolver.nonThrowingABIContract(at: target, named: callee)
-                }, body: { start in
+                }, externalNeverReturns: { resolver.systemFunctionNeverReturns(at: $0) }, body: { start in
                     let instructions = decodeAt(start)
                     guard instructions.first?.address == start else { return nil }
                     return Self.withJumpTables(DisassembledFunction(symbol: "sub_\(String(start, radix: 16))",
                         demangledName: nil, startAddress: start, instructions: instructions, source: .address),
                         machO: machO, ranges: fileRanges)
-                }, calleeArity: arity)
+                }, calleeArity: arity, asksForReplacement: { Self.asksForReplacement($0, resolver: resolver) })
         let context = PerFunctionContext(
             resolver: resolver.withSwiftErrorBodyProofs(finished.facts), swiftTargets: swiftTargets,
             goFunctions: goFunctions(in: machO), objcIndex: objcIndex,
@@ -1192,7 +1412,7 @@ public struct Disassembler: Sendable {
             registerSummaries: finished.registerFacts,
             outlinedFragments: outlinedFragments,
             callerProvenResults: finished.callerProvenResults,
-            asyncIndex: asyncIndex, asyncChainSlots: chainSlots
+            asyncIndex: asyncIndex, asyncChainSlots: chainSlots, asyncUpdatedSlots: asyncUpdatedSlots
         )
 
         // Pass 2: decode each span, analyse, render, release. `segment` skips a
@@ -1223,7 +1443,8 @@ public struct Disassembler: Sendable {
             while start < total {
                 let end = min(start + Self.parallelBatch, total)
                 let functions = Parallel.mapChunks(start ..< end, chunk: Self.parallelChunk) { range in
-                    work.analyze(range)
+                    // One large-stack thread for the chunk, not one a function.
+                    Parallel.onLargeStack { work.analyze(range) }
                 }
                 for function in functions { rendered.append(transform(function)) }
                 if let progress { progress(end, total) }
@@ -1522,6 +1743,8 @@ public struct Disassembler: Sendable {
             specializationSymbols: ReferenceResolver.specializationSymbols(
                 labels: labelByAddress, names: resolvedNames, folded: referenceFolds),
             compilerHelperGPInputPrefixes: ReferenceResolver.compilerHelperGPInputPrefixes(
+                labels: labelByAddress, names: resolvedNames, folded: referenceFolds),
+            outlinedCopyOperations: ReferenceResolver.outlinedCopyOperations(
                 labels: labelByAddress, names: resolvedNames, folded: referenceFolds)
         )
         var swiftTargets = Set(labelByAddress.compactMap { address, symbol in
@@ -1564,12 +1787,16 @@ public struct Disassembler: Sendable {
         let importStubs = CodeSection.importStubRanges(of: machO)
         let isImportStub = { (target: UInt64) in importStubs.contains { $0.contains(target) } }
         let isStackProbe = stackProbeRecognizer(in: machO, importStubs: importStubs)
+        let importedFunctions = resolver.importedStubFunctions
+        let messageSends = messageSendTargets(in: machO, importedFunctions: importedFunctions)
+        let isMessageSend = { (target: UInt64) in messageSends.contains(target) }
         var summaryArities: [UInt64: Int?] = [:]
         let arity = { target in
             if let cached = summaryArities[target] { return cached }
-            let result = self.knownArity(
+            let result = self.summaryRegisterArity(
                 ofCallTarget: target, names: resolver.names, cacheSymbols: cacheSymbols,
-                arcFunctions: resolver.arcFunctions, abiFunctions: resolver.nonThrowingABIFunctions, isFunction: isFunction)
+                arcFunctions: resolver.arcFunctions, abiFunctions: resolver.nonThrowingABIFunctions,
+                importedFunctions: importedFunctions, isFunction: isFunction)
             summaryArities[target] = .some(result)
             return result
         }
@@ -1607,7 +1834,8 @@ public struct Disassembler: Sendable {
                 indirectResultUses[function.startAddress] = Self.indirectResultUse(of: function)
                 if let summary = CalleeRegisterSummary.of(
                     Self.withJumpTables(function, machO: machO, ranges: resolver.fileRanges),
-                    calleeArity: arity, isFunction: isFunction, isImportStub: isImportStub, isStackProbe: isStackProbe) {
+                    calleeArity: arity, isFunction: isFunction, isImportStub: isImportStub, isStackProbe: isStackProbe,
+                    isMessageSend: isMessageSend) {
                     summaries[function.startAddress] = summary
                 }
             }
@@ -1634,7 +1862,7 @@ public struct Disassembler: Sendable {
                 decodedCallees += 1
                 calleeBodies.insert(target)
                 guard let callee = calleeBody(at: target, instructions: instructions), let summary = Probe.muted({
-                    CalleeRegisterSummary.of(callee, calleeArity: arity, isFunction: isFunction, isImportStub: isImportStub, isStackProbe: isStackProbe)
+                    CalleeRegisterSummary.of(callee, calleeArity: arity, isFunction: isFunction, isImportStub: isImportStub, isStackProbe: isStackProbe, isMessageSend: isMessageSend)
                 }) else { continue }
                 summaries[target] = summary
                 next.formUnion(summary.callees.filter { summaries[$0] == nil && boundaries.contains($0) })
@@ -1646,11 +1874,13 @@ public struct Disassembler: Sendable {
             body(at: start).flatMap { function in
                 Probe.muted {
                     CalleeRegisterSummary.of(function, calleeEffects: effects, calleeArity: arity,
-                        isFunction: isFunction, isImportStub: isImportStub, isStackProbe: isStackProbe)
+                        isFunction: isFunction, isImportStub: isImportStub, isStackProbe: isStackProbe, isMessageSend: isMessageSend)
                 }
             }
         }
-        CalleeRegisterSummary.closeOverReads(&summaries)
+        CalleeRegisterSummary.closeOverReads(&summaries, takesAsyncContext: { target in
+            isImportStub(target) && CalleeRegisterSummary.isAsyncSignature(resolver.names[target])
+        })
         let rebuildingEntryRoles = hasEntryRoleConsumer || Self.needsEntryRegisterProofs(
             in: machO, names: resolvedNames, folded: foldedByAddress, swiftTargets: swiftTargets)
         CalleeRegisterSummary.closeOverCalls(&summaries, rebuildingEntryRoles: rebuildingEntryRoles) { start, effects, readFacts, reusePreservation in
@@ -1664,8 +1894,11 @@ public struct Disassembler: Sendable {
             }
         }
         if rebuildingEntryRoles { CalleeRegisterSummary.closeOverProvenEntryReads(&summaries) }
+        CalleeRegisterSummary.closeOverCallerFrameReach(&summaries)
         CalleeRegisterSummary.closeOverFieldWrites(&summaries, arcIdentityContract: { target, callee in
             resolver.arcIdentityContract(at: target, named: callee)
+        }, namedABIContract: { target, callee in
+            resolver.namedABIContract(at: target, named: callee)
         }) { resolvedNames[$0] }
 
         // Every closure is done: analysis reads only the facts.
@@ -1673,7 +1906,8 @@ public struct Disassembler: Sendable {
                     guard let callee = resolver.callTargetName(at: target) else { return false }
                     return ValueTracer.hasNonThrowingLanguageContract(callee)
                         || resolver.nonThrowingABIContract(at: target, named: callee)
-                }, body: body, calleeArity: arity, projecting: registerSummaryStarts)
+                }, externalNeverReturns: { resolver.systemFunctionNeverReturns(at: $0) }, body: body, calleeArity: arity, asksForReplacement: { Self.asksForReplacement($0, resolver: resolver) },
+                   projecting: registerSummaryStarts)
         let context = PerFunctionContext(
             resolver: resolver.withSwiftErrorBodyProofs(finished.facts), swiftTargets: swiftTargets,
             goFunctions: goFunctions(in: machO), objcIndex: objcIndex,
@@ -1797,6 +2031,8 @@ public struct Disassembler: Sendable {
             specializationSymbols: ReferenceResolver.specializationSymbols(
                 labels: labelByAddress, names: resolvedNames, folded: referenceFolds),
             compilerHelperGPInputPrefixes: ReferenceResolver.compilerHelperGPInputPrefixes(
+                labels: labelByAddress, names: resolvedNames, folded: referenceFolds),
+            outlinedCopyOperations: ReferenceResolver.outlinedCopyOperations(
                 labels: labelByAddress, names: resolvedNames, folded: referenceFolds)
         )
         // Addresses whose callee uses the Swift calling convention, so `self` in
@@ -1850,10 +2086,37 @@ public struct Disassembler: Sendable {
         // value-typed (tagged) optional still declines.
         let classTypeIndex = ClassTypeIndex.build(in: machO).adding(demangleCache.nominalTypes)
         let groupedByStart = Dictionary(functions.map { ($0.startAddress, $0) }, uniquingKeysWith: { a, _ in a })
+        // A filtered run decoded only what its filter selected, and a chain
+        // needs every one of its funclets: the entry's stores are what a
+        // resume reads back. Filtered to a resume alone, `hopped()` read
+        // `observe(?)` where the whole image reads `observe(7)`. The rest of
+        // a selected funclet's own chain is decoded here, as the streaming
+        // path decodes it; no other chain is, and none of it is emitted.
+        let chainDependencies = Self.asyncChainDependencies(
+            chains: asyncIndex.chains, selected: Set(groupedByStart.keys))
+        var dependencyFunclets: [UInt64: DisassembledFunction] = [:]
+        for address in chainDependencies.sorted() {
+            let instructions = decodeFunction(at: address, boundaries: sortedBoundaries, in: machO)
+            guard Self.isDecodedFunclet(instructions, at: address) else { continue }
+            let function = makeFunction(
+                start: address, instructions: instructions,
+                labelByAddress: labelByAddress, foldedByAddress: foldedByAddress,
+                metadataNames: metadataNames, objcIndex: objcIndex, in: machO
+            )
+            dependencyFunclets[address] = asyncIndex.info(for: address, parentName: {
+                byStart[$0]?.displayName ?? resolver.callTargetName(at: $0)
+            }).map(function.attachingAsyncFunclet) ?? function
+        }
+        var asyncUpdatedSlots: [UInt64: Set<Int64>] = [:]
         let chainSlots = asyncChainSlots(
             index: asyncIndex,
-            function: { groupedByStart[$0] },
-            enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex
+            function: { address in
+                (groupedByStart[address] ?? dependencyFunclets[address])
+                    .map { annotateCallTargets(in: $0, resolver: resolver) }
+            },
+            enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex,
+            contextSize: { resolver.asyncContextSize(of: $0) },
+            updatedSlots: { asyncUpdatedSlots[$0] = $1 }
         )
         // The bodies the summaries decode, the filtered run's callees
         // included, are where a call site finds its outlined fragment.
@@ -1863,12 +2126,15 @@ public struct Disassembler: Sendable {
                 let importStubs = CodeSection.importStubRanges(of: machO)
                 let isImportStub = { (target: UInt64) in importStubs.contains { $0.contains(target) } }
                 let isStackProbe = stackProbeRecognizer(in: machO, importStubs: importStubs)
+                let messageSends = messageSendTargets(in: machO, importedFunctions: resolver.importedStubFunctions)
+                let isMessageSend = { (target: UInt64) in messageSends.contains(target) }
                 var summaryArities: [UInt64: Int?] = [:]
                 let arity = { target in
                     if let cached = summaryArities[target] { return cached }
-                    let result = self.knownArity(
+                    let result = self.summaryRegisterArity(
                         ofCallTarget: target, names: resolver.names, cacheSymbols: cacheSymbols,
-                        arcFunctions: resolver.arcFunctions, abiFunctions: resolver.nonThrowingABIFunctions, isFunction: isFunction)
+                        arcFunctions: resolver.arcFunctions, abiFunctions: resolver.nonThrowingABIFunctions,
+                        importedFunctions: resolver.importedStubFunctions, isFunction: isFunction)
                     summaryArities[target] = .some(result)
                     return result
                 }
@@ -1880,7 +2146,7 @@ public struct Disassembler: Sendable {
                 )
                 var summaries = Dictionary(
                     bodies.keys.sorted().compactMap { start in
-                        bodies[start].flatMap { CalleeRegisterSummary.of($0, calleeArity: arity, isFunction: isFunction, isImportStub: isImportStub, isStackProbe: isStackProbe) }
+                        bodies[start].flatMap { CalleeRegisterSummary.of($0, calleeArity: arity, isFunction: isFunction, isImportStub: isImportStub, isStackProbe: isStackProbe, isMessageSend: isMessageSend) }
                             .map { (start, $0) }
                     },
                     uniquingKeysWith: { a, _ in a }
@@ -1919,7 +2185,7 @@ public struct Disassembler: Sendable {
                             machO: machO, ranges: resolver.fileRanges)
                         bodies[target] = body
                         guard let summary = Probe.muted({
-                            CalleeRegisterSummary.of(body, calleeArity: arity, isFunction: isFunction, isImportStub: isImportStub, isStackProbe: isStackProbe)
+                            CalleeRegisterSummary.of(body, calleeArity: arity, isFunction: isFunction, isImportStub: isImportStub, isStackProbe: isStackProbe, isMessageSend: isMessageSend)
                         }) else { continue }
                         summaries[target] = summary
                         next.formUnion(summary.callees.filter { summaries[$0] == nil && boundaries.contains($0) })
@@ -1931,11 +2197,13 @@ public struct Disassembler: Sendable {
                     bodies[start].flatMap { function in
                         Probe.muted {
                             CalleeRegisterSummary.of(function, calleeEffects: effects, calleeArity: arity,
-                                isFunction: isFunction, isImportStub: isImportStub, isStackProbe: isStackProbe)
+                                isFunction: isFunction, isImportStub: isImportStub, isStackProbe: isStackProbe, isMessageSend: isMessageSend)
                         }
                     }
                 }
-                CalleeRegisterSummary.closeOverReads(&summaries)
+                CalleeRegisterSummary.closeOverReads(&summaries, takesAsyncContext: { target in
+                    isImportStub(target) && CalleeRegisterSummary.isAsyncSignature(resolver.names[target])
+                })
                 let rebuildingEntryRoles = hasEntryRoleConsumer || Self.needsEntryRegisterProofs(
                     in: machO, names: resolvedNames, folded: foldedByAddress, swiftTargets: swiftTargets)
                 CalleeRegisterSummary.closeOverCalls(&summaries, rebuildingEntryRoles: rebuildingEntryRoles) { start, effects, readFacts, reusePreservation in
@@ -1949,8 +2217,11 @@ public struct Disassembler: Sendable {
                     }
                 }
                 if rebuildingEntryRoles { CalleeRegisterSummary.closeOverProvenEntryReads(&summaries) }
+                CalleeRegisterSummary.closeOverCallerFrameReach(&summaries)
                 CalleeRegisterSummary.closeOverFieldWrites(&summaries, arcIdentityContract: { target, callee in
                     resolver.arcIdentityContract(at: target, named: callee)
+                }, namedABIContract: { target, callee in
+                    resolver.namedABIContract(at: target, named: callee)
                 }) { resolvedNames[$0] }
                 for (start, body) in bodies where registerSummaryStarts.contains(start) {
                     outlinedFragments[start] = OutlinedFragment(start: start, instructions: body.instructions)
@@ -1960,7 +2231,8 @@ public struct Disassembler: Sendable {
                     guard let callee = resolver.callTargetName(at: target) else { return false }
                     return ValueTracer.hasNonThrowingLanguageContract(callee)
                         || resolver.nonThrowingABIContract(at: target, named: callee)
-                }, body: { bodies[$0] }, calleeArity: arity, projecting: registerSummaryStarts)
+                }, externalNeverReturns: { resolver.systemFunctionNeverReturns(at: $0) }, body: { bodies[$0] }, calleeArity: arity, asksForReplacement: { Self.asksForReplacement($0, resolver: resolver) },
+                   projecting: registerSummaryStarts)
             }()
         let context = PerFunctionContext(
             resolver: resolver.withSwiftErrorBodyProofs(finished.facts), swiftTargets: swiftTargets,
@@ -1977,9 +2249,9 @@ public struct Disassembler: Sendable {
             registerSummaries: finished.registerFacts,
             outlinedFragments: outlinedFragments,
             callerProvenResults: finished.callerProvenResults,
-            asyncIndex: asyncIndex, asyncChainSlots: chainSlots
+            asyncIndex: asyncIndex, asyncChainSlots: chainSlots, asyncUpdatedSlots: asyncUpdatedSlots
         )
-        functions = functions.map { analyzeFunction($0, context: context) }
+        functions = Parallel.onLargeStack { functions.map { analyzeFunction($0, context: context) } }
 
         guard let needle = functionFilter?.lowercased(), !needle.isEmpty else {
             return functions
@@ -2005,6 +2277,10 @@ public struct Disassembler: Sendable {
     /// declines to pick one of its symbols, so each of them selects it:
     /// `-f` on any folded symbol printed "No function matched" for a symbol
     /// the binary exports.
+    /// A symbol's demangled name under this disassembler's preset, or nil
+    /// for a symbol that is not mangled.
+    public func demangledSymbol(_ symbol: String) -> String? { demangle(symbol) }
+
     public func foldedSymbolMatches(_ function: DisassembledFunction, needle: String) -> Bool {
         foldedSymbolMatches(candidates: function.foldedCandidates, needle: needle)
     }
@@ -2053,6 +2329,9 @@ public struct Disassembler: Sendable {
         /// Per resume funclet, the context-slot values definitely initialized
         /// before every entry suspension and stable throughout the chain.
         let asyncChainSlots: [UInt64: [Int: AbstractValue]]
+        /// Per funclet, the async frame slots some funclet of its chain
+        /// updates (`asyncFrameUpdatedSlots`).
+        var asyncUpdatedSlots: [UInt64: Set<Int64>] = [:]
         /// The members of `self`'s type each method's analysis looks up,
         /// computed once per type for the image.
         let selfMembers = SelfMemberCache()
@@ -2123,8 +2402,66 @@ public struct Disassembler: Sendable {
         let hints = AsyncFuncletIndex.hintSections(in: machO) { address, size in
             self.sectionBytes(address: address, size: size, in: machO)
         }
+        // The first consumer is the structured probe. Regular analysis has
+        // no additional body decode or binding scan until it consumes this fact.
+        // The concurrency runtime's entries by their binding, resolved at the
+        // first transfer that claims one of its names.
+        var runtimeStubs: [UInt64: RuntimeFunctionReference]?
+        var cacheSymbols: CacheSymbolResolver??
+        let isRuntimeEntry: (UInt64, String) -> Bool = { target, name in
+            if machO.isLoadedFromDyldCache {
+                if cacheSymbols == nil { cacheSymbols = .some(CacheSymbolResolver(machO: machO)) }
+                return cacheSymbols??.concurrencyRuntimeContract(forCallTarget: target, named: name) == true
+            }
+            if runtimeStubs == nil {
+                runtimeStubs = self.validatedFunctionReferences(in: machO) {
+                    $0.permitsConcurrencyIdentity(named: $0.symbolName)
+                }
+            }
+            return runtimeStubs?[target]?.permitsConcurrencyIdentity(named: name) == true
+        }
+        var boundObjCStubs: [UInt64: String]?
+        var boundMessengerStubs: [UInt64: RuntimeFunctionReference]?
+        let isBoundObjCMessageSend: (UInt64, String) -> Bool = { target, name in
+            guard AsyncFuncletIndex.isMessageSend(name) else { return false }
+            if name.hasPrefix("objc_msgSend$") {
+                if boundObjCStubs == nil { boundObjCStubs = self.objcStubNames(in: machO) }
+                return boundObjCStubs?[target] == name
+            }
+            if boundMessengerStubs == nil {
+                boundMessengerStubs = self.validatedFunctionReferences(in: machO) {
+                    $0.symbolName == "objc_msgSend"
+                        && ["/usr/lib/libobjc.A.dylib", "/usr/lib/libobjc.dylib"].contains($0.libraryName)
+                }
+            }
+            return boundMessengerStubs?[target]?.symbolName == "objc_msgSend"
+        }
+        guard Probe.isActive else {
+            return AsyncFuncletIndex.build(
+                hints: hints, functionStarts: boundaries, instructions: instructions, nameOf: nameOf,
+                isRuntimeEntry: isRuntimeEntry, isBoundObjCMessageSend: isBoundObjCMessageSend
+            )
+        }
+        // Resolve the provider only for an otherwise eligible handoff. Names
+        // used by the existing grouping pass remain presentation evidence.
+        var allocatorReferences: [UInt64: RuntimeFunctionReference]?
+        let evidence = AsyncDescriptorHandoff.Evidence(allocatorAt: { stub in
+            if allocatorReferences == nil {
+                allocatorReferences = self.validatedFunctionReferences(in: machO) {
+                    $0.rawSymbol == "_swift_task_alloc"
+                }
+            }
+            return allocatorReferences?[stub]
+        }, descriptorAt: { address, entry in
+            guard let ranges = FileBackedRanges(standalone: machO) else { return nil }
+            return AsyncFunctionDescriptor.read(at: address, in: machO, ranges: ranges,
+                codeSections: self.codeSections(in: machO),
+                functionStarts: Set(Self.linkerFunctionStarts(of: machO)), expectedEntry: entry)
+        })
         return AsyncFuncletIndex.build(
-            hints: hints, functionStarts: boundaries, instructions: instructions, nameOf: nameOf
+            hints: hints, functionStarts: boundaries, instructions: instructions, nameOf: nameOf,
+            isRuntimeEntry: isRuntimeEntry, isBoundObjCMessageSend: isBoundObjCMessageSend,
+            handoffEvidence: evidence
         )
     }
 
@@ -2225,8 +2562,13 @@ public struct Disassembler: Sendable {
     func analyzeFunction(
         _ rawFunction: DisassembledFunction, context: PerFunctionContext
     ) -> DisassembledFunction {
-        Probe.inFunction(rawFunction.startAddress, rawFunction.displayName) {
-            Probe.timed(.analysisTime) { analyzeFunctionBody(rawFunction, context: context) }
+        // On a stack that holds the enrichment and its renderer whatever
+        // thread asked: a caller that analyses many functions is on one
+        // already, and this runs in place.
+        Parallel.onLargeStack {
+            Probe.inFunction(rawFunction.startAddress, rawFunction.displayName) {
+                Probe.timed(.analysisTime) { analyzeFunctionBody(rawFunction, context: context) }
+            }
         }
     }
 
@@ -2252,8 +2594,11 @@ public struct Disassembler: Sendable {
         var symbolEntry = objcMethod == nil ? Self.objcEntryFromSymbol(function.symbol) : nil
         // A direct method takes no `_cmd`: its arguments start at x1. Seeded
         // from x2, `-[DMBox mix:with:]` named its second argument `arg0`.
+        // One no branch reaches is direct on its own entry's evidence.
         if case .objectiveC(let count, nil)? = symbolEntry,
-           Self.isDirectObjCMethod(function.symbol, at: function.startAddress, in: context.objcIndex) {
+           Self.isDirectObjCMethod(function.symbol, at: function.startAddress, in: context.objcIndex)
+            || (Self.isUnlistedObjCMethod(function.symbol, at: function.startAddress, in: context.objcIndex)
+                && ObjCDirectEntryProof.nilReceiverReturnsZero(function)) {
             symbolEntry = .objectiveC(argumentCount: count, scalarArguments: Dictionary(
                 uniqueKeysWithValues: (0 ..< min(count, 7)).map { ("x\($0 + 1)", $0) }))
         }
@@ -2276,11 +2621,17 @@ public struct Disassembler: Sendable {
         // would otherwise seed x20, which this ABI leaves as garbage). The
         // HFA + no-`[x20]` guards inside confine it to exactly that shape.
         let valueSelf = objcMethod == nil && symbolEntry == nil && !isResumeFunclet
-            ? Self.swiftValueTypeSelfFields(of: function, fieldMaps: context.fieldMaps)
+            ? Self.swiftValueTypeSelfFields(of: function, fieldMaps: context.fieldMaps,
+                                            enumCaseIndex: context.enumCaseIndex, classTypeIndex: context.classTypeIndex)
             : nil
-        let selfTypeName = classSelfTypeName ?? valueSelf?.typeName
+        let instanceSelfTypeName = classSelfTypeName ?? valueSelf?.typeName
         let resolver = context.resolver
-        let isOpaqueExistential: (String) -> Bool = { resolver.opaqueExistentialDescriptor(named: $0) != nil }
+        // A struct that the library defining it shows to be too large for
+        // registers is one address register as well (`ProviderEvidence`).
+        let importedByAddressTypes = ProviderEvidence.byAddressTypes(for: resolver.machO)
+        let isOpaqueExistential: (String) -> Bool = {
+            resolver.opaqueExistentialTables(named: $0) != nil || importedByAddressTypes.contains($0)
+        }
         let isClassBoundExistential: (String) -> Bool = { resolver.classBoundExistentialDescriptor(named: $0) != nil }
         let ordinaryEntry: MethodEntryConvention? = if isResumeFunclet {
             nil
@@ -2294,6 +2645,8 @@ public struct Disassembler: Sendable {
             symbolEntry
         } else if let valueSelf {
             .swiftValueInstance(seededRegisters: valueSelf.seeded)
+        } else if !isResumeFunclet, let enumSelf = Self.swiftEnumValueSelf(of: function, enumCaseIndex: context.enumCaseIndex) {
+            .swiftValueInstance(seededRegisters: enumSelf.seeded)
         } else if classSelfTypeName != nil || (!isResumeFunclet && symbolEntry == nil
                     && Self.swiftEnumSelfType(of: function, enumCaseIndex: context.enumCaseIndex) != nil) {
             {
@@ -2301,10 +2654,22 @@ public struct Disassembler: Sendable {
                     of: function, enumCaseIndex: context.enumCaseIndex, classTypeIndex: context.classTypeIndex,
                     fieldMaps: context.fieldMaps, isOpaqueExistential: isOpaqueExistential,
                     isClassBoundExistential: isClassBoundExistential)
+                let selfMetadata = Self.selfMetadataRegister(
+                    of: function, selfType: classSelfTypeName, vtableIndex: context.vtableIndex,
+                    enumCaseIndex: context.enumCaseIndex, classTypeIndex: context.classTypeIndex,
+                    fieldMaps: context.fieldMaps,
+                    isOpaqueProtocol: { $0.hasPrefix("Swift.") || resolver.opaqueExistentialDescriptor(named: $0) != nil })
                 return .swiftInstance(scalarArguments: arguments?.scalars ?? [:],
-                                      existentialTables: arguments?.existentialTables ?? [:])
+                                      existentialTables: arguments?.existentialTables ?? [:],
+                                      genericMetadata: selfMetadata,
+                                      genericWitnessTables: Self.extensionWitnessTableRegisters(
+                                        of: function, selfMetadata: selfMetadata))
             }()
-        } else if let arguments = Self.swiftArgumentRegisters(of: function, enumCaseIndex: context.enumCaseIndex, classTypeIndex: context.classTypeIndex, fieldMaps: context.fieldMaps, isOpaqueExistential: isOpaqueExistential, isClassBoundExistential: isClassBoundExistential) {
+        } else if let registers = AsyncFuncletIndex.completionBlockRegisters(ofThunk: function.analysisDisplayName) {
+            // A completion handler's block implementation is entered by
+            // the C block convention: the block, then its formals.
+            .swiftFunction(scalarArguments: registers)
+        } else if let arguments = Self.swiftArgumentRegisters(of: function, enumCaseIndex: context.enumCaseIndex, classTypeIndex: context.classTypeIndex, fieldMaps: context.fieldMaps, isOpaqueExistential: isOpaqueExistential, isClassBoundExistential: isClassBoundExistential, keepingProvenPrefix: true) {
             {
                 let metadata = Self.genericMetadataRegisters(
                     of: function, enumCaseIndex: context.enumCaseIndex,
@@ -2326,12 +2691,62 @@ public struct Disassembler: Sendable {
         } else {
             nil
         }
+        // A clone that re-owned a class method's `self` is thin: `self`
+        // follows the formals in the general registers and x20 is the
+        // caller's own (`thinRetainedSelfEntry`).
+        let thinSelf = objcMethod == nil && symbolEntry == nil && !isResumeFunclet && instanceSelfTypeName == nil
+            ? Self.thinRetainedSelfEntry(
+                ordinaryEntry, of: function, classTypeIndex: context.classTypeIndex,
+                provenArgumentReads: context.registerSummaries[function.startAddress]?.provenArgumentReads ?? [])
+            : nil
         // Isolation is absent from the mangled signature. Even without
         // grouping (analyzeEach), x0 may be a formal or the leading actor.
         let hasAsyncEntryABI = !isResumeFunclet && (function.asyncFunclet?.isEntry == true
             || (metadataFunclet.map { $0.parent == function.startAddress && $0.kind == nil && $0.ordinal == 0 } ?? false)
             || function.layoutName.flatMap { DisassembledFunction.splitSignature($0) }?.isAsync == true)
-        let entry = hasAsyncEntryABI ? Self.asyncEntryParameterConvention(ordinaryEntry) : ordinaryEntry
+        // A partial-apply forwarder receives the closure's context in x20
+        // (swiftself): the compiler emits it for exactly that. Its loads
+        // through x20 were unknown, so `closure #1 (arg0, ?, ?)` forwarded
+        // nothing nameable. The context is seeded as the x20 pointer with
+        // no type: a capture is `context[0x10]`, never a nominal field,
+        // even where the context is a captured object itself. An async
+        // forwarder, a generic one, and one whose name already gave it a
+        // receiver (it is then no `swiftFunction`) are left as they were.
+        let hasAsyncSignature = function.layoutName.flatMap { DisassembledFunction.splitSignature($0) }?.isAsync == true
+        let isAsyncBody = function.asyncFunclet != nil || metadataFunclet != nil || hasAsyncSignature
+        // A merged function takes its originals' formals and then one
+        // word for each constant they differed in.
+        let mergedEntry = Self.mergedInputEntry(
+            thinSelf?.entry ?? ordinaryEntry, name: function.analysisName ?? "", formals: Self.formalCount(of: function),
+            provenArgumentCount: context.registerSummaries[function.startAddress]?.provenArgumentCount ?? 0,
+            mayReadFloatArguments: context.registerSummaries[function.startAddress]?.mayReadFloatArguments ?? 0xff,
+            isAsync: isAsyncBody)
+        let closureEntry = Self.closureContextEntry(
+            mergedEntry, isForwarder: Self.isPartialApplyForwarder(function),
+            isAsync: isAsyncBody,
+            takesNoFormals: Self.takesNoFormals(function))
+        // A class's `static`/`class` method receives the class's metadata
+        // in x20, where an instance method has `self`. Its dynamic calls
+        // load their vtable slots straight from it (`ldr x8, [x20, #slot];
+        // blr x8`), and unseeded they were unresolved indirect calls.
+        let metatypeSelf = instanceSelfTypeName != nil ? nil : Self.classMetatypeSelfType(
+            of: function, classTypeIndex: context.classTypeIndex)
+        let metatypeEntry = Self.classMetatypeEntry(
+            closureEntry, selfType: metatypeSelf, takesNoFormals: Self.takesNoFormals(function))
+        // The body itself can prove the two leading isolation words.
+        let nonsendingEntry = hasAsyncEntryABI ? Self.nonsendingAsyncEntry(
+            metatypeEntry.entry, symbol: function.symbol,
+            provenArgumentReads: context.registerSummaries[function.startAddress]?.provenArgumentReads ?? []) : nil
+        // Or it can prove their absence: a function that hops to the
+        // generic executor on entry takes no caller's isolation.
+        let takesNoIsolationPrefix = hasAsyncEntryABI && Self.hopsToGenericExecutorOnEntry(function) {
+            context.asyncIndex.suspensions[$0]?.isExecutorHop == true
+        }
+        let entry = hasAsyncEntryABI
+            ? nonsendingEntry ?? (takesNoIsolationPrefix ? metatypeEntry.entry
+                                  : Self.asyncEntryParameterConvention(metatypeEntry.entry))
+            : metatypeEntry.entry
+        let selfTypeName = instanceSelfTypeName ?? thinSelf?.typeName ?? (metatypeEntry.seeded ? metatypeSelf : nil)
         let fieldMap: FieldMap? = if let objcMethod, !objcMethod.isClassMethod {
             context.objcIndex.fieldMaps[objcMethod.className]
         } else if let className = objcMethod == nil ? Self.objcClassName(fromSymbol: function.symbol) : nil {
@@ -2340,6 +2755,10 @@ public struct Disassembler: Sendable {
             context.objcIndex.fieldMaps[className]
         } else if let valueSelf {
             valueSelf.fieldMap
+        } else if let thinSelf {
+            // The clone's own name is no instance member, so the map is
+            // looked up by the type its original names, qualified.
+            context.fieldMaps[thinSelf.qualifiedType]
         } else {
             classSelfTypeName.flatMap {
                 Self.selfFieldMap(of: function, simpleName: $0, fieldMaps: context.fieldMaps)
@@ -2348,14 +2767,21 @@ public struct Disassembler: Sendable {
         // An async funclet: layer what the async ABI fixes (x22, the awaited
         // result) over the ordinary convention, and bring the context slots the
         // chain pass proved.
-        let asyncEntry = Self.asyncConvention(for: function, base: entry, index: context.asyncIndex)
+        let asyncEntry = Self.asyncConvention(
+            for: function, base: entry, index: context.asyncIndex,
+            provenEntry: nonsendingEntry ?? (takesNoIsolationPrefix ? entry : nil),
+            fieldMaps: context.fieldMaps, enumCaseIndex: context.enumCaseIndex,
+            classTypeIndex: context.classTypeIndex)
         let chainSlots = context.asyncChainSlots[function.startAddress] ?? [:]
-        let classArguments: [Int: (type: String, map: FieldMap)] = if case .swiftFunction(let scalarArguments, _, _, _, _)? = entry {
+        let classArguments: [Int: (type: String, map: FieldMap?)] = if case .swiftFunction(let scalarArguments, _, _, _, _)? = entry {
+            Self.classArguments(of: function, scalarArguments: scalarArguments, index: context.classParameterFields)
+        } else if thinSelf != nil, case .swiftFunction(let scalarArguments, _, _, _, _)? = ordinaryEntry {
+            // The formals of a thin clone are where they were.
             Self.classArguments(of: function, scalarArguments: scalarArguments, index: context.classParameterFields)
         } else {
             [:]
         }
-        let classArgumentFieldMaps = classArguments.mapValues(\.map)
+        let classArgumentFieldMaps = classArguments.compactMapValues(\.map)
         // The field maps of struct parameters passed as their fields, so a
         // seeded `arg<n>.field` names its field.
         let functionArgumentFieldMaps: [Int: FieldMap] = if case .swiftFunction(_, _, _, _, let fields)? = entry, !fields.isEmpty {
@@ -2392,7 +2818,11 @@ public struct Disassembler: Sendable {
         let callerProvenResult = objcMethod == nil && symbolEntry == nil && asyncEntry == nil
             && function.asyncFunclet == nil
             && !DisassembledFunction.signatureKnown(displayName: function.analysisDisplayName, objcSignature: nil)
-            ? context.callerProvenResults[function.startAddress] : nil
+            ? context.callerProvenResults[function.startAddress]
+                // A destroying destructor returns its object whether or not
+                // a caller in the image is seen to read it.
+                ?? Self.destroyingDeinitResult(symbol: function.symbol, displayName: function.analysisDisplayName)
+            : nil
         var enriched = enrichCallArguments(
             in: function, cfg: cfg, resolver: context.resolver, swiftTargets: context.swiftTargets,
             entry: asyncEntry ?? entry,
@@ -2406,6 +2836,8 @@ public struct Disassembler: Sendable {
             enumCaseIndex: context.enumCaseIndex,
             payloadEnumIndex: context.payloadEnumIndex,
             argumentEnumTypes: Self.swiftEnumArgumentTypes(of: function, enumCaseIndex: context.enumCaseIndex),
+            argumentWordTagEnumTypes: Self.swiftEnumArgumentTypes(
+                of: function, enumCaseIndex: context.enumCaseIndex, matching: { context.enumCaseIndex.isWordAndTagPayloadEnum($0) }),
             boolArguments: Self.swiftBoolArgumentIndices(of: function).union(
                 objcMethod.flatMap { ObjCArgumentABI.parameterTypes(encoding: $0.typeEncoding, argumentCount: $0.argumentCount) }
                     .map { types in Set(types.indices.filter { types[$0] == "B" }) } ?? []),
@@ -2423,7 +2855,10 @@ public struct Disassembler: Sendable {
                 goFunctions: context.goFunctions
             ),
             asyncContextSlots: chainSlots,
-            asyncSuspensions: Self.asyncSuspensionNotes(in: function, index: context.asyncIndex),
+            asyncUpdatedSlots: context.asyncUpdatedSlots[function.startAddress] ?? [],
+            asyncSuspensions: Self.asyncSuspensionNotes(
+                in: function, index: context.asyncIndex, fieldMaps: context.fieldMaps,
+                enumCaseIndex: context.enumCaseIndex, classTypeIndex: context.classTypeIndex),
             asyncIndex: context.asyncIndex,
             goFunctions: context.goFunctions,
             objcIndex: context.objcIndex,
@@ -2434,6 +2869,7 @@ public struct Disassembler: Sendable {
             callerProvenResult: callerProvenResult
         )
         enriched.callerProvenResult = callerProvenResult != nil
+        enriched.replacedDeclaration = context.resolver.replacedDeclaration(by: function.startAddress)
         return enriched
     }
 
@@ -2530,7 +2966,7 @@ public struct Disassembler: Sendable {
         case .swiftFunction(let arguments, _, _, _, let fields):
             return .swiftFunction(scalarArguments: arguments.filter { floating($0.key) },
                 argumentFields: fields.filter { floating($0.key) })
-        case .swiftInstance(let arguments, _):
+        case .swiftInstance(let arguments, _, _, _):
             return .swiftInstance(scalarArguments: arguments.filter { floating($0.key) })
         case .swiftValueInstance(let seeds):
             return .swiftValueInstance(seededRegisters: seeds.filter { floating($0.key) || $0.key == "x20" })
@@ -2539,21 +2975,216 @@ public struct Disassembler: Sendable {
         }
     }
 
+    /// The entry convention of an async function whose body proves it takes
+    /// the two leading isolation words of `nonisolated(nonsending)`: its
+    /// formals from x2. The mangled name is the same with and without them
+    /// (SILFunctionType.cpp adds the implicit leading actor), so the name
+    /// proves neither. The body does: with N formals of one general register
+    /// each and nothing else in that bank, the other ABI defines x0 to
+    /// x(N-1) only, and compiled code reads no register its caller left
+    /// undefined. One read of xN or x(N+1) before a write leaves the prefix
+    /// as the only ABI. `hidden(Int, Int) async -> Int` reads x2 and x3.
+    ///
+    /// Nil, keeping only what both ABIs share, unless the symbol is a
+    /// free function of a module, not generic and not throwing, returning
+    /// nothing or one scalar (an indirect result or a typed error takes a
+    /// general register of its own), every formal is one general register
+    /// in order, and the prefix leaves them all in registers. The actor
+    /// words in x0 and x1 are not named. A body that reads only its first N
+    /// registers proves nothing: its last formals may be unused.
+    static func nonsendingAsyncEntry(
+        _ ordinary: MethodEntryConvention?, symbol: String, provenArgumentReads: RegisterSet
+    ) -> MethodEntryConvention? {
+        guard let formals = plainAsyncScalarFormalCount(symbol: symbol), formals > 0,
+              ordinary == .swiftFunction(scalarArguments: Dictionary(uniqueKeysWithValues:
+                (0 ..< formals).map { ("x\($0)", $0) })),
+              formals + isolationPrefixWords <= generalArgumentRegisterCount,
+              let highest = provenArgumentReads.max(),
+              (formals ..< formals + isolationPrefixWords).contains(highest)
+        else { return nil }
+        return .swiftFunction(scalarArguments: Dictionary(uniqueKeysWithValues:
+            (0 ..< formals).map { ("x\($0 + isolationPrefixWords)", $0) }))
+    }
+
+    /// Whether an async function's entry hops to the generic executor
+    /// before anything else: its first branch is the executor hop the
+    /// funclet index recorded (`b swift_task_switch`),
+    /// with `mov x1, #0` and `mov x2, #0` as the last writes of those
+    /// registers, reached in a straight line with no call, no other branch
+    /// and no instruction another branch enters at.
+    ///
+    /// That hop proves the function is not `nonisolated(nonsending)`, so
+    /// its formals start at x0. SILGen picks the executor a function
+    /// expects once, in its prolog (SILGenConcurrency.cpp,
+    /// `emitExpectedExecutorProlog`): a nonsending function's is loaded
+    /// from its implicit isolation parameter
+    /// (`setExpectedExecutorForParameterIsolation`), and the generic
+    /// executor is chosen only where the function has no isolation at all
+    /// (`setExpectedExecutorForGeneric`). A constant zero executor is the
+    /// generic one. A clone could have a nil isolation folded in, so a
+    /// specialization proves nothing here.
+    static func hopsToGenericExecutorOnEntry(_ function: DisassembledFunction, isExecutorHop: (UInt64) -> Bool) -> Bool {
+        guard !isSpecializedClone(function) else { return false }
+        return hopsToGenericExecutor(function.instructions, isExecutorHop: isExecutorHop)
+    }
+
+    /// Whether a function's name says it is a specialization: a clone the
+    /// optimizer made, whose constants need not be the original's.
+    static func isSpecializedClone(_ function: DisassembledFunction) -> Bool {
+        function.analysisName?.contains("specialization") == true
+    }
+
+    /// The instruction-level half of `hopsToGenericExecutorOnEntry`:
+    /// `isExecutorHop` says whether the branch at an address is one.
+    static func hopsToGenericExecutor(_ instructions: [Instruction], isExecutorHop: (UInt64) -> Bool) -> Bool {
+        let entered = Set(instructions.compactMap(\.branchTarget))
+        var zeroed: Set<String> = []
+        for insn in instructions {
+            guard let detail = insn.detail, !entered.contains(insn.address) else { return false }
+            switch insn.controlFlow {
+            case .branch?:
+                return isExecutorHop(insn.address) && zeroed == ["x1", "x2"]
+            case .call?, .conditionalBranch?, .return?:
+                return false
+            default:
+                break
+            }
+            for key in detail.writtenRegisterKeys where key == "x1" || key == "x2" {
+                let words = insn.text.split(whereSeparator: { $0 == " " || $0 == "\t" || $0 == "," }).map(String.init)
+                if words.count == 3, words[0] == "mov", ["#0", "#0x0", "xzr", "wzr"].contains(words[2]) {
+                    zeroed.insert(key)
+                } else {
+                    zeroed.remove(key)
+                }
+            }
+        }
+        return false
+    }
+
+    /// Where an async function pointer record's two words point: the
+    /// record's address plus its signed relative word. Nil unless the
+    /// record is word-aligned, the offset is not zero, and the context size
+    /// is at least the two-word header and a multiple of sixteen.
+    static func asyncFunctionPointerTarget(record address: UInt64, relative: UInt64, contextSize: UInt64) -> UInt64? {
+        let offset = Int64(Int32(truncatingIfNeeded: relative))
+        guard address & 3 == 0, offset != 0, contextSize >= 16, contextSize & 15 == 0 else { return nil }
+        return UInt64(bitPattern: Int64(bitPattern: address) &+ offset)
+    }
+
+    /// Which argument of a spawn entry is its operation: an async function
+    /// pointer record (swift/include/swift/Runtime/Concurrency.h,
+    /// `swift_task_create(flags, options, futureResultType, closureEntry,
+    /// closureContext)` and `swift_asyncLet_begin(asyncLet, options,
+    /// resultType, closure, closureContext, resultBuffer)`).
+    static let spawnOperationIndex = ["swift_task_create": 3, "swift_asyncLet_begin": 3]
+
+    /// What a record that points at `target` is called: nothing where the
+    /// target has no name or several, or is not shown to be async.
+    ///
+    /// Two words of ordinary read-only data can have the record's shape and
+    /// land on an async function, so the address itself must be shown to be
+    /// a record: by its symbol where it has one (`symbolIsRecord`, false
+    /// for a symbol of anything else), and where it has none, by being the
+    /// operation a spawn is handed.
+    static func asyncFunctionPointerName(
+        target name: String?, isFolded: Bool, isIndexedAsync: Bool, symbolIsRecord: Bool?, isSpawnOperation: Bool
+    ) -> String? {
+        guard let name, !isFolded, isIndexedAsync || namesAsyncFunction(name),
+              symbolIsRecord ?? isSpawnOperation
+        else { return nil }
+        return "async function pointer to \(name)"
+    }
+
+    /// Whether `error` is not nil on one edge of a test: `condition` is
+    /// what holds where the branch is taken, a comparison of that same
+    /// error with zero, and `holds` says which edge is asked about.
+    static func errorIsSet(_ error: AbstractValue, where condition: AbstractValue, holds taken: Bool) -> Bool {
+        guard case .binary(let op, let lhs, let rhs) = condition,
+              (lhs == error && rhs == .immediate(0)) || (rhs == error && lhs == .immediate(0))
+        else { return false }
+        switch op {
+        case .notEqual: return taken
+        case .equal: return !taken
+        default: return false
+        }
+    }
+
+    /// Whether a demangled name is an async function's: its signature
+    /// says `async`, or it is a forwarder or thunk of one that does.
+    static func namesAsyncFunction(_ name: String) -> Bool {
+        DisassembledFunction.splitSignature(name)?.isAsync == true || name.contains(" async ")
+    }
+
+    static let executorHopCallee = "swift_task_switch"
+    /// The general registers an executor hop takes: the resume function
+    /// and the two words of a `SerialExecutorRef`.
+    static let executorHopWords = 3
+
+    /// The implicit leading actor of a nonsending function is an optional
+    /// `any Actor`: its instance and its witness table.
+    static let isolationPrefixWords = 2
+
+    /// How many formals a symbol's signature has, when it is an async free
+    /// function of a module that is not generic, does not throw, and
+    /// returns nothing or one scalar of the standard library.
+    static func plainAsyncScalarFormalCount(symbol: String) -> Int? {
+        var mangled = Substring(symbol)
+        if mangled.hasPrefix("_$s") { mangled = mangled.dropFirst() }
+        guard mangled.hasPrefix("$s"), let global = try? demangleAsNode(String(mangled)), global.kind == .global,
+              global.children.count == 1, let declaration = global.children.first, declaration.kind == .function,
+              declaration.children.first?.kind == .module,
+              let typeNode = declaration.children.last, typeNode.kind == .type, typeNode.children.count == 1,
+              let type = typeNode.children.first, type.kind == .functionType
+        else { return nil }
+        let parts = Array(type.children)
+        guard parts.contains(where: { $0.kind == .asyncAnnotation }),
+              parts.allSatisfy({ [.asyncAnnotation, .argumentTuple, .returnType].contains($0.kind) }),
+              let arguments = parts.first(where: { $0.kind == .argumentTuple }), arguments.children.count == 1,
+              let argumentType = arguments.children.first, argumentType.kind == .type,
+              argumentType.children.count == 1, let formals = argumentType.children.first,
+              let result = parts.first(where: { $0.kind == .returnType }), result.children.count == 1,
+              let resultType = result.children.first, resultType.kind == .type, resultType.children.count == 1,
+              let returned = resultType.children.first
+        else { return nil }
+        switch returned.kind {
+        case .tuple where returned.children.isEmpty: break
+        case .structure:
+            let names = Array(returned.children)
+            guard names.count == 2, names[0].kind == .module, names[0].text == "Swift",
+                  names[1].kind == .identifier, let name = names[1].text,
+                  stackWordSizes(ofParameterType: "Swift.\(name)")?.count == 1
+                    || scalarFloatingWidth("Swift.\(name)") != nil
+            else { return nil }
+        default: return nil
+        }
+        return formals.kind == .tuple ? formals.children.count : 1
+    }
+
     /// The async context and proven direct awaited result. Source GP formals
     /// have no common entry location across the two possible isolation ABIs.
     /// Resume funclets never inherit their parent's ordinary parameters.
+    /// `provenEntry` is an entry's convention with its isolation prefix
+    /// proven (`nonsendingAsyncEntry`), kept whole.
     static func asyncConvention(
-        for function: DisassembledFunction, base: MethodEntryConvention?, index: AsyncFuncletIndex
+        for function: DisassembledFunction, base: MethodEntryConvention?, index: AsyncFuncletIndex,
+        provenEntry: MethodEntryConvention? = nil, fieldMaps: [String: FieldMap] = [:],
+        enumCaseIndex: EnumCaseIndex = EnumCaseIndex(), classTypeIndex: ClassTypeIndex = ClassTypeIndex()
     ) -> MethodEntryConvention? {
         guard let info = function.asyncFunclet, info.parent != nil else { return nil }
         if info.isEntry {
-            return .asyncFunclet(base: asyncEntryParameterConvention(base), seededRegisters: ["x22": .asyncContext])
+            return .asyncFunclet(base: provenEntry ?? asyncEntryParameterConvention(base),
+                                 seededRegisters: ["x22": .asyncContext])
         }
         switch info.kind {
         case .continuation:
             return .asyncFunclet(base: nil, seededRegisters: ["x22": .asyncContext])
         case .awaitReturn:
             var seeded: [String: AbstractValue] = ["x22": .asyncCalleeContext]
+            // Branched into as well, its registers are that funclet's
+            // await's too: no one await's result.
+            if index.branchedInto.contains(function.startAddress) {
+                return .asyncFunclet(base: nil, seededRegisters: seeded)
+            }
             if let register = awaitedResultRegister(into: function.startAddress, index: index) {
                 let result = AbstractValue.awaitResult(info.ordinal)
                 if register == "v0", let callee = index.suspension(into: function.startAddress)?.1.calleeName,
@@ -2563,6 +3194,31 @@ public struct Disassembler: Sendable {
                 } else {
                     seeded[register] = result
                 }
+            } else if let fields = awaitedResultFields(
+                into: function.startAddress, index: index, fieldMaps: fieldMaps,
+                enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex) {
+                // A two-word struct: each register is one field of it. A
+                // Double's register promises its 64 bits and no more.
+                for (register, field) in fields {
+                    let value = AbstractValue.unary(.resultField(field), .awaitResult(info.ordinal))
+                    seeded[register] = register.hasPrefix("v")
+                        ? .unary(.floatResult(bits: 64, upperZero: true), value) : value
+                }
+            }
+            if awaitedCalleeThrowsUntyped(into: function.startAddress, index: index) {
+                seeded["x20"] = .awaitError(info.ordinal)
+            }
+            // A typed-throwing callee resumes here on both outcomes, with
+            // its result in x0 where it returned (its error, or nothing,
+            // where it threw) and the flag in x20. The
+            // result is seeded only where the funclet tests that flag
+            // before anything else: the tracer drops it on the thrown
+            // edge (`ValueTracer.awaitOutcomeBranch`).
+            if awaitedTypedThrowingCallee(into: function.startAddress, index: index, fieldMaps: fieldMaps,
+                                          enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex) != nil,
+               ValueTracer.awaitOutcomeBranch(in: function.instructions) != nil {
+                seeded["x0"] = .awaitResult(info.ordinal)
+                seeded["x20"] = .awaitThrew(info.ordinal)
             }
             return .asyncFunclet(base: nil, seededRegisters: seeded)
         case .unknown, nil:
@@ -2574,6 +3230,73 @@ public struct Disassembler: Sendable {
     /// delivers its direct result in, or nil when the callee is unknown, void,
     /// or returns through several registers.
     static func awaitedResultRegister(into resume: UInt64, index: AsyncFuncletIndex) -> String? {
+        guard let callee = awaitedDirectCallee(into: resume, index: index) else { return nil }
+        switch swiftReturnRegister(forDemangledName: callee) {
+        case .integer?: return "x0"
+        case .floating?: return "v0"
+        case nil: return nil
+        }
+    }
+
+    /// The fields an awaited call delivers, by register (`x0`, `x1`, `v0`,
+    /// `v1`), where its result is a struct this image lays out in full as
+    /// exactly two eight-byte fields: `pair() async -> Pair`, with `Pair {
+    /// a, b: UInt64 }`, resumes its caller with a in x0 and b in x1 (the
+    /// direct components become the continuation's parameters,
+    /// swift/lib/IRGen/GenCall.cpp). A Double takes the next v register,
+    /// on its own count. No register alone is the struct.
+    ///
+    /// Nil for any other shape: one register or more than two, a
+    /// narrower field, fields that share a word, and every callee
+    /// `awaitedDirectCallee` does not admit.
+    static func awaitedResultFields(
+        into resume: UInt64, index: AsyncFuncletIndex, fieldMaps: [String: FieldMap],
+        enumCaseIndex: EnumCaseIndex, classTypeIndex: ClassTypeIndex
+    ) -> [String: String]? {
+        let word = 8
+        guard let callee = awaitedDirectCallee(into: resume, index: index),
+              let type = swiftReturnTypeName(forDemangledName: callee),
+              let map = completeValueLayout(of: type, fieldMaps: fieldMaps, classTypeIndex: classTypeIndex),
+              let registers = SwiftLowering.directValueRegisters(
+                  of: type, fieldMaps: fieldMaps, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex),
+              registers.count == 2
+        else { return nil }
+        var fields: [String: String] = [:]
+        // The two banks fill independently, in field order: `Mixed { n:
+        // UInt64, d: Double }` is n in x0 and d in d0.
+        var integers = 0, floats = 0
+        for register in registers {
+            // The register is one whole field of eight bytes.
+            guard case .success(.whole(let name, _)) = map.lookup(offset: register.begin, bytes: word)
+            else { return nil }
+            if register.isFloat {
+                fields["v\(floats)"] = name
+                floats += 1
+            } else {
+                fields["x\(integers)"] = name
+                integers += 1
+            }
+        }
+        return fields
+    }
+
+    /// Whether the await `resume` continues is of a direct, named async
+    /// callee whose signature throws an untyped error: it resumes its
+    /// caller with that error in x20, or nil. A typed error is not in x20,
+    /// and `awaitedDirectCallee` admits no callee that throws one.
+    static func awaitedCalleeThrowsUntyped(into resume: UInt64, index: AsyncFuncletIndex) -> Bool {
+        awaitedDirectCallee(into: resume, index: index).map(signatureThrowsAsync) ?? false
+    }
+
+    /// Whether a callee's printed signature is `async throws`.
+    static func signatureThrowsAsync(_ callee: String) -> Bool {
+        guard let signature = DisassembledFunction.splitSignature(callee) else { return false }
+        return signature.isThrowing && signature.isAsync
+    }
+
+    /// The callee an await-return funclet continues, where its direct
+    /// result is delivered as its signature says.
+    static func awaitedDirectCallee(into resume: UInt64, index: AsyncFuncletIndex) -> String? {
         guard let (_, suspension) = index.suspension(into: resume), !suspension.isExecutorHop,
               let callee = suspension.calleeName
         else { return nil }
@@ -2594,18 +3317,53 @@ public struct Disassembler: Sendable {
         // nothing of the Int in x0. The name's last arrow is also the
         // enclosing function's result, not the closure's.
         if callee.contains("closure #") { return nil }
-        switch swiftReturnRegister(forDemangledName: callee) {
-        case .integer?: return "x0"
-        case .floating?: return "v0"
-        case nil: return nil
-        }
+        return callee
     }
+
+    /// The callee an await-return funclet continues, where its signature
+    /// throws a typed error and its result is x0 where it returned: a
+    /// result of one integer register, and an error that is either
+    ///
+    /// - one integer register too (`combineResultAndTypedErrorType` gives
+    ///   them the same one, so x0 is the error's word where it threw), or
+    /// - more registers than a direct result may take
+    ///   (`typedErrorDirectRegisterLimit`): it goes through a buffer the
+    ///   caller passed, the continuation's parameters are the result's
+    ///   own (`expandAsyncReturnType`), and x0 is undefined where the
+    ///   callee threw.
+    ///
+    /// A float result, and an error of two to four registers or one float
+    /// register, are declined. Only a struct this image lays out has such
+    /// a lowering, so an untyped throw (no thrown type, or `any Error`)
+    /// and an executor hop (no such callee) are never taken.
+    static func awaitedTypedThrowingCallee(
+        into resume: UInt64, index: AsyncFuncletIndex, fieldMaps: [String: FieldMap],
+        enumCaseIndex: EnumCaseIndex, classTypeIndex: ClassTypeIndex
+    ) -> String? {
+        guard let (_, suspension) = index.suspension(into: resume),
+              let callee = suspension.calleeName, !callee.contains("closure #"),
+              let thrown = DisassembledFunction.splitSignature(callee)?.thrownType,
+              swiftReturnRegister(forDemangledName: callee) == .integer,
+              let registers = SwiftLowering.directValueRegisters(
+                  of: thrown, fieldMaps: fieldMaps, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex),
+              (registers.count == 1 && registers[0].isFloat == false)
+                  || registers.count > typedErrorDirectRegisterLimit
+        else { return nil }
+        return callee
+    }
+
+    /// The most registers a typed error may take and still share the
+    /// result's: past it the error is returned through a buffer
+    /// (clang `SwiftABIInfo::shouldReturnTypedErrorIndirectly`, which
+    /// asks `occupiesMoreThan(components, 4)`).
+    static let typedErrorDirectRegisterLimit = 4
 
     /// What to say at each suspension instruction of `function`: an executor
     /// hop, or an awaited call with the name its result gets (empty when the
     /// result is not provable, so the call renders as a bare `await`).
     static func asyncSuspensionNotes(
-        in function: DisassembledFunction, index: AsyncFuncletIndex
+        in function: DisassembledFunction, index: AsyncFuncletIndex, fieldMaps: [String: FieldMap] = [:],
+        enumCaseIndex: EnumCaseIndex = EnumCaseIndex(), classTypeIndex: ClassTypeIndex = ClassTypeIndex()
     ) -> [UInt64: AsyncSuspensionNote] {
         guard function.asyncFunclet != nil else { return [:] }
         var notes: [UInt64: AsyncSuspensionNote] = [:]
@@ -2615,12 +3373,40 @@ public struct Disassembler: Sendable {
                 notes[insn.address] = .executorHop
             } else {
                 let ordinal = index.funclets[suspension.resume]?.ordinal
-                let binding = awaitedResultRegister(into: suspension.resume, index: index) != nil
-                    ? ordinal.map(awaitResultName) : nil
+                let delivered = awaitedResultRegister(into: suspension.resume, index: index) != nil
+                    || awaitedResultFields(
+                        into: suspension.resume, index: index, fieldMaps: fieldMaps,
+                        enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex) != nil
+                    // Delivered where the callee returns. The resume
+                    // names it on that edge, and only where it opens on
+                    // the test that separates the two.
+                    || awaitedTypedThrowingCallee(
+                        into: suspension.resume, index: index, fieldMaps: fieldMaps,
+                        enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex) != nil
+                let binding = delivered ? ordinal.map(awaitResultName) : nil
                 notes[insn.address] = .awaitedCall(binding: binding)
             }
         }
         return notes
+    }
+
+    /// Whether a decode on demand produced the funclet at `address`. One
+    /// that decoded to nothing, or from somewhere else, is missing: taken
+    /// as present it would be a funclet with no stores, and its chain's
+    /// slots would be proven from a body that was never read.
+    static func isDecodedFunclet(_ instructions: [Instruction], at address: UInt64) -> Bool {
+        instructions.first?.address == address
+    }
+
+    /// The funclets a filtered run must also read: every member of a chain
+    /// that has a selected member, less the selected ones themselves.
+    static func asyncChainDependencies(chains: [UInt64: [UInt64]], selected: Set<UInt64>) -> Set<UInt64> {
+        var needed: Set<UInt64> = []
+        for (entry, members) in chains {
+            let chain = Set(members).union([entry])
+            if !chain.isDisjoint(with: selected) { needed.formUnion(chain) }
+        }
+        return needed.subtracting(selected)
     }
 
     enum AsyncSuspensionNote {
@@ -2628,16 +3414,33 @@ public struct Disassembler: Sendable {
         case awaitedCall(binding: String?)
     }
 
-    /// Resume funclet → slot offset → value definitely initialized before
-    /// every entry suspension. A candidate requires a unique portable store
-    /// originating in entry, definite matching transfer facts, and no possible
-    /// chain mutation. Entry receives no seeds; its forward states preserve
-    /// the temporal order of its own loads and stores. Later-funclet stores
-    /// decline until their inter-funclet ordering can be independently proved.
+    /// Resume funclet → slot offset → value definitely in that slot when the
+    /// funclet is entered. Every resume takes a slot whose one store in the
+    /// chain is in entry, before every entry suspension. A resume entered
+    /// through exactly one suspension also takes the portable slots its
+    /// predecessor's state holds there, so a later funclet's store reaches
+    /// the funclets after it. Either needs no possible chain mutation and a
+    /// chain that suspends only through executor hops and awaits of leaves.
+    /// Entry receives no seeds; its forward states preserve the temporal
+    /// order of its own loads and stores.
     func asyncChainSlots(
         index: AsyncFuncletIndex, function: (UInt64) -> DisassembledFunction?,
-        enumCaseIndex: EnumCaseIndex, classTypeIndex: ClassTypeIndex
+        enumCaseIndex: EnumCaseIndex, classTypeIndex: ClassTypeIndex,
+        admittedClosedCaller: AsyncCheckedImage.AdmittedRegion? = nil,
+        checkedAsyncImage: AsyncCheckedImage? = nil,
+        contextSize: (UInt64) -> Int? = { _ in nil },
+        updatedSlots: ((_ funclet: UInt64, _ slots: Set<Int64>) -> Void)? = nil
     ) -> [UInt64: [Int: AbstractValue]] {
+        // An await of a callee that cannot reach this chain's context: a
+        // leaf of the image that never reads its Parent word.
+        var leafCallees: [UInt64: Bool] = [:]
+        func isLeafAwait(_ transfer: AsyncFuncletIndex.TransferEdge) -> Bool {
+            guard transfer.kind == .awaitCall, let callee = transfer.callee else { return false }
+            if let known = leafCallees[callee] { return known }
+            let leaf = function(callee).map { Self.isLeafAsyncCallee($0, index: index) } ?? false
+            leafCallees[callee] = leaf
+            return leaf
+        }
         func isPortable(_ value: AbstractValue) -> Bool {
             switch value {
             case .argument, .awaitResult, .immediate: return true
@@ -2645,6 +3448,51 @@ public struct Disassembler: Sendable {
             case .unary(_, let operand): return isPortable(operand)
             default: return false
             }
+        }
+        if Probe.isActive {
+            for (source, transfers) in index.transfers.sorted(by: { $0.key < $1.key }) {
+                for transfer in transfers {
+                    guard let handoff = transfer.descriptorHandoff else { continue }
+                    Probe.inFunction(source, function(source)?.displayName ?? "async handoff") {
+                        Probe.record(.asyncDescriptorHandoff, at: transfer.site, [
+                            "descriptor": .address(handoff.descriptor.address),
+                            "entry": .address(handoff.descriptor.entry),
+                            "resume": .address(transfer.resume),
+                            "sizeOperand": .int(Int(handoff.descriptor.requiredContextSize)),
+                            "sizeLoad": .address(handoff.sizeLoad),
+                            "allocationCall": .address(handoff.allocationCall),
+                            "provider": .label(handoff.allocator.libraryName),
+                            "incomingPrivacy": .label("unknown")
+                        ])
+                    }
+                }
+            }
+        }
+        // A funclet's convention, under the same proof the main pass uses.
+        // Nil when the context convention is unknown.
+        func funcletConvention(_ funclet: DisassembledFunction) -> MethodEntryConvention? {
+            let base: MethodEntryConvention? = Self.swiftScalarArgumentRegisters(
+                of: funclet, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex
+            ).map { .swiftFunction(scalarArguments: $0) }
+            // An entry that hops to the generic executor first takes no
+            // isolation prefix: its formals are where its name puts them.
+            return Self.asyncConvention(
+                for: funclet, base: base, index: index,
+                provenEntry: Self.hopsToGenericExecutorOnEntry(funclet, isExecutorHop: { index.suspensions[$0]?.isExecutorHop == true }) ? base : nil)
+        }
+        func funcletTracer(_ funclet: DisassembledFunction, entry: UInt64, convention: MethodEntryConvention?,
+                           seeds: [Int: AbstractValue]) -> ValueTracer {
+            var tracer = ValueTracer(asyncContextSlots: seeds)
+            tracer.callFactsCache = callFactsCache
+            // Every funclet of the chain runs in the entry's context.
+            tracer.ownContextSize = contextSize(entry)
+            tracer.taskAllocationSites = Set(funclet.instructions.compactMap { insn in
+                insn.controlFlow == .call && DisassembledFunction.calleeName(of: insn) == "swift_task_alloc"
+                    ? insn.address : nil
+            })
+            tracer.entryFloatWidths = Self.entryFloatingWidths(convention,
+                argumentTypes: TypeInference.argumentTypes(of: funclet, classTypeIndex: classTypeIndex))
+            return tracer
         }
         var result: [UInt64: [Int: AbstractValue]] = [:]
         // In address order: each chain records probe events, and Dictionary
@@ -2655,6 +3503,9 @@ public struct Disassembler: Sendable {
             var entryName: String?
             var entryTransferFacts: [UInt64: [Int: AbstractValue]] = [:]
             var entrySuspensions: [UInt64] = []
+            // The frame slots any funclet of the chain updates: a constant
+            // stored to one is that variable's initial value.
+            var chainUpdatedSlots = Set<Int64>()
             for address in chain {
                 guard let funclet = function(address) else {
                     escapedFrom = Int.min
@@ -2662,11 +3513,7 @@ public struct Disassembler: Sendable {
                     continue
                 }
                 if address == entry { entryName = funclet.displayName }
-                // The entry's parameters, under the same proof the main pass uses.
-                let base: MethodEntryConvention? = Self.swiftScalarArgumentRegisters(
-                    of: funclet, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex
-                ).map { .swiftFunction(scalarArguments: $0) }
-                let convention = Self.asyncConvention(for: funclet, base: base, index: index)
+                let convention = funcletConvention(funclet)
                 guard convention != nil else {
                     escapedFrom = Int.min
                     Probe.inFunction(funclet.startAddress, funclet.displayName) {
@@ -2674,10 +3521,7 @@ public struct Disassembler: Sendable {
                     }
                     continue
                 }
-                var tracer = ValueTracer()
-                tracer.callFactsCache = callFactsCache
-                tracer.entryFloatWidths = Self.entryFloatingWidths(convention,
-                    argumentTypes: TypeInference.argumentTypes(of: funclet, classTypeIndex: classTypeIndex))
+                var tracer = funcletTracer(funclet, entry: entry, convention: convention, seeds: [:])
                 if address == entry {
                     entrySuspensions = funclet.instructions.compactMap {
                         index.suspensions[$0.address] != nil ? $0.address : nil
@@ -2694,6 +3538,11 @@ public struct Disassembler: Sendable {
                     }
                 }
                 if address == entry { entryTransferFacts = analysis.asyncSlotFactsAtBranches }
+                if updatedSlots != nil {
+                    chainUpdatedSlots.formUnion(Self.asyncFrameUpdatedSlots(in: funclet) { store in
+                        analysis.memoryWrites[store].map { $0.kind == "context" && $0.base == .asyncContext } ?? false
+                    })
+                }
                 let internalAddresses = Set(funclet.instructions.map(\.address))
                 var terminalBranches = Set(analysis.indirectControlFlowTargets.compactMap { address, target -> UInt64? in
                     if target == .asyncResumeParent { return address }
@@ -2703,8 +3552,29 @@ public struct Disassembler: Sendable {
                 for insn in funclet.instructions where index.suspensions[insn.address] != nil {
                     terminalBranches.insert(insn.address)
                 }
+                // Filling in the header of a leaf callee's context hands it
+                // this context as its Parent, which it never reads. A store
+                // of the context anywhere else is still an escape to the
+                // tracer, which declines the chain.
+                let leafAwait = (index.transfers[address] ?? []).contains(where: isLeafAwait)
+                let headerStores: Set<UInt64> = leafAwait ? Set(analysis.memoryWrites.compactMap { store, write in
+                    guard case .callResult(let site) = write.base, tracer.taskAllocationSites.contains(site)
+                    else { return nil }
+                    return store
+                }) : []
+                // An await's resume funclet can spill the register it was
+                // entered with, the awaited callee's context, into its own
+                // context beside the result (`ldr x20, [x22]; stp x22, x0,
+                // [x20, #0x10]`). That is the child's context, which the
+                // entry already keeps in a slot of this one: it is no
+                // pointer to this context, and the slot it lands in is
+                // never proven, since the value is not portable.
+                let calleeContextSpills = Set(analysis.memoryWrites.compactMap { store, write in
+                    Self.isCalleeContextSpill(write, isPortable: isPortable) ? store : nil
+                })
                 if let offset = Probe.inFunction(funclet.startAddress, funclet.displayName, {
-                    AsyncContextEscapes().lowestOffset(in: funclet, terminalBranches: terminalBranches, cfg: cfg)
+                    AsyncContextEscapes().lowestOffset(in: funclet, terminalBranches: terminalBranches, cfg: cfg,
+                                                       exemptStores: headerStores.union(calleeContextSpills))
                 }) {
                     escapedFrom = min(escapedFrom ?? offset, offset)
                 }
@@ -2712,27 +3582,254 @@ public struct Disassembler: Sendable {
                     stores[slot, default: []] += values
                 }
             }
-            let proven = stores.filter { slot, _ in escapedFrom.map { slot < $0 } ?? true }
-                .reduce(into: [Int: AbstractValue]()) { proven, pair in
-                    let (slot, values) = pair
-                    guard values.count == 1, let value = values.first, isPortable(value),
-                          !entrySuspensions.isEmpty,
-                          entrySuspensions.allSatisfy({ entryTransferFacts[$0]?[slot] == value })
-                    else { return }
-                    proven[slot] = value
+            if let updatedSlots, !chainUpdatedSlots.isEmpty {
+                for funclet in chain { updatedSlots(funclet, chainUpdatedSlots) }
+            }
+            // The proof below is of a slot at the entry's suspensions. It
+            // holds at a resume only when nothing that can reach the context
+            // ran in between. An executor hop leaves the task suspended
+            // until its continuation runs. An awaited callee holds this
+            // context in its Parent word, a runtime wait completes into a
+            // buffer its caller named, and a continuation is resumed by
+            // other code: their writes are unproved, so one such transfer
+            // anywhere in the chain declines every slot.
+            let unprovedTransfer = chain.flatMap { index.transfers[$0] ?? [] }
+                .filter { $0.kind != .executorHop && !isLeafAwait($0) }
+                .min { ($0.site, $0.resume) < ($1.site, $1.resume) }
+            if let unprovedTransfer {
+                Probe.inFunction(entry, entryName ?? "async chain") {
+                    Probe.record(.contextEscapeUnknown, at: unprovedTransfer.site,
+                                 ["reason": .label("unproved-transfer-effect")])
                 }
-            // Entry uses its own forward state. Only later funclets receive
-            // facts proven at every transition out of entry.
+            }
+            func admissible(_ slot: Int, _ value: AbstractValue) -> Bool {
+                unprovedTransfer == nil && (escapedFrom.map { slot < $0 } ?? true) && isPortable(value)
+            }
+            let proven = stores.reduce(into: [Int: AbstractValue]()) { proven, pair in
+                let (slot, values) = pair
+                guard values.count == 1, let value = values.first, admissible(slot, value),
+                      !entrySuspensions.isEmpty,
+                      entrySuspensions.allSatisfy({ entryTransferFacts[$0]?[slot] == value })
+                else { return }
+                proven[slot] = value
+            }
+            // `proven` holds at every resume: its one store is in entry,
+            // before every way out of it. A resume entered through exactly
+            // one suspension also takes what its predecessor's state holds
+            // at that suspension, so a slot a resume stores reaches the
+            // funclets after it. The chain is in discovery order, so a
+            // predecessor is seeded before its successors. Each resume is
+            // traced again seeded only with admitted facts, so nothing
+            // unproven reaches a later funclet. A resume entered from two
+            // sites (a loop) takes `proven` alone, which holds on any path.
+            // Entry takes no seeds: it uses its own forward state.
+            let carryAdmitted = unprovedTransfer == nil && escapedFrom != Int.min
+            var siteFacts = carryAdmitted ? entryTransferFacts : [:]
+            var seeds: [UInt64: [Int: AbstractValue]] = [:]
+            // A funclet another funclet branches into runs after that
+            // one's awaits too, and maybe in another chain's context:
+            // nothing this chain proved holds there, nor in the funclets
+            // after it.
+            // `tailOfSecond`'s last funclet is `b <tailOfFirst's>`, whose
+            // `awaited2` named `early()` where the slot held `late()`.
+            let foreign = Self.funcletsReachedFromElsewhere(
+                chain: chain, branchedInto: index.branchedInto, predecessor: { index.funclets[$0]?.predecessor })
+            for address in chain where address != entry {
+                let entered = index.branchedInto.contains(address)
+                var carried = foreign.contains(address) ? [:] : proven
+                if !entered, let predecessor = index.funclets[address]?.predecessor {
+                    let sites = (index.transfers[predecessor] ?? []).filter { $0.resume == address }.map(\.site)
+                    if let first = sites.first, let facts = siteFacts[first] {
+                        for (slot, value) in facts.sorted(by: { $0.key < $1.key })
+                        where admissible(slot, value) && sites.allSatisfy({ siteFacts[$0]?[slot] == value }) {
+                            // `proven` and the carried state disagree: decline.
+                            if let known = carried[slot], known != value { carried[slot] = .unknown } else { carried[slot] = value }
+                        }
+                        carried = carried.filter { $0.value != .unknown }
+                    }
+                }
+                seeds[address] = carried
+                // Traced again only when a later funclet is entered from it.
+                guard carryAdmitted,
+                      chain.contains(where: { index.funclets[$0]?.predecessor == address }),
+                      let funclet = function(address), let convention = funcletConvention(funclet)
+                else { continue }
+                var tracer = funcletTracer(funclet, entry: entry, convention: convention, seeds: carried)
+                let sites = Set((index.transfers[address] ?? []).map(\.site))
+                tracer.asyncSlotFactBranches = sites
+                let analysis = Probe.muted { tracer.analyze(funclet, entry: convention, cfg: FunctionCFG(funclet)) }
+                guard !analysis.asyncUnboundedMemoryWrites else { continue }
+                for site in sites { siteFacts[site] = analysis.asyncSlotFactsAtBranches[site] }
+            }
             for resume in chain where resume != entry {
-                if !proven.isEmpty { result[resume] = proven }
+                let slots = seeds[resume] ?? [:]
+                if !slots.isEmpty { result[resume] = slots }
                 Probe.inFunction(resume, entryName ?? "async chain") {
-                    for (offset, value) in proven.sorted(by: { $0.key < $1.key }) {
+                    for (offset, value) in slots.sorted(by: { $0.key < $1.key }) {
                         Probe.record(.slotProven, ["offset": .int(offset), "value": .abstractValue(value)])
                     }
                 }
             }
         }
+        if let admittedClosedCaller, let checkedAsyncImage,
+           admittedClosedCaller.sliceDigest == checkedAsyncImage.sliceDigest,
+           let scoped = AsyncClosedCallerSolver.solve(admittedClosedCaller.model),
+           scoped.resume == admittedClosedCaller.resume,
+           let words = Self.asyncScalarWords(scoped, index: index),
+           function(scoped.resume) != nil {
+            let prior = result[scoped.resume] ?? [:]
+            result[scoped.resume] = Self.mergeAsyncScalarSlots(prior, with: words)
+        }
         return result
+    }
+
+    /// Whether a store spills the awaited callee's context into this
+    /// function's own context: a fixed slot of the own context, and every
+    /// value stored either the callee's context or a value that means the
+    /// same in every funclet. A store through any other base, an indexed
+    /// one, one that stores this context itself beside it, and one that
+    /// stores no callee context are not that.
+    static func isCalleeContextSpill(_ write: MemoryWrite, isPortable: (AbstractValue) -> Bool) -> Bool {
+        write.kind == "context" && write.base == .asyncContext
+            && !write.indexed && write.indexRegister == nil
+            && write.values.contains(.asyncCalleeContext)
+            && write.values.allSatisfy { $0 == .asyncCalleeContext || isPortable($0) }
+    }
+
+    /// The funclets of a chain that run after a funclet something else
+    /// branches into, that funclet included: each one branched into, and
+    /// every funclet whose predecessor is one of these. The chain is in
+    /// discovery order, a predecessor before its successors.
+    static func funcletsReachedFromElsewhere(
+        chain: [UInt64], branchedInto: Set<UInt64>, predecessor: (UInt64) -> UInt64?
+    ) -> Set<UInt64> {
+        var reached = Set<UInt64>()
+        for address in chain.dropFirst()
+        where branchedInto.contains(address) || predecessor(address).map(reached.contains) == true {
+            reached.insert(address)
+        }
+        return reached
+    }
+
+    /// Whether an awaited async function cannot reach its caller's context:
+    /// one funclet of this image that suspends nowhere, makes no call and
+    /// branches only inside itself, except to return through `br xN` with
+    /// xN last loaded by `ldr xN, [x22, #8]` in the straight line before it
+    /// (its ResumeParent). x22 is never written or copied, and
+    /// is read only as a base: loads from offset 8 on and stores from 16
+    /// on, its own context's slots. The Parent word at offset 0, the one
+    /// way to the caller's context, is never read.
+    static func isLeafAsyncCallee(_ function: DisassembledFunction, index: AsyncFuncletIndex) -> Bool {
+        guard !function.instructions.isEmpty,
+              (index.chains[function.startAddress] ?? [function.startAddress]) == [function.startAddress]
+        else { return false }
+        let own = Set(function.instructions.map(\.address))
+        let targets = Set(function.instructions.compactMap(\.branchTarget))
+        // Whether the register `br` at `position` jumps through was last
+        // written, in the straight line before it, by `ldr xN, [x22, #8]`:
+        // no instruction between them writes xN, and none after the load,
+        // the `br` included, is a branch target, so every path to the `br`
+        // falls through from the load. A conditional branch between them
+        // only leaves the line.
+        // -O interleaves the result (`ldr x1, [x22, #8]; add x0, x0, #1;
+        // br x1`).
+        func returnsThroughResumeParent(at position: Int, register: Int) -> Bool {
+            for back in stride(from: position, through: 0, by: -1) {
+                let insn = function.instructions[back]
+                if back < position {
+                    guard let detail = insn.detail else { return false }
+                    if detail.writtenRegisterKeys.contains("x\(register)") {
+                        guard detail.id == AARCH64_INS_LDR, detail.operands.count == 2, !detail.writeback,
+                              detail.operands[0].operand.register?.kind == .gpr,
+                              detail.operands[0].operand.register?.widthBits == 64,
+                              case .memory(let base?, nil, 8) = detail.operands[1].operand,
+                              base.kind == .gpr, base.number == 22
+                        else { return false }
+                        return true
+                    }
+                }
+                guard !targets.contains(insn.address) else { return false }
+            }
+            return false
+        }
+        for (position, insn) in function.instructions.enumerated() {
+            guard let detail = insn.detail, index.suspensions[insn.address] == nil else { return false }
+            // `dc zva, x0` and other system operations write memory through
+            // a register operand, which the store check below does not see.
+            let mnemonic = insn.text.prefix { !$0.isWhitespace }
+            guard mnemonic != "dc", mnemonic != "sys", mnemonic != "sysl" else { return false }
+            switch insn.controlFlow {
+            case .call?, .return?: return false
+            case .branch?, .conditionalBranch?:
+                if let target = insn.branchTarget {
+                    guard own.contains(target) else { return false }
+                } else {
+                    // The return: the target was loaded from ResumeParent.
+                    guard let register = detail.operands.first?.operand.register, register.kind == .gpr,
+                          returnsThroughResumeParent(at: position, register: register.number)
+                    else { return false }
+                }
+            default: break
+            }
+            for info in detail.operands {
+                switch info.operand {
+                case .register(let register) where register.kind == .gpr && register.number == 22:
+                    return false
+                case .memory(let base?, let index, let displacement) where base.kind == .gpr && base.number == 22:
+                    let stores = info.isWritten
+                    guard index == nil, !detail.writeback, displacement >= (stores ? 16 : 8) else { return false }
+                case .memory(let base, _, _) where info.isWritten:
+                    // A leaf writes only its own context and its own stack:
+                    // a pointer it was handed may be the caller's slot.
+                    guard let base, base.kind == .stackPointer else { return false }
+                default: break
+                }
+            }
+        }
+        return true
+    }
+
+    static func mergeAsyncScalarSlots(
+        _ prior: [Int: AbstractValue], with scoped: [Int: AbstractValue]
+    ) -> [Int: AbstractValue] {
+        var agreed = prior
+        for (offset, value) in scoped {
+            if let existing = prior[offset], existing != value {
+                agreed.removeValue(forKey: offset)
+            } else {
+                agreed[offset] = value
+            }
+        }
+        return agreed
+    }
+
+    static func asyncScalarWords(
+        _ scoped: AsyncClosedCallerSolver.Solution, index: AsyncFuncletIndex
+    ) -> [Int: AbstractValue]? {
+        guard let destination = index.funclets[scoped.resume], destination.kind == .continuation,
+              let owner = destination.parent
+        else { return nil }
+        let indexed = index.transfers.values.flatMap { $0 }.filter { $0.resume == scoped.resume }
+        guard indexed.count == scoped.edges.count,
+              indexed.allSatisfy({ $0.kind == .executorHop && $0.resumeKind == .continuation }),
+              Set(indexed.map { AsyncClosedCallerSolver.Edge(source: $0.source, branch: $0.site) }) == scoped.edges
+        else { return nil }
+        var words: [Int: AbstractValue] = [:]
+        for (offset, identity) in scoped.words {
+            for edge in scoped.edges {
+                guard let source = index.funclets[edge.source], source.parent == owner,
+                      source.kind == .awaitReturn, identity.returnEntry == edge.source,
+                      awaitedResultRegister(into: edge.source, index: index) == "x0",
+                      let (site, _) = index.suspension(into: edge.source),
+                      site == identity.callEdge.branch,
+                      index.transfers[identity.callEdge.source]?.contains(where: {
+                          $0.site == site && $0.resume == edge.source && $0.kind == .awaitCall
+                      }) == true
+                else { return nil }
+                words[offset] = .awaitResult(source.ordinal)
+            }
+        }
+        return words
     }
 
     /// The code sections of `machO` (`CodeSection.of`), in address order,
@@ -2926,7 +4023,23 @@ public struct Disassembler: Sendable {
         }
     }
 
-    /// Resolve accumulated cross-image call targets to names.
+    /// The register inputs of a summary call. Darwin arm64 passes the
+    /// variadic part of NSLog on the stack, so only its fixed format word
+    /// can read an incoming register. Require the two-level Foundation
+    /// import; an in-image or other-library namesake has no such contract.
+    func summaryRegisterArity(
+        ofCallTarget target: UInt64, names: [UInt64: String], cacheSymbols: CacheSymbolResolver?,
+        arcFunctions: [UInt64: RuntimeFunctionReference], abiFunctions: [UInt64: RuntimeFunctionReference],
+        importedFunctions: [UInt64: ImportedFunctionReference], isFunction: (UInt64) -> Bool
+    ) -> Int? {
+        if let imported = importedFunctions[target], imported.rawSymbol == "_NSLog",
+           imported.libraryName == "/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation" {
+            return 1
+        }
+        return knownArity(ofCallTarget: target, names: names, cacheSymbols: cacheSymbols,
+                          arcFunctions: arcFunctions, abiFunctions: abiFunctions, isFunction: isFunction)
+    }
+
     /// The known argument count of a call target, by the name a call to it
     /// renders: an in-image or stub name, else the dyld cache's, so the
     /// whole-image and streaming paths agree.
@@ -2956,6 +4069,7 @@ public struct Disassembler: Sendable {
         return DisassembledFunction.knownCArity(of: name, namedABIContract: namedABI)
     }
 
+    /// Resolve accumulated cross-image call targets to names.
     private func resolveCrossImageNames(
         _ targets: Set<UInt64>, into names: [UInt64: String], resolver: CacheSymbolResolver?
     ) -> [UInt64: String] {
@@ -3053,11 +4167,41 @@ public struct Disassembler: Sendable {
         symbol.hasPrefix("_") ? String(symbol.dropFirst()) : symbol
     }
 
+    /// The call targets that are a message send testing the receiver in
+    /// x0: this image's selector stubs, and the symbol stub of libobjc's
+    /// `objc_msgSend`. By binding, never by a name alone. Not
+    /// `objc_msgSendSuper2`, whose x0 points at a receiver and class pair.
+    func messageSendTargets(
+        in machO: MachOFile, importedFunctions: [UInt64: ImportedFunctionReference]
+    ) -> Set<UInt64> {
+        var targets = Set(objcStubNames(in: machO).keys)
+        for (address, imported) in importedFunctions where Self.isMessenger(imported) { targets.insert(address) }
+        return targets
+    }
+
+    /// Whether an import is libobjc's plain messenger.
+    static func isMessenger(_ imported: ImportedFunctionReference) -> Bool {
+        imported.rawSymbol == "_objc_msgSend" && objcRuntimeLibraries.contains(imported.libraryName)
+    }
+
+    static let objcRuntimeLibraries: Set<String> = ["/usr/lib/libobjc.A.dylib", "/usr/lib/libobjc.dylib"]
+
     /// `stub address → objc_msgSend$selector` for this image's selector stubs.
     func objcStubNames(in machO: MachOFile) -> [UInt64: String] {
         let selectors = ObjCSelectors.selectorTable(in: machO).bySelref
         guard !selectors.isEmpty, let engine = CapstoneEngine() else { return [:] }
-        return ObjCSelectors.stubNames(in: machO, selectors: selectors) { address, size in
+        // The messenger is libobjc's `objc_msgSend`, by its binding: in the
+        // slot a stub loads, or behind the symbol stub it branches to.
+        func isMessenger(_ reference: RuntimeFunctionReference) -> Bool {
+            reference.symbolName == "objc_msgSend"
+                && ["/usr/lib/libobjc.A.dylib", "/usr/lib/libobjc.dylib"].contains(reference.libraryName)
+        }
+        let fixups = ChainedFixupTable()
+        let messengerStubs = Set(validatedFunctionReferences(in: machO, permits: isMessenger).keys)
+        return ObjCSelectors.stubNames(in: machO, selectors: selectors, isMessengerSlot: { slot in
+            guard let offset = machO.fileOffset(of: slot) else { return false }
+            return fixups.validatedFunctionReference(at: UInt64(offset), in: machO).map(isMessenger) == true
+        }, isMessengerStub: messengerStubs.contains) { address, size in
             guard let bytes = sectionBytes(address: address, size: size, in: machO) else { return [] }
             return engine.disassemble(bytes, address: address).map { decoded in
                 Instruction(
@@ -3142,15 +4286,54 @@ public struct Disassembler: Sendable {
         return nil
     }
 
+    /// Whether `symbol` is an enum's type metadata, or with `accessor` its
+    /// metadata accessor. The mangling spells the nominal kind
+    /// (swift/docs/ABI/Mangling.rst: `O` an enum, `V` a struct, `C` a
+    /// class), so `$s7EnumKit6SignalOMa` is an enum's accessor and
+    /// `$sSiN`, `$ss23_ContiguousArrayStorageCMa` are not. Anything that
+    /// does not demangle to exactly that entity is no evidence.
+    static func namesEnumMetadata(_ symbol: String, accessor: Bool) -> Bool {
+        let mangled = symbol.hasPrefix("_$s") ? String(symbol.dropFirst()) : symbol
+        guard mangled.hasPrefix("$s"), let global = try? demangleAsNode(mangled), global.kind == .global,
+              global.children.count == 1, let entity = global.children.first,
+              accessor ? entity.kind == .typeMetadataAccessFunction : entity.kind == .typeMetadata,
+              entity.children.count == 1, let type = entity.children.first, type.kind == .type,
+              type.children.count == 1, let nominal = type.children.first
+        else { return false }
+        return nominal.kind == .enum || nominal.kind == .boundGenericEnum
+    }
+
     struct ImportedFunctionReference: Sendable, Equatable {
         let rawSymbol: String
         let libraryName: String
 
-        /// Compiler/native ABI reference: one formal String followed by the
-        /// two ordinary receiver words; no context self in x20.
-        var isStringHasPrefix: Bool {
-            Disassembler.stripLeadingUnderscore(rawSymbol) == "$sSS9hasPrefixySbSSF"
-                && ["/usr/lib/swift/libswiftCore.dylib", "@rpath/libswiftCore.dylib"].contains(libraryName)
+        /// For a nonmutating String method of libswiftCore whose receiver
+        /// travels directly after its formals: how many integer registers
+        /// the formals take, so the receiver is the next two. Each is checked
+        /// against the standard library's declaration: a mutating method
+        /// takes `self` by address in x20, and its mangling does not say so.
+        var stringReceiverFormalWords: Int? {
+            guard ["/usr/lib/swift/libswiftCore.dylib", "@rpath/libswiftCore.dylib"].contains(libraryName)
+            else { return nil }
+            return Self.stringReceiverMethods[Disassembler.stripLeadingUnderscore(rawSymbol)]
+        }
+
+        static let stringReceiverMethods: [String: Int] = [
+            "$sSS9hasPrefixySbSSF": 2,     // hasPrefix(String) -> Bool
+            "$sSS9hasSuffixySbSSF": 2,     // hasSuffix(String) -> Bool
+            "$sSS10lowercasedSSyF": 0,     // lowercased() -> String
+            "$sSS10uppercasedSSyF": 0,     // uppercased() -> String
+        ]
+
+        /// Whether the system ships the library this import binds to. Each
+        /// of those is built with library evolution, so a struct or enum of
+        /// one is frozen as `SDKFrozenTypes` lists it or else resilient, and
+        /// a resilient value's `self` always travels by address in x20. A
+        /// library the program brings (`@rpath/…`, `@loader_path/…`, a path
+        /// anywhere else) is built either way, and its import does not say.
+        var isSystemLibrary: Bool {
+            let library = NonThrowingABIProviders.canonicalLibrary(libraryName)
+            return library.hasPrefix("/usr/lib/") || library.hasPrefix("/System/")
         }
     }
 
@@ -3194,12 +4377,18 @@ public struct Disassembler: Sendable {
     private func validatedFunctionReferences(
         in machO: MachOFile, permits: (RuntimeFunctionReference) -> Bool
     ) -> [UInt64: RuntimeFunctionReference] {
+        validatedFunctionBindings(in: machO, permits: permits).mapValues(\.reference)
+    }
+
+    private func validatedFunctionBindings(
+        in machO: MachOFile, permits: (RuntimeFunctionReference) -> Bool
+    ) -> [UInt64: AsyncCheckedImage.Binding] {
         guard !machO.isLoadedFromDyldCache else { return [:] }
         let candidates = symbolStubReferences(in: machO)
         guard !candidates.isEmpty, let engine = CapstoneEngine() else { return [:] }
         let bindings = ChainedFixupTable()
         let sections = machO.sections.filter { $0.flags.type == .symbol_stubs }
-        var references: [UInt64: RuntimeFunctionReference] = [:]
+        var references: [UInt64: AsyncCheckedImage.Binding] = [:]
         for (address, symbol) in candidates {
             guard let flags = symbol.nlist.flags, flags.stab == nil, flags.contains(.ext),
                   flags.type == .undf, symbol.offset == 0,
@@ -3221,11 +4410,39 @@ public struct Disassembler: Sendable {
             }
             guard let slot = RuntimeFunctionReference.pointerSlot(in: instructions, startingAt: address),
                   let offset = machO.fileOffset(of: slot),
-                  bindings.validatedFunctionReference(at: UInt64(offset), in: machO) == reference
+                  bindings.validatedFunctionReference(at: UInt64(offset), in: machO) == reference,
+                  bindings.islandAuthenticates(instructions, slot: slot, fileOffset: UInt64(offset), in: machO)
             else { continue }
-            references[address] = reference
+            references[address] = .init(stub: address, pointerFileOffset: UInt64(offset),
+                                        libraryOrdinal: Int(description.libraryOrdinal), reference: reference)
         }
         return references
+    }
+
+    /// Explicit startup-candidate route. The runtime-effect layer consumes
+    /// this result only after checking its configuration against sliceDigest.
+    /// No placement in the hints-only census and no hypothesis based on nameOf.
+    func checkedAsyncImage(in machO: MachOFile) -> AsyncCheckedImage? {
+        let fixups = ChainedFixupTable()
+        return AsyncCheckedImage.extract(from: machO, bindFunctions: {
+            self.validatedFunctionBindings(in: machO) { _ in true }
+        }, isVoidMetadataSlot: { offset in
+            guard let reference = fixups.importedFunction(at: UInt64(offset), in: machO),
+                  reference.rawSymbol == "_$sytN"
+            else { return false }
+            return ["/usr/lib/swift/libswiftCore.dylib", "@rpath/libswiftCore.dylib"].contains(reference.libraryName)
+        }, strongImportedDataAt: { offset in
+            guard let reference = fixups.importedFunction(at: UInt64(offset), in: machO) else { return nil }
+            return RuntimeFunctionReference(rawSymbol: reference.rawSymbol, libraryName: reference.libraryName)
+        }, rebasedTargets: {
+            guard let base = machO.preferredLoadAddress else { return [] }
+            return Set(fixups.allRebases(in: machO).values.compactMap { offset in
+                let (target, overflow) = base.addingReportingOverflow(offset)
+                return overflow ? nil : target
+            })
+        }, decode: { address, starts in
+            self.decodeFunction(at: address, boundaries: starts, in: machO)
+        })
     }
 
     /// The address a symbol defined in a section names. An absolute symbol
@@ -4347,9 +5564,9 @@ public struct Disassembler: Sendable {
             let offset: Int
             let name: String?
             switch type {
-            case .enum(let model): offset = model.descriptor.offset; name = try? model.descriptor.name(in: machO)
-            case .struct(let model): offset = model.descriptor.offset; name = try? model.descriptor.name(in: machO)
-            case .class(let model): offset = model.descriptor.offset; name = try? model.descriptor.name(in: machO)
+            case .enum(let model): offset = model.descriptor.offset; name = try? model.descriptor.name(in: machO.context)
+            case .struct(let model): offset = model.descriptor.offset; name = try? model.descriptor.name(in: machO.context)
+            case .class(let model): offset = model.descriptor.offset; name = try? model.descriptor.name(in: machO.context)
             }
             if let name, let address = machO.imageAddress(ofOffset: offset) {
                 names[address] = "type descriptor for \(name)"
@@ -4488,7 +5705,8 @@ public struct Disassembler: Sendable {
                 callee: .kept(parsed == name ? name : parsed)
             )
         }
-        let qualified = instructions.map { insn -> Instruction in
+        let qualified = instructions.indices.map { index -> Instruction in
+            let insn = instructions[index]
             guard let flow = insn.controlFlow, branchFlows.contains(flow),
                   let callee = DisassembledFunction.calleeName(of: insn) else { return insn }
             var facts = insn.facts
@@ -4501,6 +5719,16 @@ public struct Disassembler: Sendable {
                 resolver.namedABIContract(at: $0, named: callee)
             } ?? false
             facts.nonThrowingABIContract = ValueTracer.hasKnownNonThrowingABIName(callee) && facts.namedABIContract
+            facts.neverReturns = facts.namedABIContract
+                && (SwiftRuntimeSignatures.neverReturns.contains(callee) || SDKCNeverReturns.names.contains(callee))
+            // A function of the image whose body never returns. Where the
+            // compiler's own trap follows the call (swiftc after a call
+            // that returns Never) the block already ends at the trap.
+            if !facts.neverReturns, flow == .call, let target = insn.branchTarget,
+               resolver.bodyNeverReturns(at: target),
+               !(index + 1 < instructions.count && instructions[index + 1].isTrap) {
+                facts.neverReturns = true
+            }
             return Instruction(address: insn.address, text: insn.text, annotation: insn.annotation,
                                controlFlow: insn.controlFlow, branchTarget: insn.branchTarget,
                                callArguments: insn.callArguments, callSelf: insn.callSelf,
@@ -4516,6 +5744,12 @@ public struct Disassembler: Sendable {
         return function.replacingInstructionPayload(qualified)
     }
 
+    static let methodLookupFunctionPrefix = "method lookup function for "
+    static let originalOfReplaceableName = "swift_getOrigOfReplaceable"
+    static let functionReplacementName = "swift_getFunctionReplacement"
+    static let metadataAccessorPrefix = "type metadata accessor for "
+    static let methodDescriptorPrefix = "method descriptor for "
+
     /// Resolve register-indirect calls only when value tracking proves the
     /// register came from a concrete address or pointer slot and that target is
     /// a known function. This covers concrete vtable/witness-table dispatch and
@@ -4528,6 +5762,7 @@ public struct Disassembler: Sendable {
         selfTypeName: String? = nil,
         vtableIndex: VTableIndex = VTableIndex(),
         callArguments: [UInt64: [AbstractValue]] = [:],
+        selfRegisterValues: [UInt64: AbstractValue] = [:],
         selfFieldClass: (Int) -> String? = { _ in nil },
         argumentClass: (Int) -> String? = { _ in nil },
         argumentFieldClass: (Int, Int) -> String? = { _, _ in nil },
@@ -4539,20 +5774,110 @@ public struct Disassembler: Sendable {
         // A generic function's protocol requirements, read once, only when a
         // call goes through one of its witness tables.
         let genericRequirements = targets.values.contains(where: {
-            if case .loadedFrom(.genericWitnessTable, _) = $0 { true } else { false }
+            if case .loadedFrom(let table, _) = $0 { ValueTracer.isGenericWitnessTablePath(table) } else { false }
         }) ? Self.genericProtocolRequirements(of: function) : nil
         func resolve(_ value: AbstractValue, site: UInt64) -> (address: UInt64?, name: String, isSelfDispatch: Bool)? {
             if case .selfVTableMethod(let offset) = value,
                let selfTypeName,
                let address = vtableIndex.methodAddress(type: selfTypeName, offset: offset),
                let name = resolver.name(at: address, ownedBy: selfTypeName) {
-                return (address, Self.namingItsProperty(name, ownedBy: selfTypeName), true)
+                let named = Self.namingItsProperty(name, ownedBy: selfTypeName)
+                // A class method's or a required initializer's slot takes the
+                // metatype in x20. It is `type(of: self)` only when x20 is
+                // the isa the slot was loaded from; any other receiver
+                // leaves the call unresolved.
+                if DisassembledFunction.selfDispatchReceivesMetatype(named), selfRegisterValues[site] != .selfIsaSnapshot {
+                    return nil
+                }
+                return (address, named, true)
+            }
+            // A callee-allocated coroutine's slot holds a record, not
+            // code: `ldr x12, [isa, #slot]; ldrsw x8, [x12]; add x8, x8,
+            // x12; blr x8`. The call is to the ramp that slot's record
+            // names, when the class's descriptor marks the slot so.
+            if case .unary(.descriptorCode, let slot) = value, let dispatch = coroutineRecordDispatch(slot) {
+                return (dispatch.address, dispatch.name, false)
             }
             if let dispatch = fieldVTableMethod(value) { return (dispatch.address, dispatch.name, false) }
             if let witness = existentialWitnessCall(value, site: site) { return (nil, witness, false) }
             if let witness = valueWitnessCall(value, site: site) { return (nil, witness, false) }
             if let witness = protocolWitnessCall(value, site: site) { return (nil, witness.name, false) }
+            if let method = lookedUpClassMethod(value) { return (nil, method, false) }
+            if let previous = previousImplementation(value) { return (nil, previous, false) }
+            if let replaced = currentReplacement(value) { return (nil, replaced, false) }
             return resolver.indirectCallTarget(for: value).map { ($0.address, $0.name, false) }
+        }
+        /// A call through what `swift_getOrigOfReplaceable` returned for a
+        /// replacement's link entry: `adrp/add x0, <entry>; bl
+        /// swift_getOrigOfReplaceable; … br x1`, the thunk a replacement
+        /// calls the replaced declaration through (IRGen's
+        /// emitDynamicReplacementOriginalFunctionThunk). The image's
+        /// replacement record for that entry names the declaration, and
+        /// the result is the implementation it had before: its arguments,
+        /// not its entry. Only a plain free function, whose arguments are
+        /// its formals.
+        func previousImplementation(_ value: AbstractValue) -> String? {
+            guard case .callResult(let lookupSite) = value,
+                  let lookup = function.instructions.first(where: { $0.address == lookupSite }),
+                  DisassembledFunction.calleeName(of: lookup) == Self.originalOfReplaceableName,
+                  let arguments = callArguments[lookupSite], arguments.count == 1,
+                  case .address(let entry) = arguments[0],
+                  let declaration = resolver.replacedDeclaration(linkEntry: entry),
+                  DynamicReplacementIndex.isPlainFreeFunction(declaration)
+            else { return nil }
+            return declaration
+        }
+        /// A call through what `swift_getFunctionReplacement` returned for
+        /// a `dynamic` function's own link entry and its own code: `adrp/add
+        /// x0, <entry of F>; adrp/add x1, F; bl swift_getFunctionReplacement;
+        /// cbz x0, <F's body>; … br x1` (IRGen's
+        /// emitDynamicReplacementFunctionPrologue). Non-null, the result is
+        /// the replacement F has now, entered with F's arguments. The entry
+        /// must be the one named for the function the second argument is,
+        /// and F a plain free function, whose arguments are its formals.
+        func currentReplacement(_ value: AbstractValue) -> String? {
+            guard case .callResult(let lookupSite) = value,
+                  let lookup = function.instructions.first(where: { $0.address == lookupSite }),
+                  DisassembledFunction.calleeName(of: lookup) == Self.functionReplacementName,
+                  let arguments = callArguments[lookupSite], arguments.count == 2,
+                  case .address(let entry) = arguments[0], case .address(let code) = arguments[1],
+                  let declaration = resolver.callTargetName(at: code),
+                  resolver.dataSymbolName(at: entry) == DataSymbolNames.replaceableVariablePrefix + declaration,
+                  DynamicReplacementIndex.isPlainFreeFunction(declaration)
+            else { return nil }
+            return declaration
+        }
+        /// A call through what a class's method lookup function returned
+        /// for that class's own metadata and one of its method descriptors:
+        /// `bl type metadata accessor for C; ldr x1, <descriptor>; bl method
+        /// lookup function for C; blr x0`. A resilient super call lowers this
+        /// way (IRGenSIL.cpp, super_method on a resilient class): the result
+        /// is the implementation C's vtable holds for that method, so the
+        /// call is the declared method. The descriptor must be one of C's
+        /// own, and the metadata C's: any other class's metadata or a
+        /// descriptor of another class names nothing.
+        func lookedUpClassMethod(_ value: AbstractValue) -> String? {
+            guard case .callResult(let lookupSite) = value,
+                  let lookup = function.instructions.first(where: { $0.address == lookupSite }),
+                  let lookupCallee = DisassembledFunction.calleeName(of: lookup),
+                  lookupCallee.hasPrefix(Self.methodLookupFunctionPrefix),
+                  let arguments = callArguments[lookupSite], arguments.count == 2,
+                  case .callResult(let metadataSite) = arguments[0],
+                  let accessor = function.instructions.first(where: { $0.address == metadataSite }),
+                  let accessorCallee = DisassembledFunction.calleeName(of: accessor)
+            else { return nil }
+            let owner = String(lookupCallee.dropFirst(Self.methodLookupFunctionPrefix.count))
+            guard !owner.isEmpty, accessorCallee == Self.metadataAccessorPrefix + owner else { return nil }
+            let descriptor: String?
+            switch arguments[1] {
+            case .loaded(let slot): descriptor = resolver.loadedName(at: slot)
+            case .address(let address): descriptor = resolver.callTargetName(at: address)
+            default: descriptor = nil
+            }
+            guard let descriptor, descriptor.hasPrefix(Self.methodDescriptorPrefix) else { return nil }
+            let method = String(descriptor.dropFirst(Self.methodDescriptorPrefix.count))
+            guard method.hasPrefix(owner + "."), method.count > owner.count + 1 else { return nil }
+            return method
         }
         /// A class method called on an object held in a stored field of
         /// `self`: `ldr x20, [x20, #k]; ldr x8, [x20]; ldr x8, [x8, #slot];
@@ -4573,14 +5898,17 @@ public struct Disassembler: Sendable {
         /// protocol's descriptor.
         func existentialWitnessCall(_ value: AbstractValue, site: UInt64) -> String? {
             if let name = classBoundExistentialWitnessCall(value, site: site) { return name }
-            guard case .loadedFrom(.loadedFrom(.argument(let argument), offset: 0x20), let offset) = value,
+            guard case .loadedFrom(.loadedFrom(.argument(let argument), let tableOffset), let offset) = value,
+                  tableOffset >= 0x20, tableOffset % 8 == 0,
                   offset >= 8, offset % 8 == 0,
                   let type = argumentType(argument),
-                  let descriptor = resolver.opaqueExistentialDescriptor(named: type),
+                  let tables = resolver.opaqueExistentialTables(named: type),
+                  (tableOffset - 0x20) / 8 < tables.count,
                   let arguments = callArguments[site], arguments.count >= 2,
-                  arguments[arguments.count - 1] == .loadedFrom(.argument(argument), offset: 0x20),
+                  arguments[arguments.count - 1] == .loadedFrom(.argument(argument), offset: tableOffset),
                   arguments[arguments.count - 2] == .loadedFrom(.argument(argument), offset: 0x18)
             else { return nil }
+            let descriptor = tables[(tableOffset - 0x20) / 8]
             if let requirement = resolver.protocolRequirement(descriptor: descriptor, word: offset / 8) {
                 return "\(requirement.name) witness for arg\(argument)"
             }
@@ -4629,6 +5957,28 @@ public struct Disassembler: Sendable {
         }
         /// A class parameter of a free function is the same: its declared
         /// type, exactly as the signature prints it (`classArguments`).
+        /// The ramp a record dispatch calls: the slot is one of self's
+        /// class or of a class-typed argument's, and that class's
+        /// descriptor marks it a callee-allocated coroutine's. The
+        /// receiver is always shown (`self: self`), never folded into a
+        /// `self.member` spelling an accessor name has no form for.
+        func coroutineRecordDispatch(_ slotValue: AbstractValue) -> (address: UInt64, name: String)? {
+            let owner: String?, slot: Int
+            switch slotValue {
+            case .selfVTableMethod(let offset):
+                owner = selfTypeName; slot = offset
+            case .loadedFrom(.loadedFrom(.argument(let argument), offset: 0), offset: let offset):
+                owner = argumentClass(argument).flatMap { $0.split(separator: ".").last.map(String.init) }
+                slot = offset
+            default:
+                return nil
+            }
+            guard slot >= 0, slot % 8 == 0, let owner,
+                  let ramp = vtableIndex.coroutineRampAddress(type: owner, offset: slot),
+                  let name = resolver.name(at: ramp, ownedBy: owner)
+            else { return nil }
+            return (ramp, name)
+        }
         func fieldVTableMethod(_ value: AbstractValue) -> (address: UInt64, name: String)? {
             let receiverClass: String?, slot: Int
             switch value {
@@ -4660,8 +6010,8 @@ public struct Disassembler: Sendable {
         /// laying out the call, only when the table's protocol and the
         /// slot's requirement are both proven.
         func protocolWitnessCall(_ value: AbstractValue, site: UInt64) -> (name: String, signature: String?)? {
-            if case .loadedFrom(.genericWitnessTable(let index), let offset) = value {
-                return genericWitnessCall(table: index, offset: offset).map { ($0.name, $0.signature) }
+            if case .loadedFrom(let table, let offset) = value, ValueTracer.isGenericWitnessTablePath(table) {
+                return genericWitnessCall(table: table, offset: offset).map { ($0.name, $0.signature) }
             }
             // A table `swift_conformsToProtocol(T, protocol descriptor)`
             // returned (include/swift/Runtime/Metadata.h): word k is the
@@ -4704,19 +6054,47 @@ public struct Disassembler: Sendable {
         /// be a protocol with a descriptor in this image, which only a Swift
         /// protocol that needs a table has (an `@objc` or marker protocol has
         /// none). The table must be for a parameter, not a member type.
-        func genericWitnessCall(table: Int, offset: Int) -> (name: String, signature: String)? {
-            guard offset >= 8, offset % 8 == 0,
-                  let requirements = genericRequirements?.requirements, table < requirements.count,
-                  let subject = requirements[table].subject
-            else { return nil }
-            var descriptor: UInt64?
-            for index in 0 ... table {
-                guard let address = resolver.protocolDescriptor(named: requirements[index].protocolName) else { return nil }
-                descriptor = address
+        ///
+        /// A table can also be one such a table's base-protocol word points
+        /// to (`baseProtocolDescriptor`): `x.one()` on `T: Child`, where
+        /// `Child: Base`, loads T's Base table from word 1 of its Child table
+        /// (`ldr x1, [x2, #8]; ldr x9, [x1, #8]; blr x9`) and calls Base's
+        /// requirement 0. Each step must be a base-protocol word.
+        func genericWitnessCall(table: AbstractValue, offset: Int) -> (name: String, signature: String?)? {
+            func tableDescriptor(_ value: AbstractValue) -> (descriptor: UInt64, subject: String)? {
+                switch value {
+                case .genericWitnessTable(let table):
+                    guard let requirements = genericRequirements?.requirements, table < requirements.count,
+                          let subject = requirements[table].subject
+                    else { return nil }
+                    var descriptor: UInt64?
+                    for index in 0 ... table {
+                        guard let address = resolver.protocolDescriptor(named: requirements[index].protocolName)
+                        else { return nil }
+                        descriptor = address
+                    }
+                    return descriptor.map { ($0, subject) }
+                case .loadedFrom(let inner, let word):
+                    guard word >= 8, word % 8 == 0, let (descriptor, subject) = tableDescriptor(inner),
+                          let base = resolver.baseProtocolDescriptor(descriptor: descriptor, word: word / 8)
+                    else { return nil }
+                    return (base, subject)
+                default:
+                    return nil
+                }
             }
-            guard let descriptor, let requirement = resolver.protocolRequirement(descriptor: descriptor, word: offset / 8)
+            guard offset >= 8, offset % 8 == 0, let (descriptor, subject) = tableDescriptor(table)
             else { return nil }
-            return ("\(requirement.name) witness for \(subject)", requirement.signature)
+            if let requirement = resolver.protocolRequirement(descriptor: descriptor, word: offset / 8) {
+                return ("\(requirement.name) witness for \(subject)", requirement.signature)
+            }
+            // An image built without library evolution keeps no method
+            // descriptor symbols, so the requirement has no name there. The
+            // protocol descriptor still gives its index and kind, as for a
+            // table `swift_conformsToProtocol` returned.
+            guard let shape = resolver.protocolRequirementShape(descriptor: descriptor, word: offset / 8)
+            else { return nil }
+            return ("\(shape.protocolName) requirement \(shape.index) (\(shape.kind)) witness for \(subject)", nil)
         }
         /// A call through slot `k` of the value-witness table of the
         /// metadata a type metadata accessor returned: `[[metadata - 8] +
@@ -4752,12 +6130,35 @@ public struct Disassembler: Sendable {
         }
         func valueWitnessCall(_ value: AbstractValue, site: UInt64) -> String? {
             let callSite = site
+            /// Whether `metadata` is proven an enum's: a slot the loader
+            /// binds to an enum's metadata symbol, or the result of a direct
+            /// call to an enum's metadata accessor. A generic parameter, an
+            /// incoming argument, an associated type and a type a mangled
+            /// name spells carry no nominal kind here, so none is an enum.
+            func isEnumMetadata(_ metadata: AbstractValue) -> Bool {
+                switch metadata {
+                case .loaded(let slot):
+                    return resolver.bindsEnumMetadata(at: slot)
+                case .callResult(let site):
+                    guard let call = function.instructions.first(where: { $0.address == site }),
+                          call.controlFlow == .call, let target = call.branchTarget
+                    else { return false }
+                    return resolver.returnsEnumMetadata(accessorAt: target)
+                default:
+                    return false
+                }
+            }
             /// The witness at `offset` in a value-witness table: one of the
             /// eight every table has, or an enum's three after its size,
             /// stride, flags and extra inhabitant count (`+0x58`, ValueWitness.def).
-            /// An enum slot exists only in an enum's table, so it is named
-            /// only when the call passes the metadata it was loaded through
-            /// where the witness takes its metadata, its last parameter.
+            /// An enum slot exists only in an enum's table
+            /// (`EnumValueWitnessTable`, swift/include/swift/ABI/Metadata.h):
+            /// any other table ends at +0x58 and the word there is another
+            /// object's. So it is named only when the call passes the
+            /// metadata it was loaded through where the witness takes its
+            /// metadata, its last parameter, and that metadata is proven an
+            /// enum's. Passing the metadata back proves which type the call
+            /// is for, never that the type is an enum.
             func slotName(_ offset: Int, metadata: AbstractValue) -> String? {
                 guard offset >= 0, offset % 8 == 0 else { return nil }
                 if offset / 8 < MetadataSymbolizer.valueWitnessNames.count {
@@ -4766,7 +6167,8 @@ public struct Disassembler: Sendable {
                 guard offset >= 0x58, (offset - 0x58) / 8 < MetadataSymbolizer.enumValueWitnessNames.count else { return nil }
                 let name = MetadataSymbolizer.enumValueWitnessNames[(offset - 0x58) / 8]
                 guard let arity = DisassembledFunction.valueWitnessArity[name],
-                      let arguments = callArguments[callSite], arguments.count >= arity, arguments[arity - 1] == metadata
+                      let arguments = callArguments[callSite], arguments.count >= arity, arguments[arity - 1] == metadata,
+                      isEnumMetadata(metadata)
                 else { return nil }
                 return name
             }
@@ -4875,15 +6277,32 @@ public struct Disassembler: Sendable {
             if insn.controlFlow == .branch, target != insn.branchTarget { changesCFG = true }
             var facts = insn.facts
             facts.isSelfDispatch = resolved.isSelfDispatch
+            facts.selfDispatchTakesTypeOfSelf = resolved.isSelfDispatch
+                && DisassembledFunction.selfDispatchReceivesMetatype(resolved.name)
+                && !DisassembledFunction.selfDispatchReceivesMetatype(function.displayName)
             facts.arcIdentityContract = resolver.arcIdentityContract(for: value, named: resolved.name)
             facts.namedABIContract = resolver.namedABIContract(for: value, named: resolved.name)
             facts.nonThrowingABIContract = ValueTracer.hasKnownNonThrowingABIName(resolved.name) && facts.namedABIContract
+            facts.neverReturns = facts.namedABIContract
+                && (SwiftRuntimeSignatures.neverReturns.contains(resolved.name)
+                    || SDKCNeverReturns.names.contains(resolved.name))
+            // A call that never returns ends its block: the edge to what
+            // follows it goes.
+            if facts.neverReturns { changesCFG = true }
             facts.bodyPreservesSwiftError = resolver.bodyPreservesSwiftError(for: value)
             facts.bodyProjectsBoxedExistential = resolver.bodyProjectsBoxedExistential(for: value)
             let protocolWitness = protocolWitnessCall(value, site: insn.address)
             if let witness = protocolWitness, witness.name == resolved.name, let signature = witness.signature {
                 facts.witnessRequirement = signature
             }
+            // A class method looked up by its descriptor is entered as its
+            // dispatch thunk is: self in x20, then the formals.
+            if resolved.address == nil, let method = lookedUpClassMethod(value), method == resolved.name {
+                facts.witnessRequirement = method
+            }
+            facts.previousImplementation = resolved.address == nil && previousImplementation(value) == resolved.name
+            facts.currentReplacement = resolved.address == nil && !facts.previousImplementation
+                && currentReplacement(value) == resolved.name
             facts.isWitnessDispatch = resolved.address == nil
                 && (protocolWitness?.name == resolved.name || valueWitnessCall(value, site: insn.address) == resolved.name)
             return Instruction(
@@ -4915,9 +6334,136 @@ public struct Disassembler: Sendable {
         }
     }
 
+    /// The image's defined global variables by address: the one symbol
+    /// at an address in a variable section (`__data`, `__bss`,
+    /// `__common`). A C symbol is named without
+    /// its underscore; a Swift symbol only when it is a global variable
+    /// (`…vp`), by its demangled name without the type. An address two
+    /// symbols share, or whose symbol is anything else (metadata, a
+    /// cache, a lazy token), has no name. Built on first use.
+    final class DataSymbolNames: @unchecked Sendable {
+        static let sections: Set<String> = ["__data", "__bss", "__common"]
+        static let replaceableVariablePrefix = "dynamically replaceable variable for "
+
+        /// What a symbol in a data section is called as a variable, or
+        /// nil where it is none.
+        static func variableName(of symbol: String, demangle: (String) -> String?) -> String? {
+            if symbol.hasPrefix("_$s") || symbol.hasPrefix("$s") {
+                // The link entry of a `dynamic` function (`…TX`): the
+                // storage `swift_getFunctionReplacement` and
+                // `swift_getOrigOfReplaceable` read the selected
+                // implementation from. It is named whole, as the
+                // demangler prints it: it is no variable of the source.
+                if symbol.hasSuffix("TX") {
+                    guard let demangled = demangle(symbol), demangled.hasPrefix(replaceableVariablePrefix) else { return nil }
+                    return demangled
+                }
+                guard symbol.hasSuffix("vp"), let demangled = demangle(symbol),
+                      let separator = demangled.range(of: " : ")
+                else { return nil }
+                return String(demangled[..<separator.lowerBound])
+            }
+            // A compiler or linker label is no variable of the program.
+            guard symbol.hasPrefix("_"), !symbol.hasPrefix("__"), symbol.count > 1,
+                  !symbol.contains("."), !symbol.contains("$")
+            else { return nil }
+            return String(symbol.dropFirst())
+        }
+
+        /// Every symbol in a variable section, by address.
+        static func symbols(in machO: MachOFile) -> [UInt64: Set<String>] {
+            var ranges: [Range<UInt64>] = []
+            for section in machO.sections where Self.sections.contains(section.sectionName) {
+                ranges.append(UInt64(section.address) ..< UInt64(section.address) + UInt64(section.size))
+            }
+            var symbols: [UInt64: Set<String>] = [:]
+            for symbol in machO.symbols {
+                guard let named = Disassembler.sectionAddress(of: symbol),
+                      ranges.contains(where: { $0.contains(named) })
+                else { continue }
+                symbols[named, default: []].insert(symbol.name)
+            }
+            return symbols
+        }
+
+        private let lock = NSLock()
+        private var names: [UInt64: String]?
+
+        func name(at address: UInt64, in machO: MachOFile, demangle: (String) -> String?) -> String? {
+            lock.lock()
+            defer { lock.unlock() }
+            if names == nil {
+                let symbols = Self.symbols(in: machO)
+                var built: [UInt64: String] = [:]
+                for (address, all) in symbols where all.count == 1 {
+                    if let symbol = all.first, let name = Self.variableName(of: symbol, demangle: demangle) {
+                        built[address] = name
+                    }
+                }
+                names = built
+            }
+            return names?[address]
+        }
+    }
+
     /// Resolves a target address to a display name: a known function/descriptor,
     /// a C-string literal (quoted, only inside cstring sections), or a demangled
     /// Swift mangled-name string. Never guesses at arbitrary data.
+    /// For each address a defined symbol names: whether every symbol there
+    /// is an async function pointer's (`…Tu`). Built on first use, from one
+    /// pass over the symbol table. An address with no symbol has no entry:
+    /// a stripped image says nothing either way.
+    final class AsyncRecordSymbols: @unchecked Sendable {
+        /// Whether a symbol names an async function pointer record: a
+        /// Swift symbol with the `Tu` suffix, or the record the compiler
+        /// emits for an async `main`, which has a C name.
+        static func namesRecord(_ symbol: String) -> Bool {
+            MemberAddressAudit.namesAsyncFunctionPointer(symbol) || symbol == "_async_MainTu" || symbol == "async_MainTu"
+        }
+
+        private let lock = NSLock()
+        private var kinds: [UInt64: Bool]?
+
+        func isRecord(at address: UInt64, in machO: MachOFile) -> Bool? {
+            lock.lock()
+            defer { lock.unlock() }
+            if kinds == nil {
+                var built: [UInt64: Bool] = [:]
+                for symbol in machO.symbols where !symbol.name.isEmpty {
+                    guard let named = Disassembler.sectionAddress(of: symbol) else { continue }
+                    built[named] = (built[named] ?? true) && Self.namesRecord(symbol.name)
+                }
+                kinds = built
+            }
+            return kinds?[address]
+        }
+
+        private var sizes: [UInt64: Int]?
+
+        /// The context size an async function's pointer record gives, by
+        /// the function's address: every caller allocates exactly that
+        /// much for it. Only records a `…Tu` symbol names count, and a
+        /// function two records give different sizes has none.
+        func contextSize(of function: UInt64, in machO: MachOFile,
+                         record: (UInt64) -> (target: UInt64, size: Int)?) -> Int? {
+            lock.lock()
+            defer { lock.unlock() }
+            if sizes == nil {
+                var built: [UInt64: Int] = [:]
+                var conflicting: Set<UInt64> = []
+                for symbol in machO.symbols where Self.namesRecord(symbol.name) {
+                    guard let address = Disassembler.sectionAddress(of: symbol), let (target, size) = record(address)
+                    else { continue }
+                    if let known = built[target], known != size { conflicting.insert(target) }
+                    built[target] = size
+                }
+                for target in conflicting { built[target] = nil }
+                sizes = built
+            }
+            return sizes?[function]
+        }
+    }
+
     struct ReferenceResolver {
         let names: [UInt64: String]
         let stringRanges: [Range<UInt64>]
@@ -4942,10 +6488,65 @@ public struct Disassembler: Sendable {
         /// Exact entry addresses whose complete projection body was checked.
         var boxedExistentialProjectionBodies: Set<UInt64> = []
         private var swiftErrorPreservingBodies: Set<UInt64> = []
+        /// Entry addresses whose body never returns to its caller
+        /// (`CalleeRegisterFacts.bodyNeverReturns`).
+        private var neverReturningBodies: Set<UInt64> = []
+        /// What the image's own symbols say of each address a symbol
+        /// names, shared by every copy of this resolver.
+        let asyncRecordSymbols = AsyncRecordSymbols()
+        let dataSymbolNames = DataSymbolNames()
+        let dynamicReplacements = DynamicReplacementIndex()
+
+        /// Four bytes of a `__TEXT` section (`DynamicReplacementRecords.isTextWord`).
+        func textWord(at address: UInt64) -> UInt32? {
+            let width = Int(DynamicReplacementRecords.wordBytes)
+            guard DynamicReplacementRecords.isTextWord(address, sections: machO.sections.lazy.map {
+                (segment: $0.segmentName, address: UInt64($0.address), size: UInt64($0.size))
+            }), let offset = machO.fileOffset(of: address),
+            let bytes: [UInt8] = try? machO.readElements(offset: Int(offset), numberOfElements: width),
+            bytes.count == width
+            else { return nil }
+            return bytes.enumerated().reduce(UInt32(0)) { $0 | (UInt32($1.element) << (8 * UInt32($1.offset))) }
+        }
+
+        /// The declaration the function at `address` replaces, where the
+        /// image's replacement records name one. A key is named by the
+        /// symbol at its address, or by the import its pointer slot binds.
+        func replacedDeclaration(by address: UInt64? = nil, linkEntry: UInt64? = nil) -> String? {
+            dynamicReplacements.replacedDeclaration(by: address, linkEntry: linkEntry) {
+                guard let section = machO.sections.first(where: {
+                    $0.sectionName == DynamicReplacementRecords.sectionName && $0.size > 0
+                }), let records = DynamicReplacementRecords.records(
+                    sectionStart: UInt64(section.address), sectionSize: UInt64(section.size),
+                    word: { textWord(at: $0) })
+                else { return ([:], [:]) }
+                let local = DynamicReplacementRecords.keySymbols(in: machO)
+                func declaration(_ record: DynamicReplacementRecord) -> String? {
+                    let symbol: String?
+                    if record.keyIsIndirect {
+                        symbol = boundSymbol(at: record.key) ?? pointerTarget(at: record.key).flatMap { local[$0] }
+                    } else {
+                        symbol = local[record.key]
+                    }
+                    return symbol.flatMap {
+                        DynamicReplacementRecords.declaration(ofKeySymbol: $0) { self.demangleSymbol($0) }
+                    }
+                }
+                // An async function's record holds its async function
+                // pointer, not its code (IRGen, GenDecl.cpp
+                // emitDynamicReplacements): the code is where that points.
+                let code = DynamicReplacementRecords.declarations(of: records, by: { record, replaced in
+                    DynamicReplacementRecords.code(of: record, replacing: replaced) { asyncFunctionPointerTarget(at: $0) }
+                }, keyDeclaration: declaration)
+                return (code, DynamicReplacementRecords.declarations(
+                    of: records, by: { record, _ in record.chainEntry }, keyDeclaration: declaration))
+            }
+        }
 
         func withSwiftErrorBodyProofs(_ facts: [UInt64: CalleeRegisterFacts]) -> Self {
             var resolver = self
             resolver.swiftErrorPreservingBodies = Set(facts.compactMap { $0.value.bodyPreservesSwiftError ? $0.key : nil })
+            resolver.neverReturningBodies = Set(facts.compactMap { $0.value.bodyNeverReturns ? $0.key : nil })
             return resolver
         }
 
@@ -4957,12 +6558,37 @@ public struct Disassembler: Sendable {
             fixedFunctionTarget(for: value).map(bodyProjectsBoxedExistential(at:)) ?? false
         }
 
+        func bodyNeverReturns(at target: UInt64) -> Bool {
+            neverReturningBodies.contains(target)
+        }
+
+        /// The call target is the system's own function of a name declared
+        /// never to return: a Swift runtime entry or an SDK C function,
+        /// bound to its provider.
+        func systemFunctionNeverReturns(at target: UInt64) -> Bool {
+            guard let callee = callTargetName(at: target), namedABIContract(at: target, named: callee) else { return false }
+            return SwiftRuntimeSignatures.neverReturns.contains(callee) || SDKCNeverReturns.names.contains(callee)
+        }
+
         func bodyPreservesSwiftError(at target: UInt64) -> Bool {
             swiftErrorPreservingBodies.contains(target)
         }
 
         func bodyPreservesSwiftError(for value: AbstractValue) -> Bool {
             fixedFunctionTarget(for: value).map(bodyPreservesSwiftError(at:)) ?? false
+        }
+
+        /// The address of the one symbol this image defines with this
+        /// exact name; nil when there is none or more than one address.
+        func definedSymbolAddress(named name: String) -> UInt64? {
+            let found = Set(machO.symbols.lazy.filter { $0.name == name }.compactMap { UInt64(exactly: $0.offset) }
+                .filter { $0 != 0 })
+            return found.count == 1 ? found.first : nil
+        }
+
+        /// Whether a symbol this image defines begins in `range`.
+        func hasDefinedSymbol(in range: ClosedRange<UInt64>) -> Bool {
+            machO.symbols.contains { UInt64(exactly: $0.offset).map(range.contains) ?? false }
         }
 
         /// A target derived from immutable image data, never a mutable load.
@@ -5015,6 +6641,25 @@ public struct Disassembler: Sendable {
                 prefixes[address] = prefix
             }
             return prefixes
+        }
+
+        /// The compiler's own copy helpers, by address: which of the four
+        /// operations each is and the type it copies, proved by its symbol
+        /// (`outlinedCopyOperation`). An address several symbols fold onto
+        /// has none, and neither has a merged helper.
+        var outlinedCopyOperations: [UInt64: DisassembledFunction.OutlinedCopyOperation] = [:]
+
+        static func outlinedCopyOperations(
+            labels: [UInt64: String], names: [UInt64: String], folded: [UInt64: [String]]
+        ) -> [UInt64: DisassembledFunction.OutlinedCopyOperation] {
+            var operations: [UInt64: DisassembledFunction.OutlinedCopyOperation] = [:]
+            for (address, symbol) in labels {
+                guard (folded[address]?.count ?? 0) <= 1, let name = names[address],
+                      let operation = DisassembledFunction.outlinedCopyOperation(symbol: symbol, printedName: name)
+                else { continue }
+                operations[address] = operation
+            }
+            return operations
         }
 
         /// The substituted signature of the specialization a call to `target`
@@ -5111,6 +6756,81 @@ public struct Disassembler: Sendable {
             return ("\(module).\(name)", word - 1, kind + (requirementFlags & 0x10 == 0 ? ", static" : ""))
         }
 
+        /// The in-image descriptor of the protocol whose witness table word
+        /// `word` of a `descriptor` protocol's table points to: a base
+        /// protocol's (`protocol P: Q`, kind 0). IRGen visits the requirement
+        /// signature in order and gives each `Self: Q` that needs a table a
+        /// base-protocol word (SILWitnessVisitor.h, visitProtocolDecl), and
+        /// emits those requirements, marker protocols left out, with the
+        /// key-argument flag (0x80) when Q needs a table (GenMeta.cpp,
+        /// addGenericRequirements). So the k-th base-protocol requirement is
+        /// the k-th such `Self` entry, whose protocol is a relative pointer
+        /// at +8 (ObjC bit 1, indirect bit 0). The order is the canonical
+        /// one, not source order: `protocol Both: Other, Base` keeps Base
+        /// first. Declined: counts that disagree, an indirect (imported) or
+        /// ObjC protocol, and the declines `protocolRequirementShape` makes
+        /// for the descriptor itself, a target that is no protocol among
+        /// them. A protocol's requirement signature holds no pack.
+        func baseProtocolDescriptor(descriptor: UInt64, word: Int) -> UInt64? {
+            guard machO.cache == nil, word >= 1,
+                  let base = machO.fileOffset(of: descriptor).map(Int.init),
+                  let flags = UnrecordedTypes.read(base, as: UInt32.self, in: machO),
+                  let signatureCount = UnrecordedTypes.read(base + 12, as: UInt32.self, in: machO).map(Int.init),
+                  let requirementCount = UnrecordedTypes.read(base + 16, as: UInt32.self, in: machO).map(Int.init),
+                  flags & 0x1F == 3, (flags >> 18) & 0x3F == 0,
+                  word - 1 < requirementCount, signatureCount < 0x10000, requirementCount < 0x10000
+            else { return nil }
+            let requirements = base + 24 + 12 * signatureCount
+            var ordinal: Int?
+            var baseCount = 0
+            for index in 0 ..< requirementCount {
+                guard let requirementFlags = UnrecordedTypes.read(requirements + 8 * index, as: UInt32.self, in: machO)
+                else { return nil }
+                let isBase = requirementFlags & 0x0F == 0
+                if index == word - 1 {
+                    guard isBase else { return nil }
+                    ordinal = baseCount
+                }
+                if isBase { baseCount += 1 }
+            }
+            guard let ordinal else { return nil }
+            var protocols: [UInt64] = []
+            for index in 0 ..< signatureCount {
+                let entry = requirements - 12 * (signatureCount - index)
+                let entryAddress = descriptor &+ UInt64(24 + 12 * index)
+                guard let entryFlags = UnrecordedTypes.read(entry, as: UInt32.self, in: machO),
+                      let paramOffset = UnrecordedTypes.read(entry + 4, as: Int32.self, in: machO),
+                      let protocolOffset = UnrecordedTypes.read(entry + 8, as: Int32.self, in: machO)
+                else { return nil }
+                // A protocol requirement that takes a table.
+                guard entryFlags & 0x1F == 0, entryFlags & 0x80 != 0 else { continue }
+                // The subject is a mangled name: `x` is Self; anything else
+                // is an associated type's (`4Item` and a symbolic reference
+                // to the protocol, which is no C string).
+                let paramAddress = UInt64(bitPattern: Int64(bitPattern: entryAddress &+ 4) &+ Int64(paramOffset))
+                guard let paramBase = machO.fileOffset(of: paramAddress).map(Int.init),
+                      let param = UnrecordedTypes.read(paramBase, as: UInt16.self, in: machO)
+                else { return nil }
+                guard param == 0x0078 else { continue }
+                guard let target = Self.directProtocol(from: entryAddress &+ 8, offset: protocolOffset)
+                else { return nil }
+                protocols.append(target)
+            }
+            // The caller's `protocolRequirementShape` checks the target is
+            // a protocol descriptor.
+            guard protocols.count == baseCount else { return nil }
+            return protocols[ordinal]
+        }
+
+        /// The protocol a requirement's relative pointer at `field` names,
+        /// when it is a direct pointer to a Swift protocol: bit 0 marks an
+        /// indirect one (through a GOT slot, another image's protocol) and
+        /// bit 1 an Objective-C protocol, and both are declined.
+        static func directProtocol(from field: UInt64, offset: Int32) -> UInt64? {
+            guard offset & 3 == 0 else { return nil }
+            return UInt64(bitPattern: Int64(bitPattern: field) &+ Int64(offset))
+        }
+
         /// The descriptor of an in-image protocol named exactly `name` whose
         /// existential is opaque: not class-constrained (ProtocolContext
         /// flags bit 16 set: `ProtocolClassConstraint::Any`) and no special
@@ -5128,6 +6848,25 @@ public struct Disassembler: Sendable {
                   flags & 0x1F == 3, (flags >> 16) & 1 == 0, (flags >> 18) & 0x3F == 0
             else { return nil }
             return descriptor
+        }
+
+        /// The witness tables of an opaque existential, in container order:
+        /// one in-image opaque Swift protocol (`any Shape`), or a
+        /// composition of them (`any Zed & Alpha`, printed `M.Alpha & M.Zed`).
+        /// The container holds one table per protocol after its metadata,
+        /// at +0x20, +0x28, …, in the canonical order the mangling prints
+        /// (IRGen's ExistentialLayout), not the order the source wrote. A
+        /// composition with any other member (AnyObject, an `@objc` or
+        /// imported protocol, a marker protocol with no table) is another
+        /// layout, and names nothing.
+        func opaqueExistentialTables(named name: String) -> [UInt64]? {
+            let members = name.components(separatedBy: " & ")
+            var descriptors: [UInt64] = []
+            for member in members {
+                guard let descriptor = opaqueExistentialDescriptor(named: member) else { return nil }
+                descriptors.append(descriptor)
+            }
+            return descriptors.isEmpty ? nil : descriptors
         }
 
         func opaqueExistentialDescriptor(named name: String) -> UInt64? {
@@ -5249,7 +6988,10 @@ public struct Disassembler: Sendable {
         }
 
         static func isMember(_ name: String, of typeName: String) -> Bool {
-            let qualified = name.prefix { $0 != "(" && $0 != " " }
+            // A class method is a member too: its name leads with `static `,
+            // which read as the whole qualified name.
+            let member = name.hasPrefix("static ") ? name.dropFirst("static ".count) : Substring(name)
+            let qualified = member.prefix { $0 != "(" && $0 != " " }
             return qualified.split(separator: ".").dropLast().contains { $0 == typeName }
         }
 
@@ -5272,12 +7014,64 @@ public struct Disassembler: Sendable {
             if symbol.hasPrefix(Self.classSymbolPrefix) {
                 return String(symbol.dropFirst(Self.classSymbolPrefix.count))
             }
+            if let literal = boxedBoolean(boundAt: slot) { return literal }
             if let demangled = demangleSymbol(symbol) { return demangled }
             return symbol.hasPrefix("_") ? String(symbol.dropFirst()) : symbol
         }
 
+        /// Whether `loadedName(at:)` names `slot` by the symbol bound
+        /// there, whose address is what the slot holds.
+        func bindsASymbolAddress(at slot: UInt64) -> Bool {
+            holdsLoaderOwnedPointer(at: slot)
+                && Self.namesAnAddress(boundSymbol: boundSymbol(at: slot), boxed: boxedBoolean(boundAt: slot) != nil)
+        }
+
+        /// Whether `slot` holds the address of a symbol with a C name, a
+        /// variable or a function, which `loadedName(at:)` names bare. A
+        /// Swift symbol's demangled name says what object it is (`type
+        /// metadata for …`), and a C variable's name means its value.
+        func bindsACSymbolAddress(at slot: UInt64) -> Bool {
+            guard bindsASymbolAddress(at: slot), let symbol = boundSymbol(at: slot) else { return false }
+            return Self.hasCName(demangled: demangleSymbol(symbol))
+        }
+
+        /// A symbol no demangler reads has a C name.
+        static func hasCName(demangled: String?) -> Bool { demangled == nil }
+
+        /// A bound symbol is named as its address unless it is a class
+        /// or a boxed boolean, which `loadedName(at:)` names as the
+        /// object the slot points at.
+        static func namesAnAddress(boundSymbol: String?, boxed: Bool) -> Bool {
+            guard let boundSymbol else { return false }
+            return !boundSymbol.hasPrefix(classSymbolPrefix) && !boxed
+        }
+
+        /// A boxed Objective-C BOOL: the CoreFoundation object `@YES` or
+        /// `@NO` is, bound by its exact symbol from that library. The
+        /// pointer variable `kCFBooleanTrue` is a different bind, and the
+        /// same name from another library is that library's symbol. The
+        /// caller has shown the program cannot rewrite `slot`.
+        func boxedBoolean(boundAt slot: UInt64) -> String? {
+            guard let offset = machO.fileOffset(of: slot),
+                  let bind = chainedFixups.validatedFunctionReference(at: UInt64(offset), in: machO),
+                  ["Foundation", "CoreFoundation"].contains(bind.libraryName.split(separator: "/").last.map(String.init) ?? "")
+            else { return nil }
+            switch bind.rawSymbol {
+            case "___kCFBooleanTrue": return "@YES"
+            case "___kCFBooleanFalse": return "@NO"
+            default: return nil
+            }
+        }
+
         /// Super2 starts above the current class, so its search reference
         /// must name that exact class, without using presentation names.
+        /// The metaclass an in-image class object's isa (its first word)
+        /// points to. A class method's `super` pair loads it from
+        /// `__objc_superrefs`.
+        func objCMetaclass(of classObject: UInt64) -> UInt64? {
+            pointerTarget(at: classObject)
+        }
+
         func objCSuperReferenceSlots(to ownerAddress: UInt64) -> Set<UInt64> {
             guard let fileRanges else { return [] }
             var slots = Set<UInt64>()
@@ -5333,6 +7127,40 @@ public struct Disassembler: Sendable {
         }
 
         private static let classSymbolPrefix = "_OBJC_CLASS_$_"
+
+        /// The function an async function pointer record at `address`
+        /// names, or nil where the bytes there are no such record. The
+        /// record is two 32-bit words in read-only data
+        /// (swift/include/swift/ABI/Metadata.h, `AsyncFunctionPointer`):
+        /// the function's address relative to the record, and the size of
+        /// the context it needs, which is at least the two-word header and
+        /// a multiple of sixteen. The caller still has to show the target
+        /// is an async function.
+        /// The context size of an async function, from the records the
+        /// image's symbols name (`AsyncRecordSymbols.contextSize`).
+        func asyncContextSize(of function: UInt64) -> Int? {
+            asyncRecordSymbols.contextSize(of: function, in: machO) { address in
+                guard let relative = literalBits(at: address, bytes: 4),
+                      let size = literalBits(at: address &+ 4, bytes: 4),
+                      let target = Disassembler.asyncFunctionPointerTarget(record: address, relative: relative, contextSize: size),
+                      let bytes = Int(exactly: size)
+                else { return nil }
+                return (target, bytes)
+            }
+        }
+
+        /// The global variable whose storage starts at `address`
+        /// (`DataSymbolNames`). The name is the storage's, never its
+        /// contents: a writable global holds whatever was last stored.
+        func dataSymbolName(at address: UInt64) -> String? {
+            dataSymbolNames.name(at: address, in: machO) { self.demangleSymbol($0) }
+        }
+
+        func asyncFunctionPointerTarget(at address: UInt64) -> UInt64? {
+            guard let relative = literalBits(at: address, bytes: 4), let size = literalBits(at: address &+ 4, bytes: 4)
+            else { return nil }
+            return Disassembler.asyncFunctionPointerTarget(record: address, relative: relative, contextSize: size)
+        }
 
         /// The eight bytes at `address` when it lies inside a `__TEXT` literal
         /// section (`__const`, `__literal4/8/16`): read-only data the linker never
@@ -5397,6 +7225,108 @@ public struct Disassembler: Sendable {
         /// built on the first lookup and shared by every copy of the resolver.
         let chainedFixups = ChainedFixupTable()
 
+        /// This image's enum metadata accessors, read from its descriptors
+        /// on the first lookup and shared by every copy of the resolver.
+        let enumAccessors = MetadataSymbolizer.EnumAccessorIndex()
+
+        /// This image's generic metadata accessors' key-argument counts,
+        /// read from its descriptors on the first lookup.
+        let accessorKeyCounts = MetadataSymbolizer.AccessorKeyCountIndex()
+
+        /// The linker's function starts, read on the first block lookup and
+        /// shared by every copy of the resolver.
+        let blockInvokeStarts = BlockInvokeStarts()
+
+        /// The sections by name, for the literal readers: scanning the
+        /// section list on every name lookup cost 1.3% of a whole-image
+        /// render of an image that has no literal sections at all.
+        let sectionsByName = SectionsByName()
+
+        /// BLOCK_IS_GLOBAL (Block_private.h): the literal is static storage.
+        private static let blockIsGlobal: UInt32 = 1 << 28
+        /// `struct Block_layout` up to its descriptor pointer: isa, flags,
+        /// reserved, invoke, descriptor. A descriptor's size is never less.
+        private static let blockHeaderBytes: UInt64 = 32
+        /// Where a two-level image's block classes come from.
+        private static let blockRuntimeLibrary = "/usr/lib/libSystem.B.dylib"
+
+        /// The invoke function of the global block literal at `address`, or
+        /// nil where the image does not prove one there.
+        ///
+        /// `struct Block_layout { void *isa; int flags; int reserved;
+        /// invoke; descriptor; }` (Block_private.h). Proven only when all of
+        /// it is fixed by the image: the isa slot is a strong zero-addend
+        /// bind of `__NSConcreteGlobalBlock` from libSystem; the flags word
+        /// is plain bytes with BLOCK_IS_GLOBAL set; the invoke slot lies in
+        /// memory dyld leaves read-only and is a rebase to an address
+        /// LC_FUNCTION_STARTS lists; and the descriptor slot is a rebase to
+        /// read-only bytes whose size word covers the header. A struct that
+        /// only looks like a block (another isa, or another library's
+        /// symbol of that name), a literal in writable data (the program
+        /// can replace its invoke), a flags word that is itself a fixup, a
+        /// descriptor the program can rewrite, and an invoke that is no
+        /// function start all decline.
+        func globalBlockInvoke(at address: UInt64) -> UInt64? {
+            guard holdsFixedPointer(at: address &+ 16),
+                  let isaOffset = machO.fileOffset(of: address),
+                  let isa = chainedFixups.validatedFunctionReference(at: UInt64(isaOffset), in: machO),
+                  isa.rawSymbol == "__NSConcreteGlobalBlock", isa.libraryName == Self.blockRuntimeLibrary,
+                  let flags = plainBits(at: address &+ 8, as: UInt32.self), flags & Self.blockIsGlobal != 0,
+                  let invoke = pointerTarget(at: address &+ 16),
+                  blockInvokeStarts.contains(invoke, in: machO),
+                  let descriptor = pointerTarget(at: address &+ 24),
+                  let size = literalWord(at: descriptor &+ 8)
+                    ?? (holdsFixedPointer(at: descriptor &+ 8) ? plainBits(at: descriptor &+ 8, as: UInt64.self) : nil),
+                  size >= Self.blockHeaderBytes
+            else { return nil }
+            return invoke
+        }
+
+        /// A stack block whose complete header reached this call through
+        /// exact frame stores. The tracer owns the temporal proof; here the
+        /// linked image proves the runtime class, invoke and descriptor.
+        func stackBlockInvoke(_ header: StackBlockHeader, frameOffset: Int64) -> UInt64? {
+            let flags: UInt64
+            switch header.flagsWord {
+            case .immediate(let word): flags = word
+            case .loaded(let address):
+                guard let word = literalWord(at: address) else { return nil }
+                flags = word
+            default:
+                guard case .immediate(let low) = header.flags,
+                      header.reserved == .immediate(0) else { return nil }
+                flags = low
+            }
+            guard frameOffset > Int64.min, frameOffset <= -32,
+                  case .loaded(let isaSlot) = header.isa,
+                  holdsFixedPointer(at: isaSlot),
+                  let isaOffset = machO.fileOffset(of: isaSlot),
+                  let isa = chainedFixups.validatedFunctionReference(at: UInt64(isaOffset), in: machO),
+                  isa.rawSymbol == "__NSConcreteStackBlock", isa.libraryName == Self.blockRuntimeLibrary,
+                  flags <= UInt32.max, flags & UInt64(Self.blockIsGlobal) == 0,
+                  case .address(let invoke) = header.invoke,
+                  blockInvokeStarts.contains(invoke, in: machO),
+                  case .address(let descriptor) = header.descriptor,
+                  let size = literalWord(at: descriptor &+ 8)
+                    ?? ((holdsFixedPointer(at: descriptor &+ 8)
+                        && fileRanges?.holdsBytes(at: descriptor &+ 8, count: 8) == true)
+                        ? plainBits(at: descriptor &+ 8, as: UInt64.self) : nil),
+                  size >= Self.blockHeaderBytes,
+                  size <= UInt64(-frameOffset)
+            else { return nil }
+            return invoke
+        }
+
+        /// The bytes the file holds at `address`, where no part of them is
+        /// a fixup: a fixup's bytes on disk are its encoding, not a value.
+        /// Whether the program can rewrite them is the caller's question.
+        private func plainBits<Word: FixedWidthInteger>(at address: UInt64, as type: Word.Type) -> Word? {
+            guard let offset = machO.fileOffset(of: address).flatMap({ Int(exactly: $0) }),
+                  !chainedFixups.overlapsPointer(at: UInt64(offset), bytes: MemoryLayout<Word>.size, in: machO)
+            else { return nil }
+            return UnrecordedTypes.read(offset, as: Word.self, in: machO)
+        }
+
         /// `@"literal"` for a `__cfstring` entry.
         ///
         /// Layout is `struct __NSConstantString { void *isa; int32 flags; int32 _;
@@ -5449,9 +7379,89 @@ public struct Disassembler: Sendable {
             }
         }
 
+        /// Clang's immutable `__objc_arrayobj` record: class, count, and an
+        /// `__objc_arraydata` pointer. Name only arrays whose complete table
+        /// consists of independently decoded constant-string objects.
+        func staticObjCArray(at address: UInt64) -> String? {
+            guard !machO.isLoadedFromDyldCache, let fileRanges else { return nil }
+            guard let objects = sectionsByName.section("__objc_arrayobj", in: "__DATA_CONST", of: machO),
+                  let data = sectionsByName.section("__objc_arraydata", in: "__DATA_CONST", of: machO)
+            else { return nil }
+            let objectStart = objects.addr, objectSize = objects.size
+            let dataStart = data.addr, dataSize = data.size
+            guard address >= objectStart, (address - objectStart).isMultiple(of: 24),
+                  address - objectStart <= objectSize,
+                  objectSize - (address - objectStart) >= 24,
+                  fileRanges.holdsBytes(at: address, count: 24),
+                  holdsFixedPointer(at: address), holdsFixedPointer(at: address + 16),
+                  let isaOffset = machO.fileOffset(of: address),
+                  let isa = chainedFixups.validatedFunctionReference(at: UInt64(isaOffset), in: machO),
+                  isa.rawSymbol == "_OBJC_CLASS_$_NSConstantArray",
+                  isa.libraryName == "/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation",
+                  let count = plainBits(at: address + 8, as: UInt64.self), (1...64).contains(count),
+                  let table = pointerTarget(at: address + 16),
+                  table >= dataStart, table - dataStart <= dataSize,
+                  count * 8 <= dataSize - (table - dataStart),
+                  let byteCount = Int(exactly: count * 8),
+                  fileRanges.holdsBytes(at: table, count: byteCount)
+            else { return nil }
+            var elements: [String] = []
+            for index in 0..<count {
+                let slot = table + index * 8
+                guard holdsFixedPointer(at: slot),
+                      let object = pointerTarget(at: slot),
+                      let literal = cfString(at: object)
+                else { return nil }
+                elements.append(literal)
+            }
+            return "@[\(elements.joined(separator: ", "))]"
+        }
+
         /// A CFString's text, escaped, cut after 48 characters as C strings are.
         private static func literalText(_ text: String) -> String {
             text.count > 48 ? escapedLiteralText(String(text.prefix(48))) + "…" : escapedLiteralText(text)
+        }
+
+        /// Clang's immutable `__objc_dictobj` record has a class bind,
+        /// version word, count, and separate key and value pointer tables.
+        /// Only independently decoded constant strings become source text.
+        func staticObjCDictionary(at address: UInt64) -> String? {
+            guard !machO.isLoadedFromDyldCache, let fileRanges else { return nil }
+            guard let objects = sectionsByName.section("__objc_dictobj", in: "__DATA_CONST", of: machO)
+            else { return nil }
+            let start = objects.addr, size = objects.size
+            guard address >= start, (address - start).isMultiple(of: 40),
+                  address - start <= size, size - (address - start) >= 40,
+                  fileRanges.holdsBytes(at: address, count: 40),
+                  holdsFixedPointer(at: address),
+                  let isaOffset = machO.fileOffset(of: address),
+                  let isa = chainedFixups.validatedFunctionReference(at: UInt64(isaOffset), in: machO),
+                  isa.rawSymbol == "_OBJC_CLASS_$_NSConstantDictionary",
+                  isa.libraryName == "/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation",
+                  plainBits(at: address + 8, as: UInt64.self) == 1,
+                  let count = plainBits(at: address + 16, as: UInt64.self), (1...64).contains(count),
+                  let keys = pointerTarget(at: address + 24),
+                  let values = pointerTarget(at: address + 32),
+                  let data = sectionsByName.section("__objc_arraydata", in: "__DATA_CONST", of: machO)
+            else { return nil }
+            let dataStart = data.addr, dataSize = data.size
+            let bytes = Int(count * 8)
+            guard keys >= dataStart, values >= dataStart,
+                  keys - dataStart <= dataSize, values - dataStart <= dataSize,
+                  count * 8 <= dataSize - (keys - dataStart),
+                  count * 8 <= dataSize - (values - dataStart),
+                  fileRanges.holdsBytes(at: keys, count: bytes),
+                  fileRanges.holdsBytes(at: values, count: bytes),
+                  holdsFixedPointer(at: keys), holdsFixedPointer(at: values)
+            else { return nil }
+            var pairs: [String] = []
+            for index in 0..<count {
+                guard let key = pointerTarget(at: keys + index * 8).flatMap(cfString(at:)),
+                      let value = pointerTarget(at: values + index * 8).flatMap(cfString(at:))
+                else { return nil }
+                pairs.append("\(key): \(value)")
+            }
+            return "@{\(pairs.joined(separator: ", "))}"
         }
 
         /// A printable C string, crossing subcaches when needed.
@@ -5465,7 +7475,10 @@ public struct Disassembler: Sendable {
             // A direct reference to a uniqued selector string — how a shared-cache
             // image names the selector it's about to send.
             if let selector = selectors.byStringAddress[target] { return "@selector(\(selector))" }
+            if let literal = staticObjCDictionary(at: target) { return literal }
             if let literal = cfString(at: target) { return literal }
+            if let literal = staticObjCDouble(at: target) { return literal }
+            if let literal = staticObjCArray(at: target) { return literal }
             if stringRanges.contains(where: { $0.contains(target) }),
                let string = Self.cString(at: target, in: machO, ranges: fileRanges) {
                 return "\"\(string)\""
@@ -5475,6 +7488,26 @@ public struct Disassembler: Sendable {
                 return demangled
             }
             return nil
+        }
+
+        /// Clang's boxed Double is an immutable 16-byte record: a bind to
+        /// Foundation's NSConstantDoubleNumber followed by plain IEEE-754
+        /// bits. Name only a complete record with a finite payload.
+        func staticObjCDouble(at address: UInt64) -> String? {
+            let width: UInt64 = 16
+            guard let section = sectionsByName.sections(named: "__objc_doubleobj", in: machO).first(where: {
+                      $0.addr <= address && $0.size >= width && address - $0.addr <= $0.size - width
+                  }),
+                  section.segment == "__DATA_CONST",
+                  let offset = machO.fileOffset(of: address),
+                  let isa = chainedFixups.validatedFunctionReference(at: UInt64(offset), in: machO),
+                  isa.rawSymbol == "_OBJC_CLASS_$_NSConstantDoubleNumber",
+                  isa.libraryName == "/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation",
+                  let bits = plainBits(at: address &+ 8, as: UInt64.self)
+            else { return nil }
+            let value = Double(bitPattern: bits)
+            guard value.isFinite else { return nil }
+            return "@(\(value))"
         }
 
         /// The quoted text of a Swift literal of 16 bytes or more, given the
@@ -5509,7 +7542,10 @@ public struct Disassembler: Sendable {
                   let bytes: [UInt8] = try? machO.readElements(offset: machO.resolveOffset(at: target), numberOfElements: length + 1),
                   bytes.count == length + 1, bytes.last == 0,
                   isASCII.map({ Self.bytes(bytes.dropLast(), agreeWithASCIIFlag: $0) }) ?? true,
-                  let raw = String(bytes: bytes.dropLast(), encoding: .utf8)
+                  // The standard library's decoder, not Foundation's: that
+                  // one drops a leading byte order mark, and the four bytes
+                  // of "\u{FEFF}x" rendered `"x"`.
+                  let raw = String(validating: bytes.dropLast(), as: UTF8.self)
             else { return nil }
             // Count UTF-8 bytes, not characters; retain combining sequences and
             // pooled suffix addresses. A Swift literal can contain NUL, so a
@@ -5532,6 +7568,11 @@ public struct Disassembler: Sendable {
         /// reads as a newline, and `a"b` rendered `"a"b"`, which does not
         /// parse. For printable ASCII, the only text a C string renders, the
         /// escapes are C's as well.
+        ///
+        /// A scalar a reader cannot see is escaped too: `"a\u{200b}b"`
+        /// printed raw reads `"ab"`, `"\u{feff}x"` reads `"x"`, and a
+        /// right-to-left override (U+202E) reorders the rest of the line,
+        /// the code after the literal included.
         static func escapedLiteralText(_ raw: String) -> String {
             var text = ""
             for scalar in raw.unicodeScalars {
@@ -5542,12 +7583,50 @@ public struct Disassembler: Sendable {
                 case 13: text += "\\r"
                 case 34: text += "\\\""
                 case 92: text += "\\\\"
-                case 1...31, 127, 0x2028, 0x2029: text += "\\u{\(String(scalar.value, radix: 16))}"
-                default: text.unicodeScalars.append(scalar)
+                case 1...31: text += "\\u{\(String(scalar.value, radix: 16))}"
+                case 32...126: text.unicodeScalars.append(scalar)
+                default:
+                    if unseenScalarRanges.contains(where: { $0.contains(scalar.value) }) {
+                        text += "\\u{\(String(scalar.value, radix: 16))}"
+                    } else {
+                        text.unicodeScalars.append(scalar)
+                    }
                 }
             }
             return text
         }
+
+        /// The scalars past ASCII that draw nothing, draw a space that is
+        /// not U+0020, break the line, or set the direction of the text
+        /// around them. Written out, not asked of the host's Unicode
+        /// tables, so every host escapes the same ones. A variation
+        /// selector and a combining mark change the character they follow
+        /// and are left as they are.
+        static let unseenScalarRanges: [ClosedRange<UInt32>] = [
+            0x7F...0x9F,        // DEL and the C1 controls (U+0085 is a line break)
+            0xA0...0xA0,        // no-break space
+            0xAD...0xAD,        // soft hyphen
+            0x34F...0x34F,      // combining grapheme joiner
+            0x61C...0x61C,      // Arabic letter mark
+            0x115F...0x1160,    // Hangul fillers
+            0x1680...0x1680,    // Ogham space mark
+            0x17B4...0x17B5,    // Khmer inherent vowels
+            0x180E...0x180E,    // Mongolian vowel separator
+            0x2000...0x200F,    // spaces, zero-width space and joiners, direction marks
+            0x2028...0x202F,    // line and paragraph separators, embeddings and overrides, narrow no-break space
+            0x205F...0x206F,    // math space, word joiner, invisible operators, isolates
+            0x2800...0x2800,    // blank braille pattern
+            0x3000...0x3000,    // ideographic space
+            0x3164...0x3164,    // Hangul filler
+            0xFEFF...0xFEFF,    // byte order mark
+            0xFFA0...0xFFA0,    // halfwidth Hangul filler
+            0xFFF9...0xFFFB,    // interlinear annotation controls
+            0x13430...0x1343F,  // Egyptian hieroglyph format controls
+            0x1BCA0...0x1BCA3,  // shorthand format controls
+            0x1D173...0x1D17A,  // musical format controls
+            0xE0001...0xE0001,  // language tag
+            0xE0020...0xE007F,  // tag characters
+        ]
 
         /// `→ name` form for inline operand annotation.
         func reference(at target: UInt64) -> String? { name(at: target).map { "→ \($0)" } }
@@ -5676,6 +7755,27 @@ public struct Disassembler: Sendable {
             importedStubFunctions[target]
         }
 
+        /// Whether the loader binds `slot` to an enum's type metadata: the
+        /// bound symbol's mangling carries the nominal kind (`$s…ON`, or a
+        /// bound generic enum's `$sSiSgN`). A slot the program can rewrite
+        /// never gets here: the witness is named for a loaded metadata only
+        /// through `loadedName(at:)`, which refuses such a slot
+        /// (`anEnumBoundIntoAWritableSlotIsNoEvidenceIfPresent`).
+        func bindsEnumMetadata(at slot: UInt64) -> Bool {
+            guard let symbol = boundSymbol(at: slot) else { return false }
+            return Disassembler.namesEnumMetadata(symbol, accessor: false)
+        }
+
+        /// Whether the function at `target` is an enum's metadata accessor:
+        /// an import whose stub's symbol says so (`$s…OMa`), or the accessor
+        /// one of this image's enum descriptors points at.
+        func returnsEnumMetadata(accessorAt target: UInt64) -> Bool {
+            if let imported = importedFunction(at: target) {
+                return Disassembler.namesEnumMetadata(imported.rawSymbol, accessor: true)
+            }
+            return enumAccessors.contains(target, in: machO)
+        }
+
         func importedFunction(for value: AbstractValue) -> ImportedFunctionReference? {
             switch value {
             case .address(let target), .immediate(let target):
@@ -5771,6 +7871,50 @@ public struct Disassembler: Sendable {
         }
     }
 
+    /// The addresses LC_FUNCTION_STARTS lists, for the question "is this
+    /// block's invoke pointer a function": the linker's own record, not the
+    /// segmentation's boundaries, which symbols and guesses add to.
+    /// The image's sections by name, in load-command order, each with its
+    /// segment, read once and shared by every copy of the resolver. An
+    /// image linked with `-no_data_const` can have two of one name, one in
+    /// `__DATA_CONST` and one in `__DATA`.
+    final class SectionsByName: @unchecked Sendable {
+        struct Section: Sendable { let segment: String; let addr: UInt64; let size: UInt64 }
+        private let lock = NSLock()
+        private var cached: [String: [Section]]?
+
+        func sections(named name: String, in machO: MachOFile) -> [Section] {
+            lock.lock()
+            defer { lock.unlock() }
+            if let cached { return cached[name] ?? [] }
+            var built: [String: [Section]] = [:]
+            for section in machO.sections64 {
+                built[section.sectionName, default: []].append(
+                    Section(segment: section.segmentName, addr: section.layout.addr, size: section.layout.size))
+            }
+            cached = built
+            return built[name] ?? []
+        }
+
+        /// The first section of `name` in `segment`.
+        func section(_ name: String, in segment: String, of machO: MachOFile) -> Section? {
+            sections(named: name, in: machO).first { $0.segment == segment }
+        }
+    }
+
+    final class BlockInvokeStarts: @unchecked Sendable {
+        private let lock = NSLock()
+        private var starts: Set<UInt64>?
+
+        func contains(_ address: UInt64, in machO: MachOFile) -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            let built = starts ?? Set(Disassembler.linkerFunctionStarts(of: machO))
+            starts = built
+            return built.contains(address)
+        }
+    }
+
     /// The chained fixups of one standalone image, by file offset: the import
     /// each bind names and the runtime offset each rebase targets.
     ///
@@ -5795,6 +7939,9 @@ public struct Disassembler: Sendable {
         /// Each strong two-level import's raw symbol and library, by fixup
         /// file offset, for a consumer that checks an import's origin.
         private var importedFunctions: [UInt64: ImportedFunctionReference] = [:]
+        /// How each signed bind is signed, by slot file offset.
+        private var bindSignatures: [UInt64: RuntimeFunctionReference.PointerSignature] = [:]
+        private var recordsSignatures = false
         private var rebases: [UInt64: UInt64] = [:]
         private var unresolved: Set<UInt64> = []
         private var built = false
@@ -5816,6 +7963,19 @@ public struct Disassembler: Sendable {
         /// Strong, zero-addend two-level function identity, including the
         /// initial helper path of a legacy lazy import. No name classification
         /// here: each consumer validates the ABI it intends to use.
+        /// Whether the island's branch authenticates as the bind at its
+        /// slot is signed. Only a chained-fixup image records a signature;
+        /// with opcode binds there is nothing to hold the island to.
+        func islandAuthenticates(_ instructions: [Instruction], slot: UInt64, fileOffset: UInt64,
+                                 in machO: MachOFile) -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            build(machO)
+            guard recordsSignatures else { return true }
+            return RuntimeFunctionReference.islandAuthenticates(
+                instructions, slot: slot, signedAs: bindSignatures[fileOffset])
+        }
+
         func validatedFunctionReference(at fileOffset: UInt64, in machO: MachOFile) -> RuntimeFunctionReference? {
             lock.lock()
             defer { lock.unlock() }
@@ -5909,6 +8069,7 @@ public struct Disassembler: Sendable {
                 return
             }
             guard let startsInImage = fixups.startsInImage else { return }
+            recordsSignatures = true
             let imports = fixups.imports
             var seen: Set<UInt64> = []
             for segment in fixups.startsInSegments(of: startsInImage) {
@@ -5926,6 +8087,13 @@ public struct Disassembler: Sendable {
                               imports.indices.contains(ordinal),
                               let name = fixups.symbolName(for: imports[ordinal].info.nameOffset) {
                         binds[offset] = name
+                        if let signed = pointer.fixupInfo.bind as? DyldChainedPtrArm64eAuthBind {
+                            bindSignatures[offset] = .init(key: UInt8(signed.layout.key),
+                                addressDiversified: signed.layout.addrDiv != 0, diversity: UInt16(signed.layout.diversity))
+                        } else if let signed = pointer.fixupInfo.bind as? DyldChainedPtrArm64eAuthBind24 {
+                            bindSignatures[offset] = .init(key: UInt8(signed.layout.key),
+                                addressDiversified: signed.layout.addrDiv != 0, diversity: UInt16(signed.layout.diversity))
+                        }
                         let entry = imports[ordinal].info
                         let entryAddendIsZero = Self.addendIsZero(imports[ordinal])
                         if DisassembledFunction.isARCReferenceHelper(Self.arcName(name)),
@@ -6067,8 +8235,9 @@ public struct Disassembler: Sendable {
     /// member takes `self` in x20. Static members, allocating initializers,
     /// thunks and free functions do not parse to an instance member.
     static func isClassInstanceMember(_ callee: String, classTypeIndex: ClassTypeIndex) -> Bool {
+        // A class's initializing entry takes the object it initializes.
         guard DisassembledFunction.signatureKnown(displayName: callee, objcSignature: nil),
-              let qualified = qualifiedSelfTypeFromDemangledName(callee)
+              let qualified = qualifiedSelfTypeFromDemangledName(callee) ?? qualifiedInitializedType(callee)
         else { return false }
         return classTypeIndex.isClass(qualified)
     }
@@ -6124,6 +8293,9 @@ public struct Disassembler: Sendable {
             guard binding.isInstance else { return nil }
             return binding.selfTypeName
         }
+        if let initialized = classInitializerSelfType(of: function, classTypeIndex: classTypeIndex) {
+            return initialized
+        }
         guard let fromSymbol = selfTypeFromDemangledName(function.analysisName) else { return nil }
         if resolves(fromSymbol) { return fromSymbol }
         // A class instance member takes self in x20 whether or not the class
@@ -6146,6 +8318,28 @@ public struct Disassembler: Sendable {
             return fromSymbol
         }
         return nil
+    }
+
+    /// The class whose new object an initializing entry point receives in
+    /// x20, by simple name. `C.__allocating_init` allocates and calls
+    /// `C.init` with the object as `self` (SILGenConstructor), and `C.init`
+    /// stores through it and returns it: unseeded, its stores read
+    /// `mem64[x20 + 0x10] = arg0` and its result `?`.
+    ///
+    /// The demangled name is the function's own symbol, so `init` against
+    /// `__allocating_init` is the mangling's entry kind, not a guess. The
+    /// type must be a class by metadata and the result that same type:
+    /// a struct's or enum's initializer has no object, a failable one
+    /// returns an optional, and a throwing or async one has another exit.
+    static func classInitializerSelfType(of function: DisassembledFunction, classTypeIndex: ClassTypeIndex) -> String? {
+        guard isSwiftMangled(function.symbol), let name = function.analysisName,
+              DisassembledFunction.signatureKnown(displayName: name, objcSignature: nil),
+              let split = DisassembledFunction.splitSignature(name), !split.isAsync, !split.isThrowing
+        else { return nil }
+        guard let qualified = qualifiedInitializedType(name), split.result == qualified,
+              classTypeIndex.isClass(qualified)
+        else { return nil }
+        return qualified.split(separator: ".").last.map(String.init)
     }
 
     /// The no-payload enum an instance member or witness holds by address in
@@ -6251,17 +8445,44 @@ public struct Disassembler: Sendable {
     /// among them, or nil when the name does not denote an instance member.
     private static func selfTypeComponents(_ name: String?) -> (parts: [String], typeIndex: Int)? {
         guard let name else { return nil }
+        // The mangled name says which entity this is and whose member, so
+        // nothing in its printed signature can be mistaken for the type:
+        // `M.Account.withdraw(Swift.Int) throws -> Swift.Int` kept its
+        // `throws` past `stripSignature`, and `M.Account.scaled<A where A:
+        // Swift.BinaryInteger>(A)` split its clause at the dot, so neither
+        // named a type and self went unseeded.
+        if let signature = SwiftEntitySignature.of(printed: name) {
+            // A module-level function or accessor: the module, as the
+            // printed parse gives it, which no field map is keyed by. Kept so
+            // an answer never depends on whether the name has a tree.
+            if signature.contextIsModule, let module = signature.contextModule, !signature.isStatic,
+               signature.wrappers.isEmpty,
+               [.function, .getter, .setter, .modify, .read].contains(signature.kind) {
+                return ([module], 0)
+            }
+            guard signature.isInstanceMember, let parts = signature.contextComponents, !parts.isEmpty
+            else { return nil }
+            return (parts, parts.count - 1)
+        }
         // Cut the return clause and property type first, so `foo(a: Dog.Kind)`
         // and `... : Swift.String` are not mined for type names.
         var head = name
         if let arrow = DisassembledFunction.topLevelRange(of: " -> ", in: head) {
             head = String(head[..<arrow.lowerBound])
         }
-        if let colon = head.range(of: " : ") { head = String(head[..<colon.lowerBound]) }
+        let property = head.range(of: " : ")
+        if let property { head = String(head[..<property.lowerBound]) }
         head = stripSignature(head)
         guard !nonInstanceMarkers.contains(where: head.contains) else { return nil }
 
         let parts = head.split(separator: ".").map(String.init)
+        // `Type.init(…) -> Type` is an initializer, where `Type.property.init
+        // : T` is a property's init accessor. Read as the accessor, a nested
+        // type's initializer was a member of the type around it:
+        // `Outer.Inner.init` stored `self.first`, a field of Outer. An
+        // initializer is no instance member by its name: what it holds in
+        // x20 depends on its kind (`classInitializerSelfType`).
+        if parts.last == "init", property == nil { return nil }
         // `deinit` is a member of the type, not an accessor of a property:
         // `Mod.Node.deinit` is Node's, and read as an accessor it named the
         // module.
@@ -6285,11 +8506,35 @@ public struct Disassembler: Sendable {
         // A qualified self type needs its own descriptor's map: falling back to
         // the simple name could borrow another type's fields. (Recovered from
         // the pre-merge stash 983aa25.)
-        if let qualified = qualifiedSelfTypeFromDemangledName(function.analysisName) {
+        if let qualified = qualifiedSelfTypeFromDemangledName(function.analysisName)
+            ?? qualifiedInitializedType(function.analysisName) {
             guard qualified.split(separator: ".").last.map(String.init) == simpleName else { return nil }
             return fieldMaps[qualified]
         }
         return fieldMaps[simpleName]
+    }
+
+    /// `Module.Type` of `Module.Type.__allocating_init(…) -> Module.Type`:
+    /// the class a plain allocating initializer allocates. Nil for a
+    /// failable, throwing or async one, whose result is not the class.
+    static func qualifiedAllocatedType(_ name: String) -> String? {
+        guard let split = DisassembledFunction.splitSignature(name), !split.isAsync, !split.isThrowing else { return nil }
+        let member = stripSignature(split.head)
+        let allocator = ".__allocating_init"
+        guard member.hasSuffix(allocator) else { return nil }
+        let qualified = String(member.dropLast(allocator.count))
+        return split.result == qualified ? qualified : nil
+    }
+
+    /// `Module.Outer.Type` of `Module.Outer.Type.init(…) -> …`: the type an
+    /// initializer's name says it initializes. A thunk's or a
+    /// specialization's name gives its whole prefix, which is no type.
+    static func qualifiedInitializedType(_ name: String?) -> String? {
+        guard let name, let split = DisassembledFunction.splitSignature(name) else { return nil }
+        let member = stripSignature(split.head)
+        let initializer = ".init"
+        guard member.hasSuffix(initializer) else { return nil }
+        return String(member.dropLast(initializer.count))
     }
 
     /// Whether a symbol is Swift-mangled, and so uses the Swift calling
@@ -6383,12 +8628,25 @@ public struct Disassembler: Sendable {
     }
 
     /// A direct Objective-C method: its symbol names a method (`-[C sel]` or
-    /// `-[C(Category) sel]`) of a class this image defines, and its IMP is in
-    /// no method list. Every other method of such a class is listed, in its
-    /// class's or a category's list; a direct one is called by its symbol and
-    /// takes no `_cmd`. A category IMP added at runtime without metadata is
-    /// on a class another image defines, so it is not taken for one.
+    /// `-[C(Category) sel]`) of a class this image defines, its IMP is in
+    /// no method list, and some instruction branches straight to it. Every
+    /// other method of such a class is listed, in its class's or a
+    /// category's list; a direct one is called by its symbol and takes no
+    /// `_cmd`. A category IMP added at runtime without metadata is on a
+    /// class another image defines, so it is not taken for one.
+    ///
+    /// The missing list entry is not enough alone. An ordinary IMP named
+    /// like a method and installed with `class_addMethod` has none either,
+    /// and takes `_cmd`: read as direct, its arguments were one register
+    /// early. Nothing branches to that one; its address is only data.
     static func isDirectObjCMethod(_ symbol: String, at address: UInt64, in objcIndex: ObjCMetadataIndex) -> Bool {
+        isUnlistedObjCMethod(symbol, at: address, in: objcIndex) && objcIndex.isBranchedToDirectly(address)
+    }
+
+    /// A method by its symbol, of a class this image defines, whose IMP is
+    /// in no method list: a direct method, or an ordinary IMP installed
+    /// at runtime. Which one takes more evidence.
+    static func isUnlistedObjCMethod(_ symbol: String, at address: UInt64, in objcIndex: ObjCMetadataIndex) -> Bool {
         guard objcIndex.binding(for: address) == nil,
               let className = objcClassName(fromSymbol: symbol) else { return false }
         return objcIndex.classObjectNames.values.contains(className)
@@ -6404,6 +8662,32 @@ public struct Disassembler: Sendable {
             : .objectiveC(argumentCount: argumentCount)
     }
 
+    /// Whether `type`, an accessor's qualified type, is the class a Swift
+    /// member `member` (its display name) belongs to, whose self type is
+    /// spelled `selfTypeName`, perhaps bare.
+    static func isOwnClass(_ type: String, selfTypeName: String, member: String) -> Bool {
+        (type == selfTypeName || type.hasSuffix("." + selfTypeName)) && member.hasPrefix(type + ".")
+    }
+
+    /// The qualified Swift name of a Swift class's Objective-C runtime name
+    /// for a top-level class: `_TtC10ObjCBridge7Bridged` is
+    /// `ObjCBridge.Bridged`. Anything else (a nested class, the Swift
+    /// module's `_TtCs`, a generic or private name) is nil.
+    static func swiftClassName(runtimeName: String) -> String? {
+        guard runtimeName.hasPrefix("_TtC") else { return nil }
+        var rest = Substring(runtimeName.dropFirst(4))
+        var parts: [String] = []
+        while !rest.isEmpty {
+            let digits = rest.prefix { $0.isASCII && $0.isNumber }
+            guard !digits.isEmpty, digits.first != "0", let count = Int(digits), count <= rest.count - digits.count
+            else { return nil }
+            rest = rest.dropFirst(digits.count)
+            parts.append(String(rest.prefix(count)))
+            rest = rest.dropFirst(count)
+        }
+        return parts.count == 2 ? parts.joined(separator: ".") : nil
+    }
+
     /// A duplicated runtime class name does not establish object identity.
     static func uniqueObjCClassObject(named name: String, in objects: [UInt64: String]) -> UInt64? {
         var match: UInt64?
@@ -6412,6 +8696,28 @@ public struct Disassembler: Sendable {
             match = address
         }
         return match
+    }
+
+    static func superclassForObjCSuperHeader(
+        searchClass: AbstractValue, searchSlots: Set<UInt64>, superclass: String
+    ) -> String? {
+        guard case .loaded(let slot) = searchClass, searchSlots.contains(slot) else { return nil }
+        return superclass
+    }
+
+    /// A bound strong store whose destination is exactly one field of the
+    /// result of a super initializer. The helper writes that field through
+    /// x0; its name alone is no contract for an in-image same-name function.
+    static func boundStrongFieldOfSuperResult(
+        _ instruction: Instruction, site: CallSite
+    ) -> (producer: UInt64, offset: Int)? {
+        guard instruction.facts.namedABIContract,
+              DisassembledFunction.calleeName(of: instruction) == "objc_storeStrong",
+              !site.arguments.isEmpty,
+              case .binary(.add, .callResult(let producer), .immediate(let bits)) = site.arguments[0],
+              let offset = Int(exactly: bits)
+        else { return nil }
+        return (producer, offset)
     }
 
     /// The conventional family ignores leading underscores and uses an ASCII
@@ -6456,8 +8762,15 @@ public struct Disassembler: Sendable {
                     return true
                 }
                 guard let read = analysis.objcFrameReadEffects[instruction.address] else { return false }
-                return analysis.objcOriginalSelfMayBeAnywhereInFrame
-                    || originalFrame.contains(where: read.mayInvalidate)
+                if analysis.objcOriginalSelfMayBeAnywhereInFrame { return true }
+                // The slot once held the receiver, but this load delivered
+                // a call's result: that result was stored over it on every
+                // path here (-O0 keeps `self` in one local). Such a load
+                // reads no old receiver byte, whichever call it was; whether
+                // this send's result is what is returned and rebound is
+                // checked below.
+                if analysis.objcFrameLoadsOfCallResult.contains(instruction.address) { return false }
+                return originalFrame.contains(where: read.mayInvalidate)
             }) else { return false }
             sawRebinding = sawRebinding || (start..<block.range.upperBound).contains {
                 analysis.objcSelfRebindings[instructions[$0].address] == site
@@ -6515,8 +8828,45 @@ public struct Disassembler: Sendable {
         return isBooleanConstant(lhs) || isBooleanConstant(rhs)
     }
 
+    /// What a comparison with zero tests: the other operand of `X == 0` or
+    /// `X != 0`. Nil for any other condition, and for an unknown or
+    /// constant operand.
+    static func zeroTestOperand(_ value: AbstractValue) -> AbstractValue? {
+        guard case .binary(let op, let lhs, let rhs) = value, op == .equal || op == .notEqual else { return nil }
+        let operand: AbstractValue? = rhs == .immediate(0) ? lhs : lhs == .immediate(0) ? rhs : nil
+        // A constant says the branch is decided, not what was tested.
+        if case .immediate? = operand { return nil }
+        return operand == .unknown ? nil : operand
+    }
+
     /// The value register a Swift function returns in.
     enum SwiftReturnRegister { case integer, floating }
+
+    /// The result of a class's destroying destructor: the object, in x0.
+    /// Its name prints no signature to read that from. Nil for any other
+    /// entry, and for a name that is not a Swift symbol's.
+    ///
+    /// A noncopyable struct's or enum's `deinit` prints the same bare
+    /// `T.deinit` and returns nothing. The symbols differ: a class's
+    /// destroying destructor is mangled `…Cfd`, a value type's deinit
+    /// `…VfD` or `…OfD` (docs/ABI/Mangling.rst, the `fd` and `fD`
+    /// entities). Read as a class's, `deinit { _ = bump() }` of a struct
+    /// rendered `return bump()`.
+    static func destroyingDeinitResult(symbol: String, displayName: String) -> SwiftReturnRegister? {
+        isSwiftMangled(symbol) && isClassDestroyingDeinit(symbol: symbol)
+            && DisassembledFunction.isDestroyingDeinit(displayName) ? .integer : nil
+    }
+
+    /// Whether a call named `T.deinit` reaches a class's destroying
+    /// destructor: an import by its symbol, a callee of this image by its
+    /// owner being a class here.
+    static func reachesClassDeinit(callee: String, importedSymbol: String?, classTypeIndex: ClassTypeIndex) -> Bool {
+        if let importedSymbol { return isClassDestroyingDeinit(symbol: importedSymbol) }
+        return classTypeIndex.isClass(String(callee.dropLast(".deinit".count)))
+    }
+
+    /// Whether a mangled symbol is a class's destroying destructor.
+    static func isClassDestroyingDeinit(symbol: String) -> Bool { symbol.hasSuffix("Cfd") }
 
     /// The demangled result type of a Swift function or property getter, or nil
     /// when it is `Void`, has no demangled signature, or the signature shape
@@ -6536,19 +8886,49 @@ public struct Disassembler: Sendable {
 
     /// `swiftReturnTypeName(of:)` on a bare demangled name (an awaited callee's).
     static func swiftReturnTypeName(forDemangledName fullName: String) -> String? {
+        // The mangled name says which entity's result this is: a closure's
+        // own (not its enclosing function's last arrow, which a
+        // specialization's prefix hid from the text's closure test), a
+        // subscript getter's element, none for a setter or a coroutine.
+        if let signature = SwiftEntitySignature.of(printed: fullName) {
+            return swiftReturnTypeName(of: signature)
+        }
         // A protocol witness prints its conformance after the signature
         // (`… : Swift.Int in conformance M.T : Swift.Hashable in M`), and its
         // ` : ` would otherwise be taken for the getter's type separator. The
         // witness returns the requirement's declared type.
         let name = fullName.range(of: " in conformance ").map { String(fullName[..<$0.lowerBound]) } ?? fullName
         let returnType: String
-        if let arrow = name.range(of: " -> ", options: .backwards) {
+        let forwarded = name.hasPrefix("partial apply forwarder for ")
+            ? String(name.dropFirst("partial apply forwarder for ".count)) : name
+        if DisassembledFunction.isLocalFunctionName(forwarded) {
+            // A closure's or a local function's own result comes before its
+            // ` in <context>`; the last arrow is the enclosing function's.
+            // `closure #1 (Swift.Int) -> Swift.Bool in M.count(…) -> Swift.Int`
+            // returns a Bool, and so does its partial-apply forwarder. A
+            // function-typed result is two words.
+            guard let declared = DisassembledFunction.splitSignature(forwarded)?.result,
+                  !declared.contains(" -> ")
+            else { return nil }
+            returnType = declared
+        } else if let arrow = name.range(of: " -> ", options: .backwards) {
             returnType = String(name[arrow.upperBound...]).trimmingCharacters(in: .whitespaces)
             // The last arrow is the result's only when the result is not itself
             // a function type: `f() -> (Swift.Int) -> Swift.Int` returns a
             // two-word closure, not the Int its last arrow names. A getter of
             // a function-typed property spells the same arrow after its ` : `.
-            if let getter = name.range(of: ".getter : "), getter.upperBound <= arrow.lowerBound { return nil }
+            // A subscript's getter is the exception: its type is its
+            // signature, and the check below compares its result.
+            if let getter = name.range(of: ".getter : "), getter.upperBound <= arrow.lowerBound,
+               !(DisassembledFunction.isStorageEntityName(name) && DisassembledFunction.isSubscriptAccessorName(name)) {
+                return nil
+            }
+            // A storage accessor with no signature of its own: a subscript's
+            // modify or read coroutine prints the element after its arrow, and
+            // returns a continuation and a yielded address.
+            if DisassembledFunction.isStorageEntityName(name), DisassembledFunction.splitSignature(name) == nil {
+                return nil
+            }
             if let declared = DisassembledFunction.splitSignature(name)?.result, declared != returnType {
                 return nil
             }
@@ -6562,6 +8942,24 @@ public struct Disassembler: Sendable {
               !returnType.contains(" with "), !returnType.contains(" for ")
         else { return nil }
         return returnType
+    }
+
+    /// `swiftReturnTypeName(forDemangledName:)` from the mangled tree: the
+    /// declared result of a function, an initializer, a closure (a
+    /// forwarder's is its closure's), a getter or a subscript getter, or of
+    /// the requirement a witness implements. Nil for Void, a function type
+    /// (two words), a setter, a coroutine, an entity with no function type
+    /// and a suffixed piece. A specialization's `Return = Owned To
+    /// Guaranteed` changes the result's ownership, not its type.
+    static func swiftReturnTypeName(of signature: SwiftEntitySignature) -> String? {
+        // The tree records no result for anything else: a setter's is `()`,
+        // a coroutine, a deallocator and an `init` accessor have none.
+        guard signature.wrappers.isDisjoint(with: [.suffix, .asyncFunctionPointer, .otherAttribute])
+        else { return nil }
+        guard let result = signature.result, !signature.resultIsFunctionType, !result.isEmpty, result != "()",
+              !result.contains(" with "), !result.contains(" for ")
+        else { return nil }
+        return result
     }
 
     /// Which single register a Swift function delivers its result in, inferred
@@ -6590,8 +8988,49 @@ public struct Disassembler: Sendable {
             || name.contains("resume partial function for ") {
             return nil
         }
+        // A value of a type parameter bound to AnyObject is one reference,
+        // returned in x0 like any class instance, where an unconstrained
+        // one is returned by address (`identity<T: AnyObject>(_ x: T) -> T`
+        // is `ptr (ptr, ptr %T)`).
+        if let name = function.analysisName,
+           Self.classBoundGenericParameters(of: name, classTypeIndex: classTypeIndex).contains(returnType) {
+            return .integer
+        }
         return swiftReturnRegister(forReturnType: returnType, enumCaseIndex: enumCaseIndex,
                                    classTypeIndex: classTypeIndex)
+    }
+
+    /// The type parameters a function's own generic clause binds to
+    /// `AnyObject`, by the names its signature prints (`<A, B where A:
+    /// AnyObject>` gives A), or to a superclass: a requirement whose
+    /// right side `classTypeIndex` proves a class by its qualified name
+    /// (`<A where A: M.Base>`). A requirement spells a superclass and a
+    /// protocol alike, so a name the index does not prove a class, a
+    /// protocol that happens to be class-only, and a member type are not
+    /// read as one. Empty for a specialization, whose own clause comes
+    /// first and names no parameter.
+    static func classBoundGenericParameters(
+        of name: String, classTypeIndex: ClassTypeIndex = ClassTypeIndex()
+    ) -> Set<String> {
+        guard let signature = DisassembledFunction.splitSignature(name),
+              let range = DisassembledFunction.outermostArgumentListRange(of: signature.head)
+        else { return [] }
+        let declaration = signature.head[..<range.lowerBound].dropLast()
+        guard let open = declaration.firstIndex(of: "<"), declaration.hasSuffix(">") else { return [] }
+        let clause = declaration[declaration.index(after: open) ..< declaration.index(before: declaration.endIndex)]
+        guard let requirements = clause.range(of: " where ") else { return [] }
+        let parameters = genericParameterNames(in: signature.head)
+        var bound: Set<String> = []
+        for requirement in clause[requirements.upperBound...].components(separatedBy: ", ") {
+            let sides = requirement.components(separatedBy: ": ")
+            guard sides.count == 2, parameters.contains(sides[0]) else { continue }
+            // Only a qualified name: a bare one may be another module's
+            // type that shares a local class's simple name.
+            if sides[1] == "AnyObject" || (sides[1].contains(".") && classTypeIndex.isClass(sides[1])) {
+                bound.insert(sides[0])
+            }
+        }
+        return bound
     }
 
     /// `swiftReturnRegister(of:)` for an awaited callee known only by name.
@@ -6627,9 +9066,17 @@ public struct Disassembler: Sendable {
               let first = function.instructions.first, let last = function.instructions.last,
               let name = function.layoutName.map({ witnessRequirement($0) ?? $0 }),
               let caller = DisassembledFunction.splitSignature(name), !caller.isAsync, !caller.isThrowing,
-              ordinaryHead(caller.head),
-              let callerRegister = swiftReturnRegister(of: function, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex, cfg: cfg)
+              ordinaryHead(caller.head) || tailForwardingSignature(name) != nil
         else { return [] }
+        let callerRegister = swiftReturnRegister(of: function, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex, cfg: cfg)
+        // A result in more than one register (a String's two words) has no
+        // register to read, and needs none: the branch hands on every
+        // result register of a callee that declares the same type.
+        // `rep() -> Swift.String` ending in `b String.init(repeating:count:)`
+        // read as a call whose result was dropped.
+        let forwardsWholeResult = callerRegister == nil
+            && SwiftLowering.of(caller.result, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex) == .direct
+        guard callerRegister != nil || forwardsWholeResult else { return [] }
         // An opposite-signedness narrow result consumes the same physical
         // low bits. Its source view is applied by typedReturnValue below;
         // accepting the tail must never turn it into a bare callee value.
@@ -6649,6 +9096,13 @@ public struct Disassembler: Sendable {
                   // prints `-> A`, and a tail call to it returns a Double.
                   case let name = insn.branchTarget.flatMap({ provenSignature($0, printed) }) ?? printed
             else { return nil }
+            // A callee the mangled name declares an ordinary synchronous
+            // function: a subscript getter, an operator, an extension
+            // member, a specialization that keeps its result. Their printed
+            // heads failed the identifier test below.
+            if let callee = tailForwardingSignature(name), let result = callee.result {
+                return forwardsResult(result) ? insn.address : nil
+            }
             if let callee = DisassembledFunction.splitSignature(name) {
                 guard !callee.isAsync, !callee.isThrowing, forwardsResult(callee.result),
                       ordinaryHead(callee.head) || signatureSpecializationKeepsResult(callee.head) && ordinaryHead(withoutSpecializationClauses(callee.head))
@@ -6678,6 +9132,24 @@ public struct Disassembler: Sendable {
             }
             return nil
         })
+    }
+
+    /// The tree of a function whose result a tail call to it, or from it,
+    /// forwards in its register: a function, an initializer or a subscript
+    /// getter, synchronous and non-throwing, declaring a result that is no
+    /// function type. Reached as itself, through a dispatch thunk or a
+    /// witness (which return the requirement's result as it does), or as a
+    /// specialization that keeps its result. Not a closure or a forwarder:
+    /// one emitted at a generic function's abstraction returns through x8
+    /// whatever its printed type, and nothing here sees its body. Not a
+    /// merged function, one body for functions whose results may differ.
+    static func tailForwardingSignature(_ name: String) -> SwiftEntitySignature? {
+        guard let signature = SwiftEntitySignature.of(printed: name), signature.declaresCallSignature,
+              [.function, .allocator, .constructor, .subscriptGetter].contains(signature.kind),
+              !signature.isAsync, !signature.isThrowing, !signature.resultIsFunctionType,
+              signature.wrappers.isSubset(of: [.dispatchThunk, .protocolWitness, .specialization])
+        else { return nil }
+        return signature
     }
 
     /// A protocol witness's requirement, `P4.P.f() -> Swift.Int` of
@@ -6736,10 +9208,11 @@ public struct Disassembler: Sendable {
     /// apart).
     static func callResultBank(
         of callee: String, enumCaseIndex: EnumCaseIndex, classTypeIndex: ClassTypeIndex,
-        cache: CallResultBankCache
+        fieldMaps: [String: FieldMap], cache: CallResultBankCache
     ) -> ValueTracer.CallResultBank {
         cache.bank(for: callee) {
-            callResultBank(of: callee, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex)
+            callResultBank(of: callee, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex,
+                           fieldMaps: fieldMaps)
         }
     }
 
@@ -6778,7 +9251,8 @@ public struct Disassembler: Sendable {
     }
 
     static func callResultBank(
-        of callee: String, enumCaseIndex: EnumCaseIndex, classTypeIndex: ClassTypeIndex
+        of callee: String, enumCaseIndex: EnumCaseIndex, classTypeIndex: ClassTypeIndex,
+        fieldMaps: [String: FieldMap] = [:]
     ) -> ValueTracer.CallResultBank {
         guard !callee.hasPrefix("objc_msgSend") else { return .unknown }
         if let signature = DisassembledFunction.splitSignature(callee) {
@@ -6786,16 +9260,90 @@ public struct Disassembler: Sendable {
         } else if !callee.contains(".getter : ") {
             return .unknown
         }
+        // A function value is two words, its code in x0 and its context in
+        // x1 (`swiftReturnTypeName` reads no type past a second arrow).
+        // Neither word alone is the result.
+        if let declared = DisassembledFunction.splitSignature(callee)?.result,
+           SwiftLowering.isThickFunctionValue(declared) {
+            return .notOneRegister
+        }
         guard let type = swiftReturnTypeName(forDemangledName: callee) else { return .unknown }
         if twoWordStringTypes.contains(type) || type == "()" || type == "Swift.Never" { return .unknown }
         // A generic parameter's layout is its substitution's: a
         // specialization's printed `A1` may be a UInt in x0.
-        if containsGenericParameterToken(type) { return .unknown }
+        if containsGenericParameterToken(type), !isNominalResult(type, of: callee) {
+            // A generic struct of several fields has one in x0 only when
+            // the others are empty, which no name proves: `makeGenericPair
+            // <Int>(n).a + m` read `(makeGenericPair(arg0) + arg1)`.
+            return isGenericStructOfSeveralFields(type, fieldMaps: fieldMaps) ? .notOneRegister : .unknown
+        }
         switch swiftReturnRegister(forReturnType: type, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex) {
         case .integer?: return .integer
         case .floating?:
             return scalarFloatingWidth(type).map { .scalarFloating(bits: $0) } ?? .floating
-        case nil: return .notOneRegister
+        case nil:
+            return oneFieldResultBank(type, fieldMaps: fieldMaps, enumCaseIndex: enumCaseIndex,
+                                      classTypeIndex: classTypeIndex) ?? .notOneRegister
+        }
+    }
+
+    /// Whether a type is a generic struct of this image, with its
+    /// arguments (`M.Pair<A, A>`), that declares more than one stored
+    /// field. Its layout waits on the arguments, so its fields are counted
+    /// from its field records, never from offsets.
+    static func isGenericStructOfSeveralFields(_ type: String, fieldMaps: [String: FieldMap]) -> Bool {
+        guard let open = type.firstIndex(of: "<"), let map = fieldMaps[String(type[..<open])] else { return false }
+        // The arguments run to the end: `M.T<A>.Inner` and
+        // `M.T<A>.Inner<B>` are types nested in `M.T`.
+        var depth = 0
+        for index in type[open...].indices {
+            if type[index] == "<" { depth += 1 } else if type[index] == ">" { depth -= 1 }
+            if depth == 0, type.index(after: index) != type.endIndex { return false }
+        }
+        return map.isStruct == true && map.isGeneric == true && map.fieldTypeNames.count > 1
+    }
+
+    /// Whether a result type that prints like a generic parameter only
+    /// does so through its module's name. A module named `M` or `P3`
+    /// makes `M.Pair` start as a parameter does, and its result was then
+    /// taken for one register: `makePair(x, 1).a + 5` read
+    /// `M.makePair(arg0, 1) + 5`. The module is the one the callee's own
+    /// name starts with. A parameter stands alone as a word somewhere in
+    /// the callee's name, where it is declared, and the module is always
+    /// followed by a `.`: a callee that has the module's name as a word
+    /// of its own (`A.proj<A where A: A.HasPair>(A) -> A.Pair`) has both
+    /// readings, and is not one.
+    static func isNominalResult(_ type: String, of callee: String) -> Bool {
+        guard let dot = callee.firstIndex(of: ".") else { return false }
+        let module = callee[..<dot]
+        let words = callee.split { !($0.isLetter || $0.isNumber || $0 == "_" || $0 == ".") }
+        guard !words.contains(where: { $0 == module }) else { return false }
+        return !containsGenericParameterToken(type.replacingOccurrences(of: "\(module).", with: "m."))
+    }
+
+    /// The register of a struct result whose whole value is one scalar
+    /// field: `struct D { var d: Double }` comes back in v0 and `struct U
+    /// { var u: UInt64 }` in x0 (GenCall.cpp, the native result schema
+    /// enumerates the one component), and the register is that field of
+    /// the result, never a scalar the callee returns. Only a struct of
+    /// this image with a non-generic layout whose one field covers its
+    /// bytes, down a path of such wrappers, to an 8-byte integer or a
+    /// float. A narrower integer leaves the rest of x0 undefined. Nil for
+    /// anything else.
+    static func oneFieldResultBank(
+        _ type: String, fieldMaps: [String: FieldMap], enumCaseIndex: EnumCaseIndex, classTypeIndex: ClassTypeIndex
+    ) -> ValueTracer.CallResultBank? {
+        guard let map = fieldMaps[type], map.isStruct == true, map.isGeneric == false, !map.mayBeResilient,
+              let leaf = SwiftLowering.scalarFieldLeaf(
+                in: map, offset: 0, bytes: map.instanceSize, fieldMaps: fieldMaps,
+                enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex)
+        else { return nil }
+        let path = leaf.path.joined(separator: ".")
+        switch SwiftLowering.of(leaf.type, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex) {
+        case .oneInteger where map.instanceSize == 8: return .integerField(path: path)
+        case .oneFloat:
+            return scalarFloatingWidth(leaf.type).map { .floatingField(path: path, bits: $0) }
+        default: return nil
         }
     }
 
@@ -6866,6 +9414,41 @@ public struct Disassembler: Sendable {
         return isStatic || head.hasSuffix(".init")
     }
 
+    /// The receiver of an instance property getter of a non-generic struct
+    /// or enum a system Swift library exports (`SDKMetadataAccessors`) and
+    /// does not declare `@frozen`, without an extension's module;
+    /// nil for any other callee. Outside its module such a type is
+    /// resilient: the getter takes `self` by address in x20 and nothing in
+    /// x0-x7.
+    static func resilientSystemGetterReceiver(_ callee: String) -> String? {
+        guard !callee.hasPrefix("static "), !callee.contains(".subscript"),
+              let property = DisassembledFunction.swiftAccessorProperty(callee), property.isGetter,
+              let accessor = callee.range(of: ".\(property.property).getter : ")
+        else { return nil }
+        var type = callee[..<accessor.lowerBound]
+        while type.hasPrefix("(extension in "), let colon = type.firstIndex(of: ":") {
+            type = type[type.index(after: colon)...]
+        }
+        guard type.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" || $0 == "." }),
+              let entry = SDKMetadataAccessors.types[String(type)], entry.keyArguments == 0,
+              entry.kind == "s" || entry.kind == "e", sdkFrozenMutatingMembers(String(type)) == nil
+        else { return nil }
+        return String(type)
+    }
+
+    /// The `mutating` members of a struct or an enum a system module
+    /// declares `@frozen`, nil for any other type. `_Concurrency` is built
+    /// with module ABI name `Swift`: its types demangle as `Swift.Task`,
+    /// while its interface, and so the table, spells them
+    /// `_Concurrency.Task`. Looked up only as `Swift.Task`, the frozen
+    /// `Task` read as resilient, and the caller's x20 became the `self` of
+    /// a static member: `Task.checkCancellation(self: arg0, …)`.
+    static func sdkFrozenMutatingMembers(_ owner: String) -> Set<String>? {
+        if let members = SDKFrozenTypes.mutatingMembers[owner] { return members }
+        guard owner.hasPrefix("Swift.") else { return nil }
+        return SDKFrozenTypes.mutatingMembers["_Concurrency." + owner.dropFirst("Swift.".count)]
+    }
+
     /// For a member of a struct or an enum a system module declares
     /// `@frozen` (`SDKFrozenTypes`), whether it is static (an initializer
     /// too); nil for anything else. Swift passes a frozen type's `self` in
@@ -6895,7 +9478,7 @@ public struct Disassembler: Sendable {
         guard parts.count >= 3 else { return nil }
         for length in stride(from: parts.count - 1, through: 2, by: -1) {
             let owner = parts.prefix(length).joined(separator: ".")
-            if let mutating = SDKFrozenTypes.mutatingMembers[owner] {
+            if let mutating = Self.sdkFrozenMutatingMembers(owner) {
                 // A mutating member (an accessor that writes, or a method
                 // the interface declares `mutating`) takes `self`'s address
                 // in x20: `Hasher._combine(self: arg0, 0)` is the caller's
@@ -6945,6 +9528,17 @@ public struct Disassembler: Sendable {
         return String(name)
     }
 
+    /// A name without its leading function signature specialization
+    /// clauses: what it specializes, which may itself be a generic
+    /// specialization.
+    static func withoutSignatureSpecializationClauses(_ name: String) -> Substring {
+        var name = Substring(name)
+        while name.hasPrefix("function signature specialization <"), let of = name.range(of: "> of ") {
+            name = name[of.upperBound...]
+        }
+        return name
+    }
+
     /// Whether a function signature specialization changed `self`'s
     /// parameter, which makes it thin: no swiftself, so x20 at a call to it
     /// is whatever the caller left there (`shouldModifySelfArgument`,
@@ -6974,20 +9568,93 @@ public struct Disassembler: Sendable {
     /// x0 and its `b &* 23` read `return (arg0 * 23)`. Only an ownership
     /// change (`Owned To Guaranteed`, `Guaranteed To Owned`) leaves every
     /// register in place (swift/lib/Demangling/NodePrinter.cpp prints each
-    /// kind; any other, a `Return =` entry or a merged specialization,
-    /// declines). Every other name is its own signature.
+    /// kind; any other, or a merged specialization, declines). So does one
+    /// of the result (`Return = Owned To Guaranteed`, mangled `Tf4n_g`):
+    /// the caller retains what comes back, in the same registers. Read as
+    /// a decline, `keep(_ f: () -> Int) -> () -> Int { f }`'s clone, a
+    /// lone `ret`, was laid out from its body as taking nothing, and
+    /// `getNext(_ a: Node) -> Node? { a.next }`'s was seeded with no `a`.
+    /// Every other name is its own signature.
     static func signatureSpecializationKeepsLayout(_ name: String) -> Bool {
         if name.hasPrefix("merged function signature specialization") { return false }
         let prefix = "function signature specialization <"
         guard name.hasPrefix(prefix) else { return true }
         guard let end = name.range(of: "> of ") else { return false }
         let clause = name[name.index(name.startIndex, offsetBy: prefix.count) ..< end.lowerBound]
-        guard clause.wholeMatch(of: /Arg\[\d+\] = (Owned To Guaranteed|Guaranteed To Owned)(, Arg\[\d+\] = (Owned To Guaranteed|Guaranteed To Owned))*/) != nil
-        else { return false }
+        guard Self.movesOnlyDeadOrReownedArguments(clause) else { return false }
+        let rest = String(name[end.upperBound...])
+        // A dead argument past the formals is `self` or a capture: nothing
+        // before it moves, so each formal is where the name prints it
+        // (`<Arg[1] = Dead> of Pair.none(Swift.Int)` still takes its Int in
+        // x0). One among the formals shifts those after it and declines.
+        let dead = clause.matches(of: /Arg\[(\d+)\] = Dead/).compactMap { Int($0.output.1) }
+        if !dead.isEmpty {
+            guard let formals = formalCountWhenArgumentsAreItsFormals(rest), dead.allSatisfy({ $0 >= formals })
+            else { return false }
+        }
         // A specialization of a specialization keeps the layout only if
         // both do: `<Arg[1] = Owned To Guaranteed> of <Arg[0] = [Closure
         // Propagated …]> of …` takes the inner one's registers.
-        return signatureSpecializationKeepsLayout(String(name[end.upperBound...]))
+        return signatureSpecializationKeepsLayout(rest)
+    }
+
+    /// Whether a function signature specialization's clause, the text
+    /// between `<` and `> of `, is only ownership changes and dead
+    /// arguments, then at most an ownership change of the result: the
+    /// printer lists the parameters first and `Return =` last.
+    static func movesOnlyDeadOrReownedArguments(_ clause: Substring) -> Bool {
+        clause.wholeMatch(of: /(Arg\[\d+\] = (Owned To Guaranteed|Guaranteed To Owned|Dead)(, Arg\[\d+\] = (Owned To Guaranteed|Guaranteed To Owned|Dead))*(, Return = (Owned To Guaranteed|Guaranteed To Owned))?)|(Return = (Owned To Guaranteed|Guaranteed To Owned))/) != nil
+    }
+
+    /// The formals that a function signature specialization drops, by
+    /// their position in the signature it prints: `<Arg[0] = Dead> of
+    /// f(Swift.Int, Swift.Int)` is the clone of `f` without its first
+    /// formal, so its second arrives in x0 (FunctionSignatureOpts removes
+    /// the dead parameter from the clone's lowered signature). An
+    /// ownership change beside it moves nothing. Nil unless the name is
+    /// one specialization of an ordinary function, every clause is `Dead`
+    /// or an ownership change, and its `Arg[n]` count the formals alone.
+    static func deadFormals(ofSpecialization name: String) -> Set<Int>? {
+        let prefix = "function signature specialization <"
+        guard name.hasPrefix(prefix), let end = name.range(of: "> of ") else { return nil }
+        let clause = name[name.index(name.startIndex, offsetBy: prefix.count) ..< end.lowerBound]
+        let rest = String(name[end.upperBound...])
+        guard Self.movesOnlyDeadOrReownedArguments(clause),
+              withoutSpecializationClauses(rest) == rest,
+              let formals = formalCountWhenArgumentsAreItsFormals(rest)
+        else { return nil }
+        let dead = Set(clause.matches(of: /Arg\[(\d+)\] = Dead/).compactMap { Int($0.output.1) })
+        guard !dead.isEmpty, dead.allSatisfy({ $0 < formals }) else { return nil }
+        return dead
+    }
+
+    /// Whether any clause of a function signature specialization, at any
+    /// depth of the name, removes an argument (`Arg[n] = Dead`).
+    static func signatureSpecializationDropsAnArgument(_ name: String) -> Bool {
+        let original = withoutSpecializationClauses(name)
+        return name.dropLast(original.count).contains(/Arg\[\d+\] = Dead/)
+    }
+
+    /// The number of formals of the function `name` prints, when a
+    /// specialization's `Arg[n]` counts exactly those before anything
+    /// else: a synchronous function with a result returned in registers
+    /// (an `@out` result is argument 0 and shifts every index), no typed
+    /// error and no tuple formal (which is one argument per element). Nil
+    /// otherwise.
+    static func formalCountWhenArgumentsAreItsFormals(_ name: String) -> Int? {
+        let original = withoutSpecializationClauses(name)
+        guard let signature = DisassembledFunction.splitSignature(original), !signature.isAsync,
+              // A typed error returned indirectly is an argument as well.
+              signature.thrownType == nil,
+              SwiftLowering.of(signature.result).isDirect,
+              let list = DisassembledFunction.outermostArgumentListRange(of: signature.head)
+        else { return nil }
+        let formals = DisassembledFunction.splitTopLevelArguments(signature.head[list])
+        // A labeled tuple's type is not the text after its last colon.
+        guard !formals.contains(where: {
+            Self.tupleElements(ofParameter: $0) != nil || Self.parameterType($0).hasPrefix("(")
+        }) else { return nil }
+        return formals.count
     }
 
     /// The register→source-argument-index map to seed for a Swift free function
@@ -6997,21 +9664,150 @@ public struct Disassembler: Sendable {
     /// tracked separately. Nil for any signature with an aggregate, generic,
     /// `inout`, `String`, or otherwise multi-register parameter (or none), so a
     /// register is never mislabeled `arg k` when the real layout differs.
+    /// The register a method of a generic struct receives its own type's
+    /// metadata in, keyed as `Self`. A struct that stores a value of one
+    /// of its type parameters is address-only, so `self` arrives by
+    /// address in x20 whether or not the method mutates it, and IRGen adds
+    /// the type's metadata as an extra source right after the formals
+    /// (GenProto.cpp, the `GenericLValueMetadata` source of an indirect
+    /// self): `Holder<T>.replace(_ x: T)` is `(ptr %x, ptr %"Holder<T>",
+    /// ptr swiftself)`, the metadata in x1.
+    ///
+    /// Empty unless the struct's signature is plain parameters with no
+    /// requirement (`valueGenericParameters`), one of its stored
+    /// properties is exactly such a parameter, the symbol is a method of
+    /// that struct with no generic signature of its own that neither
+    /// throws nor is async, and each formal is a value of a type parameter
+    /// (its address), an integer scalar or a float, with a general
+    /// register left over. A method of a constrained extension counts only
+    /// when every requirement is a conformance to a protocol
+    /// `isOpaqueProtocol` proves is not class-bound: a class-bound
+    /// parameter makes Self loadable, passed directly with its metadata
+    /// after it.
+    static func selfMetadataRegister(
+        of function: DisassembledFunction, selfType: String?, vtableIndex: VTableIndex,
+        enumCaseIndex: EnumCaseIndex, classTypeIndex: ClassTypeIndex, fieldMaps: [String: FieldMap],
+        isOpaqueProtocol: (String) -> Bool = { _ in false }
+    ) -> [String: String] {
+        guard let selfType, let parameters = vtableIndex.valueGenericParameters(type: selfType),
+              let map = selfFieldMap(of: function, simpleName: selfType, fieldMaps: fieldMaps),
+              map.fieldTypeNames.values.contains(where: { parameters.values.contains($0) }),
+              let protocols = plainStructMethodProtocols(symbol: function.symbol),
+              protocols.allSatisfy(isOpaqueProtocol),
+              let name = function.analysisName, let signature = DisassembledFunction.splitSignature(name),
+              let list = DisassembledFunction.outermostArgumentListRange(of: signature.head)
+        else { return [:] }
+        // The general registers of the formals: an address for a value of
+        // a type parameter, one for an integer scalar, none for a float.
+        var integers = 0
+        for formal in DisassembledFunction.splitTopLevelArguments(signature.head[list]) {
+            if parameters.values.contains(formal) { integers += 1; continue }
+            switch SwiftLowering.of(formal, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex) {
+            case .oneInteger: integers += 1
+            case .oneFloat: break
+            default: return [:]
+            }
+        }
+        guard integers < generalArgumentRegisterCount else { return [:] }
+        return ["x\(integers)": ValueTracer.selfMetadataName]
+    }
+
+    /// The protocols an extension's requirements conform the struct's
+    /// parameters to, printed `Module.Name` in signature order, when a
+    /// symbol is a function declared in a struct, or in an extension of
+    /// one (its signature's extra conformances are passed after Self's
+    /// metadata, `extensionWitnessTableRegisters`), with no generic
+    /// signature of its own, that is neither async nor throwing. Empty for
+    /// a method of the struct itself or of an unconstrained extension.
+    /// Nil for anything else, and for an extension with any other
+    /// requirement: a same-type one (`where T == Int`) can make Self
+    /// concrete, passed directly with no metadata, and a layout or
+    /// superclass one makes the parameter class-bound and Self loadable.
+    static func plainStructMethodProtocols(symbol: String) -> [String]? {
+        var mangled = Substring(symbol)
+        if mangled.hasPrefix("_$s") { mangled = mangled.dropFirst() }
+        guard mangled.hasPrefix("$s"), let global = try? demangleAsNode(String(mangled)), global.kind == .global,
+              global.children.count == 1, let declaration = global.children.first, declaration.kind == .function,
+              let context = declaration.children.first,
+              context.kind == .structure
+                || (context.kind == .extension && context.children.count >= 2
+                    && context.children[1].kind == .structure),
+              let typeNode = declaration.children.last, typeNode.kind == .type, typeNode.children.count == 1,
+              let type = typeNode.children.first, type.kind == .functionType,
+              type.children.allSatisfy({ [.argumentTuple, .returnType].contains($0.kind) })
+        else { return nil }
+        guard context.kind == .extension, context.children.count >= 3 else { return [] }
+        let signature = context.children[2]
+        guard signature.kind == .dependentGenericSignature else { return nil }
+        var protocols: [String] = []
+        for requirement in signature.children {
+            switch requirement.kind {
+            case .dependentGenericParamCount: continue
+            case .dependentGenericConformanceRequirement:
+                // [subject, Type(Protocol(Module, Identifier))]; a class
+                // node here is a superclass requirement.
+                guard requirement.children.count == 2, let target = requirement.children[1].children.first,
+                      target.kind == .protocol, target.children.count == 2,
+                      target.children[0].kind == .module, let module = target.children[0].text,
+                      target.children[1].kind == .identifier, let name = target.children[1].text
+                else { return nil }
+                protocols.append("\(module).\(name)")
+            default: return nil
+            }
+        }
+        return protocols
+    }
+
     /// The registers an unspecialized generic free function receives its
     /// type parameters' metadata in: the integer registers right after its
-    /// formals, one per parameter in order, before any witness table
+    /// formals, one per parameter it passes in order, before any witness table
     /// (swift/docs/ABI/CallingConvention.rst; `pick<T>(Int, T, T) -> T` is
     /// `(sret, i64, ptr, ptr, ptr %T)`, T's metadata in x3). Empty for
     /// anything whose formals are not laid out in full, a method (its `self`
     /// and Self metadata have other places), an async function, or a
-    /// signature that does not pass one metadata argument per parameter
-    /// (`passesEveryGenericMetadata`).
+    /// signature whose passed metadata arguments are not known
+    /// (`passedGenericMetadata`).
     static func genericMetadataRegisters(
         of function: DisassembledFunction, enumCaseIndex: EnumCaseIndex, classTypeIndex: ClassTypeIndex,
         fieldMaps: [String: FieldMap]
     ) -> [String: String] {
-        guard let name = function.analysisName, isSwiftMangled(function.symbol),
-              signatureSpecializationKeepsLayout(name), !name.hasPrefix("function signature specialization"),
+        guard let name = function.analysisName, isSwiftMangled(function.symbol) else { return [:] }
+        return genericMetadataRegisters(
+            named: name, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex, fieldMaps: fieldMaps
+        ) { _ in passedGenericMetadata(symbol: function.symbol) }
+    }
+
+    /// The same for a callee known by its printed name alone, at a call:
+    /// only where the signature has no requirement (`<A>`, no `where`) and
+    /// every formal that mentions a type parameter is that parameter bare,
+    /// so each parameter has its metadata argument, in order. A
+    /// requirement can drop an argument and a formal such as `Box<A>` can
+    /// supply one (`passedGenericMetadata`), which the mangled name says
+    /// and the printed one does not.
+    static func unconstrainedGenericMetadataRegisters(
+        callee name: String, enumCaseIndex: EnumCaseIndex, classTypeIndex: ClassTypeIndex,
+        fieldMaps: [String: FieldMap]
+    ) -> [String: String] {
+        // Only the declaration's entry places these two destinations.
+        guard !hasTwoLeadingTupleResultBuffers(name) else { return [:] }
+        return genericMetadataRegisters(
+            named: name, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex, fieldMaps: fieldMaps
+        ) { names in
+            guard !name.contains(" where "),
+                  let signature = DisassembledFunction.splitSignature(name),
+                  let range = DisassembledFunction.outermostArgumentListRange(of: signature.head)
+            else { return nil }
+            let formals = DisassembledFunction.splitTopLevelArguments(signature.head[range]).map(parameterType)
+            guard formals.allSatisfy({ names.contains($0) || !containsGenericParameterToken($0) }) else { return nil }
+            return Array(names.indices)
+        }
+    }
+
+    private static func genericMetadataRegisters(
+        named name: String, enumCaseIndex: EnumCaseIndex, classTypeIndex: ClassTypeIndex,
+        fieldMaps: [String: FieldMap], passed passedParameters: ([String]) -> [Int]?
+    ) -> [String: String] {
+        guard signatureSpecializationKeepsLayout(name), !name.hasPrefix("function signature specialization"),
               !name.hasPrefix("generic specialization"),
               let signature = DisassembledFunction.splitSignature(name), !signature.isAsync,
               let range = DisassembledFunction.outermostArgumentListRange(of: signature.head)
@@ -7025,11 +9821,14 @@ public struct Disassembler: Sendable {
         let names = (clause.range(of: " where ").map { clause[..<$0.lowerBound] } ?? clause)
             .split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
         guard !names.isEmpty, names.allSatisfy({ $0.wholeMatch(of: #/[A-Z][0-9]*/#) != nil }),
+              let resultBuffers = leadingTupleResultBuffers(name),
               let layout = swiftCallArgumentLayout(callee: name, enumCaseIndex: enumCaseIndex,
-                                                   classTypeIndex: classTypeIndex, fieldMaps: fieldMaps),
-              layout.stack.isEmpty, passesEveryGenericMetadata(symbol: function.symbol)
+                                                   classTypeIndex: classTypeIndex, fieldMaps: fieldMaps,
+                                                   formalsOnly: true),
+              layout.stack.isEmpty, let passed = passedParameters(names),
+              passed.allSatisfy({ $0 < names.count })
         else { return [:] }
-        let integers = layout.slots.reduce(0) { total, slot in
+        let integers = layout.slots.reduce(resultBuffers) { total, slot in
             switch slot.kind {
             case .integer: total + slot.registers
             case .floating: total
@@ -7037,82 +9836,147 @@ public struct Disassembler: Sendable {
             }
         }
         var registers: [String: String] = [:]
-        for (index, parameter) in names.enumerated() where integers + index < 8 {
-            registers["x\(integers + index)"] = parameter
+        for (index, parameter) in passed.enumerated() where integers + index < 8 {
+            registers["x\(integers + index)"] = names[parameter]
         }
         return registers
     }
 
-    /// Whether a generic function's signature passes one metadata argument
-    /// for each of its type parameters, read from its mangled nodes. IRGen
-    /// passes fewer in two cases, and the arguments after a missing one move
-    /// down a register: `keep<A, B>(Box<A>, B)` has B's metadata in x2,
-    /// where counting parameters puts A's.
+    /// The type parameters a generic function's signature passes a metadata
+    /// argument for, by index and in order, read from its mangled nodes.
+    /// IRGen passes fewer than one each in two cases, and the arguments
+    /// after a missing one move down a register: `keep<A, B>(Box<A>, B)` has
+    /// B's metadata in x2, where counting parameters puts A's.
     /// - A parameter that is not canonical has no argument
     ///   (GenProto.cpp, enumerateGenericSignatureRequirements): one made
     ///   equal to another parameter or to a concrete type. One made equal
     ///   to a member type (`B == A.Item`) stays canonical.
     /// - A parameter a formal can supply is fulfilled from it
-    ///   (PolymorphicConvention::considerParameter): see `isMetadataSource`.
-    ///   So is the argument of a generic superclass bound (`A: Box<B>`),
-    ///   whose instance is a source.
-    /// False for any requirement or parameter this does not know.
-    static func passesEveryGenericMetadata(symbol: String) -> Bool {
+    ///   (PolymorphicConvention::considerParameter): see
+    ///   `parametersFulfilled(by:)`. So is the argument of a generic
+    ///   superclass bound (`A: Box<B>`), whose instance is a source by a
+    ///   path this does not follow.
+    /// Nil for any requirement or formal this does not know.
+    static func passedGenericMetadata(symbol: String) -> [Int]? {
         var mangled = Substring(symbol)
         if mangled.hasPrefix("_$s") { mangled = mangled.dropFirst() }
         guard mangled.hasPrefix("$s"), let global = try? demangleAsNode(String(mangled)), global.kind == .global,
               global.children.count == 1, let declaration = global.children.first, declaration.kind == .function,
               let type = declaration.children.last, type.kind == .type,
               let generic = type.children.first, generic.kind == .dependentGenericType
-        else { return false }
+        else { return nil }
         let parts = Array(generic.children)
         guard parts.count == 2, parts[0].kind == .dependentGenericSignature, parts[1].kind == .type,
               let function = parts[1].children.first, function.kind == .functionType,
               let arguments = function.children.first(where: { $0.kind == .argumentTuple })
-        else { return false }
+        else { return nil }
+        var count: Int?
         for entry in parts[0].children {
             let sides = Array(entry.children)
             switch entry.kind {
-            case .dependentGenericParamCount, .dependentGenericLayoutRequirement:
+            case .dependentGenericParamCount:
+                // A second count is a second depth, which a free function
+                // does not have.
+                guard count == nil, let parameters = entry.index else { return nil }
+                count = Int(parameters)
+            case .dependentGenericLayoutRequirement:
                 continue
             case .dependentGenericConformanceRequirement:
                 guard sides.count == 2, let constraint = sides[1].children.first,
                       constraint.kind == .protocol || constraint.kind == .class
-                else { return false }
+                else { return nil }
             case .dependentGenericSameTypeRequirement:
-                guard sides.count == 2, sides[1].children.first?.kind == .dependentMemberType else { return false }
+                guard sides.count == 2, sides[1].children.first?.kind == .dependentMemberType else { return nil }
             default:
-                return false
+                return nil
             }
         }
-        return !isMetadataSource(arguments)
+        guard let count, let fulfilled = parametersFulfilled(by: arguments),
+              fulfilled.allSatisfy({ $0 < count })
+        else { return nil }
+        return (0 ..< count).filter { !fulfilled.contains($0) }
     }
 
-    /// Whether a formal's type node can supply a type parameter's metadata,
-    /// as PolymorphicConvention::considerParameter reads one: a class built
-    /// from a parameter (its instance leads to its metadata), or a metatype
-    /// of anything but a bare parameter (a bare one is inexact, and
-    /// fulfills nothing). A tuple's elements are parameters of their own. An
-    /// `inout` is an address, and a struct, an enum or a function supplies
-    /// nothing. A type this does not know counts if it mentions a parameter.
-    private static func isMetadataSource(_ node: Node) -> Bool {
+    /// The type parameters (depth 0, by index) whose metadata a formal's
+    /// type node supplies, as PolymorphicConvention::considerParameter
+    /// reads one. A class instance and a class's metatype are sources: the
+    /// parameters among the class's generic arguments are read from its
+    /// metadata, through the arguments of any struct, enum or class nested
+    /// in them (FulfillmentMap::searchNominalTypeMetadata; `Box<A>`,
+    /// `Box<[A]>`). The class may be a subclass of the one named, which
+    /// keeps its superclass's arguments where they were. A tuple's elements
+    /// are parameters of their own. An `inout` is an address, and a bare
+    /// parameter, its metatype (inexact), a struct, an enum or a function
+    /// supplies nothing.
+    ///
+    /// Nil, declining every metadata argument, for a formal that mentions a
+    /// parameter in a type this does not know, a metatype of anything but a
+    /// class or a bare parameter, and a class this cannot place: an
+    /// Objective-C one (its generics are erased, and fulfill nothing) or
+    /// one nested in another type.
+    private static func parametersFulfilled(by node: Node) -> Set<Int>? {
         func mentionsParameter(_ node: Node) -> Bool {
             node.contains { $0.kind == .dependentGenericParamType }
         }
         switch node.kind {
         case .argumentTuple, .type, .tuple, .tupleElement, .owned, .shared:
-            return node.children.contains(where: isMetadataSource)
+            var fulfilled: Set<Int> = []
+            for child in node.children {
+                guard let found = parametersFulfilled(by: child) else { return nil }
+                fulfilled.formUnion(found)
+            }
+            return fulfilled
         case .inOut, .dependentGenericParamType, .dependentMemberType, .structure, .enum,
              .boundGenericStructure, .boundGenericEnum, .functionType, .noEscapeFunctionType:
-            return false
+            return []
+        case .boundGenericClass:
+            return parametersInNominalArguments(of: node)
         case .metatype:
-            guard let instance = node.children.last, instance.kind == .type, instance.children.count == 1
-            else { return true }
-            return instance.children.first?.kind != .dependentGenericParamType && mentionsParameter(instance)
+            guard let instance = node.children.last, instance.kind == .type, instance.children.count == 1,
+                  let type = instance.children.first
+            else { return nil }
+            if type.kind == .dependentGenericParamType { return [] }
+            if type.kind == .boundGenericClass { return parametersInNominalArguments(of: type) }
+            return mentionsParameter(type) ? nil : []
         default:
-            return mentionsParameter(node)
+            return mentionsParameter(node) ? nil : []
         }
     }
+
+    /// The type parameters a bound generic type's metadata leads to: each
+    /// argument that is a parameter, and those of an argument that is
+    /// itself a bound generic type. Any other argument (a tuple, a
+    /// function, a metatype, a member type) leads to none. Nil for a type
+    /// that is not a Swift nominal declared at the top of its module.
+    private static func parametersInNominalArguments(of node: Node) -> Set<Int>? {
+        let parts = Array(node.children)
+        guard parts.count == 2, parts[0].kind == .type, parts[1].kind == .typeList,
+              let nominal = parts[0].children.first,
+              [.class, .structure, .enum].contains(nominal.kind),
+              let module = nominal.children.first, module.kind == .module,
+              let moduleName = module.text, !objectiveCModuleNames.contains(moduleName)
+        else { return nil }
+        var fulfilled: Set<Int> = []
+        for argument in parts[1].children {
+            guard argument.kind == .type, argument.children.count == 1, let type = argument.children.first
+            else { return nil }
+            switch type.kind {
+            case .dependentGenericParamType:
+                let indices = Array(type.children)
+                guard indices.count == 2, indices[0].index == 0, let index = indices[1].index else { return nil }
+                fulfilled.insert(Int(index))
+            case .boundGenericClass, .boundGenericStructure, .boundGenericEnum:
+                guard let found = parametersInNominalArguments(of: type) else { return nil }
+                fulfilled.formUnion(found)
+            default:
+                continue
+            }
+        }
+        return fulfilled
+    }
+
+    /// The modules an imported Objective-C or C declaration is mangled in.
+    private static let objectiveCModuleNames: Set<String> = ["__C", "__C_Synthesized"]
 
     /// The registers holding a generic free function's witness tables
     /// (register key -> index among `genericProtocolRequirements`), when
@@ -7153,9 +10017,40 @@ public struct Disassembler: Sendable {
             else { return [:] }
         }
         var tables: [String: Int] = [:]
-        for index in requirements.indices where first + metadata.count + index < 8 {
-            tables["x\(first + metadata.count + index)"] = index
+        for index in requirements.indices {
+            // The general registers in order, then the stack: a table is
+            // one pointer, so past x7 each is the next eight-byte slot
+            // above the entry sp (`ValueTracer.incomingStackKey`). The
+            // formals and the metadata are all in registers here, so
+            // nothing else is on the stack ahead of them.
+            let position = first + metadata.count + index
+            tables[position < generalArgumentRegisterCount
+                ? "x\(position)" : ValueTracer.incomingStackKey(slot: position - generalArgumentRegisterCount)] = index
         }
+        return tables
+    }
+
+    /// The registers a method of a constrained extension of a generic
+    /// struct receives the extension's witness tables in: right after
+    /// Self's metadata, one per conformance requirement in signature order
+    /// (`extension Wrap: P where T: Q`'s `p()` takes Wrap<T>'s metadata in
+    /// x0 and T's Q table in x1). Self's metadata fulfils the struct's own
+    /// requirements, and `selfMetadataRegister` proves there are none, so
+    /// every requirement of the extension is passed. Empty for anything
+    /// else, or past x7. A method with no generic signature of its own
+    /// has requirements only from its extension's
+    /// (`genericProtocolRequirements`).
+    static func extensionWitnessTableRegisters(
+        of function: DisassembledFunction, selfMetadata: [String: String]
+    ) -> [String: Int] {
+        guard selfMetadata.count == 1, let (register, name) = selfMetadata.first,
+              name == ValueTracer.selfMetadataName, register.hasPrefix("x"),
+              let metadataRegister = Int(register.dropFirst()),
+              let generic = genericProtocolRequirements(of: function), !generic.requirements.isEmpty,
+              metadataRegister + generic.requirements.count < generalArgumentRegisterCount
+        else { return [:] }
+        var tables: [String: Int] = [:]
+        for index in generic.requirements.indices { tables["x\(metadataRegister + 1 + index)"] = index }
         return tables
     }
 
@@ -7175,16 +10070,40 @@ public struct Disassembler: Sendable {
         if mangled.hasPrefix("_$s") { mangled = mangled.dropFirst() }
         guard mangled.hasPrefix("$s"), let global = try? demangleAsNode(String(mangled)), global.kind == .global,
               global.children.count == 1, let declaration = global.children.first, declaration.kind == .function,
-              let type = declaration.children.last, type.kind == .type,
-              let generic = type.children.first, generic.kind == .dependentGenericType,
-              let signature = generic.children.first, signature.kind == .dependentGenericSignature
+              let type = declaration.children.last, type.kind == .type, let generic = type.children.first
         else { return nil }
-        let entries = Array(signature.children)
-        guard let count = entries.first, count.kind == .dependentGenericParamCount, let parameters = count.index,
-              !entries.dropFirst().contains(where: { $0.kind == .dependentGenericParamCount })
-        else { return nil }
+        // A free function's own signature, or, for a method with none of its
+        // own, the signature of the extension it is declared in.
+        let signature: Node
+        var isExtensionSignature = false
+        if generic.kind == .dependentGenericType, let own = generic.children.first,
+           own.kind == .dependentGenericSignature {
+            signature = own
+        } else if generic.kind == .functionType, let context = declaration.children.first,
+                  context.kind == .extension, context.children.count == 3,
+                  context.children[2].kind == .dependentGenericSignature {
+            signature = context.children[2]
+            isExtensionSignature = true
+        } else {
+            return nil
+        }
+        var entries = Array(signature.children)
+        guard entries.filter({ $0.kind == .dependentGenericParamCount }).count <= 1 else { return nil }
+        let parameters: UInt64
+        if let count = entries.first, count.kind == .dependentGenericParamCount, let index = count.index {
+            parameters = index
+            entries.removeFirst()
+        } else if isExtensionSignature, !entries.contains(where: { $0.kind == .dependentGenericParamCount }) {
+            // An extension's signature leaves the count out when its
+            // parameters are the extended type's own
+            // (`Pair<T, U> … where T: Q, U: R` mangles `…R_rlE`). The
+            // subjects are still bounded below.
+            parameters = 26
+        } else {
+            return nil
+        }
         var requirements: [(subject: String?, protocolName: String)] = []
-        for entry in entries.dropFirst() {
+        for entry in entries {
             switch entry.kind {
             case .dependentGenericLayoutRequirement:
                 continue
@@ -7229,11 +10148,45 @@ public struct Disassembler: Sendable {
     /// before it.
     /// For async declarations this is the no-isolation-prefix candidate;
     /// asyncEntryParameterConvention retains only bank-independent facts.
+    /// The integers that are one whole eight-byte word.
+    static let wordSizedIntegers: Set<String> = ["Swift.Int", "Swift.UInt", "Swift.Int64", "Swift.UInt64"]
+    /// The scalars that take one whole eight-byte word on the stack.
+    static let wordSizedStackScalars: Set<String> = wordSizedIntegers.union(["Swift.Double"])
+
+    /// Whether a call binds its callee's result to a word-sized integer:
+    /// the result is one of the callee's own type parameters (`copy<A>(A)
+    /// -> A`) and the register that carries that parameter's metadata
+    /// holds a load of `type metadata for Swift.Int` (or another of
+    /// `wordSizedIntegers`) at the call. The callee writes that integer
+    /// through x8, so the caller's buffer is one word, and the call's
+    /// value.
+    ///
+    /// False where the metadata register is not proven
+    /// (`unconstrainedGenericMetadataRegisters`), or holds anything else:
+    /// another type's metadata, the caller's own type parameter, an
+    /// accessor's result, the bare address of this image's own metadata
+    /// (`add x1, x9, #0x10` past `…Mf`), which has no name here yet.
+    static func bindsGenericResultToAWord(
+        callee: String, arguments: [AbstractValue], resolver: ReferenceResolver,
+        enumCaseIndex: EnumCaseIndex, classTypeIndex: ClassTypeIndex, fieldMaps: [String: FieldMap]
+    ) -> Bool {
+        guard let result = swiftReturnTypeName(ofDemangled: callee) else { return false }
+        let registers = unconstrainedGenericMetadataRegisters(
+            callee: callee, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex, fieldMaps: fieldMaps)
+        guard let register = registers.first(where: { $0.value == result })?.key,
+              let index = Int(register.dropFirst()), index < arguments.count,
+              case .loaded(let slot) = arguments[index], let name = resolver.loadedName(at: slot)
+        else { return false }
+        return wordSizedIntegers.contains { name == "type metadata for \($0)" }
+    }
+
+
     static func swiftArgumentRegisters(
         of function: DisassembledFunction, enumCaseIndex: EnumCaseIndex = EnumCaseIndex(),
         classTypeIndex: ClassTypeIndex = ClassTypeIndex(), fieldMaps: [String: FieldMap] = [:],
         isOpaqueExistential: (String) -> Bool = { _ in false },
-        isClassBoundExistential: (String) -> Bool = { _ in false }
+        isClassBoundExistential: (String) -> Bool = { _ in false },
+        keepingProvenPrefix: Bool = false
     ) -> (scalars: [String: Int], existentialTables: [String: Int],
           fields: [String: (argument: Int, offset: Int)], fieldMaps: [Int: FieldMap])? {
         guard function.objcMethod == nil, let name = function.layoutName,
@@ -7243,7 +10196,10 @@ public struct Disassembler: Sendable {
               // lowering: `define … @"…fA0_"()`); the list in its name is
               // the function's it supplies a default for.
               !name.hasPrefix("default argument "),
-              Self.signatureSpecializationKeepsLayout(name),
+              // A specialization that only drops unused formals keeps the
+              // others in order, each in the next register.
+              let deadFormals = Self.signatureSpecializationKeepsLayout(name)
+                  ? Set<Int>() : Self.deadFormals(ofSpecialization: name),
               // A getter/setter/accessor or a name without a call signature has no
               // ordinary parameter list to seed.
               let split = DisassembledFunction.splitSignature(name),
@@ -7258,7 +10214,8 @@ public struct Disassembler: Sendable {
         let signature = split.head
         // A tuple result with a generic element takes its buffers first,
         // from x0 (`dup<A>(A) -> (A, A)` receives its A in x2).
-        guard !Self.returnsGenericTupleFromX0(name),
+        guard let resultBuffers = Self.leadingTupleResultBuffers(name),
+              resultBuffers < 2 || (function.source == .symbol && function.analysisName == name),
               let paramsRange = DisassembledFunction.outermostArgumentListRange(of: signature)
         else { return nil }
         let parameters = DisassembledFunction.splitTopLevelArguments(signature[paramsRange])
@@ -7266,29 +10223,138 @@ public struct Disassembler: Sendable {
 
         var registers: [String: Int] = [:], tables: [String: Int] = [:]
         var fields: [String: (argument: Int, offset: Int)] = [:], argumentMaps: [Int: FieldMap] = [:]
-        var integerIndex = 0, floatIndex = 0
+        var integerIndex = resultBuffers, floatIndex = 0
+        // A scalar that no longer fits its register bank goes on the
+        // stack, and the two banks fill independently
+        // (swift/docs/ABI/CallingConventionSummary.rst): nine Ints and
+        // then a Double has the Double in v0. The scalar on the stack is
+        // not seeded, and scalars after it take the next register of
+        // their own bank.
+        var spilled = false
+        // Where the next stack argument begins, in bytes above the entry
+        // sp, while every one so far is a whole word: arguments on the
+        // stack are packed by their own size (`…Summary.rst`, "the
+        // stack"), so past one of another size the offset is not read.
+        var stackOffset: Int? = 0
+        /// Places a scalar that went to the stack: seeded where it is a
+        /// word-sized integer at a known offset, counted where it is a
+        /// Double, and otherwise the end of what is known.
+        func spill(_ parameter: String, index: Int) {
+            spilled = true
+            let type = Self.parameterType(parameter)
+            guard let offset = stackOffset, Self.wordSizedStackScalars.contains(type) else {
+                stackOffset = nil
+                return
+            }
+            if type != "Swift.Double" { registers["stack@\(offset)"] = index }
+            stackOffset = offset + 8
+        }
+        // Any other formal that no longer fits places nothing after it
+        // here. The formals before it are where they were found: a
+        // register is assigned from the parameters ahead of it alone.
+        // With nine integers the first eight are still x0 to x7.
+        func provenPrefix() -> (scalars: [String: Int], existentialTables: [String: Int],
+                                fields: [String: (argument: Int, offset: Int)], fieldMaps: [Int: FieldMap])? {
+            guard keepingProvenPrefix, !registers.isEmpty else { return nil }
+            return (registers, tables, fields, argumentMaps)
+        }
         for (index, parameter) in parameters.enumerated() {
+            // The clone has no register for a dead formal, whatever its
+            // type: the whole argument is gone from the lowered signature.
+            if deadFormals.contains(index) { continue }
             switch Self.scalarParameterClass(parameter, enumCaseIndex: enumCaseIndex,
                                              classTypeIndex: classTypeIndex) {
             case .integer:
-                guard integerIndex < 8 else { return nil }
+                guard integerIndex < 8 else {
+                    guard keepingProvenPrefix else { return nil }
+                    spill(parameter, index: index)
+                    continue
+                }
                 registers["x\(integerIndex)"] = index
                 integerIndex += 1
             case .floating:
-                guard floatIndex < 8 else { return nil }
+                guard floatIndex < 8 else {
+                    guard keepingProvenPrefix else { return nil }
+                    spill(parameter, index: index)
+                    continue
+                }
                 registers["v\(floatIndex)"] = index
                 floatIndex += 1
             case .aggregate?:
                 // `scalarParameterClass` classifies scalars only.
                 return nil
             case nil:
+                // Past a scalar that went to the stack, only a scalar is
+                // placed: how a composite splits across a full bank is not
+                // read here.
+                // A tuple formal is expanded: each element is its own lowered
+                // argument, in order, in the next register of its bank
+                // (SILFunctionType.cpp, the tuple case of the formal
+                // parameter visitor). `pairThen(_ p: (a: Int, b: Int), _ k:
+                // Int)` has p.a in x0, p.b in x1 and k in x2.
+                if let elements = Self.tupleElements(ofParameter: parameter) {
+                    let integers = elements.count(where: { Self.wordSizedIntegers.contains($0.type) })
+                    let doubles = elements.count(where: { $0.type == "Swift.Double" })
+                    // An element of any other type (a String, a nested
+                    // tuple, a closure) has a footprint this does not read.
+                    guard integers + doubles == elements.count,
+                          integerIndex + integers <= Self.generalArgumentRegisterCount,
+                          floatIndex + doubles <= Self.generalArgumentRegisterCount
+                    else { return provenPrefix() }
+                    for (position, element) in elements.enumerated() {
+                        if element.type == "Swift.Double" {
+                            fields["v\(floatIndex)"] = (index, position * 8)
+                            floatIndex += 1
+                        } else {
+                            fields["x\(integerIndex)"] = (index, position * 8)
+                            integerIndex += 1
+                        }
+                    }
+                    argumentMaps[index] = FieldMap(
+                        typeName: parameter, instanceSize: elements.count * 8,
+                        fields: elements.enumerated().map { (offset: $0.offset * 8, bytes: 8, name: $0.element.label, typeEncoding: "") })
+                    continue
+                }
+                let type = Self.parameterType(parameter)
+                if Self.wideIntegerParameterTypes.contains(type) {
+                    // Limit this to ordinary synchronous Swift free function entries.
+                    let declaration = signature[..<paramsRange.lowerBound].dropLast()
+                    guard keepingProvenPrefix, function.source == .symbol, function.analysisName == name, !split.isAsync, !split.isThrowing,
+                          declaration.wholeMatch(of: #/[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*/#) != nil
+                    else { return provenPrefix() }
+                    // Darwin PCS does not align the register pair to an even index.
+                    // If only x7 remains, both halves go to the stack and x7 is reserved.
+                    if integerIndex + Self.wideIntegerRegisterWords <= Self.generalArgumentRegisterCount {
+                        integerIndex += Self.wideIntegerRegisterWords
+                    } else {
+                        guard let offset = stackOffset else { return provenPrefix() }
+                        let alignment = Self.wideIntegerStackAlignment
+                        let start = (offset + alignment - 1) / alignment * alignment
+                        stackOffset = start + Self.wideIntegerStackAlignment
+                        integerIndex = Self.generalArgumentRegisterCount
+                    }
+                    continue
+                }
+                // A String is two lowered words, placed one at a time: with
+                // one integer register left its first word is x7 and its
+                // second the first stack word, and with none both are on
+                // the stack, after whatever is there already: past a ninth
+                // Double at [sp] the second word is [sp, #8]. Neither word
+                // is the parameter, and the formals after it are found
+                // past its words.
+                if keepingProvenPrefix, split.thrownType == nil, Self.twoWordStringTypes.contains(type),
+                   let offset = stackOffset, integerIndex >= 7 {
+                    stackOffset = offset + 8 * (integerIndex - 6)
+                    integerIndex = 8
+                    continue
+                }
+                if spilled { return provenPrefix() }
                 // A footprint the ABI fixes (a String's two words, an
                 // Optional scalar's payload and tag, a StaticString's three
                 // words) is left unseeded, since no one register is the
                 // parameter, but the parameters after it
                 // still have proven registers: `afterString(_:_:)`'s Int is
                 // x2. Anything else is not provably laid out: seed nothing.
-                let type = Self.parameterType(parameter)
                 // A one-case enum is zero-sized: it takes no register. A
                 // resilient one is still passed by address.
                 if enumCaseIndex.isSingleCaseEnum(type), !enumCaseIndex.isResilient(type) { continue }
@@ -7296,7 +10362,7 @@ public struct Disassembler: Sendable {
                 // its address, one integer register (as `swiftCallArgumentLayout`
                 // lays it out), and that address is the parameter.
                 if Self.isGenericValue(type, Self.genericParameterNames(in: split.head)) {
-                    guard integerIndex < 8 else { return nil }
+                    guard integerIndex < 8 else { return provenPrefix() }
                     registers["x\(integerIndex)"] = index
                     integerIndex += 1
                     continue
@@ -7306,7 +10372,7 @@ public struct Disassembler: Sendable {
                 // container passed by address: one integer register, which
                 // is the parameter.
                 if isOpaqueExistential(type) {
-                    guard integerIndex < 8 else { return nil }
+                    guard integerIndex < 8 else { return provenPrefix() }
                     registers["x\(integerIndex)"] = index
                     integerIndex += 1
                     continue
@@ -7315,10 +10381,50 @@ public struct Disassembler: Sendable {
                 // AnyObject`) is the object and then its one witness table,
                 // two integer registers.
                 if isClassBoundExistential(type) {
-                    guard integerIndex + 2 <= 8 else { return nil }
+                    guard integerIndex + 2 <= 8 else { return provenPrefix() }
                     registers["x\(integerIndex)"] = index
                     tables["x\(integerIndex + 1)"] = index
                     integerIndex += 2
+                    continue
+                }
+                // A payload enum that is one word with its tag inside it
+                // is one i64, one integer register, and that word is the
+                // parameter: `exprThen(_ e: Expr, _ k: Int)` reads the tag
+                // with `lsr x8, x0, #62` and k from x1. Declined, neither
+                // was seeded and the body read `return ?`.
+                if enumCaseIndex.isOneWordPayloadEnum(type) {
+                    guard integerIndex < Self.generalArgumentRegisterCount else { return provenPrefix() }
+                    registers["x\(integerIndex)"] = index
+                    integerIndex += 1
+                    continue
+                }
+                // A payload enum of word-sized scalar payloads and
+                // a ninth tag byte is `{ i64, i8 }`: the payload's register,
+                // then the tag's. Neither register is the parameter, so
+                // neither is seeded, and the formal after them is placed:
+                // `cardE(_ e: E, _ k: Int)` with `E { value(UInt64);
+                // absent }` tests `w1 & 0xff` and reads k from x2.
+                // Declined, k was not seeded and a call from the body read
+                // `sink(?, ?)`. A pair that does not fit the registers left
+                // is not split here.
+                // A whole vector (`SIMD2<Float>`) takes one floating-point
+                // register and seeds nothing: no lane is the parameter, and
+                // a lane read as it would be wrong. The formals after it
+                // are placed: `afterFloat(_ v: SIMD2<Float>, _ x: Float)`
+                // reads x from s1.
+                if SwiftLowering.of(type, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex) == .oneVector {
+                    guard floatIndex < 8 else { return provenPrefix() }
+                    floatIndex += 1
+                    continue
+                }
+                if enumCaseIndex.isWordAndTagPayloadEnum(type) {
+                    guard split.thrownType == nil,
+                          integerIndex + Self.wordAndTagEnumRegisters <= Self.generalArgumentRegisterCount
+                    else { return provenPrefix() }
+                    // The tag's register holds the byte at offset 8 of the
+                    // value, which a case test reads: `arg0[0x8]`.
+                    fields["x\(integerIndex + 1)"] = (index, 8)
+                    integerIndex += Self.wordAndTagEnumRegisters
                     continue
                 }
                 // A struct this image lays out takes its fields' registers
@@ -7327,17 +10433,25 @@ public struct Disassembler: Sendable {
                 // `callPut(_ b: Box, _ k: Int)` seeded nothing, `k` included.
                 if let banks = SwiftLowering.aggregateRegisters(
                     of: type, fieldMaps: fieldMaps, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex) {
-                    guard integerIndex + banks.integers <= 8, floatIndex + banks.floats <= 8 else { return nil }
+                    guard integerIndex + banks.integers <= 8, floatIndex + banks.floats <= 8 else { return provenPrefix() }
                     // A struct of scalars passed in registers: each field is
                     // the next register of its own bank, so each register is
                     // `arg<n>.field` (`borrowFD(_ fd: FileDesc)` reads fd.fd
                     // in w0).
+                    // Any other struct passed directly goes by the ordered
+                    // registers its scalars lower to: `read(_ v: H)` with
+                    // `H { h: Float16 }` has v.h in h0. A register that is
+                    // not exactly one scalar field takes its place and
+                    // names nothing.
                     if let map = Self.namedFieldMap(type, in: fieldMaps),
-                       let layout = map.mixedScalarFieldBanksInRegisters {
+                       let layout = map.mixedScalarFieldBanksInRegisters.map({ $0.map { (offset: Optional($0.offset), isFloat: $0.isFloat) } })
+                        ?? SwiftLowering.directReceiverRegisters(
+                            of: map, fieldMaps: fieldMaps, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex,
+                            namingTupleElements: true) {
                         var (integer, float) = (integerIndex, floatIndex)
                         for field in layout {
-                            if field.isFloat { fields["v\(float)"] = (index, field.offset); float += 1 }
-                            else { fields["x\(integer)"] = (index, field.offset); integer += 1 }
+                            if field.isFloat { fields["v\(float)"] = field.offset.map { (index, $0) }; float += 1 }
+                            else { fields["x\(integer)"] = field.offset.map { (index, $0) }; integer += 1 }
                         }
                         argumentMaps[index] = map
                     }
@@ -7357,11 +10471,23 @@ public struct Disassembler: Sendable {
                 guard split.thrownType == nil,
                       let words = Self.integerRegisterFootprint(ofParameterType: type),
                       integerIndex + words <= 8
-                else { return nil }
+                else {
+                    // A parameter of no proven footprint places nothing
+                    // after it. Those before it are where they were found:
+                    // a register is assigned from the parameters ahead of
+                    // it alone. For an entry that is worth keeping; a list
+                    // that must be whole (a call's layout) is none.
+                    guard keepingProvenPrefix, !registers.isEmpty else { return nil }
+                    return (registers, tables, fields, argumentMaps)
+                }
                 // An `inout` parameter is its address, one register, as a
                 // call site lays it out: `mix(_ h: inout Hasher, …)` passes
                 // that `h` to `h.combine(v)` as `self` in x20.
-                if type.hasPrefix("inout ") { registers["x\(integerIndex)"] = index }
+                // A C function pointer is its one word, and that word is
+                // the parameter: `passOnC(f, x, s)` hands the same x0 on.
+                if type.hasPrefix("inout ") || SwiftLowering.isCFunctionPointer(type) {
+                    registers["x\(integerIndex)"] = index
+                }
                 integerIndex += words
             }
         }
@@ -7415,6 +10541,54 @@ public struct Disassembler: Sendable {
             && property.allSatisfy { $0.isLetter || $0.isNumber || $0 == "_" }
     }
 
+    /// `name` without a generic parameter clause it ends in: `M.f<A where A:
+    /// M.P>` is `M.f`, and `M.Box<A>.get` is itself. The clause is matched
+    /// from its closing bracket; the `>` of an arrow inside it closes
+    /// nothing. An unbalanced name is returned as it is.
+    static func withoutTrailingGenericClause(_ name: Substring) -> Substring {
+        guard name.last == ">" else { return name }
+        var depth = 0
+        var index = name.endIndex
+        while index > name.startIndex {
+            index = name.index(before: index)
+            switch name[index] {
+            case ">" where index > name.startIndex && name[name.index(before: index)] == "-": break
+            case ">": depth += 1
+            case "<":
+                depth -= 1
+                if depth == 0 { return name[..<index] }
+            default: break
+            }
+        }
+        return name
+    }
+
+    /// The general registers the `self` of a value type another module
+    /// extends takes after the member's formals, when its name alone proves
+    /// it: one for a frozen fixed-width integer. Any other receiver is two
+    /// words or more, or of a layout its name does not give, and has none
+    /// here. (Another module cannot extend a type of this image, so no
+    /// layout read from this image applies.)
+    static func extensionReceiverWords(_ receiver: String) -> Int? {
+        SwiftLowering.fixedWidthIntegers.contains(receiver) ? 1 : nil
+    }
+
+    /// Whether the `self` of a value type another module extends is one
+    /// floating-point register's, so no general register holds any of it:
+    /// a frozen standard float.
+    static func extensionReceiverIsOneFloat(_ receiver: String) -> Bool {
+        ["Swift.Double", "Swift.Float", "Swift.Float16"].contains(receiver)
+    }
+
+    /// Whether a callee reached with `self` in x20 takes, in the registers
+    /// from x0, its printed formals and then only hidden generic words: a
+    /// member an extension adds, or a protocol witness thunk. Not a
+    /// specialization, whose body may take fewer or other parameters than
+    /// its name prints, nor any member a signature layout already places.
+    static func takesOnlyFormalsBesideContextSelf(_ callee: String) -> Bool {
+        callee.hasPrefix("(extension in ") || callee.hasPrefix("protocol witness for ")
+    }
+
     /// Whether a property getter takes nothing in x0–x7: a static property's
     /// (the metatype rides in x20), a class instance property's (self in
     /// x20) or a global's. A value type's instance getter does not qualify,
@@ -7422,6 +10596,12 @@ public struct Disassembler: Sendable {
     /// their index. Generic metadata, which a getter may also receive, is
     /// plumbing the renderer hides anyway.
     static func getterTakesNoArguments(_ callee: String, classTypeIndex: ClassTypeIndex) -> Bool {
+        // The mangled name says which entity this is, whose member, and what
+        // it declares, with no identifier test on a printed spelling that an
+        // extension's module, its `< where …>` clause or a `$` defeats.
+        if let signature = SwiftEntitySignature.of(printed: callee) {
+            return getterTakesNoArguments(signature, classTypeIndex: classTypeIndex)
+        }
         // A dispatch thunk's getter takes `self` in x20; x0 and x1 hold a
         // requirement's Self metadata and witness table, which printed as
         // two arguments: `Actor.unownedExecutor.getter(type metadata
@@ -7440,6 +10620,15 @@ public struct Disassembler: Sendable {
         base.removeLast(".getter".count)
         let isStatic = base.hasPrefix("static ")
         if isStatic { base.removeFirst("static ".count) }
+        // Neither the module of an extension nor the clause of a constrained
+        // one changes what the getter takes. Their spelling failed the
+        // identifier test below, so `static (extension in Swift):Swift.Task<
+        // where A == Swift.Never, B == Swift.Never>.isCancelled.getter` went
+        // positional and read the caller's leftover x0 as its argument.
+        while base.hasPrefix("(extension in "), let colon = base.firstIndex(of: ":") {
+            base = String(base[base.index(after: colon)...])
+        }
+        if let stripped = Self.strippingConstrainedExtensionClause(Substring(base)) { base = String(stripped) }
         // A subscript's getter takes its index: `Grid.subscript.getter :
         // (Swift.Int) -> Swift.Int` read `subscript.getter(self: arg0)`
         // for `g[i]`.
@@ -7449,6 +10638,20 @@ public struct Disassembler: Sendable {
         else { return false }
         let context = String(base[..<dot])
         return isDispatchThunk || isStatic || !context.contains(".") || classTypeIndex.isClass(context)
+    }
+
+    /// `getterTakesNoArguments` from the mangled tree: a property getter
+    /// (a subscript's takes its indices) that declares no formal, reached as
+    /// itself, through its dispatch thunk, or as a specialization (which
+    /// only drops or re-owns parameters), and whose `self` is not in x0: a
+    /// static or global one, a class instance one, or any through its
+    /// dispatch thunk.
+    static func getterTakesNoArguments(_ signature: SwiftEntitySignature, classTypeIndex: ClassTypeIndex) -> Bool {
+        guard signature.kind == .getter, signature.formals == [],
+              signature.wrappers.isSubset(of: [.dispatchThunk, .specialization])
+        else { return false }
+        if signature.wrappers.contains(.dispatchThunk) || signature.isStatic || signature.contextIsModule { return true }
+        return signature.contextType.map(classTypeIndex.isClass) ?? false
     }
 
     /// A setter as the function it is, for `swiftCallArgumentLayout`: a
@@ -7495,7 +10698,40 @@ public struct Disassembler: Sendable {
         return type.isEmpty ? nil : type
     }
 
+    /// A member's name without the clause of the constrained extension it
+    /// is declared in: `Swift.Task< where A == Swift.Never, B ==
+    /// Swift.Never>.isCancelled` is `Swift.Task.isCancelled`. Nil when the
+    /// name has no such clause, or one this cannot delimit.
+    static func strippingConstrainedExtensionClause(_ name: Substring) -> Substring? {
+        guard let open = name.range(of: "< where ") else { return nil }
+        var depth = 0
+        var close: String.Index?
+        var index = open.lowerBound
+        while index < name.endIndex {
+            if name[index] == "<" { depth += 1 } else if name[index] == ">" {
+                depth -= 1
+                if depth == 0 { close = index; break }
+            }
+            index = name.index(after: index)
+        }
+        guard let close, name.index(after: close) < name.endIndex, name[name.index(after: close)] == ".",
+              open.lowerBound > name.startIndex
+        else { return nil }
+        return Substring(name[..<open.lowerBound] + name[name.index(after: close)...])
+    }
+
+    /// The x register an indirect call or branch (`blr x0`, `braa x1, x2`)
+    /// goes through, nil for any other instruction.
+    static func indirectBranchRegister(_ text: String) -> Int? {
+        let parts = text.split(whereSeparator: { $0.isWhitespace || $0 == "," })
+        guard parts.count >= 2, ["blr", "blraa", "blrab", "blraaz", "blrabz", "br", "braa", "brab", "braaz", "brabz"]
+            .contains(String(parts[0])), parts[1].hasPrefix("x")
+        else { return nil }
+        return Int(parts[1].dropFirst())
+    }
+
     static let dispatchThunkPrefix = "dispatch thunk of "
+
 
     /// Each source parameter's register bank, how many registers of it the
     /// parameter takes, and its demangled type. A scalar takes one; so does an
@@ -7520,7 +10756,11 @@ public struct Disassembler: Sendable {
     /// Whether a generic function's printed result is a tuple with a generic
     /// element, whose buffers come before the formals from x0.
     static func returnsGenericTupleFromX0(_ callee: String) -> Bool {
-        guard let signature = DisassembledFunction.splitSignature(callee),
+        // Necessary text, checked before the signature is split: a generic
+        // name right before its arguments, and somewhere `-> (` opening a
+        // non-empty tuple. Most callees fail here.
+        guard Self.mayReturnGenericTuple(callee),
+              let signature = DisassembledFunction.splitSignature(callee),
               let range = DisassembledFunction.outermostArgumentListRange(of: signature.head)
         else { return false }
         let name = signature.head[..<range.lowerBound].dropLast()
@@ -7531,6 +10771,73 @@ public struct Disassembler: Sendable {
         guard names.allSatisfy({ $0.wholeMatch(of: #/[A-Z][0-9]*/#) != nil }) else { return false }
         let result = signature.result.trimmingCharacters(in: .whitespaces)
         return result.hasPrefix("(") && !result.hasPrefix("()") && mentionsGenericParameter(result, Set(names))
+    }
+
+    /// One pass over the bytes: `>(` somewhere, and `-> (` not followed
+    /// by `)` somewhere. False proves the callee returns no generic tuple.
+    static func mayReturnGenericTuple(_ callee: String) -> Bool {
+        var genericCall = false, tupleResult = false
+        var a: UInt8 = 0, b: UInt8 = 0, c: UInt8 = 0, d: UInt8 = 0 // the last four bytes
+        for byte in callee.utf8 {
+            if d == UInt8(ascii: ">"), byte == UInt8(ascii: "(") { genericCall = true }
+            if a == UInt8(ascii: "-"), b == UInt8(ascii: ">"), c == UInt8(ascii: " "), d == UInt8(ascii: "("),
+               byte != UInt8(ascii: ")") { tupleResult = true }
+            if genericCall && tupleResult { return true }
+            (a, b, c, d) = (b, c, d, byte)
+        }
+        return false
+    }
+
+    /// The count of leading result buffers, not including any result in x8.
+    /// A supported pair has one buffer beside a direct integer, or two
+    /// buffers with no direct result. An unsupported generic tuple is nil.
+    static func leadingTupleResultBuffers(_ callee: String) -> Int? {
+        guard returnsGenericTupleFromX0(callee) else { return 0 }
+        if hasTwoLeadingTupleResultBuffers(callee) { return 2 }
+        return tupleResultBufferElement(callee) == nil ? nil : 1
+    }
+
+    /// An ordinary free function with two unconstrained type parameters,
+    /// each used as one formal and one result. IRGen disables sret when
+    /// there are two indirect results and appends both pointers in tuple
+    /// order before the formals (GenCall.cpp, `expandIndirectResults`).
+    static func hasTwoLeadingTupleResultBuffers(_ callee: String) -> Bool {
+        guard let signature = DisassembledFunction.splitSignature(callee),
+              !signature.isAsync, !signature.isThrowing,
+              let range = DisassembledFunction.outermostArgumentListRange(of: signature.head),
+              range.upperBound < signature.head.endIndex,
+              signature.head.index(after: range.upperBound) == signature.head.endIndex
+        else { return false }
+        let head = signature.head[..<range.lowerBound].dropLast()
+        guard let open = head.firstIndex(of: "<"), head.hasSuffix(">"),
+              head[..<open].wholeMatch(of: #/[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*/#) != nil
+        else { return false }
+        let names = head[head.index(after: open)..<head.index(before: head.endIndex)]
+            .split(separator: ",", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces) }
+        let result = signature.result.trimmingCharacters(in: .whitespaces)
+        guard names.count == 2, Set(names).count == names.count,
+              names.allSatisfy({ $0.wholeMatch(of: #/[A-Z][0-9]*/#) != nil }),
+              DisassembledFunction.splitTopLevelArguments(signature.head[range]) == names,
+              result.hasPrefix("("), result.hasSuffix(")"), result.count > 2
+        else { return false }
+        let elements = DisassembledFunction.splitTopLevelArguments(result.dropFirst().dropLast())
+        return elements == names || elements == Array(names.reversed())
+    }
+
+    /// The element of such a pair that is returned through the buffer in
+    /// x0: the bare type parameter. The other comes back in x0.
+    static func tupleResultBufferElement(_ callee: String) -> Int? {
+        guard returnsGenericTupleFromX0(callee),
+              let signature = DisassembledFunction.splitSignature(callee)
+        else { return nil }
+        let result = signature.result.trimmingCharacters(in: .whitespaces)
+        let elements = DisassembledFunction.splitTopLevelArguments(result.dropFirst().dropLast())
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+        let generics = genericParameterNames(in: signature.head)
+        guard elements.count == 2, let buffer = elements.firstIndex(where: generics.contains),
+              wordSizedIntegers.contains(elements[1 - buffer])
+        else { return nil }
+        return buffer
     }
 
     /// Whether `type` is a value of one of `generics`, or of an associated
@@ -7605,7 +10912,7 @@ public struct Disassembler: Sendable {
     /// x0-x7 as eight arguments.
     static func swiftCallArgumentLayout(
         callee: String, enumCaseIndex: EnumCaseIndex, classTypeIndex: ClassTypeIndex,
-        anyContext: Bool = false, fieldMaps: [String: FieldMap] = [:]
+        anyContext: Bool = false, fieldMaps: [String: FieldMap] = [:], formalsOnly: Bool = false
     ) -> SwiftArgumentLayout? {
         // A dispatch thunk calls a class method or a protocol requirement
         // through its vtable or witness table: `self` travels in x20 and the
@@ -7643,10 +10950,23 @@ public struct Disassembler: Sendable {
         // value type stays positional: its `self` words come after the
         // formals, and the `anyContext` layout trims a word still holding its
         // entry value, which there is `self` itself.
+        // A constrained extension's clause (`Swift.Task< where A ==
+        // Swift.Never, B == Swift.Never>.checkCancellation()`) is no part of
+        // how its members are called either: it failed the identifier test,
+        // and the static call that takes nothing read `(arg0, arg1)`. Its
+        // context is generic, so in the `anyContext` layout nothing after
+        // the formals is read as `self`'s words, and the module is dropped
+        // there too: `BidirectionalCollection< where A.Element ==
+        // Swift.String>.joined(separator: Swift.String)` took the
+        // separator's two words as two arguments. A formal typed by one of
+        // the clause's parameters is no generic parameter of the member, so
+        // it is not placed and renders `?`.
         if name.hasPrefix("(extension in "), let close = name.range(of: "):") {
-            guard !anyContext else { return nil }
+            guard !anyContext || Self.strippingConstrainedExtensionClause(name[close.upperBound...]) != nil
+            else { return nil }
             name = name[close.upperBound...]
         }
+        if let stripped = Self.strippingConstrainedExtensionClause(name) { name = stripped }
         // A generic function's clause (`M.gen<A where A: P>`) names its type
         // parameters. A value of one is passed indirectly, one pointer, and the
         // metadata and witness tables follow the formals, which this lays out
@@ -7676,7 +10996,10 @@ public struct Disassembler: Sendable {
             // false`), and laid out from x0 `split<A>(_: A, _: Int) -> (A,
             // Swift.Int)` read the buffer as its `x`.
             let result = signature.result.trimmingCharacters(in: .whitespaces)
-            if result.hasPrefix("("), !result.hasPrefix("()"), Self.mentionsGenericParameter(result, genericParameters) {
+            // `formalsOnly` asks for the formals' own footprint, for a
+            // caller that places the buffers itself.
+            if !formalsOnly, result.hasPrefix("("), !result.hasPrefix("()"),
+               Self.mentionsGenericParameter(result, genericParameters) {
                 return nil
             }
         }
@@ -7717,7 +11040,7 @@ public struct Disassembler: Sendable {
         var layout: [(kind: ScalarParameterClass, registers: Int, type: String)] = []
         var integers = 0, floats = 0, spilled = false
         var stack: [(type: String, kind: ScalarParameterClass)] = []
-        var splitStackWords = 0
+        var splitStackSizes: [Int] = []
         for parameter in parameters {
             let type = parameterType(parameter)
             let kind: ScalarParameterClass, registers: Int
@@ -7732,6 +11055,32 @@ public struct Disassembler: Sendable {
                 (kind, registers) = (.integer, 1)
             } else if signature.thrownType == nil, let words = integerRegisterFootprint(ofParameterType: type) {
                 (kind, registers) = (.integer, words)
+            } else if enumCaseIndex.isSingleCaseEnum(type), !enumCaseIndex.isResilient(type) {
+                // A one-case enum has no value to pass and takes no
+                // register (GenEnum.cpp, the singleton strategy): it keeps
+                // its place in the list, and the parameters after it keep
+                // their registers. Left unplaced it took every later one
+                // with it: `take(a, .only, b)` read `take(arg0, ?, ?)`. A
+                // resilient one is passed by address.
+                (kind, registers) = (.aggregate(integers: 0, floats: 0), 1)
+            } else if enumCaseIndex.isOneWordPayloadEnum(type) {
+                // A payload enum that is one word with its tag inside it
+                // is one i64 (as `swiftArgumentRegisters` seeds it): the
+                // caller passes that word in the next integer register.
+                // Unplaced, it took the Int after it too:
+                // `exprThen(e, 7)` read `exprThen(?, ?)`.
+                (kind, registers) = (.integer, 1)
+            } else if signature.thrownType == nil, enumCaseIndex.isWordAndTagPayloadEnum(type) {
+                // A word-sized payload and its tag byte, two integer
+                // registers (as `swiftArgumentRegisters` counts them).
+                // Unplaced, it took the Int after it too: `cardE(e, k +
+                // 100)` read `cardE(?, ?)`.
+                (kind, registers) = (.integer, Self.wordAndTagEnumRegisters)
+            } else if SwiftLowering.of(type, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex) == .oneVector {
+                // A whole vector in one floating-point register, rendered
+                // `?` (no lane is the value). Unplaced, it took the formals
+                // after it: `laneAdd(SIMD2(3, 5), k)` read `laneAdd(?, ?)`.
+                (kind, registers) = (.aggregate(integers: 0, floats: 1), 1)
             // A complete storage layout does not prove a newly admitted
             // operator's aggregate ABI. A resilient two-Int value is passed
             // by address, so sizing it as two integer registers reads the
@@ -7742,7 +11091,7 @@ public struct Disassembler: Sendable {
                 of: type, fieldMaps: fieldMaps, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex) {
                 (kind, registers) = (.aggregate(integers: banks.integers, floats: banks.floats), 1)
             } else {
-                // A struct, tuple, SIMD vector or closure takes registers its
+                // A struct, tuple, other SIMD vector or closure takes registers its
                 // name does not give (`Mix { Int, Double, Int }` takes x0, d0,
                 // x1), so neither it nor any later parameter can be placed:
                 // each renders `?`, as a parameter past x7 does, and the ones
@@ -7766,7 +11115,14 @@ public struct Disassembler: Sendable {
                 // StaticString message starts in x6.
                 if !spilled, kind == .integer, type == "Swift.StaticString", integers - registers < 8 {
                     layout.append((kind, 8 - (integers - registers), type))
-                    splitStackWords = integers - 8
+                    splitStackSizes = [8, 8, 1].suffix(integers - 8)
+                } else if !spilled, kind == .integer, twoWordStringTypes.contains(type), integers == 9 {
+                    // A String is two lowered words, placed one at a time
+                    // (GenCall.cpp, the exploded operands): after seven
+                    // integers its first is x7 and its second the first
+                    // stack word, `mov x1, x7; ldr x2, [sp]` in the callee.
+                    layout.append((kind, 1, type))
+                    splitStackSizes = [8]
                 } else {
                     stack.append((type, kind))
                 }
@@ -7775,16 +11131,16 @@ public struct Disassembler: Sendable {
                 layout.append((kind, registers, type))
             }
         }
-        return SwiftArgumentLayout(slots: layout, stack: stack, splitStackWords: splitStackWords)
+        return SwiftArgumentLayout(slots: layout, stack: stack, splitStackSizes: splitStackSizes)
     }
 
     /// A Swift call's parameters: those in registers, then those on the
-    /// stack, in order, after the last `splitStackWords` words of a
-    /// StaticString that began in registers.
+    /// stack, in order, after the last words (`splitStackSizes`, in bytes)
+    /// of a StaticString or String that began in registers.
     struct SwiftArgumentLayout {
         let slots: [(kind: ScalarParameterClass, registers: Int, type: String)]
         let stack: [(type: String, kind: ScalarParameterClass)]
-        let splitStackWords: Int
+        let splitStackSizes: [Int]
         var unplaced: Int { stack.count }
     }
 
@@ -7837,19 +11193,25 @@ public struct Disassembler: Sendable {
     /// its width. The first parameter that cannot be read stops the
     /// reading: it and every later one are nil.
     static func stackParameterWords(
-        _ layout: SwiftArgumentLayout, stackArguments: [AbstractValue], widths: [Int]
+        _ layout: SwiftArgumentLayout, stackArguments: [AbstractValue], widths: [Int],
+        packed: [Int: PackedStackArgument] = [:]
     ) -> [[AbstractValue]?] {
         var offset = 0
         var readable = true
         func read(_ size: Int) -> AbstractValue? {
             offset = (offset + size - 1) / size * size
             defer { offset += size }
-            guard offset % 8 == 0 else { return nil }
+            // A word that begins inside a slot: the store that begins at
+            // its own offset with its own width, or nothing.
+            guard offset % 8 == 0 else {
+                guard let store = packed[offset], store.bytes == size else { return nil }
+                return store.value
+            }
             let slot = offset / 8
             guard slot < stackArguments.count, slot < widths.count, widths[slot] == size else { return nil }
             return stackArguments[slot]
         }
-        for size in [8, 8, 1].suffix(layout.splitStackWords) where read(size) == nil { readable = false }
+        for size in layout.splitStackSizes where read(size) == nil { readable = false }
         return layout.stack.map { parameter in
             guard readable, parameter.kind == .integer,
                   let sizes = stackWordSizes(ofParameterType: parameter.type)
@@ -7937,6 +11299,15 @@ public struct Disassembler: Sendable {
     /// The same types as a field record's mangled names spell them.
     static let twoWordStringMangledTypes: Set<String> = ["SS", "SSSg"]
 
+    /// A single native i128, not two independent Swift operands. See the
+    /// Darwin PCS's split-i64 rules in AArch64CallingConvention.td.
+    private static let wideIntegerParameterTypes: Set<String> = ["Swift.Int128", "Swift.UInt128"]
+    private static let wideIntegerRegisterWords = 2
+    private static let wideIntegerStackAlignment = 16
+    /// The integer registers of a `{ i64, i8 }` payload enum: the payload,
+    /// then the tag.
+    static let wordAndTagEnumRegisters = 2
+
     /// The integer registers a parameter that is not a scalar takes, for the
     /// shapes whose footprint the Swift ABI fixes whatever the image holds:
     /// an `inout` address, a String's two words and an Optional scalar's
@@ -7947,6 +11318,17 @@ public struct Disassembler: Sendable {
         // stdlib/public/core/StaticString.swift:77-92: a start pointer (or
         // a scalar), a code-unit count and a flags byte.
         if type == "Swift.StaticString" { return 3 }
+        // A function value is its function and its context.
+        if SwiftLowering.isThickFunctionValue(type) { return 2 }
+        // A C function pointer is its one pointer: the formal after it is
+        // in the next register, not two on. Unplaced, `applyC(f, x, s)`
+        // seeded nothing at its entry and a call to it read
+        // `applyC(?, ?, ?)` with 5 and 99 in w1 and x2.
+        if SwiftLowering.isCFunctionPointer(type) { return 1 }
+        // A block is its one object pointer. Unplaced, `callBlock(b, x,
+        // s)` seeded nothing at its entry and a call to it read
+        // `callBlock(?, ?, ?)` with 5 and 99 in w1 and x2.
+        if SwiftLowering.isBlockObject(type) { return 1 }
         if let payload = optionalScalarPayload(ofParameterType: type) { return payload.bytes == 8 ? 2 : 1 }
         return nil
     }
@@ -7956,8 +11338,18 @@ public struct Disassembler: Sendable {
     /// a tag byte that is 1 for nil, in integer registers. An eight-byte
     /// payload takes two, the payload in the first (a Double's bits too, not
     /// a d register) and the tag in the second; a narrower one packs both into
-    /// one, the tag just above the payload (`Int32?`: bits 32-39). Nil for
-    /// any other type.
+    /// one, the tag just above the payload (`Int32?`: bits 32-39). A Float16
+    /// payload is integer data here as a Float's is: `Float16?` is one i32,
+    /// the half's bits in 0-15 and the tag in 16-23, never h0. Nil for any
+    /// other type.
+    /// The result buffer every normal path into a shared `ret` leaves:
+    /// nil unless there is at least one path, each has a recorded buffer
+    /// (one that never touched it has none), and all are the same.
+    static func agreedResultBuffer(_ buffers: [IndirectResultExit?]) -> IndirectResultExit? {
+        guard let first = buffers.first ?? nil, buffers.allSatisfy({ $0 == first }) else { return nil }
+        return first
+    }
+
     static func optionalScalarPayload(ofParameterType type: String) -> (type: String, bytes: Int)? {
         let wrapped: String
         if type.hasPrefix("Swift.Optional<"), type.hasSuffix(">") {
@@ -7972,7 +11364,7 @@ public struct Disassembler: Sendable {
              "CoreGraphics.CGFloat":
             return (wrapped, 8)
         case "Swift.Int32", "Swift.UInt32", "Swift.Float": return (wrapped, 4)
-        case "Swift.Int16", "Swift.UInt16": return (wrapped, 2)
+        case "Swift.Int16", "Swift.UInt16", "Swift.Float16": return (wrapped, 2)
         case "Swift.Int8", "Swift.UInt8": return (wrapped, 1)
         default: return nil
         }
@@ -8000,14 +11392,33 @@ public struct Disassembler: Sendable {
         }
     }
 
-    /// Maps each source-parameter index that is a no-payload enum to that enum's
-    /// demangled type name, keyed the same way `.argument(index)` is numbered.
+    /// The cases a test of an enum's tag byte admits, from each case's fixed
+    /// value of that byte: the admitted cases joined by `||`, or the excluded
+    /// ones by `&&` when they are fewer. Nil when the test admits every case
+    /// or none (the value is no case's), or when more than four would be
+    /// named.
+    static func tagByteTest(
+        argument: Int, type: String, cases: [(name: String, byte: UInt8)], value: UInt64, wantEqual: Bool
+    ) -> String? {
+        let admitted = cases.filter { (UInt64($0.byte) == value) == wantEqual }
+        let excluded = cases.filter { (UInt64($0.byte) == value) != wantEqual }
+        guard !admitted.isEmpty, !excluded.isEmpty else { return nil }
+        let (named, eq, join) = admitted.count <= excluded.count
+            ? (admitted, "==", " || ") : (excluded, "!=", " && ")
+        guard named.count <= 4 else { return nil }
+        let terms = named.map { "arg\(argument) \(eq) \(type).\($0.name)" }
+        return terms.count == 1 ? "(\(terms[0]))" : "(\(terms.map { "(\($0))" }.joined(separator: join)))"
+    }
+
+    /// Maps each source-parameter index that is a no-payload enum (or a type
+    /// `matching` accepts) to that enum's demangled type name, keyed the same way `.argument(index)` is numbered.
     /// This is what lets a `c == .case` comparison over an enum parameter name
     /// the compared tag: the parameter list carries the type, the index carries
     /// the register binding. Empty when the function has no enum parameters or no
     /// demangled signature.
     static func swiftEnumArgumentTypes(
-        of function: DisassembledFunction, enumCaseIndex: EnumCaseIndex
+        of function: DisassembledFunction, enumCaseIndex: EnumCaseIndex,
+        matching: ((String) -> Bool)? = nil
     ) -> [Int: String] {
         guard function.objcMethod == nil, let name = function.layoutName,
               Self.isSwiftMangled(function.symbol),
@@ -8023,7 +11434,7 @@ public struct Disassembler: Sendable {
                 type = String(type[colon.upperBound...])
             }
             type = type.trimmingCharacters(in: .whitespaces)
-            if enumCaseIndex.isNoPayloadEnum(type) { types[index] = type }
+            if matching.map({ $0(type) }) ?? enumCaseIndex.isNoPayloadEnum(type) { types[index] = type }
         }
         return types
     }
@@ -8148,7 +11559,8 @@ public struct Disassembler: Sendable {
     }
 
     static func inductionVariableName(_ id: Int) -> String {
-        ["i", "j", "k"].indices.contains(id) ? ["i", "j", "k"][id] : "i\(id)"
+        if let number = ValueTracer.loopExitRegister(id) { return "x\(number)" }
+        return ["i", "j", "k"].indices.contains(id) ? ["i", "j", "k"][id] : "i\(id)"
     }
 
     /// A constant rendered per its declared type: a `Bool` as `true`/`false`, a
@@ -8198,14 +11610,28 @@ public struct Disassembler: Sendable {
         return .binary(.bitAnd, inner, .immediate(mask))
     }
 
+    /// The argument types a narrow-value proof may use. With no signature
+    /// each of x0 to x7 is a whole 64-bit word of no known sign; a typed
+    /// formal keeps its own type. An Objective-C method's arguments are
+    /// typed by its encoding and numbered from x2, so they are left alone.
+    static func registerWordArgumentTypes(
+        _ types: [Int: ValueType], isObjCMethod: Bool, signatureKnown: Bool
+    ) -> [Int: ValueType] {
+        guard !isObjCMethod, !signatureKnown else { return types }
+        let word = ValueType(category: .integer, width: 64, signedness: .unknownSign)
+        return Dictionary(uniqueKeysWithValues: (0 ..< generalArgumentRegisterCount).map { ($0, word) })
+            .merging(types) { _, typed in typed }
+    }
+
     /// A C integer formal reads only its declared low bits. A source atom
     /// wider than that formal still needs truncation; an already typed atom
     /// of the same width and signedness does not. Unproved physical bits
     /// decline before producer-use collection, preserving the call itself.
     static func cIntegerArgumentValue(
-        _ value: AbstractValue, type: String, arguments: [Int: ValueType]
+        _ value: AbstractValue, type: String, arguments: [Int: ValueType],
+        atomType: (AbstractValue) -> ValueType? = { _ in nil }
     ) -> AbstractValue {
-        integerScalarValue(value, type: type, arguments: arguments)
+        integerScalarValue(value, type: type, arguments: arguments, atomType: atomType)
     }
 
     /// A source scalar view may consume only the physical bits its operands
@@ -8219,7 +11645,8 @@ public struct Disassembler: Sendable {
         func knownType(_ atom: AbstractValue) -> ValueType? {
             switch atom {
             case .argument(let index): return arguments[index]
-            case .callResult, .awaitResult, .selfFieldValue, .argumentField: return atomType(atom)
+            case .callResult, .awaitResult, .selfFieldValue, .entrySelfFieldValue, .argumentField:
+                return atomType(atom)
             default: return nil
             }
         }
@@ -8252,7 +11679,7 @@ public struct Disassembler: Sendable {
             }
             switch value {
             case .immediate: return true
-            case .argument, .callResult, .awaitResult, .selfFieldValue, .argumentField:
+            case .argument, .callResult, .awaitResult, .selfFieldValue, .entrySelfFieldValue, .argumentField:
                 guard let type = knownType(value), type.category == .integer,
                       let width = type.width else { return false }
                 return width >= needed
@@ -8266,10 +11693,25 @@ public struct Disassembler: Sendable {
                 case .add, .subtract, .multiply, .bitAnd, .bitOr, .bitXor:
                     return knows(lhs, needed) && knows(rhs, needed)
                 case .shiftLeft, .shiftRight, .arithmeticShiftRight:
-                    guard case .immediate(let shift) = rhs, shift < 64 else { return false }
+                    guard case .immediate(let shift) = rhs else {
+                        // A shift by a register (`lsl w0, w0, w1`): the
+                        // count must be whole. Left, bit i of the result
+                        // comes from bit i - count, never from above i;
+                        // right, from any higher bit.
+                        return knows(rhs, 64) && knows(lhs, op == .shiftLeft ? needed : 64)
+                    }
+                    guard shift < 64 else { return false }
                     return knows(lhs, op == .shiftLeft ? max(0, needed - Int(shift)) : min(64, needed + Int(shift)))
                 default: return false
                 }
+            case .unary(.byteSwap(let group), let inner):
+                // `rev`/`rev16` swap the bytes within each `group` bits, so
+                // a bit of the result comes from its own group alone.
+                guard group > 0 else { return false }
+                return knows(inner, min(64, (needed + group - 1) / group * group))
+            case .unary(.bitReverse(let width), let inner):
+                // `rbit` takes the low bits from the top of its operand.
+                return needed <= width && knows(inner, width)
             case .unary(.bitPattern(let width), _):
                 // The tracer has already projected the FP register to this
                 // exact bit pattern. The integer expression has zero upper
@@ -8332,7 +11774,7 @@ public struct Disassembler: Sendable {
             values.compactMapValues(width).filter { $0.key.hasPrefix("v") && [16, 32, 64].contains($0.value) }
         }
         switch entry {
-        case .swiftInstance(let map, _):
+        case .swiftInstance(let map, _, _, _):
             return seeds(map.mapValues { .argument($0) })
         case .swiftFunction(let map, _, _, _, let fields):
             var values = map.mapValues { AbstractValue.argument($0) }
@@ -8449,6 +11891,348 @@ public struct Disassembler: Sendable {
     /// that returns one of them: the code is the same). A float-returning
     /// C function under UBSan read `x0 = (… ? r1 : r0)`, its handler's or
     /// its last call's leftover, while its result was in d0.
+    /// For a store to the async frame that updates the slot it writes:
+    /// the statement, in raw slot form (`mem64[x22 + 0x40] = (mem64[x22 +
+    /// 0x40] + mem64[x22 + 0x10])`). Any other store to the frame is a
+    /// spill, which no view prints.
+    ///
+    /// The proof is in the straight-line code above the store. The stored
+    /// register was last written by an add, subtract, multiply or bitwise
+    /// operation of two operands, and one of them was last written by a
+    /// 64-bit load of the same slot. Between that load and the store there
+    /// is no call, no other store, no unconditional branch and no
+    /// instruction another branch enters at; a conditional branch out (the
+    /// overflow trap) is allowed. `index` is the store's, which the caller
+    /// has shown to write the function's own async context.
+    static func asyncFrameUpdate(
+        storeAt index: Int, in instructions: [Instruction], branchTargets: Set<UInt64>
+    ) -> String? {
+        /// The frame slot an instruction reads or writes with one 64-bit
+        /// register: `ldr x8, [x22, #0x40]`, `str x8, [x22, #0x40]`.
+        func slot(_ insn: Instruction, id: aarch64_insn) -> (register: String, displacement: Int64)? {
+            guard let detail = insn.detail, detail.id == id, !detail.writeback, detail.operands.count == 2,
+                  case .register(let register) = detail.operands[0].operand, register.kind == .gpr, register.widthBits == 64,
+                  case .memory(let base?, nil, let displacement) = detail.operands[1].operand, base.key == "x22"
+            else { return nil }
+            return (register.key, displacement)
+        }
+        /// The nearest instruction above `position` that writes `key`,
+        /// or nil where the straight line ends first.
+        func definition(of key: String, above position: Int) -> Int? {
+            var current = position
+            while current > 0 {
+                // Something else may enter at `current`, with other values.
+                if branchTargets.contains(instructions[current].address) { return nil }
+                current -= 1
+                let insn = instructions[current]
+                guard let detail = insn.detail else { return nil }
+                switch insn.controlFlow {
+                case .call?, .branch?, .return?: return nil
+                default: break
+                }
+                if detail.writtenRegisterKeys.contains(key) { return current }
+                if detail.operands.contains(where: { $0.operand.isMemory && $0.isWritten }) { return nil }
+            }
+            return nil
+        }
+        func text(_ displacement: Int64) -> String {
+            displacement == 0 ? "mem64[x22]"
+                : displacement > 0 ? "mem64[x22 + 0x\(String(displacement, radix: 16))]"
+                : "mem64[x22 - 0x\(String(-displacement, radix: 16))]"
+        }
+        guard instructions.indices.contains(index), let stored = slot(instructions[index], id: AARCH64_INS_STR),
+              let computed = definition(of: stored.register, above: index),
+              let detail = instructions[computed].detail, detail.operands.count == 3,
+              !["lsl", "lsr", "asr", "ror", "xt"].contains(where: instructions[computed].text.contains)
+        else { return nil }
+        let symbol: String
+        switch detail.id {
+        case AARCH64_INS_ADD, AARCH64_INS_ADDS: symbol = "+"
+        case AARCH64_INS_SUB, AARCH64_INS_SUBS: symbol = "-"
+        case AARCH64_INS_MUL: symbol = "*"
+        case AARCH64_INS_AND: symbol = "&"
+        case AARCH64_INS_ORR: symbol = "|"
+        case AARCH64_INS_EOR: symbol = "^"
+        default: return nil
+        }
+        var readsItsOwnSlot = false
+        var operands: [String] = []
+        for info in detail.operands.dropFirst() {
+            switch info.operand {
+            case .immediate(let value):
+                operands.append(String(value))
+            case .register(let register) where register.kind == .gpr && register.widthBits == 64:
+                if let loaded = definition(of: register.key, above: computed),
+                   let source = slot(instructions[loaded], id: AARCH64_INS_LDR), source.register == register.key {
+                    if source.displacement == stored.displacement { readsItsOwnSlot = true }
+                    operands.append(text(source.displacement))
+                } else {
+                    operands.append(register.key)
+                }
+            default:
+                return nil
+            }
+        }
+        guard readsItsOwnSlot else { return nil }
+        return "\(text(stored.displacement)) = (\(operands[0]) \(symbol) \(operands[1]))"
+    }
+
+    /// The async frame slots a funclet updates (`asyncFrameUpdate`), by
+    /// displacement from x22, among the stores `isOwnContextStore` admits.
+    static func asyncFrameUpdatedSlots(
+        in function: DisassembledFunction, isOwnContextStore: (UInt64) -> Bool
+    ) -> Set<Int64> {
+        let entered = Set(function.instructions.compactMap { $0.controlFlow == .call ? nil : $0.branchTarget })
+            .union(function.switchTargets.values.flatMap { $0 })
+        var slots = Set<Int64>()
+        for (index, insn) in function.instructions.enumerated() where isOwnContextStore(insn.address) {
+            guard asyncFrameUpdate(storeAt: index, in: function.instructions, branchTargets: entered) != nil,
+                  let detail = insn.detail, detail.operands.count == 2,
+                  case .memory(_, nil, let displacement) = detail.operands[1].operand
+            else { continue }
+            slots.insert(displacement)
+        }
+        return slots
+    }
+
+    /// For a store of a constant to an async frame slot that some funclet
+    /// of the chain updates (`updatedSlots`): the statement, in the raw
+    /// slot form `asyncFrameUpdate` uses (`mem64[x22 + 0x40] = 0`, the
+    /// `var t = 0` of a running total). A slot no funclet updates may be a
+    /// spill, and stays hidden. The caller has shown that the store writes
+    /// the function's own async context; `values` is what the tracer
+    /// proved it stores, and only a single constant is read.
+    static func asyncFrameInitialization(
+        _ insn: Instruction, values: [AbstractValue], updatedSlots: Set<Int64>
+    ) -> String? {
+        guard let detail = insn.detail, detail.id == AARCH64_INS_STR, !detail.writeback, detail.operands.count == 2,
+              case .register(let source) = detail.operands[0].operand,
+              source.kind == .gpr || source.kind == .zero, source.widthBits == 64,
+              case .memory(let base?, nil, let displacement) = detail.operands[1].operand, base.key == "x22",
+              updatedSlots.contains(displacement),
+              values.count == 1, case .immediate(let value) = values[0]
+        else { return nil }
+        let slot = displacement == 0 ? "mem64[x22]"
+            : displacement > 0 ? "mem64[x22 + 0x\(String(displacement, radix: 16))]"
+            : "mem64[x22 - 0x\(String(-displacement, radix: 16))]"
+        return "\(slot) = \(Int64(bitPattern: value))"
+    }
+
+    /// Whether a function with no signature reaches a `ret` with x0 or v0
+    /// last written by one of its own instructions on every path
+    /// (`resultRegistersWritten`). A Swift or Objective-C function has a
+    /// signature that says what it returns.
+    static func writesUnprovenResult(_ function: DisassembledFunction, cfg: FunctionCFG) -> Bool {
+        guard function.objcMethod == nil, function.asyncFunclet == nil, !isSwiftMangled(function.symbol),
+              !DisassembledFunction.signatureKnown(displayName: function.analysisDisplayName, objcSignature: nil)
+        else { return false }
+        return resultRegistersWritten(in: cfg.basicBlocks(of: function, consumer: "written-result"))
+            .values.contains { $0.general || $0.floating }
+    }
+
+    /// What last defined a result register on the way to an instruction.
+    enum ResultDefiner: Equatable { case entry, call, instruction, mixed }
+
+    /// For each `ret`: whether, on every path to it, x0 (and likewise v0)
+    /// was last written by an instruction of the function that is not a
+    /// call. A call is a barrier: what it leaves in a result register is
+    /// its own result or nothing, and a function that ends after a call
+    /// may return nothing. A register written on one path only, or never,
+    /// does not qualify.
+    static func resultRegistersWritten(in blocks: [BasicBlock]) -> [UInt64: (general: Bool, floating: Bool)] {
+        typealias State = (general: ResultDefiner, floating: ResultDefiner)
+        func meet(_ a: ResultDefiner, _ b: ResultDefiner) -> ResultDefiner { a == b ? a : .mixed }
+        func step(_ state: inout State, _ insn: Instruction) {
+            if insn.controlFlow == .call { state = (.call, .call); return }
+            for info in insn.detail?.operands ?? [] where info.isWritten {
+                guard case .register(let register) = info.operand, register.number == 0 else { continue }
+                if register.kind == .gpr { state.general = .instruction }
+                if register.kind == .vector { state.floating = .instruction }
+            }
+        }
+        guard let first = blocks.first else { return [:] }
+        let byStart = Dictionary(blocks.map { ($0.startAddress, $0) }, uniquingKeysWith: { a, _ in a })
+        var entry: [UInt64: State] = [first.startAddress: (.entry, .entry)]
+        var worklist = [first.startAddress]
+        while let address = worklist.popLast() {
+            guard let block = byStart[address], var state = entry[address] else { continue }
+            for insn in block.instructions { step(&state, insn) }
+            for successor in block.successors where byStart[successor] != nil {
+                let merged: State = entry[successor].map { (meet($0.general, state.general), meet($0.floating, state.floating)) } ?? state
+                if entry[successor].map({ $0 == merged }) != true {
+                    entry[successor] = merged
+                    worklist.append(successor)
+                }
+            }
+        }
+        var written: [UInt64: (general: Bool, floating: Bool)] = [:]
+        for block in blocks {
+            guard var state = entry[block.startAddress] else { continue }
+            for insn in block.instructions {
+                if insn.controlFlow == .return {
+                    written[insn.address] = (state.general == .instruction, state.floating == .instruction)
+                }
+                step(&state, insn)
+            }
+        }
+        return written
+    }
+
+    /// For each `ret`: the frame slot whose word x0 holds there, where a
+    /// constructor built an object at or below that slot, the last thing
+    /// to write x0 after it is a whole-word load from the slot (`reads`),
+    /// all in the `ret`'s own block, and no other call or store lies
+    /// between the constructor and the `ret`. The slot cannot have changed
+    /// since the constructor returned, so the result is a word of the
+    /// object it built: `Made::Made(&slot, x); ldr x0, [slot]; ret`
+    /// returned `?`. `constructed` gives the destination of a call that
+    /// is a complete constructor, and nil for any other.
+    static func frameWordExits(
+        in blocks: [BasicBlock], reads: [UInt64: Int64], constructed: (Instruction) -> Int64?
+    ) -> [UInt64: Int64] {
+        guard !reads.isEmpty else { return [:] }
+        var exits: [UInt64: Int64] = [:]
+        for block in blocks {
+            guard let last = block.instructions.last, last.controlFlow == .return else { continue }
+            var slot: Int64?
+            scan: for insn in block.instructions.dropLast().reversed() {
+                if insn.controlFlow == .call {
+                    if let slot, let object = constructed(insn), slot >= object { exits[last.address] = slot }
+                    break
+                }
+                guard insn.controlFlow == nil || insn.controlFlow == .sequential, let detail = insn.detail else { break }
+                var writesResult = false
+                for info in detail.operands where info.isWritten {
+                    switch info.operand {
+                    case .register(let register):
+                        if register.kind == .gpr, register.number == 0 { writesResult = true }
+                    default:
+                        break scan // a store
+                    }
+                }
+                if writesResult, slot == nil {
+                    guard let read = reads[insn.address] else { break }
+                    slot = read
+                }
+            }
+        }
+        return exits
+    }
+
+    /// Where a C++ call's result is built: the frame address in x8 at a
+    /// call of a C++ function whose body reads the x8 it was entered with
+    /// (`.indirect`), so a nontrivial result returned by address is told
+    /// from one returned in registers. Nil for any other callee, for a
+    /// callee not proven to read x8, and for an address that is not a
+    /// slot of this frame.
+    static func cxxResultDestination(
+        callee: String, convention: CalleeResultConvention?, buffer: AbstractValue?
+    ) -> AbstractValue? {
+        guard ItaniumName.declaration(of: callee) != nil, case .indirect? = convention,
+              case .frame? = buffer else { return nil }
+        return buffer
+    }
+
+    /// The member a C++ class declares in the vtable word a jump goes
+    /// through, as `virtual T::member()`: the target was loaded from word
+    /// `slot` of the vtable of the object in the function's first
+    /// argument, the function's own name says that argument points at a
+    /// `T`, and the image holds T's vtable. An object of a class derived
+    /// from T keeps T's members at T's offsets, so the declared member is
+    /// proven and the override that runs is not.
+    ///
+    /// The table is `_ZTV<T>`: offset-to-top, then T's type info (checked,
+    /// which a class with a virtual base fails), then the members. No
+    /// other symbol may begin before the word read: the next object is
+    /// not this table.
+    static func cxxVirtualMember(
+        function symbol: String, target: AbstractValue?,
+        symbolAddress: (String) -> UInt64?, hasSymbol: (ClosedRange<UInt64>) -> Bool,
+        pointer: (UInt64) -> UInt64?, name: (UInt64) -> String?
+    ) -> String? {
+        guard case .loadedFrom(.loadedFrom(.argument(0), offset: 0), offset: let slot)? = target,
+              slot >= 0, slot % 8 == 0, symbol.hasPrefix("__Z"),
+              let type = ItaniumName.firstParameterClass(ofFreeFunction: String(symbol.dropFirst())),
+              let table = symbolAddress("__ZTV\(type.utf8.count)\(type)"),
+              let info = symbolAddress("__ZTI\(type.utf8.count)\(type)"),
+              pointer(table + 8) == info
+        else { return nil }
+        let word = table + 16 + UInt64(slot)
+        guard !hasSymbol(table + 1 ... word),
+              let member = pointer(word), let memberSymbol = name(member),
+              let declaration = ItaniumName.declaration(of: memberSymbol), declaration.hasPrefix(type + "::")
+        else { return nil }
+        return "virtual " + declaration
+    }
+
+    /// Whether `value` is the address of a symbol the loader bound: a
+    /// load from a slot it owns, bound to a symbol that is neither a
+    /// selector, a class nor a boxed boolean, each of which is named as
+    /// the object it is.
+    static func isBoundAddress(_ value: AbstractValue, resolver: ReferenceResolver) -> Bool {
+        guard case .loaded(let slot) = value else { return false }
+        return resolver.bindsASymbolAddress(at: slot)
+    }
+
+    /// The value x1 holds at a return that hands back a continuation of
+    /// the function's own coroutine: `exit` is x0 there, the address of a
+    /// function named `<root>.resume.<n>`, where `<root>` is this
+    /// function's symbol without its own `.resume.<n>`, or a choice
+    /// between such an address and null (the abort test of a
+    /// continuation). x1 is then the first yielded word. Nil where x0 is
+    /// anything else, where x1 is not known, and where x1 is the argument
+    /// the function was entered with: a ramp's first parameter and a
+    /// continuation's abort flag are there too, yielded or not.
+    static func continuationYield(
+        exit: AbstractValue, x1: AbstractValue?, symbol: String, symbolAt: (UInt64) -> String?
+    ) -> AbstractValue? {
+        func bare(_ name: String) -> Substring { name.hasPrefix("_") ? name.dropFirst() : name[...] }
+        func root(_ name: Substring) -> (root: Substring, isContinuation: Bool) {
+            guard let marker = name.range(of: ".resume.", options: .backwards),
+                  case let index = name[marker.upperBound...], !index.isEmpty, index.allSatisfy(\.isNumber)
+            else { return (name, false) }
+            return (name[..<marker.lowerBound], true)
+        }
+        let own = root(bare(symbol)).root
+        func isOwnContinuation(_ value: AbstractValue) -> Bool {
+            guard case .address(let address) = value, let name = symbolAt(address) else { return false }
+            let target = root(bare(name))
+            return target.isContinuation && target.root == own
+        }
+        let hands: Bool = switch exit {
+        case .select(_, let whenTrue, let whenFalse):
+            isOwnContinuation(whenTrue) && whenFalse == .immediate(0)
+                || whenTrue == .immediate(0) && isOwnContinuation(whenFalse)
+        default: isOwnContinuation(exit)
+        }
+        guard hands, let x1, x1 != .unknown, x1 != .argument(1) else { return nil }
+        return x1
+    }
+
+    /// The returns that leave a call's result in x0 in a function that
+    /// writes x0 itself before another return: `written` says, per
+    /// return, whether the function wrote x0 after its last call, and
+    /// `exits` what x0 holds. None where no return has the function's own
+    /// x0: the last call's leftover is then no evidence of a result.
+    static func leftoverResultExits(written: [UInt64: Bool], exits: [UInt64: AbstractValue]) -> [UInt64] {
+        guard written.values.contains(true) else { return [] }
+        return written.filter { !$0.value }.keys.filter { exits[$0].map(isLeftoverResult) == true }.sorted()
+    }
+
+    /// The frame slot a call constructs an object in: the first argument
+    /// of a complete C++ constructor, when it is an address in this frame.
+    static func constructedObject(callee: String?, arguments: [AbstractValue]?) -> Int64? {
+        guard let callee, ItaniumName.isCompleteConstructor(callee),
+              case .frame(let object)? = arguments?.first else { return nil }
+        return object
+    }
+
+    /// A slot's word in x0 is the result only of a function that returns
+    /// in x0: one returning a Double leaves x0 to chance.
+    static func frameWordResult(in register: SwiftReturnRegister, slot: Int64?) -> Int64? {
+        register == .integer ? slot : nil
+    }
+
     static func isLeftoverResult(_ value: AbstractValue) -> Bool {
         switch value {
         case .callResult: true
@@ -8459,7 +12243,14 @@ public struct Disassembler: Sendable {
 
     static func isCallFreeValue(_ value: AbstractValue, callSites: UnsafeMutablePointer<Set<UInt64>>? = nil) -> Bool {
         switch value {
-        case .immediate, .address, .argument, .argumentField, .selfFieldValue, .frame, .local:
+        // A run-time sized stack buffer is a frame address like `.frame`:
+        // before it had its own case it was frame arithmetic, and a
+        // C return that leaves it in x0 read `x0 = (local_20 - …)`.
+        case .immediate, .address, .loaded, .argument, .argumentField, .selfFieldValue, .frame, .local, .stackBuffer:
+            // The only caller passes a sanitized exit: a surviving load has
+            // a resolver-approved name. Bound objects require an immutable
+            // loader-owned slot. This says what x0 holds, not that an untyped
+            // C function returns it.
             return true
         case .callResult(let site):
             guard let callSites else { return false }
@@ -8477,8 +12268,77 @@ public struct Disassembler: Sendable {
         }
     }
 
+    /// Whether the straight-line code at the entry reads one of `registers`
+    /// (`x<n>` or `v<n>`) before writing it: the register is an input.
+    /// Stops at the first call or branch, where nothing is proven.
+    static func readsAtEntry(_ registers: Set<String>, in function: DisassembledFunction) -> Bool {
+        var written: Set<String> = []
+        for insn in function.instructions {
+            guard insn.controlFlow == .sequential || insn.controlFlow == nil, let detail = insn.detail else { return false }
+            var writes: [String] = []
+            for info in detail.operands {
+                switch info.operand {
+                case .register(let register):
+                    if info.isRead, registers.contains(register.key), !written.contains(register.key) { return true }
+                    if info.isWritten { writes.append(register.key) }
+                case .memory(let base, let index, _):
+                    for register in [base, index].compactMap({ $0 })
+                    where registers.contains(register.key) && !written.contains(register.key) { return true }
+                default: break
+                }
+            }
+            written.formUnion(writes)
+        }
+        return false
+    }
+
+    /// The entry registers of a nonmutating method or getter of a
+    /// no-payload enum: its scalar formals, then `self`, the tag, in the
+    /// next integer register (`Mode.scale(_ a: Int)` is `tst w1, #0xff`
+    /// with a in x0). Unseeded, every such body read `return ?`.
+    ///
+    /// The name does not say `mutating`, and a mutating method takes the
+    /// value's address in x20 with that register dead, so the placement is
+    /// taken only where the body reads the register before writing it and
+    /// never reads through x20. A one-case enum takes no register, a
+    /// resilient one is passed by address, and a formal that is not one
+    /// scalar register declines the whole entry.
+    static func swiftEnumValueSelf(
+        of function: DisassembledFunction, enumCaseIndex: EnumCaseIndex
+    ) -> (typeName: String, seeded: [String: AbstractValue])? {
+        guard function.objcMethod == nil, let name = function.analysisName, isSwiftMangled(function.symbol),
+              let tree = SwiftEntitySignature.of(printed: name),
+              tree.kind == .function || tree.kind == .getter,
+              !tree.isAsync,
+              // An instance member's type only: nil for a static one.
+              let type = qualifiedSelfTypeFromDemangledName(name),
+              enumCaseIndex.isNoPayloadEnum(type), !enumCaseIndex.isResilient(type),
+              !function.instructions.contains(where: { $0.text.contains("[x20") })
+        else { return nil }
+        var seeded: [String: AbstractValue] = [:]
+        var integerIndex = 0, floatIndex = 0
+        for (index, parameter) in (tree.formals ?? []).enumerated() {
+            switch scalarParameterClass(parameter) {
+            case .integer:
+                guard integerIndex < generalArgumentRegisterCount else { return nil }
+                seeded["x\(integerIndex)"] = .argument(index); integerIndex += 1
+            case .floating:
+                guard floatIndex < generalArgumentRegisterCount else { return nil }
+                seeded["v\(floatIndex)"] = .argument(index); floatIndex += 1
+            case .aggregate?, nil:
+                return nil
+            }
+        }
+        guard integerIndex < generalArgumentRegisterCount else { return nil }
+        let selfRegister = "x\(integerIndex)"
+        guard readsAtEntry([selfRegister], in: function) else { return nil }
+        seeded[selfRegister] = .selfFieldValue(offset: 0)
+        return (type, seeded)
+    }
+
     static func swiftValueTypeSelfFields(
-        of function: DisassembledFunction, fieldMaps: [String: FieldMap]
+        of function: DisassembledFunction, fieldMaps: [String: FieldMap],
+        enumCaseIndex: EnumCaseIndex, classTypeIndex: ClassTypeIndex
     ) -> (typeName: String, fieldMap: FieldMap,
           seeded: [String: AbstractValue], argumentFieldMaps: [Int: FieldMap])? {
         guard function.objcMethod == nil, let name = function.analysisName,
@@ -8491,7 +12351,31 @@ public struct Disassembler: Sendable {
         // the x20 pointer, so they are excluded.
         let selfTypeName: String
         let parameters: [String]
-        if let signature = DisassembledFunction.splitSignature(name)?.head {
+        let tree = SwiftEntitySignature.of(printed: name)
+        if let tree, [.subscriptGetter, .subscriptSetter, .subscriptModify, .subscriptRead].contains(tree.kind) {
+            // A subscript's getter takes its indices first and a loadable
+            // self's words after them; its other accessors take self's
+            // address in x20. The tree says which accessor this is and whose.
+            guard tree.kind == .subscriptGetter, tree.isInstanceMember, let type = tree.contextType,
+                  let indices = tree.formals
+            else { return nil }
+            selfTypeName = type
+            parameters = indices
+        } else if tree == nil, DisassembledFunction.subscriptAccessorKind(name) != nil {
+            // A subscript's getter takes its indices as a method takes its
+            // formals, and a loadable self's words after them: `Rect.
+            // subscript.getter : (Swift.Int) -> Swift.Int` is `cmp x0, #0;
+            // csel x0, x1, x2, eq`. Its setter and coroutines take self's
+            // address in x20.
+            guard DisassembledFunction.subscriptAccessorKind(name) == "getter",
+                  let signature = DisassembledFunction.splitSignature(name)?.head,
+                  let marker = signature.range(of: ".subscript.getter : "),
+                  let paramsRange = DisassembledFunction.outermostArgumentListRange(of: signature),
+                  signature.index(before: paramsRange.lowerBound) == marker.upperBound
+            else { return nil }
+            selfTypeName = String(signature[..<marker.lowerBound])
+            parameters = DisassembledFunction.splitTopLevelArguments(signature[paramsRange])
+        } else if let signature = DisassembledFunction.splitSignature(name)?.head {
             guard let paramsRange = DisassembledFunction.outermostArgumentListRange(of: signature)
             else { return nil }
             let qualifiedMethod = signature[..<signature.index(before: paramsRange.lowerBound)]
@@ -8537,7 +12421,13 @@ public struct Disassembler: Sendable {
         var integerSelfAfterFormals: [Int]?
         // A struct of scalars in both banks: each field follows the formals
         // in its own bank.
-        var mixedSelfAfterFormals: [(offset: Int, isFloat: Bool)]?
+        var mixedSelfAfterFormals: [(offset: Int?, isFloat: Bool)]?
+        // The name does not say `mutating`, and a mutating method takes the
+        // value's address in x20 with these registers dead. The ordered
+        // placement is taken only where the body reads one of them before
+        // writing it.
+        var needsEntryRead = false
+        var selfRegisters: Set<String> = []
         if floatingSelfOffsets != nil {
             // Seeded after the formal arguments, below.
         } else if let selfOffsets = selfMap.wordIntegerFieldOffsetsInRegisters, !parameters.isEmpty {
@@ -8555,6 +12445,10 @@ public struct Disassembler: Sendable {
             integerIndex = selfOffsets.count
         } else if let banks = selfMap.mixedScalarFieldBanksInRegisters {
             mixedSelfAfterFormals = banks
+        } else if let registers = SwiftLowering.directReceiverRegisters(
+            of: selfMap, fieldMaps: fieldMaps, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex) {
+            mixedSelfAfterFormals = registers
+            needsEntryRead = true
         } else {
             return nil
         }
@@ -8593,12 +12487,15 @@ public struct Disassembler: Sendable {
             for field in mixedSelfAfterFormals {
                 if field.isFloat {
                     guard floatIndex < 8 else { return nil }
-                    seeded["v\(floatIndex)"] = .selfFieldValue(offset: field.offset); floatIndex += 1
+                    selfRegisters.insert("v\(floatIndex)")
+                    seeded["v\(floatIndex)"] = field.offset.map { .selfFieldValue(offset: $0) }; floatIndex += 1
                 } else {
                     guard integerIndex < 8 else { return nil }
-                    seeded["x\(integerIndex)"] = .selfFieldValue(offset: field.offset); integerIndex += 1
+                    selfRegisters.insert("x\(integerIndex)")
+                    seeded["x\(integerIndex)"] = field.offset.map { .selfFieldValue(offset: $0) }; integerIndex += 1
                 }
             }
+            if needsEntryRead, !Self.readsAtEntry(selfRegisters, in: function) { return nil }
         }
         if let floatingSelfOffsets {
             guard floatIndex + floatingSelfOffsets.count <= 8 else { return nil }
@@ -8611,6 +12508,36 @@ public struct Disassembler: Sendable {
     }
 
     /// A demangled parameter's type, with any `label:` prefix removed.
+    /// The elements of a tuple formal, each with the name its field has in
+    /// source: its label, or its position. Nil for anything that is not a
+    /// tuple of two or more elements: a function type, a parenthesized
+    /// type, or an `inout` tuple (an address).
+    static func tupleElements(ofParameter parameter: String) -> [(label: String, type: String)]? {
+        var text = Substring(withoutOwnership(parameter))
+        // An argument label before the tuple: `p: (a: Swift.Int, b: Swift.Int)`.
+        if let label = text.firstMatch(of: #/^[A-Za-z_][A-Za-z0-9_]*: (?=\()/#) { text = text[label.range.upperBound...] }
+        // One group that spans the whole text: `(A) -> B` and `(A)(B)` end
+        // in a group that does not start at the first parenthesis.
+        let whole = String(text)
+        guard whole.hasPrefix("("), whole.hasSuffix(")"),
+              let group = DisassembledFunction.outermostArgumentListRange(of: whole),
+              group.lowerBound == whole.index(after: whole.startIndex),
+              group.upperBound == whole.index(before: whole.endIndex)
+        else { return nil }
+        let parts = DisassembledFunction.splitTopLevelArguments(whole[group])
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+        guard parts.count >= 2 else { return nil }
+        var elements: [(label: String, type: String)] = []
+        for (position, part) in parts.enumerated() {
+            if let label = part.firstMatch(of: #/^([A-Za-z_][A-Za-z0-9_]*): /#) {
+                elements.append((String(label.1), String(part[label.range.upperBound...])))
+            } else {
+                elements.append((String(position), part))
+            }
+        }
+        return elements
+    }
+
     static func parameterType(_ parameter: String) -> String {
         if let colon = parameter.range(of: ": ", options: .backwards) {
             return withoutOwnership(String(parameter[colon.upperBound...]))
@@ -8673,6 +12600,137 @@ public struct Disassembler: Sendable {
         }
     }
 
+    /// The general register a typed-throwing function receives its error
+    /// buffer in: the one after its formals, where the error cannot share
+    /// the result's registers and goes through memory instead
+    /// (`AbstractValue.typedErrorBuffer`). `one(_ k: Int) throws(E) -> Big`,
+    /// with a five-word Big, is `(sret x8, i64 k, …, ptr error)`: the
+    /// buffer in x1.
+    ///
+    /// Nil unless the result is proven indirect
+    /// (`hasIndirectFiveWordTypedThrowResult`, which also requires a
+    /// synchronous function that is not generic, named by its own symbol),
+    /// the error is a no-payload enum of this image, whose tag is one
+    /// byte, and every formal is one register of its own, general or
+    /// floating-point: a float formal takes none of the general ones.
+    static func typedErrorBufferRegister(
+        of function: DisassembledFunction, entry: MethodEntryConvention?, fieldMaps: [String: FieldMap],
+        enumCaseIndex: EnumCaseIndex
+    ) -> Int? {
+        // The printed signature first: nearly no function throws a typed
+        // error, and the layout proof demangles the symbol.
+        guard let errorType = function.analysisName.flatMap(DisassembledFunction.splitSignature)?.thrownType,
+              hasIndirectFiveWordTypedThrowResult(function, fieldMaps: fieldMaps),
+              enumCaseIndex.isNoPayloadEnum(errorType), !enumCaseIndex.isResilient(errorType),
+              let formals = formalCount(of: function)
+        else { return nil }
+        // The general registers of the formals: every formal is one
+        // register of either bank, and the general ones are x0 on.
+        var scalars: [String: Int] = [:]
+        switch entry {
+        case nil where formals == 0: break
+        case .swiftFunction(let registers, let metadata, let tables, let existentials, let fields)?
+            where metadata.isEmpty && tables.isEmpty && existentials.isEmpty && fields.isEmpty:
+            scalars = registers
+        default: return nil
+        }
+        let general = scalars.keys.filter { $0.hasPrefix("x") }.count
+        guard scalars.count == formals, general < generalArgumentRegisterCount,
+              (0 ..< general).allSatisfy({ scalars["x\($0)"] != nil })
+        else { return nil }
+        return general
+    }
+
+    /// Whether a thrown typed error is proven to travel in x0, beside a flag
+    /// in x21. IRGen returns the error in the result's registers only when
+    /// the result is direct too; an indirect SIL result, a result of more
+    /// than four registers or an error that is not all integers each moves
+    /// the error to a buffer the caller passes, and x0 at the throw is then
+    /// undefined (swift/lib/IRGen/GenCall.cpp, `combineResultAndTypedErrorType`
+    /// and the `addOpaquePointerParameter` after the error result). A direct
+    /// error takes the first integer slot of the combined result, which is
+    /// x0 whatever the result's own registers are.
+    ///
+    /// Proven for a synchronous declaration named by its own symbol, whose
+    /// error is a no-payload enum of this image with a tag to carry and
+    /// whose printed result lowers to at most four registers. A
+    /// specialization, thunk or closure may not follow the signature it
+    /// prints, and an async function hands its error to a resume function
+    /// under rules this does not model: each is unproven, not indirect.
+    static func provesDirectTypedErrorCarrier(
+        _ function: DisassembledFunction, fieldMaps: [String: FieldMap],
+        enumCaseIndex: EnumCaseIndex, classTypeIndex: ClassTypeIndex
+    ) -> Bool {
+        guard function.source == .symbol, function.objcMethod == nil,
+              let signature = function.analysisName.flatMap(DisassembledFunction.splitSignature),
+              signature.isThrowing, !signature.isAsync,
+              let errorType = signature.thrownType,
+              isPlainDeclarationHead(signature.head),
+              // One case is zero-sized: no register holds it.
+              enumCaseIndex.isNoPayloadEnum(errorType), !enumCaseIndex.isResilient(errorType)
+        else { return false }
+        return resultIsProvenDirect(signature.result, fieldMaps: fieldMaps,
+                                    enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex)
+    }
+
+    /// Whether a printed result type is proven returned in registers: a
+    /// type `SwiftLowering` places there, a struct this image lays out in
+    /// full in at most four, or a tuple of at most four one-register
+    /// scalars. A generic parameter is returned by address, and its letter
+    /// is no type name even where a map is keyed by the same letter.
+    static func resultIsProvenDirect(
+        _ result: String, fieldMaps: [String: FieldMap],
+        enumCaseIndex: EnumCaseIndex, classTypeIndex: ClassTypeIndex
+    ) -> Bool {
+        guard !containsGenericParameterToken(result) else { return false }
+        if SwiftLowering.of(result, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex).isDirect {
+            return true
+        }
+        if SwiftLowering.directAggregateRegisters(
+            of: result, fieldMaps: fieldMaps, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex) != nil {
+            return true
+        }
+        // A tuple of scalars. An element that is not one whole register
+        // (a String's two words, a nested tuple) is not counted, so
+        // anything else between the parentheses declines.
+        guard result.hasPrefix("("), result.hasSuffix(")") else { return false }
+        let elements = DisassembledFunction.splitTopLevelArguments(result.dropFirst().dropLast())
+        // Four registers is the direct result budget; each scalar takes one.
+        let directResultRegisterBudget = 4
+        var registers = 0
+        for element in elements {
+            // A label names the element and is no part of its type.
+            var type = Substring(element)
+            if let colon = type.range(of: ": "),
+               type[..<colon.lowerBound].allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" }) {
+                type = type[colon.upperBound...]
+            }
+            switch SwiftLowering.of(String(type), enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex) {
+            case .zeroSized: continue
+            case .oneInteger, .oneFloat: registers += 1
+            case .oneVector, .direct, .unknown: return false
+            }
+        }
+        return registers <= directResultRegisterBudget
+    }
+
+    /// Whether a signature's head is a declaration's own dotted name and
+    /// argument list, with nothing before it: no specialization clause,
+    /// thunk or closure prefix, whose entry may differ from the signature
+    /// printed after it.
+    static func isPlainDeclarationHead(_ head: String) -> Bool {
+        guard let arguments = DisassembledFunction.outermostArgumentListRange(of: head),
+              arguments.lowerBound > head.startIndex, arguments.upperBound < head.endIndex,
+              head.index(after: arguments.upperBound) == head.endIndex
+        else { return false }
+        var name = withoutPrivateDiscriminators(String(head[..<head.index(before: arguments.lowerBound)]))
+            .trimmingCharacters(in: .whitespaces)
+        if name.hasPrefix("static ") { name.removeFirst("static ".count) }
+        // A generic function's parameter clause is not part of its name.
+        if name.hasSuffix(">"), let open = name.firstIndex(of: "<") { name = String(name[..<open]) }
+        return name.contains(".") && name.allSatisfy { $0.isLetter || $0.isNumber || $0 == "_" || $0 == "." }
+    }
+
     /// A field map for a demangled type name.
     /// A qualified type name requires its own descriptor's map; simple keys
     /// serve genuinely unqualified names.
@@ -8717,12 +12775,15 @@ public struct Disassembler: Sendable {
         return nil
     }
 
-    /// A single-register pointer type (nil-representable as 0).
+    /// A single-register pointer type (nil-representable as 0): the whole
+    /// type, not one that only starts with its spelling.
+    /// `UnsafePointer<Int>.Type` is a thin metatype in no register, and read
+    /// as a pointer it took x0 from the formal after it.
     static func isSingleRegisterPointer(_ type: String) -> Bool {
         ["Swift.OpaquePointer", "Swift.UnsafeRawPointer", "Swift.UnsafeMutableRawPointer"]
             .contains(type)
-            || type.hasPrefix("Swift.UnsafePointer<")
-            || type.hasPrefix("Swift.UnsafeMutablePointer<")
+            || SwiftLowering.isWhole(type, generic: "Swift.UnsafePointer")
+            || SwiftLowering.isWhole(type, generic: "Swift.UnsafeMutablePointer")
     }
 
     /// A callee named by a bare C identifier: no Swift signature, no
@@ -8743,7 +12804,7 @@ public struct Disassembler: Sendable {
                       || (byte >= UInt8(ascii: "0") && byte <= UInt8(ascii: "9"))
               })
         else { return false }
-        return !["objc_", "sub_", "OUTLINED_FUNCTION", "_Z", "__", "swift_", "_swift_"]
+        return !["objc_", "sub_", "OUTLINED_FUNCTION", "_Z", "swift_", "_swift_"]
             .contains { callee.hasPrefix($0) }
     }
 
@@ -8765,6 +12826,54 @@ public struct Disassembler: Sendable {
     /// composed or unqualified.
     /// Parameter `index`'s type as the function's signature prints it, the
     /// numbering the entry convention seeds `.argument(index)` with.
+    /// Whether a demangled callee name is a legacy `yield_once` accessor
+    /// (`_read` or `_modify`), whose continuation takes the caller's
+    /// frame buffer and an abort flag. The `yielding` forms allocate
+    /// their own frame and take no flag.
+    static func isLegacyCoroutineAccessorName(_ name: String) -> Bool {
+        guard !name.contains(".resume") else { return false }
+        let base = name.range(of: " : ").map { String(name[..<$0.lowerBound]) } ?? name
+        return base.hasSuffix(".read") || base.hasSuffix(".modify")
+    }
+
+    /// Whether a demangled callee name is a `yielding borrow` or
+    /// `yielding mutate` accessor (`yield_once_2`), whose continuation
+    /// takes its frame and the allocator and no abort flag.
+    static func isYieldingAccessorName(_ name: String) -> Bool {
+        guard !name.contains(".resume") else { return false }
+        let base = name.range(of: " : ").map { String(name[..<$0.lowerBound]) } ?? name
+        return base.hasSuffix(".yielding_borrow") || base.hasSuffix(".yielding_mutate")
+    }
+
+    /// Whether a function is the ramp of a `yield_once` accessor (`read`,
+    /// `modify`, or their `yielding` forms), not one of its `.resume.N`
+    /// continuations.
+    static func isCoroutineRamp(_ function: DisassembledFunction) -> Bool {
+        guard let name = function.analysisName, !name.contains(".resume") else { return false }
+        let base = name.range(of: " : ").map { String(name[..<$0.lowerBound]) } ?? name
+        // A `yielding borrow` / `yielding mutate` accessor (yield_once_2)
+        // demangles as `….yielding_borrow` / `….yielding_mutate`.
+        return [".read", ".modify", ".read2", ".modify2", ".yielding_borrow", ".yielding_mutate"]
+            .contains { base.hasSuffix($0) }
+    }
+
+    /// A body function merging shares between originals (`merged …`, a
+    /// symbol ending `Tm`).
+    static func isMergedBody(_ function: DisassembledFunction) -> Bool {
+        function.displayName.hasPrefix("merged ")
+    }
+
+    /// The runtime calls a `dynamic` member's entry makes to find the
+    /// implementation installed for it. A body that calls one is not the
+    /// body that runs.
+    static let replacementLookups: Set<String> = [
+        "_swift_getFunctionReplacement", "_swift_getFunctionReplacement50",
+    ]
+
+    static func asksForReplacement(_ target: UInt64, resolver: ReferenceResolver) -> Bool {
+        resolver.importedFunction(at: target).map { replacementLookups.contains($0.rawSymbol) } ?? false
+    }
+
     static func printedParameterType(of function: DisassembledFunction, at index: Int) -> String? {
         guard let name = function.layoutName, let split = DisassembledFunction.splitSignature(name),
               let range = DisassembledFunction.outermostArgumentListRange(of: split.head)
@@ -8781,6 +12890,442 @@ public struct Disassembler: Sendable {
               !type.contains(where: { "<>()[]&:, ?!".contains($0) })
         else { return nil }
         return type
+    }
+
+    /// The entry convention of a partial-apply forwarder: its ordinary
+    /// formals, with x20 the closure context. Only a synchronous forwarder
+    /// whose formals are plain scalars: an async one takes an async context
+    /// as well, a generic one's context carries metadata, and a formal
+    /// passed as a struct's fields has no place in this convention.
+    static func closureContextEntry(
+        _ ordinary: MethodEntryConvention?, isForwarder: Bool, isAsync: Bool, takesNoFormals: Bool = false
+    ) -> MethodEntryConvention? {
+        // A closure of no parameters has no ordinary convention at all
+        // (nothing to seed), and its context is still in x20.
+        if isForwarder, !isAsync, ordinary == nil, takesNoFormals {
+            return .swiftInstance(scalarArguments: [:])
+        }
+        guard isForwarder, !isAsync,
+              case .swiftFunction(let scalars, let metadata, let tables, let existentials, let fields)? = ordinary,
+              metadata.isEmpty, tables.isEmpty, fields.isEmpty
+        else { return ordinary }
+        return .swiftInstance(scalarArguments: scalars, existentialTables: existentials)
+    }
+
+    /// The class whose metadata a `static`/`class` method receives in x20,
+    /// by simple name: the method's own demangled signature says `static`
+    /// and its type is a class by metadata. A struct's or enum's metatype is
+    /// thin and takes no register.
+    static func classMetatypeSelfType(of function: DisassembledFunction, classTypeIndex: ClassTypeIndex) -> String? {
+        guard isSwiftMangled(function.symbol), let name = function.analysisName,
+              DisassembledFunction.signatureKnown(displayName: name, objcSignature: nil)
+        else { return nil }
+        // An allocating initializer is entered with the metatype too
+        // (SILGenConstructor allocates from it, then calls the initializing
+        // entry). Only a plain one: the result is the class itself.
+        if let allocated = qualifiedAllocatedType(name) {
+            guard classTypeIndex.isClass(allocated) else { return nil }
+            return allocated.split(separator: ".").last.map(String.init)
+        }
+        guard name.hasPrefix("static ") else { return nil }
+        let member = String(name.dropFirst("static ".count))
+        guard let qualified = qualifiedSelfTypeFromDemangledName(member), classTypeIndex.isClass(qualified)
+        else { return nil }
+        return selfTypeFromDemangledName(member)
+    }
+
+    /// `Self`: the spelling of the class metadata a `static` method or an
+    /// allocating initializer holds in x20.
+    static let dynamicSelfTypeName = "Self"
+
+    /// Whether an entry convention seeds x20 with class metadata.
+    static func holdsClassMetatype(_ entry: MethodEntryConvention?) -> Bool {
+        if case .swiftValueInstance(let seeds)? = entry { return seeds["x20"] == .selfIsaSnapshot }
+        return false
+    }
+
+    /// The fields of a by-value `self` that keep their entry value under a
+    /// name across a call: each scalar field that the entry seeded in its
+    /// own register. A metatype or enum entry of the same convention
+    /// seeds no field, so a class of `Int` fields binds nothing in its
+    /// static methods.
+    static func entrySnapshotBindings(
+        entry: MethodEntryConvention?, fieldMap: FieldMap?
+    ) -> [Instruction.EntrySnapshotBinding] {
+        guard case .swiftValueInstance(let seeds)? = entry,
+              let fieldMap,
+              let offsets = fieldMap.wordIntegerFieldOffsetsInRegisters
+                  ?? fieldMap.mixedScalarFieldBanksInRegisters?.map(\.offset)
+        else { return [] }
+        return offsets.compactMap { offset in
+            guard seeds.values.contains(.selfFieldValue(offset: offset)),
+                  let field = fieldMap.fields.first(where: { $0.offset == offset }) else { return nil }
+            return Instruction.EntrySnapshotBinding(
+                offset: offset, name: "entry_self_\(offset)", expression: "self.\(field.name)")
+        }
+    }
+
+    /// The entry convention of a class method: its ordinary formals, with
+    /// x20 the class metadata, the word an instance holds at offset 0, so a
+    /// load through it is a vtable slot. Only a method whose formals are
+    /// plain scalars; `seeded` says whether it applied. An async method has
+    /// no ordinary convention to start from and is left as it was.
+    static func classMetatypeEntry(
+        _ ordinary: MethodEntryConvention?, selfType: String?, takesNoFormals: Bool = false
+    ) -> (entry: MethodEntryConvention?, seeded: Bool) {
+        // A method of no parameters has no ordinary convention at all
+        // (nothing to seed), and the metatype is still in x20.
+        if selfType != nil, ordinary == nil, takesNoFormals {
+            return (.swiftValueInstance(seededRegisters: ["x20": .selfIsaSnapshot]), true)
+        }
+        guard selfType != nil,
+              case .swiftFunction(let scalars, let metadata, let tables, let existentials, let fields)? = ordinary,
+              metadata.isEmpty, tables.isEmpty, existentials.isEmpty, fields.isEmpty
+        else { return (ordinary, false) }
+        var seeds = scalars.mapValues { AbstractValue.argument($0) }
+        seeds["x20"] = .selfIsaSnapshot
+        return (.swiftValueInstance(seededRegisters: seeds), true)
+    }
+
+    /// Whether a copy witness that filled the whole result buffer is the
+    /// declared result type's own: `initializeWithCopy value witness for
+    /// A` in a function returning `A`. A witness for another type (the
+    /// one field of a `One<A>`) covers an extent nothing here proves, and
+    /// a call this stage gave no name proves none.
+    static func copyWitnessCoversResult(callee: String?, resultType: String?) -> Bool {
+        guard let callee, let resultType else { return false }
+        return callee == "initializeWithCopy value witness for \(resultType)"
+    }
+
+    /// The entry convention of a function signature specialization that
+    /// changed the ownership of a class method's `self` and kept it.
+    /// FunctionSignatureOpts gives a clone whose `self` it modified the
+    /// thin representation (`shouldModifySelfArgument`,
+    /// FunctionSignatureOpts.cpp), so the clone has no swiftself: `self`
+    /// is its last ordinary parameter, in the general register after the
+    /// formals', and x20 is whatever the caller left there. `<Arg[1] =
+    /// Owned To Guaranteed> of Node.scaled(Swift.Int) -> Swift.Int` takes
+    /// `n` in x0 and the object in x1 (`mov x19, x1; ldr x8, [x19, #0x10]`),
+    /// and with x1 unseeded its `weight &* 7 &+ n` read `return ?`.
+    ///
+    /// Nil unless every link holds:
+    ///
+    /// - the name is one such specialization of a method itself (the name
+    ///   of a clone of a clone, or of a merged body, has no self type and
+    ///   no formal count to read);
+    /// - its clause is ownership changes only (a `Dead` moves registers,
+    ///   an `Exploded` self is fields, not an object), one of them on the
+    ///   argument right after the formals, which is `self`, and none past
+    ///   it;
+    /// - the `Arg[n]` count the formals alone (`formalCountWhenArgumentsAreItsFormals`:
+    ///   synchronous, a direct result, no typed error, no tuple formal),
+    ///   and the method does not throw;
+    /// - the type is a class by metadata, so `self` is one reference (a
+    ///   one-word struct's thin `self` is its field's value, and an
+    ///   address-only one's an address);
+    /// - the ordinary convention placed every formal in one register, so
+    ///   the general registers the formals take are known;
+    /// - the body reads that next register before writing it.
+    static func thinRetainedSelfEntry(
+        _ ordinary: MethodEntryConvention?, of function: DisassembledFunction,
+        classTypeIndex: ClassTypeIndex, provenArgumentReads: RegisterSet
+    ) -> (entry: MethodEntryConvention, qualifiedType: String, typeName: String)? {
+        let prefix = "function signature specialization <"
+        guard isSwiftMangled(function.symbol), let name = function.analysisName, name.hasPrefix(prefix),
+              let end = name.range(of: "> of ")
+        else { return nil }
+        let clause = name[name.index(name.startIndex, offsetBy: prefix.count) ..< end.lowerBound]
+        let original = String(name[end.upperBound...])
+        guard movesOnlyDeadOrReownedArguments(clause), !clause.contains("Dead"),
+              let signature = DisassembledFunction.splitSignature(original), !signature.isThrowing,
+              let formals = formalCountWhenArgumentsAreItsFormals(original),
+              let qualified = qualifiedSelfTypeFromDemangledName(original), classTypeIndex.isClass(qualified),
+              let typeName = selfTypeFromDemangledName(original)
+        else { return nil }
+        let changed = clause.matches(of: /Arg\[(\d+)\]/).compactMap { Int($0.output.1) }
+        guard changed.contains(formals), changed.allSatisfy({ $0 <= formals }) else { return nil }
+        var seeds: [String: AbstractValue] = [:]
+        switch ordinary {
+        case nil where formals == 0: break
+        case .swiftFunction(let scalars, let metadata, let tables, let existentials, let fields)?
+            where metadata.isEmpty && tables.isEmpty && existentials.isEmpty && fields.isEmpty:
+            seeds = scalars.mapValues { .argument($0) }
+        default: return nil
+        }
+        let general = seeds.keys.filter { $0.hasPrefix("x") }.count
+        guard seeds.count == formals, general < generalArgumentRegisterCount,
+              (0 ..< general).allSatisfy({ seeds["x\($0)"] != nil }),
+              provenArgumentReads.contains(general)
+        else { return nil }
+        seeds["x\(general)"] = .selfPointer
+        return (.swiftValueInstance(seededRegisters: seeds), qualified, typeName)
+    }
+
+    /// The entry convention of a `merged` function. LLVM's function merging
+    /// keeps one body for functions that differ only in constants and
+    /// appends a parameter for each difference, so the body has more inputs
+    /// than the signature its name prints: `merged closure #1 (Int, Int) ->
+    /// Int` read the constant in x2, and unseeded it was `?`.
+    ///
+    /// The appended words are named by position, after the formals, as the
+    /// thunks' calls pass them. Only where the count is the body's own
+    /// proof (the registers it reads before writing) and every formal is
+    /// one register, each bank filled in order, so the next general
+    /// register is the first appended word: the pass adds its parameters
+    /// after every original one (`mergeWithParams`,
+    /// swift/lib/LLVMPasses/LLVMMergeFunctions.cpp), and a float formal
+    /// takes a v register and no x register. `merged closure #1
+    /// (Swift.Double, Swift.Int) -> Swift.Int` reads its constant in x1,
+    /// and rendered `blend(arg0, ?)`.
+    ///
+    /// An appended constant can be a float too, in the next v register,
+    /// and the registers do not say whether it was added before or after
+    /// an appended word. So beside a float formal the body may read no v
+    /// register past its formals' (`mayReadFloatArguments`, the reads it
+    /// cannot rule out, not only the ones it proves). A struct or a
+    /// generic formal still declines. Never an async function or funclet:
+    /// x0 of a resume funclet is the awaited result, not an input.
+    static func mergedInputEntry(
+        _ ordinary: MethodEntryConvention?, name: String, formals: Int?, provenArgumentCount: Int,
+        mayReadFloatArguments: UInt8 = 0xff, isAsync: Bool = false
+    ) -> MethodEntryConvention? {
+        guard name.hasPrefix("merged "), !isAsync, let formals,
+              provenArgumentCount <= generalArgumentRegisterCount
+        else { return ordinary }
+        var seeded: [String: Int] = [:]
+        switch ordinary {
+        case nil where formals == 0: break
+        case .swiftFunction(let scalars, let metadata, let tables, let existentials, let fields)?
+            where metadata.isEmpty && tables.isEmpty && existentials.isEmpty && fields.isEmpty:
+            seeded = scalars
+        default: return ordinary
+        }
+        let general = seeded.keys.filter { $0.hasPrefix("x") }.count
+        let floating = seeded.count - general
+        guard seeded.count == formals, Set(seeded.values) == Set(0 ..< formals),
+              (0 ..< general).allSatisfy({ seeded["x\($0)"] != nil }),
+              (0 ..< floating).allSatisfy({ seeded["v\($0)"] != nil }),
+              provenArgumentCount > general,
+              floating == 0 || mayReadFloatArguments >> floating == 0
+        else { return ordinary }
+        for (offset, register) in (general ..< provenArgumentCount).enumerated() {
+            seeded["x\(register)"] = formals + offset
+        }
+        return .swiftFunction(scalarArguments: seeded)
+    }
+
+    /// x0 to x7.
+    static let generalArgumentRegisterCount = 8
+
+    /// How many formals the function's own signature prints, where it
+    /// parses.
+    static func formalCount(of function: DisassembledFunction) -> Int? {
+        guard isSwiftMangled(function.symbol), let name = function.layoutName,
+              let split = DisassembledFunction.splitSignature(name),
+              let list = DisassembledFunction.outermostArgumentListRange(of: split.head)
+        else { return nil }
+        return DisassembledFunction.splitTopLevelArguments(split.head[list]).count
+    }
+
+    /// The two lanes of a value selected on one typed-throwing call's
+    /// flag: what it is where the call at `site` threw and where it
+    /// returned. Nil for anything but a select whose condition is that
+    /// flag against zero.
+    static func typedOutcomeLanes(
+        _ value: AbstractValue
+    ) -> (site: UInt64, threw: AbstractValue, returned: AbstractValue)? {
+        guard case .select(.binary(let op, let lhs, let rhs), let whenTrue, let whenFalse) = value else { return nil }
+        let site: UInt64
+        switch (lhs, rhs) {
+        case (.callThrew(let flagged), .immediate(0)), (.immediate(0), .callThrew(let flagged)): site = flagged
+        default: return nil
+        }
+        switch op {
+        case .notEqual: return (site, whenTrue, whenFalse)
+        case .equal: return (site, whenFalse, whenTrue)
+        default: return nil
+        }
+    }
+
+    /// Whether a value is, or is built from, a typed-throwing call's flag.
+    static func mentionsTypedFlag(_ value: AbstractValue) -> Bool {
+        switch value {
+        case .callThrew, .callLeftError, .armedErrorRegister, .awaitThrew: true
+        case .loadedFrom(let base, _): mentionsTypedFlag(base)
+        case .unary(_, let operand): mentionsTypedFlag(operand)
+        case .binary(_, let lhs, let rhs): mentionsTypedFlag(lhs) || mentionsTypedFlag(rhs)
+        case .select(let condition, let whenTrue, let whenFalse):
+            mentionsTypedFlag(condition) || mentionsTypedFlag(whenTrue) || mentionsTypedFlag(whenFalse)
+        case .aggregate(let parts): parts.contains(where: mentionsTypedFlag)
+        default: false
+        }
+    }
+
+    /// Whether an exit's x21 is non-zero exactly where the typed-throwing
+    /// call at `site` threw: that call's flag untouched, or a select on it
+    /// that keeps or sets a non-zero where it threw and keeps or sets
+    /// zero where it returned (`csel x21, x21, x8, eq` with x8 = 1).
+    static func isTypedOutcomeFlag(_ value: AbstractValue, ofCallAt site: UInt64) -> Bool {
+        if value == .callThrew(site) { return true }
+        guard let lanes = typedOutcomeLanes(value), lanes.site == site else { return false }
+        let threw: Bool
+        switch lanes.threw {
+        case .immediate(let flag): threw = flag != 0
+        default: threw = lanes.threw == .callThrew(site)
+        }
+        return threw && (lanes.returned == .immediate(0) || lanes.returned == .callThrew(site))
+    }
+
+    /// Whether a value is the x0 the call at `site` returned, whole: that
+    /// register, or its low bits where every tag of the no-payload enum
+    /// `errorType` fits in them (`and x9, x0, #0xff` re-extends the byte
+    /// an error travels as). A narrower mask can turn one case into
+    /// another, which is a different error.
+    static func isWholeTypedError(
+        _ value: AbstractValue, ofCallAt site: UInt64, errorType: String, enumCaseIndex: EnumCaseIndex
+    ) -> Bool {
+        if value == .callResult(site) { return true }
+        guard case .binary(.bitAnd, let lhs, let rhs) = value else { return false }
+        let mask: UInt64
+        switch (lhs, rhs) {
+        case (.callResult(site), .immediate(let bits)), (.immediate(let bits), .callResult(site)): mask = bits
+        default: return false
+        }
+        // A run of low ones: 2^k - 1.
+        guard mask != 0, mask & (mask &+ 1) == 0 else { return false }
+        return enumCaseIndex.tagsFit(errorType, unsignedBits: UInt64.bitWidth - mask.leadingZeroBitCount)
+    }
+
+    /// `error == nil` or `error != nil` of one call's error token.
+    /// Whether a function is entered with x21 armed by its caller: a Swift
+    /// function whose own signature throws. An async function returns its
+    /// error through its context. A specialization whose thrown type is
+    /// `Never` throws nothing and still has the convention: it tests x21
+    /// after its closure call without zeroing it first.
+    static func entryArmsErrorRegister(_ function: DisassembledFunction) -> Bool {
+        guard isSwiftMangled(function.symbol),
+              let own = DisassembledFunction.splitSignature(function.analysisDisplayName) else { return false }
+        return own.isThrowing && !own.isAsync
+    }
+
+    /// For a test against zero of the x21 a call left, where that x21 is
+    /// a flag and no nameable error: whether the test holds where the call
+    /// threw. Nil for any other condition.
+    static func callOutcomeTest(_ condition: AbstractValue) -> Bool? {
+        guard case .binary(let op, let lhs, let rhs) = condition, op == .equal || op == .notEqual else { return nil }
+        switch (lhs, rhs) {
+        case (.callThrew, .immediate(0)), (.immediate(0), .callThrew),
+             (.callLeftError, .immediate(0)), (.immediate(0), .callLeftError),
+             (.armedErrorRegister, .immediate(0)), (.immediate(0), .armedErrorRegister),
+             (.awaitThrew, .immediate(0)), (.immediate(0), .awaitThrew): return op == .notEqual
+        default: return nil
+        }
+    }
+
+    static func isCallErrorTest(_ condition: AbstractValue) -> Bool {
+        guard case .binary(let op, let lhs, let rhs) = condition, op == .equal || op == .notEqual else { return false }
+        switch (lhs, rhs) {
+        case (.callError, .immediate(0)), (.immediate(0), .callError): return true
+        case (.awaitError, .immediate(0)), (.immediate(0), .awaitError): return true
+        default: return false
+        }
+    }
+
+    /// Where a witness call's general registers hold Self's metadata
+    /// directly followed by a witness table: the index of the metadata.
+    /// The subject's own metadata, not another parameter's, and with its
+    /// table, not alone.
+    static func trailingWitnessPair(in values: [AbstractValue], subject: String) -> Int? {
+        values.indices.dropLast().first { index in
+            guard values[index] == .genericMetadata(subject),
+                  case .genericWitnessTable = values[index + 1] else { return false }
+            return true
+        }
+    }
+
+    /// The argument a class-bound existential's witness call is named
+    /// for (`… witness for arg2` gives 2), and whether its name proves
+    /// that it takes no formal: a getter named by shape, or a requirement
+    /// named with an empty parameter list.
+    static func existentialWitnessSubject(_ callee: String) -> (argument: Int, takesNoMore: Bool)? {
+        guard let marker = callee.range(of: " witness for arg", options: .backwards),
+              let argument = Int(callee[marker.upperBound...]) else { return nil }
+        let head = callee[..<marker.lowerBound]
+        return (argument, head.hasSuffix("(getter)") || head.hasSuffix("()"))
+    }
+
+    /// The generic parameter and requirement kind in a witness call named
+    /// by shape alone: `M.P requirement 0 (method) witness for B` gives
+    /// (B, method). Nil for a witness named by its requirement, a value
+    /// witness, and a witness for an argument (an existential's).
+    static func genericShapeWitness(_ callee: String) -> (subject: String, kind: String)? {
+        // Every call's name comes through here, so the common miss is
+        // decided on the last few bytes, with no regular expression: the
+        // name must end `) witness for <one capital><digits>`.
+        let bytes = callee.utf8
+        var end = bytes.endIndex
+        while end > bytes.startIndex, (48 ... 57).contains(bytes[bytes.index(before: end)]) { end = bytes.index(before: end) }
+        guard end > bytes.startIndex, (65 ... 90).contains(bytes[bytes.index(before: end)]) else { return nil }
+        let subjectStart = bytes.index(before: end)
+        let marker = ") witness for "
+        guard let markerStart = bytes.index(subjectStart, offsetBy: -marker.utf8.count, limitedBy: bytes.startIndex),
+              bytes[markerStart ..< subjectStart].elementsEqual(marker.utf8)
+        else { return nil }
+        // `<protocol> requirement <index> (<kind>`.
+        let head = callee[..<markerStart]
+        guard let open = head.lastIndex(of: "("), open > head.startIndex else { return nil }
+        let kind = head[head.index(after: open)...]
+        let before = head[..<open]
+        guard !kind.isEmpty, kind.allSatisfy({ $0.isLowercase && $0.isASCII }), before.hasSuffix(" "),
+              let requirement = before.range(of: " requirement ", options: .backwards),
+              requirement.lowerBound > before.startIndex
+        else { return nil }
+        let index = before[requirement.upperBound...].dropLast()
+        guard !index.isEmpty, index.allSatisfy({ $0.isASCII && $0.isNumber }) else { return nil }
+        return (String(callee[subjectStart...]), String(kind))
+    }
+
+    /// The spelling of the error a throwing call left: `error` where the
+    /// function has one such call, and numbered in address order where it
+    /// has several (`error1`, `error2`), because a flat listing puts two
+    /// catch blocks side by side with nothing between them to say whose
+    /// error each holds.
+    static func callErrorName(_ site: UInt64, among sites: Set<UInt64>) -> String {
+        guard sites.count > 1, let index = sites.sorted().firstIndex(of: site) else {
+            return sites.contains(site) ? "error" : "?"
+        }
+        return "error\(index + 1)"
+    }
+
+    /// Whether the function's own signature is `() -> …`: it parses, and
+    /// its parameter list is empty.
+    static func takesNoFormals(_ function: DisassembledFunction) -> Bool {
+        formalCount(of: function) == 0
+    }
+
+    /// x19 to x28: the registers a callee hands back as it found them.
+    static let calleeSavedCopyRegisters: Set<String> = Set((19...28).map { "x\($0)" })
+
+    /// A partial-apply forwarder, by its own mangled name: the thunk a
+    /// closure value's code word points at, which takes the closure's
+    /// context in x20. A merged one is the body its originals tail-call
+    /// with x20 untouched, so the context is still there.
+    static func isPartialApplyForwarder(_ function: DisassembledFunction) -> Bool {
+        isPartialApplyForwarderName(function.analysisName ?? "")
+    }
+
+    /// What a partial-apply forwarder's name forwards to, without the
+    /// `[merged ]partial apply forwarder for ` prefix.
+    static func forwardedFunctionName(_ name: String) -> String {
+        for prefix in ["merged partial apply forwarder for ", "partial apply forwarder for "] where name.hasPrefix(prefix) {
+            return String(name.dropFirst(prefix.count))
+        }
+        return name
+    }
+
+    static func isPartialApplyForwarderName(_ name: String) -> Bool {
+        let forwarder = "partial apply forwarder for "
+        return name.hasPrefix(forwarder) || name.hasPrefix("merged " + forwarder)
     }
 
     private func enrichCallArguments(
@@ -8800,12 +13345,14 @@ public struct Disassembler: Sendable {
         enumCaseIndex: EnumCaseIndex = EnumCaseIndex(),
         payloadEnumIndex: PayloadEnumCaseIndex = PayloadEnumCaseIndex(),
         argumentEnumTypes: [Int: String] = [:],
+        argumentWordTagEnumTypes: [Int: String] = [:],
         boolArguments: Set<Int> = [],
         classTypeIndex: ClassTypeIndex = ClassTypeIndex(),
         indirectResultUse: IndirectResultUse = .unknown,
         typeFieldMaps: [String: FieldMap] = [:],
         calleeConventions: [UInt64: CalleeResultConvention] = [:],
         asyncContextSlots: [Int: AbstractValue] = [:],
+        asyncUpdatedSlots: Set<Int64> = [],
         asyncSuspensions: [UInt64: AsyncSuspensionNote] = [:],
         asyncIndex: AsyncFuncletIndex = .empty,
         goFunctions: GoFunctionTable? = nil,
@@ -8824,6 +13371,11 @@ public struct Disassembler: Sendable {
         // signature. The typed source the boolean path consults to decide whether
         // an unsigned machine comparison reads as a signed range check.
         let argumentTypes = TypeInference.argumentTypes(of: function, classTypeIndex: classTypeIndex)
+
+        // Whether x20 on entry is class metadata, not an instance
+        // (`classMetatypeEntry`): the isa-shaped value there is the entry's
+        // own metatype, where in an instance method it is a load.
+        let entryHoldsClassMetatype = Self.holdsClassMetatype(entry)
 
         /// A source-level field path for this method convention.
         func fieldPath(_ name: String) -> String {
@@ -8863,6 +13415,22 @@ public struct Disassembler: Sendable {
         /// Render a by-value struct argument's field — `arg1.y` — from the
         /// parameter's own field map, falling back to a byte offset.
         func argumentFieldName(argument: Int, offset: Int) -> String {
+            // A by-value struct's register that is one scalar, however many
+            // wrappers down: `arg0.i.n`.
+            if let map = argumentFieldMaps[argument],
+               let field = map.fields.first(where: { $0.offset == offset }),
+               let path = SwiftLowering.scalarFieldPath(
+                in: map, offset: offset, bytes: field.bytes, fieldMaps: typeFieldMaps,
+                enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex), path.count > 1 {
+                return "arg\(argument).\(path.joined(separator: "."))"
+            }
+            // A register that is one element of a tuple field: `arg0.pair.0`.
+            // The entry seeds such an offset only for a register that is
+            // exactly that element (`directReceiverRegisters`).
+            if let map = argumentFieldMaps[argument],
+               let leaf = SwiftLowering.tupleElementLeaf(in: map, offset: offset) {
+                return "arg\(argument).\(leaf.path.joined(separator: "."))"
+            }
             if case .success(let hit)? = (argumentFieldMaps[argument] ?? classArgumentFieldMaps[argument])?
                 .lookup(offset: offset, bytes: 1) {
                 switch hit {
@@ -8962,6 +13530,18 @@ public struct Disassembler: Sendable {
                 // Async plumbing: the context pointer, the continuation, and an
                 // unproven context slot are not source values.
                 return .unknown
+            case .callThrew, .callLeftError, .armedErrorRegister, .awaitThrew:
+                // A typed call's x21 flag is no value: only the forwarding
+                // exit reads it, from the tracer's own facts.
+                return .unknown
+            case .unary(.relativeWord, _), .unary(.descriptorCode, _):
+                // A record's relative word and the code it names are
+                // dispatch plumbing: only a call's target reads them.
+                return .unknown
+            case .selfIsaSnapshot where entryHoldsClassMetatype:
+                // The class metadata a `static` method or an allocating
+                // initializer was entered with: `Self`, a value.
+                return value
             case .loadedThrough, .loadedFrom, .selfIsaSnapshot, .genericWitnessTable, .existentialWitnessTable:
                 // A word read through a loaded pointer: named only as a call
                 // target (`indirectCallTarget`), unknown as a value. So is an
@@ -9008,6 +13588,10 @@ public struct Disassembler: Sendable {
         // HFA, opaque aggregate or indirect result cannot be reassembled by
         // merely finding x0 and x1 beside each other.
         var nonScalarObjCResultSites = Set<UInt64>()
+        /// Sends whose result is two integer words, x0 and x1 each a member.
+        var twoWordObjCResultSites = Set<UInt64>()
+        /// Those of them whose members are doubles, in d0 and d1.
+        var twoDoubleObjCResultSites = Set<UInt64>()
         /// A multi-word result's x0 and x1 passed on side by side are that
         /// whole value, one argument: `UTF8View.count.getter(String.utf8.getter(…))`.
         func collapsingMultiWordResults(_ values: [AbstractValue]) -> [AbstractValue] {
@@ -9032,13 +13616,107 @@ public struct Disassembler: Sendable {
 
         var tracer = ValueTracer(calleeConventions: calleeConventions, asyncContextSlots: asyncContextSlots,
                                  entryHasResultBuffer: entryHasResultBuffer)
+        let entrySnapshotBindings = Self.entrySnapshotBindings(entry: entry, fieldMap: fieldMap)
+        tracer.valueSelfSnapshotOffsets = Set(entrySnapshotBindings.map(\.offset))
         tracer.callFactsCache = callFactsCache
         tracer.entryFloatWidths = Self.entryFloatingWidths(entry, argumentTypes: argumentTypes,
             objcMethod: function.objcMethod, fieldMap: fieldMap, argumentFieldMaps: argumentFieldMaps)
         tracer.argumentObjectFields = classArgumentFieldMaps.mapValues(Self.wholeWordFieldWidths)
         tracer.inlinedPrefixes = inlinedPrefixes
+        if let selfTypeName, let parameters = vtableIndex.valueGenericParameters(type: selfTypeName) {
+            tracer.selfMetadataArguments = parameters
+        }
+        let typedErrorBufferRegister = Self.typedErrorBufferRegister(
+            of: function, entry: entry, fieldMaps: typeFieldMaps, enumCaseIndex: enumCaseIndex)
+        tracer.typedErrorBufferRegister = typedErrorBufferRegister
+        tracer.entryArmsErrorRegister = Self.entryArmsErrorRegister(function)
+        // A resume funclet runs in its entry's context. An entry funclet
+        // never holds its child's context as such, so it needs no bound.
+        tracer.ownContextSize = asyncIndex.funclets[function.startAddress]?.parent
+            .flatMap { resolver.asyncContextSize(of: $0) }
+        // Only the mixed pair has a direct value for the return renderer.
+        // Naming the two destinations does not prove any writes to them.
+        let tupleResultBufferElement: Int?
+        if case .swiftFunction? = entry, let name = function.layoutName {
+            tupleResultBufferElement = Self.tupleResultBufferElement(name)
+            tracer.tupleResultBufferElements = Self.hasTwoLeadingTupleResultBuffers(name)
+                ? [0, 1] : tupleResultBufferElement.map { [$0] } ?? []
+        } else {
+            tupleResultBufferElement = nil
+        }
+        // The calls to a class's destroying destructor: an import by its
+        // symbol, a callee of this image by its owner being a class here.
+        // A value type's deinit has the same printed name and returns
+        // nothing.
+        tracer.classDeinitCallSites = Set(function.instructions.compactMap { insn -> UInt64? in
+            guard insn.controlFlow == .call || insn.controlFlow == .branch,
+                  let callee = DisassembledFunction.calleeName(of: insn),
+                  DisassembledFunction.isDestroyingDeinit(callee)
+            else { return nil }
+            let imported = insn.branchTarget.flatMap { resolver.importedFunction(at: $0) }?.rawSymbol
+            return Self.reachesClassDeinit(callee: callee, importedSymbol: imported, classTypeIndex: classTypeIndex)
+                ? insn.address : nil
+        })
+        // A pair is `super` only when it holds self and the method's own
+        // class: clang's `super` loads it (its metaclass, in a class
+        // method) from `__objc_superrefs`; Swift's `super.init()`, deinit
+        // and an @objc entry of a Swift class get it from the class's own
+        // metadata accessor (`bl type metadata accessor for C; stp x20,
+        // x0, [sp]`). objc_msgSendSuper2 searches from its superclass.
+        if function.instructions.contains(where: {
+            $0.controlFlow == .call && $0.callee?.hasPrefix("objc_msgSendSuper") == true
+        }) {
+            var superrefSlots = Set<UInt64>()
+            if let method = function.objcMethod, let objcIndex,
+               let ownerAddress = Self.uniqueObjCClassObject(named: method.className,
+                                                             in: objcIndex.classObjectNames),
+               let searched = method.isClassMethod ? resolver.objCMetaclass(of: ownerAddress) : ownerAddress {
+                superrefSlots = resolver.objCSuperReferenceSlots(to: searched)
+            }
+            // The class the function is a member of, qualified: an @objc
+            // entry's runtime name, or a Swift member's own name (its self
+            // type can be spelled bare, as the vtable index keys it, so it
+            // must also prefix the function's name: a same-named class of
+            // another module is not self's).
+            let ownClass: (String) -> Bool
+            if let method = function.objcMethod {
+                let swiftName = method.isClassMethod ? nil : Self.swiftClassName(runtimeName: method.className)
+                ownClass = { $0 == swiftName }
+            } else if let selfTypeName {
+                let member = function.analysisDisplayName
+                ownClass = { Self.isOwnClass($0, selfTypeName: selfTypeName, member: member) }
+            } else {
+                ownClass = { _ in false }
+            }
+            let prefix = "type metadata accessor for "
+            let accessorSites = Set(function.instructions.compactMap { insn -> UInt64? in
+                guard insn.controlFlow == .call, insn.branchTarget != nil,
+                      let callee = DisassembledFunction.calleeName(of: insn), callee.hasPrefix(prefix)
+                else { return nil }
+                return ownClass(String(callee.dropFirst(prefix.count))) ? insn.address : nil
+            })
+            let slots = superrefSlots
+            tracer.provesObjCSuperSearchClass = { searchClass in
+                switch searchClass {
+                case .loaded(let slot): slots.contains(slot)
+                case .callResult(let site): accessorSites.contains(site)
+                default: false
+                }
+            }
+        }
+        if let method = function.objcMethod,
+           let objcIndex,
+           let ownerAddress = Self.uniqueObjCClassObject(named: method.className,
+                                                         in: objcIndex.classObjectNames),
+           let superclass = objcIndex.superclasses[method.className] {
+            let searchSlots = resolver.objCSuperReferenceSlots(to: ownerAddress)
+            tracer.provenObjCSuperReceiverClass = { searchClass in
+                Self.superclassForObjCSuperHeader(
+                    searchClass: searchClass, searchSlots: searchSlots, superclass: superclass)
+            }
+        }
         tracer.callResultBank = { callee in
-            Self.callResultBank(of: callee, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex, cache: callResultBanks)
+            Self.callResultBank(of: callee, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex, fieldMaps: typeFieldMaps, cache: callResultBanks)
         }
         if let method = function.objcMethod, entry?.isObjectiveCInitializer == true, !method.isClassMethod,
            let classObjects = objcIndex?.classObjectNames,
@@ -9070,26 +13748,44 @@ public struct Disassembler: Sendable {
                 }
             }
         }
+        let selectors = resolver.selectors.bySelref
+        let method = function.objcMethod
+        /// The selector of a send and the class its receiver is proven
+        /// to be: `self`, or an ivar whose encoding names its class.
+        @Sendable func provenSend(_ callee: String, _ site: CallSite)
+            -> (selector: String, className: String, isClass: Bool)? {
+            guard callee.hasPrefix("objc_msgSend") else { return nil }
+            let selector: String?
+            if let marker = callee.firstIndex(of: "$") { selector = String(callee[callee.index(after: marker)...]) }
+            else if site.arguments.count > 1, case .loaded(let slot) = site.arguments[1] { selector = selectors[slot] }
+            else { selector = nil }
+            guard let selector, let receiver = site.arguments.first else { return nil }
+            let receiverClass: (String, Bool)?
+            if receiver == .selfPointer, let method { receiverClass = (method.className, method.isClassMethod) }
+            else if objcFieldSyntax, case .selfFieldValue(let offset) = receiver, let fieldMap,
+                    case .success(.whole(_, let encoding)) = fieldMap.lookup(offset: offset, bytes: 8),
+                    encoding.hasPrefix("@\""), encoding.hasSuffix("\"") {
+                let name = String(encoding.dropFirst(2).dropLast())
+                receiverClass = !name.isEmpty && !name.contains("<") && !name.contains("\"") ? (name, false) : nil
+            } else { receiverClass = nil }
+            guard let (name, isClass) = receiverClass else { return nil }
+            return (selector, name, isClass)
+        }
         if let objcIndex {
-            let selectors = resolver.selectors.bySelref
-            let method = function.objcMethod
             tracer.callReturnsVoid = { callee, site in
-                guard callee.hasPrefix("objc_msgSend") else { return false }
-                let selector: String?
-                if let marker = callee.firstIndex(of: "$") { selector = String(callee[callee.index(after: marker)...]) }
-                else if site.arguments.count > 1, case .loaded(let slot) = site.arguments[1] { selector = selectors[slot] }
-                else { selector = nil }
-                guard let selector, let receiver = site.arguments.first else { return false }
-                let receiverClass: (String, Bool)?
-                if receiver == .selfPointer, let method { receiverClass = (method.className, method.isClassMethod) }
-                else if objcFieldSyntax, case .selfFieldValue(let offset) = receiver, let fieldMap,
-                        case .success(.whole(_, let encoding)) = fieldMap.lookup(offset: offset, bytes: 8),
-                        encoding.hasPrefix("@\""), encoding.hasSuffix("\"") {
-                    let name = String(encoding.dropFirst(2).dropLast())
-                    receiverClass = !name.isEmpty && !name.contains("<") && !name.contains("\"") ? (name, false) : nil
-                } else { receiverClass = nil }
-                guard let (name, isClass) = receiverClass else { return false }
-                return objcIndex.outgoingReturnsVoid(selector: selector, className: name, isClassMethod: isClass)
+                guard let send = provenSend(callee, site) else { return false }
+                return objcIndex.outgoingReturnsVoid(
+                    selector: send.selector, className: send.className, isClassMethod: send.isClass)
+            }
+            tracer.callReturnsTwoDoubles = { callee, site in
+                guard let send = provenSend(callee, site) else { return false }
+                return objcIndex.outgoingReturnsTwoDoubles(
+                    selector: send.selector, className: send.className, isClassMethod: send.isClass)
+            }
+            tracer.callReturnsTwoIntegerWords = { callee, site in
+                guard let send = provenSend(callee, site) else { return false }
+                return objcIndex.outgoingReturnsTwoIntegerWords(
+                    selector: send.selector, className: send.className, isClassMethod: send.isClass)
             }
         }
         var callTargets: [UInt64: UInt64] = [:]
@@ -9099,7 +13795,14 @@ public struct Disassembler: Sendable {
             switch resolver.specializationClause(at: target, printedName: callee) {
             case .proven(let layout): layout.isComplete
             case .declined: false
+            // A specialization that dropped its `self` keeps its formals'
+            // registers but not the printed method's receiver: laid out as
+            // that method, a call to `<Arg[1] = Dead> of Pair.none(Int)`
+            // read `none(arg0, self.a, self.b)`. Its body bounds the call.
+            // An ownership change of `self` drops nothing, and still
+            // follows the printed signature.
             case .absent: Self.signatureSpecializationKeepsLayout(callee)
+                && !Self.signatureSpecializationDropsAnArgument(callee)
             }
         }
         var unprovenTypedErrorSites = Set<UInt64>()
@@ -9114,6 +13817,7 @@ public struct Disassembler: Sendable {
             if let thunk = witnessLayoutNames[address] { return thunk }
             if let setter = Self.setterLayoutName(callee, classTypeIndex: classTypeIndex) { return setter }
             if let specialized = specializedLayoutBySite[address] { return specialized }
+            if let entity = Self.backDeployedEntity(callee) { return entity }
             return callTargets[address].flatMap { resolver.specializedSignature(at: $0, printedName: callee) } ?? callee
         }
         /// A call through a protocol witness table, laid out as the
@@ -9176,6 +13880,10 @@ public struct Disassembler: Sendable {
             }
             if insn.controlFlow == .call, registerSummaries[target]?.readsFramePointer == true {
                 tracer.framePointerUsers.insert(target)
+            }
+            if insn.controlFlow == .call, let summary = registerSummaries[target],
+               summary.callerFrameReach > 0 || !summary.frameReachPoints.isEmpty {
+                tracer.callerFrameReach[target] = (summary.callerFrameReach, summary.frameReachPoints)
             }
             if let callee = DisassembledFunction.calleeName(of: insn),
                DisassembledFunction.knownArityNameMayHaveTwin(callee) {
@@ -9246,12 +13954,20 @@ public struct Disassembler: Sendable {
             in: function, targets: analysis.indirectControlFlowTargets,
             resolver: resolver, selfTypeName: selfTypeName, vtableIndex: vtableIndex,
             callArguments: analysis.callSites.mapValues(\.arguments),
+            selfRegisterValues: analysis.callSites.mapValues(\.x20Value),
             selfFieldClass: { offset in Self.declaredClassOfField(at: offset, in: fieldMap) },
             argumentClass: { classArgumentTypes[$0] },
             argumentFieldClass: { argument, offset in
                 Self.declaredClassOfField(at: offset, in: classArgumentFieldMaps[argument])
             },
-            argumentType: { argument in Self.printedParameterType(of: function, at: argument) }
+            // A merged (`Tm`) body is named after the original LLVM kept,
+            // and every other original enters it as well: `useR(any R)`
+            // branches to `useP(any P)`, which branches to `merged useP`.
+            // Its printed parameter types are one entry's, so no protocol
+            // is read from them.
+            argumentType: { argument in
+                Self.isMergedBody(function) ? nil : Self.printedParameterType(of: function, at: argument)
+            }
         )
         let function = resolvedControlFlow.function
         // Resolving an external BR adds its successor address. BLR naming
@@ -9337,7 +14053,23 @@ public struct Disassembler: Sendable {
                 resolvedNamedDirectReturns = true
             }
         }
-        if !resolvedVoidCalls.isEmpty || resolvedARCCalls || resolvedNamedDirectReturns
+        // A generic result's buffer is as large as the type the call binds
+        // it to, which the first trace's metadata argument names. Sized,
+        // the words the callee wrote are that call's result (`copy(n) + 1`
+        // read `return ?`).
+        var wordSizedGenericResults = Set<UInt64>()
+        for instruction in function.instructions where instruction.controlFlow == .call
+            && tracer.calleeConventions[instruction.address] == .indirect(sizeBytes: nil) {
+            guard let callee = DisassembledFunction.calleeName(of: instruction),
+                  Self.bindsGenericResultToAWord(
+                      callee: callee, arguments: analysis.callSites[instruction.address]?.arguments ?? [],
+                      resolver: resolver, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex,
+                      fieldMaps: typeFieldMaps)
+            else { continue }
+            tracer.calleeConventions[instruction.address] = .indirect(sizeBytes: 8)
+            wordSizedGenericResults.insert(instruction.address)
+        }
+        if !resolvedVoidCalls.isEmpty || resolvedARCCalls || resolvedNamedDirectReturns || !wordSizedGenericResults.isEmpty
             || resolvedSwiftErrorBodyProofs != originalSwiftErrorBodyProofs
             || resolvedProjectionBodyProofs != originalProjectionBodyProofs
             || resolvedNonThrowingABIContracts != originalNonThrowingABIContracts
@@ -9362,6 +14094,15 @@ public struct Disassembler: Sendable {
                 else { continue }
                 tracer.objcSuperResultAdoptions.insert(site)
             }
+            for instruction in function.instructions where instruction.controlFlow == .call {
+                guard let call = analysis.callSites[instruction.address],
+                      let candidate = Self.boundStrongFieldOfSuperResult(instruction, site: call),
+                      case .success = fieldMap.lookup(offset: candidate.offset, bytes: 8),
+                      Self.forwardsObjCSuperResultAsSelf(at: candidate.producer,
+                          in: function, cfg: cfg, analysis: analysis)
+                else { continue }
+                tracer.objcSuperResultAdoptions.insert(candidate.producer)
+            }
             if !tracer.objcSuperResultAdoptions.isEmpty {
                 analysis = tracer.reanalyze(function, entry: entry, cfg: cfg)
             }
@@ -9379,14 +14120,20 @@ public struct Disassembler: Sendable {
                 Probe.record(.jumpTable, at: address, ["cases": .int(targets.count)])
             }
         }
-        let selfDispatchSites = Set(function.instructions.filter(\.isSelfDispatch).map(\.address))
+        let selfDispatchSites = Dictionary(uniqueKeysWithValues: function.instructions.filter(\.isSelfDispatch)
+            .map { ($0.address, $0.facts.selfDispatchTakesTypeOfSelf) })
+        let calleeRoles = Dictionary(function.instructions.compactMap { insn in
+            insn.facts.calleeRole.map { (insn.address, $0) }
+        }, uniquingKeysWith: { first, _ in first })
         /// A call through self's own vtable slot is `self.member(…)`: the named
         /// implementation is only the one that runs when self is exactly its class.
         func displayCallee(_ callee: String, at site: UInt64) -> String {
             let display = demangleCache.presentation(of: callee)
-            return selfDispatchSites.contains(site)
-                ? DisassembledFunction.selfDispatchCall(display)
-                : DisassembledFunction.strippedCallee(display)
+            // A callee that is not its declaration's entry says what it is
+            // on every path that renders the call (`Facts.calleeRole`).
+            return (calleeRoles[site] ?? "") + (selfDispatchSites[site].map { DisassembledFunction.selfDispatchCall(display, typeOfSelf: $0) }
+                ?? DisassembledFunction.strippedCallee(display, closureOwner: DisassembledFunction.foreignClosureOwner(
+                    of: display, caller: function.displayName)))
         }
         // An async function returns by branching through its own context's
         // ResumeParent slot. Proven only when the tracer followed the pointer
@@ -9411,6 +14158,9 @@ public struct Disassembler: Sendable {
                   !ownAddresses.contains(target),
                   let summary = registerSummaries[target], !summary.mayWriteResult, !summary.mayWriteFloatResult,
                   summary.storesOnlyToStack,
+                  // Entered, it must return: a body that keeps x0 but can
+                  // trap or loop is still a call the reader has to see.
+                  summary.leavesOnlyThroughReturn,
                   // x21 is Swift's error register: a body that may leave
                   // another value there changes a throwing caller's outcome
                   // after the branch, where its exit was read.
@@ -9439,9 +14189,16 @@ public struct Disassembler: Sendable {
             site.adoptsObjCSuperResult ? address : nil
         })
         for insn in function.instructions where insn.controlFlow == .call || insn.controlFlow == .branch {
-            guard let callee = DisassembledFunction.calleeName(of: insn),
-                  Self.callResultBank(of: callee, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex, cache: callResultBanks) == .notOneRegister
-            else { continue }
+            guard let callee = DisassembledFunction.calleeName(of: insn) else { continue }
+            let bank = Self.callResultBank(of: callee, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex, fieldMaps: typeFieldMaps, cache: callResultBanks)
+            // A C function whose callers read x1 after it returns two
+            // words: `bl _cpair_make; add x0, x0, x19` read
+            // `(cpair_make(arg0) + arg1)` for `cpair_make(n).a + m`. A
+            // Swift getter of a String, an outlined fragment and a runtime
+            // helper leave x1 too, and each has its own reading.
+            let callersReadSecondWord = Self.isUndeclaredCSymbol(callee)
+                && insn.branchTarget.flatMap { registerSummaries[$0] }?.callersReadSecondWord == true
+            guard bank == .notOneRegister || callersReadSecondWord else { continue }
             switch sites[insn.address]?.indirectResult {
             case .frame?, .indirectResultField?: continue
             default: multiWordResultSites.insert(insn.address)
@@ -9624,13 +14381,21 @@ public struct Disassembler: Sendable {
                 || !analysis.exitValues.isEmpty || !analysis.exitFloatValues.isEmpty
                 || !analysis.exitIndirectResults.isEmpty
                 || !analysis.loopInitializations.isEmpty
+                // A leaf's lap updates are its only statements.
+                || !analysis.loopRegisterUpdates.isEmpty
                 || DisassembledFunction.splitSignature(function.analysisDisplayName)?.isThrowing == true
                 || function.instructions.contains(where: { $0.controlFlow == .branch && $0.branchTarget == nil })
+                // A function with no signature that wrote a result register
+                // before its `ret` says so there (`return // x0 = ?`), which
+                // the full pass notes. A leaf whose value the tracer could
+                // not hold has no other fact, and read as void.
+                || Self.writesUnprovenResult(function, cfg: cfg)
         else {
             // No facts is still an observed unknown result, not an absent exit.
             // Do not run unrelated enrichment when only this contract is known:
             // the exit, and the stores no other fact describes, are all added.
-            let stores = Self.leafMemoryWrites(function, analysis: analysis)
+            let stores = Self.leafMemoryWrites(function, analysis: analysis, blocks: cfg.basicBlocks(of: function, consumer: "writeback"),
+                                               dataSymbol: resolver.dataSymbolName)
             guard function.hasProvenMachineValueReturn || !stores.isEmpty else {
                 return function.retainingCFG(cfg)
             }
@@ -9663,9 +14428,12 @@ public struct Disassembler: Sendable {
             return function.replacingInstructions(instructions).retainingCFG(cfg)
         }
 
-        // The no-payload enum self is, when x20 holds its address.
+        // The no-payload enum self is, when x20 holds its address or a
+        // register holds its tag.
         let selfEnumType: String? = if case .swiftInstance? = entry {
             Self.swiftEnumSelfType(of: function, enumCaseIndex: enumCaseIndex)
+        } else if case .swiftValueInstance(let seeds)? = entry, seeds.values.contains(.selfFieldValue(offset: 0)) {
+            Self.swiftEnumValueSelf(of: function, enumCaseIndex: enumCaseIndex)?.typeName
         } else { nil }
 
         // Facts of the function's own signature, read once rather than at
@@ -9692,6 +14460,7 @@ public struct Disassembler: Sendable {
         // symbol and takes no `_cmd`: its first keyword is in x1. Rendered as
         // a send that skips x1, `mix:with:` read `[arg0 mix:arg2 with:?]`,
         // each argument one register late (`Self.isDirectObjCMethod`).
+        let provenObjCSuperSends = Set(sites.compactMap { $0.value.provesObjCSuperSend ? $0.key : nil })
         var directObjCSites: Set<UInt64> = []
         if let objcIndex {
             for (address, callee) in calleeByAddress {
@@ -9702,9 +14471,42 @@ public struct Disassembler: Sendable {
             }
         }
 
+        // The bound `swift_initStackObject` calls: the compiler promotes an
+        // object to the stack only when it does not escape, so a release of
+        // one can be its last and run its deinit (O02-b).
+        // Bound means libswiftCore's own: the provider table, built from C
+        // declarations, does not list this runtime entry point.
+        let stackObjectSites = Set(function.instructions.lazy.filter { insn in
+            guard let imported = insn.branchTarget.flatMap({ resolver.importedFunction(at: $0) }) else { return false }
+            return imported.rawSymbol == "_swift_initStackObject"
+                && ["/usr/lib/swift/libswiftCore.dylib", "@rpath/libswiftCore.dylib"].contains(imported.libraryName)
+        }.map(\.address))
+        // The releases of those objects: each stays a statement, and the
+        // object it releases is bound as any shown call's argument is.
+        // (Hiding a release needs its ARC binding, checked where it hides.)
+        var stackObjectReleaseSites: Set<UInt64> = []
+        if !stackObjectSites.isEmpty {
+            for (address, callee) in calleeByAddress where callee == "swift_release" {
+                if case .callResult(let made)? = sites[address]?.arguments.first, stackObjectSites.contains(made) {
+                    stackObjectReleaseSites.insert(address)
+                }
+            }
+        }
+
         // Missing body summaries and demangled names are not external ABI
         // proof. Both receiver consumers use the same exact loader binding.
         var importedStringReceiverSites: Set<UInt64> = []
+        /// Each such site's formal integer words: its receiver follows them.
+        var importedStringFormalWords: [UInt64: Int] = [:]
+        /// The sites whose `self` is that proven String receiver: its two
+        /// words render as one String, never as a pair of words.
+        var stringReceiverSelfSites: Set<UInt64> = []
+        /// The calls bound to a function of a library the system does not
+        /// ship, whose build this image holds no record of.
+        // The imported structs whose defining library shows them passed by
+        // address: an instance member of one takes `self` in x20.
+        let importedByAddressTypes = ProviderEvidence.byAddressTypes(for: resolver.machO)
+        var programLibrarySites: Set<UInt64> = []
         for insn in function.instructions where calleeByAddress[insn.address] != nil {
             let imported: ImportedFunctionReference?
             if let target = insn.branchTarget {
@@ -9712,9 +14514,14 @@ public struct Disassembler: Sendable {
             } else {
                 imported = analysis.indirectControlFlowTargets[insn.address].flatMap { resolver.importedFunction(for: $0) }
             }
-            if let imported, imported.isStringHasPrefix,
+            if let imported, let words = imported.stringReceiverFormalWords,
                resolver.demangleSymbol(imported.rawSymbol) == calleeByAddress[insn.address] {
                 importedStringReceiverSites.insert(insn.address)
+                importedStringFormalWords[insn.address] = words
+            }
+            if let imported, !imported.isSystemLibrary,
+               resolver.demangleSymbol(imported.rawSymbol) == calleeByAddress[insn.address] {
+                programLibrarySites.insert(insn.address)
             }
         }
 
@@ -9725,7 +14532,11 @@ public struct Disassembler: Sendable {
         // inside another expression all name the same `self`.
         // The register each seeded parameter arrived in.
         let entryArgumentRegisters: [String: Int] = switch entry {
-        case .swiftFunction(let map, _, _, _, _)?, .swiftInstance(let map, _)?: map
+        case .swiftFunction(let map, _, _, _, _)?, .swiftInstance(let map, _, _, _)?: map
+        // A thin clone's formals (`thinRetainedSelfEntry`), as they were
+        // under the function convention it had before `self` was placed.
+        case .swiftValueInstance(let seeds)? where seeds.values.contains(.selfPointer):
+            seeds.compactMapValues { if case .argument(let index) = $0 { index } else { nil } }
         default: [:]
         }
         /// `values`, the registers from x`first` on, without its trailing run
@@ -9761,11 +14572,218 @@ public struct Disassembler: Sendable {
             default: false
             }
         }
+        let instructionIndexByAddress = Dictionary(
+            function.instructions.enumerated().map { ($0.element.address, $0.offset) }, uniquingKeysWith: { first, _ in first })
+        // Each move of a register into sp, numbered in address order: the
+        // number names the stack buffer that move allocates. An address
+        // would name the same buffer differently in a slid image.
+        let stackBufferNumbers: [UInt64: Int] = {
+            let moves = function.instructions.filter { insn in
+                guard let operands = insn.detail?.operands, operands.count == 2,
+                      insn.text.hasPrefix("mov"), operands[0].operand.register?.kind == .stackPointer,
+                      let source = operands[1].operand.register
+                else { return false }
+                return source.kind == .gpr && source.key != "x29"
+            }
+            return Dictionary(moves.enumerated().map { ($0.element.address, $0.offset) }, uniquingKeysWith: { first, _ in first })
+        }()
+        let branchTargetAddresses = Set(function.instructions.compactMap { insn in
+            insn.controlFlow == .call ? nil : insn.branchTarget
+        })
+        /// The general registers `callee`'s formals take, when every one of
+        /// them is proven: a by-value `self` starts in the register after.
+        func formalGeneralRegisterCount(of callee: String) -> Int? {
+            guard let signature = DisassembledFunction.splitSignature(callee),
+                  let range = DisassembledFunction.outermostArgumentListRange(of: signature.head)
+            else { return callee.contains(".getter : ") ? 0 : nil }
+            var count = 0
+            for parameter in DisassembledFunction.splitTopLevelArguments(signature.head[range]) {
+                let type = Self.parameterType(parameter)
+                guard !type.hasPrefix("inout ") else { count += 1; continue }
+                switch SwiftLowering.of(type, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex) {
+                case .oneInteger: count += 1
+                case .oneFloat, .zeroSized: break
+                case .oneVector, .direct, .unknown: return nil
+                }
+            }
+            return count
+        }
+        /// How many general registers the call at `insn` may hand back.
+        func resultGeneralRegisterBound(of insn: Instruction) -> Int {
+            guard Self.isSwiftCall(insn, swiftTargets: swiftTargets) else { return 2 }
+            guard let callee = calleeByAddress[insn.address] else { return 4 }
+            if callee.hasSuffix(" -> ()") { return 0 }
+            guard let result = Self.swiftReturnTypeName(forDemangledName: callee) else { return 4 }
+            switch SwiftLowering.of(result, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex) {
+            case .zeroSized, .oneFloat: return 0
+            case .oneInteger: return 1
+            case .oneVector, .direct, .unknown: return 4
+            }
+        }
+        /// Whether a by-value `self` is ruled out at the call at `address`.
+        /// It would start in the general register after the formals, which
+        /// the caller has to set. When, walking back in a straight line, an
+        /// earlier call is reached before anything wrote that register, and
+        /// that call cannot have returned in it, the register holds what the
+        /// earlier callee left: no `self`. Then `self` is indirect and x20
+        /// is the only place for it.
+        func byValueSelfIsRuledOut(callee: String, at address: UInt64) -> Bool {
+            guard let first = formalGeneralRegisterCount(of: callee), first < 8,
+                  var index = instructionIndexByAddress[address] else { return false }
+            let key = "x\(first)", narrow = "w\(first)"
+            while index > 0 {
+                // A join: some other path may have set the register.
+                guard !branchTargetAddresses.contains(function.instructions[index].address) else { return false }
+                index -= 1
+                let insn = function.instructions[index]
+                if insn.controlFlow == .call {
+                    return insn.branchTarget != nil && first >= resultGeneralRegisterBound(of: insn)
+                }
+                guard insn.controlFlow == .sequential, let written = insn.detail?.writtenRegisterKeys,
+                      !written.contains(key), !written.contains(narrow) else { return false }
+            }
+            return false
+        }
+        /// Whether x8 at the call at `address` is an address of this
+        /// function's making, written for the call: a frame or static
+        /// address whose write nothing reads before the call. x8 does not
+        /// survive a call, so such a write is the callee's or dead. An x8
+        /// this function only received, or one it wrote and used itself, is
+        /// no evidence of what the callee takes.
+        func resultAddressIsSetForCall(_ value: AbstractValue, at address: UInt64) -> Bool {
+            switch value {
+            case .frame, .address: break
+            default: return false
+            }
+            guard var index = instructionIndexByAddress[address] else { return false }
+            while index > 0 {
+                guard !branchTargetAddresses.contains(function.instructions[index].address) else { return false }
+                index -= 1
+                let insn = function.instructions[index]
+                guard insn.controlFlow == .sequential, let detail = insn.detail,
+                      !detail.readRegisterKeys.contains("x8"), !detail.readRegisterKeys.contains("w8")
+                else { return false }
+                if detail.writtenRegisterKeys.contains("x8") { return true }
+            }
+            return false
+        }
+        /// The types a call of this function returns through a result
+        /// address it was handed. A type returned indirectly has more than
+        /// four words or no fixed layout here, and the same rule passes it
+        /// indirectly as a `self`: by address, in x20.
+        let indirectlyReturnedTypes: Set<String> = {
+            var types = Set<String>()
+            for insn in function.instructions {
+                guard let site = sites[insn.address], resultAddressIsSetForCall(site.indirectResult, at: insn.address),
+                      Self.isSwiftCall(insn, swiftTargets: swiftTargets),
+                      let callee = calleeByAddress[insn.address],
+                      let result = Self.swiftReturnTypeName(forDemangledName: callee) else { continue }
+                types.insert(result)
+            }
+            return types
+        }()
+        /// The instance members of a program library's value types that are
+        /// the only thing that can take some value this function writes to
+        /// x20. x20 is callee-saved, so a value written there that no
+        /// instruction of this function reads before it is replaced is
+        /// either dead or a callee's context register input. The compiler
+        /// emits no dead write, so when every call in its reach that could
+        /// take x20 is to one member, that member takes it. The proof is the
+        /// member's, not its type's: a mutating member takes `self` by
+        /// address where a non-mutating one of the same one-word type takes
+        /// it by value, and their names do not say which is which.
+        let soleContextConsumerCallees: Set<String> = {
+            guard !programLibrarySites.isEmpty else { return [] }
+            let instructions = function.instructions
+            var proven = Set<String>()
+            for (start, write) in instructions.enumerated()
+            where write.controlFlow == .sequential && write.detail?.writtenRegisterKeys.contains("x20") == true {
+                var consumer: String?
+                var sound = true
+                var seen = Set<Int>()
+                var work = [start + 1]
+                walk: while let index = work.popLast() {
+                    guard index < instructions.count else { sound = false; break }
+                    guard seen.insert(index).inserted else { continue }
+                    let insn = instructions[index]
+                    guard let detail = insn.detail else { sound = false; break }
+                    let leavesFunction = insn.controlFlow == .branch
+                        && insn.branchTarget.map { instructionIndexByAddress[$0] == nil } != false
+                        && function.switchTargets[insn.address] == nil
+                    if insn.controlFlow == .call || leavesFunction {
+                        // What this callee may do with x20.
+                        guard let target = insn.branchTarget else { sound = false; break walk }
+                        if let summary = registerSummaries[target] {
+                            guard summary.provenEntryRegisterReads & (1 << 20) == 0,
+                                  summary.mayReadRegisters & (1 << 20) == 0 else { sound = false; break walk }
+                        } else if resolver.importedFunction(at: target) == nil {
+                            // A body of this image with no summary: unread.
+                            sound = false; break walk
+                        } else if Self.isSwiftCall(insn, swiftTargets: swiftTargets) {
+                            guard let callee = calleeByAddress[insn.address] else { sound = false; break walk }
+                            if !DisassembledFunction.takesNoSelf(callee),
+                               !DisassembledFunction.receivesThinMetatype(callee, classTypeIndex: classTypeIndex) {
+                                guard programLibrarySites.contains(insn.address),
+                                      let owner = Self.qualifiedSelfTypeFromDemangledName(callee),
+                                      classTypeIndex.isValueType(owner),
+                                      consumer == nil || consumer == callee else { sound = false; break walk }
+                                consumer = callee
+                            }
+                        }
+                        if insn.controlFlow == .call { work.append(index + 1) }
+                        continue
+                    }
+                    // This function's own use of the value ends the proof.
+                    guard !detail.readRegisterKeys.contains("x20"), !detail.readRegisterKeys.contains("w20")
+                    else { sound = false; break }
+                    // Replaced: this path's reach ends here.
+                    if detail.writtenRegisterKeys.contains("x20") { continue }
+                    switch insn.controlFlow {
+                    case .sequential: work.append(index + 1)
+                    case .conditionalBranch:
+                        guard let target = insn.branchTarget, let next = instructionIndexByAddress[target]
+                        else { sound = false; break walk }
+                        work.append(next); work.append(index + 1)
+                    case .branch:
+                        if let targets = function.switchTargets[insn.address] {
+                            for target in targets {
+                                guard let next = instructionIndexByAddress[target] else { sound = false; break walk }
+                                work.append(next)
+                            }
+                        } else if let target = insn.branchTarget, let next = instructionIndexByAddress[target] {
+                            work.append(next)
+                        } else { sound = false; break walk }
+                    // Still live at a return: an output this does not model.
+                    default: sound = false; break walk
+                    }
+                }
+                if sound, let consumer { proven.insert(consumer) }
+            }
+            return proven
+        }()
         var selfValueBySite: [UInt64: AbstractValue] = [:]
         /// The `self` words a value method or getter takes after (or as) its
         /// formals, by site: the ones every path that renders the call shows.
         var valueSelfBySite: [UInt64: AbstractValue] = [:]
         for insn in function.instructions {
+            // A protocol witness is always entered with `self` in x20
+            // (WitnessMethod is a swiftself convention): the value's address,
+            // or the metatype of a static requirement. A witness named by
+            // its shape is no named Swift call, so it is taken here.
+            if let site = sites[insn.address], let callee = calleeByAddress[insn.address],
+               Self.genericShapeWitness(callee) != nil {
+                if site.x20Value != .unknown { selfValueBySite[insn.address] = site.x20Value }
+                continue
+            }
+            // A witness named from its requirement is entered the same
+            // way, and its signature lays out only the formals: `x.area()`
+            // read `G.Shape.area() witness for A()`, a call with no
+            // receiver. Where x20 was not followed the receiver is still
+            // there, and reads `self: ?`.
+            if let site = sites[insn.address], insn.facts.witnessRequirement != nil {
+                selfValueBySite[insn.address] = site.x20Value
+                continue
+            }
             guard var site = sites[insn.address], Self.isSwiftCall(insn, swiftTargets: swiftTargets),
                   !importedStringReceiverSites.contains(insn.address)
             else { continue }
@@ -9778,20 +14796,83 @@ public struct Disassembler: Sendable {
                Self.isClassInstanceMember(callee, classTypeIndex: classTypeIndex) {
                 site.selfValue = site.x20Value
             }
+            // A dispatch thunk is entered with `self` in x20: a class
+            // method's object or metatype, a protocol requirement's value
+            // address or Self metatype. Its caller cannot leave that out,
+            // because the implementation is another module's. x20 is
+            // callee-saved, so a receiver set before an earlier call is
+            // still the receiver: `makeShape(n).area()` keeps the result
+            // buffer in x20 across `swift_getOpaqueTypeConformance2`, and
+            // read `area()`.
+            let isThunk = calleeByAddress[insn.address]?.hasPrefix(Self.dispatchThunkPrefix) == true
+            if site.selfValue == .unknown, isThunk {
+                // Size-optimized code sets x20 in an outlined helper, and
+                // nothing here follows it: the call still has a receiver.
+                guard site.x20Value != .unknown else {
+                    selfValueBySite[insn.address] = .unknown
+                    continue
+                }
+                site.selfValue = site.x20Value
+            }
+            // A member of a type this function proves is passed by address
+            // has a receiver in x20 whether or not its value was followed.
+            // Printed with none, `Five.sum(3)` reads as a call that takes
+            // none; the receiver is there and unknown.
+            if site.selfValue == .unknown, programLibrarySites.contains(insn.address),
+               let callee = calleeByAddress[insn.address],
+               // A static's name yields no owner here, so it gets none.
+               let owner = Self.qualifiedSelfTypeFromDemangledName(callee), classTypeIndex.isValueType(owner),
+               indirectlyReturnedTypes.contains(owner) || soleContextConsumerCallees.contains(callee)
+                || importedByAddressTypes.contains(owner) {
+                selfValueBySite[insn.address] = .unknown
+                continue
+            }
             guard site.selfValue != .unknown else { continue }
             // A String result's second word moved into x20 is no receiver.
             if case .callResultHigh = site.selfValue { continue }
             // An in-image receiver requires positive entry-x20 use. A MAY
             // read of an overlapping save through an escaped frame proves
             // no context-self ABI and must not replace an ordinary argument.
-            if let target = insn.branchTarget, let summary = registerSummaries[target],
-               summary.provenEntryRegisterReads & (1 << 20) == 0 {
+            // A call through a register reaches the body its target was
+            // named from or any override of it: `a.speak(n)` on a `Base`
+            // whose own `speak` ignores `self` read `Base.speak(arg0)`,
+            // and `Sub.speak` reads a field of that receiver. One body
+            // that does not read x20 decides nothing for such a call. A
+            // dispatch through self's own table already reads `self.m(…)`.
+            // So does a `dynamic` member's entry: it asks the runtime for
+            // the installed implementation and branches there with the
+            // caller's registers, and its own body is only the original.
+            let throughRegister = insn.text.hasPrefix("blr") && !insn.isSelfDispatch
+            if !throughRegister, let target = insn.branchTarget, let summary = registerSummaries[target],
+               summary.provenEntryRegisterReads & (1 << 20) == 0,
+               !summary.asksForReplacement {
                 continue
             }
             if let callee = calleeByAddress[insn.address] {
                 if DisassembledFunction.receivesThinMetatype(callee, classTypeIndex: classTypeIndex)
                     || DisassembledFunction.takesNoSelf(callee)
                     || Self.signatureSpecializationRewritesSelf(callee) { continue }
+                // An instance member of a struct or enum takes `self` in x20
+                // only by address: when it is mutating, or the type is
+                // resilient or address-only. Otherwise `self` is its words
+                // after the formals and x20 is the caller's own. For a type
+                // of a library the program brings, the import says none of
+                // that and there is no body to read, so what the caller wrote
+                // to x20 is not proven the receiver, an address included,
+                // unless the register a by-value `self` would start in is
+                // provably what an earlier call left there
+                // (`byValueSelfIsRuledOut`). The call still has a receiver,
+                // which is unknown.
+                if programLibrarySites.contains(insn.address),
+                   let owner = Self.qualifiedSelfTypeFromDemangledName(callee),
+                   classTypeIndex.isValueType(owner),
+                   !indirectlyReturnedTypes.contains(owner),
+                   !importedByAddressTypes.contains(owner),
+                   !soleContextConsumerCallees.contains(callee),
+                   !byValueSelfIsRuledOut(callee: callee, at: insn.address) {
+                    selfValueBySite[insn.address] = .unknown
+                    continue
+                }
                 // A frozen standard-library struct's method takes `self` in
                 // x20 only by address, when it is mutating; a non-mutating
                 // one takes `self`'s words after its formals, and a static
@@ -9827,7 +14908,11 @@ public struct Disassembler: Sendable {
                 // value its caller kept in x20).
                 if let signature = DisassembledFunction.splitSignature(Self.withoutSpecializationClauses(callee)),
                    let range = DisassembledFunction.outermostArgumentListRange(of: signature.head) {
-                    let name = signature.head[..<range.lowerBound].dropLast()
+                    // A generic free function prints its own parameters
+                    // last, `Module.name<A where A: P>(…)`: without them it
+                    // is `Module.name`. A method of a generic type keeps its
+                    // type's clause in the middle and is no free function.
+                    let name = Self.withoutTrailingGenericClause(signature.head[..<range.lowerBound].dropLast())
                     if name.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" || $0 == "." }),
                        name.filter({ $0 == "." }).count == 1 { continue }
                 }
@@ -9856,6 +14941,18 @@ public struct Disassembler: Sendable {
                       let selector = selectorName(callee: callee, arguments: site.arguments),
                       objcIndex.selectorMayReturnAggregate(selector)
                 else { continue }
+                // Both words of this result are named where they are read.
+                if let send = provenSend(callee, site), objcIndex.outgoingReturnsTwoIntegerWords(
+                    selector: send.selector, className: send.className, isClassMethod: send.isClass) {
+                    twoWordObjCResultSites.insert(address)
+                    continue
+                }
+                if let send = provenSend(callee, site), objcIndex.outgoingReturnsTwoDoubles(
+                    selector: send.selector, className: send.className, isClassMethod: send.isClass) {
+                    twoWordObjCResultSites.insert(address)
+                    twoDoubleObjCResultSites.insert(address)
+                    continue
+                }
                 // Keep the existing FP proof for a send to self: SDK `scale`
                 // is globally ambiguous, but self's own declarations may all
                 // prove one float. Do not override any indexed aggregate veto
@@ -9866,6 +14963,11 @@ public struct Disassembler: Sendable {
                    objcIndex.selectorReturnsOneFloat(selector, className: method.className,
                                                     isClassMethod: method.isClassMethod) == true,
                    !objcIndex.selectorHasAggregateDeclaration(selector) {
+                    continue
+                }
+                if let superclass = site.objcSuperReceiverClass,
+                   objcIndex.selectorReturnsOneFloat(selector, className: superclass,
+                                                    isClassMethod: false) == true {
                     continue
                 }
                 nonScalarObjCResultSites.insert(address)
@@ -10023,6 +15125,32 @@ public struct Disassembler: Sendable {
             return site
         }
 
+        /// The send whose whole result two words are: its first member
+        /// beside its second, in that order, of one send proven to return
+        /// two integer words. One member alone, the two crossed
+        /// (`stp x1, x0`), a member changed on the way (`add x1, x1, #1`)
+        /// or the members of two sends are no whole result.
+        /// The send whose whole result one store writes to a raw address:
+        /// both members as a pair of words (`stp x0, x1, [x19]`), or packed
+        /// in one vector register (`str q0, [x8]` at -O0). Its callers
+        /// see raw-address stores only: a store into `self` names its
+        /// field elsewhere.
+        func wholeTwoWordSendStored(by write: MemoryWrite) -> UInt64? {
+            let values = write.values.map(sanitizeValue)
+            if write.bytes == 8, values.count == 2 { return wholeTwoWordSend(values[0], values[1]) }
+            if write.bytes == 16, values.count == 1, case .aggregate(let lanes) = values[0], lanes.count == 2 {
+                return wholeTwoWordSend(lanes[0], lanes[1])
+            }
+            return nil
+        }
+
+        func wholeTwoWordSend(_ low: AbstractValue, _ high: AbstractValue) -> UInt64? {
+            guard case .unary(.resultField(ValueTracer.resultWordNames[0]), .callResult(let site)) = low,
+                  high == .unary(.resultField(ValueTracer.resultWordNames[1]), .callResult(site))
+            else { return nil }
+            return site
+        }
+
         func selfStringField(_ low: AbstractValue, _ high: AbstractValue) -> String? {
             guard case .selfFieldValue(let offset) = low, high == .selfFieldValue(offset: offset + 8),
                   case .success(.whole(let name, let type))? = fieldMap?.lookup(offset: offset, bytes: 16),
@@ -10058,7 +15186,7 @@ public struct Disassembler: Sendable {
             switch value {
             case .callResult(let site):
                 return calleeByAddress[site].map {
-                    Self.callResultBank(of: $0, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex, cache: callResultBanks) == .integer
+                    Self.callResultBank(of: $0, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex, fieldMaps: typeFieldMaps, cache: callResultBanks) == .integer
                 } ?? false
             case .callResultHigh, .aggregate, .arrayLiteral, .indirectCallResultWord:
                 return false
@@ -10106,6 +15234,7 @@ public struct Disassembler: Sendable {
         }
         func isRuntimeNoise(_ callee: String, at address: UInt64) -> Bool {
             !unprovenARCSites.contains(address) && DisassembledFunction.isRuntimeNoise(callee)
+                && !stackObjectReleaseSites.contains(address)
         }
 
         var argumentsByAddress: [UInt64: [AbstractValue]] = [:]
@@ -10116,8 +15245,21 @@ public struct Disassembler: Sendable {
         /// Variadic sends whose variadic argument count is not provable: their
         /// fixed arguments render, followed by `…`.
         var unprovenVariadicSites: Set<UInt64> = []
+        // The register an indirect call goes through. It holds the
+        // target's address, not an argument: after `bl method lookup
+        // function for Node; blr x0` (a resilient `super.value()`, self in
+        // x20) the lookup's result read as the call's first argument.
+        let indirectBranchRegisters: [UInt64: Int] = function.instructions.reduce(into: [:]) { registers, insn in
+            guard insn.controlFlow == .call || insn.controlFlow == .branch,
+                  let register = Self.indirectBranchRegister(insn.text) else { return }
+            registers[insn.address] = register
+        }
         // In address order: each site records an `abi.argument-layout`
         // probe event, and Dictionary order changes with every process.
+        // The registers some instruction before the current site writes,
+        // scanned forward as the sites go in address order.
+        var writtenBeforeSite: Set<String> = []
+        var writeScan = 0
         for (address, site) in sites.sorted(by: { $0.key < $1.key }) {
             let hasAsyncIsolationPrefix = Self.hasUnprovenAsyncIsolationPrefix(
                 callee: calleeByAddress[address], target: callTargets[address], index: asyncIndex)
@@ -10125,6 +15267,53 @@ public struct Disassembler: Sendable {
                 DisassembledFunction.splitSignature(layoutName(at: address, callee: $0))
             } : nil
             var values = hasAsyncIsolationPrefix ? Self.asyncIntegerArgumentConsensus(site.arguments) : site.arguments
+            // The executor hop takes the resume function in x0 and the
+            // executor's two words in x1 and x2 (swift/Runtime/Concurrency.h,
+            // `swift_task_switch`; the context travels in x22). An entry's
+            // seeded formals are still in x3 and up, and are not passed.
+            if calleeByAddress[address] == Self.executorHopCallee, callTargets[address] == nil,
+               values.count > Self.executorHopWords {
+                values = Array(values.prefix(Self.executorHopWords))
+            }
+            // An unnamed call lists nothing from its branch register on:
+            // that register is the target, and which registers after it are
+            // arguments is not known. The list ends in `…`.
+            if calleeByAddress[address] == nil, let register = indirectBranchRegisters[address],
+               register < values.count {
+                values = Array(values.prefix(register))
+            }
+            // An indirect call to an unknown target that finds an argument
+            // register still holding its own entry value does not show it
+            // passing that value: x2 of C's `apply(binop f, int a, int b)`
+            // still holds b at `f(a, b)`, and read `recovered_args: [arg1,
+            // arg2, arg2, …]`.
+            // Only a register nothing before the call writes is untouched:
+            // `ldr x0, [sp]; blr x8` reloads the entry value it spilled and
+            // passes it on purpose (ThickResult.onceC). The tracer clears
+            // x0-x17 at every call, so an entry value after one was set again
+            // by an instruction this scan sees.
+            if calleeByAddress[address] == nil, indirectBranchRegisters[address] != nil {
+                while writeScan < function.instructions.count, function.instructions[writeScan].address < address {
+                    let insn = function.instructions[writeScan]
+                    if let detail = insn.detail {
+                        // Missing access flags cannot prove a register untouched.
+                        writtenBeforeSite.formUnion(detail.writtenRegisterKeys)
+                        for info in detail.operands where info.access == 0 {
+                            if let register = info.operand.register, register.kind == .gpr { writtenBeforeSite.insert(register.key) }
+                        }
+                    } else {
+                        writtenBeforeSite.formUnion((0...17).map { "x\($0)" })
+                    }
+                    writeScan += 1
+                }
+                values = values.enumerated().map { index, value in
+                    let key = "x\(index)"
+                    guard !writtenBeforeSite.contains(key),
+                          entryArgumentRegisters[key].map({ value == .argument($0) }) == true
+                    else { return value }
+                    return .unknown
+                }
+            }
             // Which layout decided this site's arguments. `positional` (the
             // registers as the call found them, trimmed of trailing unknowns)
             // is the one stale values have historically come through.
@@ -10158,7 +15347,13 @@ public struct Disassembler: Sendable {
             // the thrown error in x21 and nothing in x0. Rendering x0 printed
             // a stale register as the thrown value (`swift_willThrow(0)`, 105
             // times in SwiftData); the error box is x21's.
-            if calleeByAddress[address] == "swift_willThrow" {
+            // That is the library's function. The provider table has no
+            // row for the name, so no binding can be asked; a call that
+            // reaches a function of this image is not it, and takes what
+            // its own body reads. One that reads x0, called with x21
+            // holding another value, read `swift_willThrow(arg1)` for a
+            // call given arg0.
+            if calleeByAddress[address] == "swift_willThrow", callTargets[address] == nil {
                 values = site.errorValue == .unknown ? [] : [site.errorValue]
                 strategy = "will-throw"
             }
@@ -10180,6 +15375,48 @@ public struct Disassembler: Sendable {
                 strategy = "no-parameters"
                 continue
             }
+            // A Swift callee of this image whose signature lists no formal
+            // and whose body reads no argument register takes none. Laid
+            // out by position it took whatever the caller's registers held:
+            // `Array._makeUniqueAndReserveCapacityIfNotUnique()` after
+            // `push(_ a: inout [Int], _ v: Int)` read `(self: arg0, arg0,
+            // arg1)`, the caller's own two parameters. The body is asked
+            // too, since a generic function takes metadata its list omits.
+            //
+            // A transfer that could hand the caller's registers on does not
+            // count against a fully specialized generic whose receiver the
+            // site has: with every parameter concrete there is no metadata
+            // to pass, so no register is left for it to forward. At -Osize
+            // `Array<Int>._customRemoveLast()` reloads x0 and calls on with
+            // x1 up unwritten, and read `(self: arg0, arg0)`. A merged
+            // function is not one: it takes what its variants differ by.
+            if let callee = calleeByAddress[address], let target = callTargets[address],
+               let summary = registerSummaries[target],
+               case let name = layoutName(at: address, callee: callee),
+               case let receiverOnly = Self.takesOnlyItsReceiver(name, receiverKnown: selfValueBySite[address] != nil),
+               Self.readsNoArgument(general: summary.argumentCount, floating: summary.provenFloatArgumentCount,
+                                    mayReadFloating: summary.mayReadFloatArguments, stack: summary.readsIncomingStack,
+                                    opaqueTransfer: summary.hasOpaqueInputTransfer && !receiverOnly),
+               Self.listsNoFormals(name) {
+                argumentsByAddress[address] = []
+                strategy = "no-parameters"
+                continue
+            }
+            // A partial-apply forwarder takes its closure's formals and
+            // nothing else: what the closure captured, and the generic
+            // bindings it needs, come from the context in x20. Its name
+            // ends with the enclosing function's signature, which laid it
+            // out: `make<T: P>(t)()` at -Osize read `partial apply
+            // forwarder for closure #1 () -> Swift.Int in make…(make(arg0))`,
+            // x0 left by `make`, which the forwarder overwrites unread
+            // (`ldp x0, x1, [x20, #0x10]`).
+            if let callee = calleeByAddress[address], Self.isPartialApplyForwarderName(callee),
+               case let closure = Self.forwardedFunctionName(callee),
+               DisassembledFunction.isLocalFunctionName(closure), Self.listsNoFormals(closure) {
+                argumentsByAddress[address] = []
+                strategy = "forwarder-no-formals"
+                continue
+            }
             // A String's instance getter takes nothing but `self`, its two
             // words in x0 and x1: a later register is whatever the caller
             // left, and `takeTwo(_: String, _: Int)` read
@@ -10189,6 +15426,16 @@ public struct Disassembler: Sendable {
                 strategy = "string-getter"
                 continue
             }
+            // The receiver type of an instance property getter called with no
+            // `self` in x20, parsed once for the four layouts below.
+            let getterReceiver: String? = {
+                guard selfValueBySite[address] == nil, let callee = calleeByAddress[address],
+                      callee.contains(".getter"),
+                      let property = DisassembledFunction.swiftAccessorProperty(callee), property.isGetter,
+                      let accessor = callee.range(of: ".\(property.property).getter")
+                else { return nil }
+                return String(callee[..<accessor.lowerBound])
+            }()
             // A value type's instance getter takes no formal parameter: its
             // registers from x0 are `self`'s words, as many as the type
             // lowers to, and nothing after them. Positional, `Pair(a: x,
@@ -10197,11 +15444,9 @@ public struct Disassembler: Sendable {
             // Only when the site has no `self` in x20: a witness through an
             // existential, or a struct passed by address (`VersionTuple.
             // normalized.getter(self: local_80)`), takes it there.
-            if selfValueBySite[address] == nil, let callee = calleeByAddress[address],
-               let property = DisassembledFunction.swiftAccessorProperty(callee), property.isGetter,
+            if let receiver = getterReceiver, let callee = calleeByAddress[address],
                !callee.hasPrefix("static "), !callee.contains(".subscript"),
-               let accessor = callee.range(of: ".\(property.property).getter"),
-               case let receiver = String(callee[..<accessor.lowerBound]), classTypeIndex.isValueType(receiver),
+               classTypeIndex.isValueType(receiver),
                typeFieldMaps[receiver]?.isGeneric == false,
                let words = SwiftLowering.aggregateRegisters(of: receiver, fieldMaps: typeFieldMaps,
                                                             enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex),
@@ -10214,19 +15459,69 @@ public struct Disassembler: Sendable {
                 strategy = "value-getter-self"
                 continue
             }
+            // So is an imported struct or enum its system library does not
+            // declare `@frozen`: `Date.timeIntervalSince1970` is `(ptr
+            // swiftself)`. Laid out by position it read the caller's
+            // leftover x0, `Date.timeIntervalSince1970.getter(arg0)` for
+            // `d.timeIntervalSince1970` in `f(_ n: Int, _ d: Date)`. Only
+            // where this image does not describe the type: inside its own
+            // module a resilient type is loadable.
+            if let callee = calleeByAddress[address],
+               let receiver = Self.resilientSystemGetterReceiver(callee), typeFieldMaps[receiver] == nil {
+                if selfValueBySite[address] == nil { selfValueBySite[address] = .unknown }
+                argumentsByAddress[address] = []
+                strategy = "resilient-getter-self"
+                continue
+            }
             // A possibly resilient receiver is passed by address in x20,
             // and the getter takes nothing else. With no value tracked
             // there the receiver is unknown, not absent: `getter(self: ?)`.
-            if selfValueBySite[address] == nil, let callee = calleeByAddress[address],
-               let property = DisassembledFunction.swiftAccessorProperty(callee), property.isGetter,
+            if let receiver = getterReceiver, let callee = calleeByAddress[address],
                !callee.hasPrefix("static "), !callee.contains(".subscript"),
-               let accessor = callee.range(of: ".\(property.property).getter"),
-               typeFieldMaps[String(callee[..<accessor.lowerBound])]?.mayBeResilient == true {
+               typeFieldMaps[receiver]?.mayBeResilient == true {
                 selfValueBySite[address] = .unknown
                 argumentsByAddress[address] = []
                 strategy = "resilient-getter-self"
                 continue
             }
+            // An instance getter of a type that is one floating-point
+            // register takes its `self` there and nothing in the
+            // integer registers, which still hold the caller's own formals
+            // or an earlier call's result: at -Onone
+            // `Float.bitPattern.getter` read `getter(arg1, arg2)`, then
+            // `getter(r0)`. It shows no argument, and its receiver, which
+            // this layout does not read from v0, is unknown.
+            // A static getter never gets here: it shows no parameters above.
+            // Nor does a getter or subscript an extension adds: its receiver
+            // is spelled `(extension in M):Swift.Float`, which is no scalar
+            // the lowering knows.
+            if let receiver = getterReceiver,
+               SwiftLowering.of(receiver, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex) == .oneFloat {
+                selfValueBySite[address] = .unknown
+                strategy = "float-getter-self"
+                continue
+            }
+            // An instance getter of a frozen fixed-width integer takes its
+            // `self` in x0 and nothing after it: `Int.hashValue.getter` at
+            // -Onone read `getter(arg0, arg1)`, the caller's second formal
+            // still in x1.
+            if let receiver = getterReceiver, SwiftLowering.fixedWidthIntegers.contains(receiver) {
+                let value = values.first.map(sanitizeValue) ?? .unknown
+                selfValueBySite[address] = value
+                strategy = "integer-getter-self"
+                continue
+            }
+            // One generic element of a tuple result takes a buffer in x0,
+            // before the source formals. Place only a proven one-buffer call
+            // whose formals all fit in the remaining argument registers.
+            let calleeLayoutName = calleeByAddress[address].map { layoutName(at: address, callee: $0) }
+            let leadingResultBuffers: Int = calleeLayoutName.map { name in
+                guard Self.leadingTupleResultBuffers(name) == 1,
+                      let signature = DisassembledFunction.splitSignature(name),
+                      signature.thrownType == nil
+                else { return 0 }
+                return 1
+            } ?? 0
             // A Swift callee gets exactly its declared parameters. Async GP
             // slots use only facts common to both candidate prefixes; FP
             // slots keep their independent bank. No trailing trim hides arity.
@@ -10235,10 +15530,20 @@ public struct Disassembler: Sendable {
             // not that String. Read one register per word, `takeTwo(_: String,
             // _: Int)` with nothing tracked rendered `takeTwo()`, and with 7
             // in x2 `takeTwo(?, ?, 7)`.
-            let swiftLayout: SwiftArgumentLayout? = calleeByAddress[address].flatMap {
-                Self.swiftCallArgumentLayout(
-                    callee: layoutName(at: address, callee: $0),
-                    enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex, fieldMaps: typeFieldMaps)
+            let swiftLayout: SwiftArgumentLayout? = calleeLayoutName.flatMap { name in
+                let layout = Self.swiftCallArgumentLayout(
+                    callee: name,
+                    enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex, fieldMaps: typeFieldMaps,
+                    formalsOnly: leadingResultBuffers == 1)
+                guard leadingResultBuffers == 1, let layout else { return layout }
+                let integers = layout.slots.reduce(leadingResultBuffers) { total, slot in
+                    switch slot.kind {
+                    case .integer: total + slot.registers
+                    case .floating: total
+                    case .aggregate(let x, _): total + x
+                    }
+                }
+                return layout.stack.isEmpty && integers <= 8 ? layout : nil
             }
             let swiftSlots = swiftLayout?.slots
             let cLayout = hasAsyncIsolationPrefix || swiftSlots != nil || isNameTwin(address)
@@ -10306,16 +15611,29 @@ public struct Disassembler: Sendable {
                 }
             }
             if let slots = swiftSlots ?? cLayout?.slots ?? leadingSlots {
-                var integer = 0, floating = 0
+                var integer = swiftSlots != nil ? leadingResultBuffers : 0, floating = 0
                 let laidOut: [AbstractValue] = slots.map { slot in
                     switch slot.kind {
                     case .integer:
                         defer { integer += slot.registers }
-                        let raw = (integer ..< integer + slot.registers).map {
+                        var raw = (integer ..< integer + slot.registers).map {
                             $0 < values.count ? values[$0] : AbstractValue.unknown
                         }
-                        let words = raw.map(sanitizeValue)
+                        // A String that began in x7: its second word is
+                        // the first stack word.
+                        if slot.registers == 1, Self.twoWordStringTypes.contains(slot.type) {
+                            raw.append(site.stackArguments.first ?? .unknown)
+                        }
+                        var words = raw.map(sanitizeValue)
                         if let payload = Self.optionalScalarPayload(ofParameterType: slot.type) {
+                            // A callee that never reads the payload's register
+                            // is passed poison there: at -O its callers write
+                            // only the tag, and the register keeps an earlier
+                            // value. `present(77, 22)` read `present(r0, 22)`.
+                            if let target = callTargets[address], let mask = registerSummaries[target]?.mayReadRegisters,
+                               integer < 29, mask & (1 << UInt32(integer)) == 0 {
+                                words[0] = .unknown
+                            }
                             return Self.optionalScalarArgument(words, payloadBytes: payload.bytes)
                         }
                         // A StaticString is its text when its first word
@@ -10360,7 +15678,8 @@ public struct Disassembler: Sendable {
                 var unplacedTypes = Array(repeating: "", count: unplaced.count)
                 if !hasAsyncIsolationPrefix, cLayout == nil, let swiftLayout, !swiftLayout.stack.isEmpty {
                     let stackWords = Self.stackParameterWords(
-                        swiftLayout, stackArguments: site.stackArguments, widths: site.stackArgumentWidths)
+                        swiftLayout, stackArguments: site.stackArguments, widths: site.stackArgumentWidths,
+                        packed: site.packedStackArguments)
                     unplaced = zip(swiftLayout.stack, stackWords).map { parameter, words in
                         guard let words = words?.map(sanitizeValue) else { return .unknown }
                         switch parameter.type {
@@ -10415,10 +15734,18 @@ public struct Disassembler: Sendable {
                     let receiverSummary = callTargets[address].flatMap { registerSummaries[$0] }
                     let hasContextRole = receiverSummary.map { $0.provenEntryRegisterReads & (1 << 20) != 0 } ?? false
                     if selfValueBySite[address] == nil, !hasContextRole, leadingLayout?.unplaced == 0, !isGeneric {
-                        if importedStringReceiverSites.contains(address), integer == 2 {
+                        if importedStringReceiverSites.contains(address), integer == importedStringFormalWords[address] {
+                            // The receiver, not a second argument: listed
+                            // after the formal, `"lit".hasPrefix(s)` read
+                            // `hasPrefix(?, "lit")` and `s.hasPrefix("pre")`
+                            // read `hasPrefix("pre", ?)`, and nothing said
+                            // which side is `self`. Unknown, it is still
+                            // there: `hasPrefix(self: ?, "pre")`.
                             let raw = (integer ..< integer + 2).map { $0 < values.count ? values[$0] : .unknown }
-                            following = [stringReceiver(raw)]
-                            followingTypes = ["Swift.String"]
+                            let value = stringReceiver(raw)
+                            selfValueBySite[address] = value
+                            valueSelfBySite[address] = value
+                            stringReceiverSelfSites.insert(address)
                         } else if let summary = receiverSummary, let receiver, receiver.floats == 0,
                                   receiver.integers > 0, integer + receiver.integers <= 8,
                                   (integer ..< integer + receiver.integers).allSatisfy({ summary.provenEntryRegisterReads & (1 << $0) != 0 }) {
@@ -10521,6 +15848,42 @@ public struct Disassembler: Sendable {
                 strategy = "witness-unplaced"
                 continue
             }
+            // A witness of a generic parameter named by its requirement's
+            // index and kind alone has no signature to lay it out. It takes
+            // its formals, then Self's metadata and Self's witness table
+            // (lib/IRGen/GenProto.cpp, expandTrailingWitnessSignature), so
+            // where the call passes that pair, the general registers before
+            // it are the formals and the pair is no source argument:
+            // `u.n()` read `witness for B(type metadata for B, ?)`. A getter
+            // takes nothing more; any other kind may take floating-point
+            // formals no register here counts, so its list ends in `…`.
+            if let callee = calleeByAddress[address], let shape = Self.genericShapeWitness(callee) {
+                let pair = Self.trailingWitnessPair(in: values, subject: shape.subject)
+                argumentsByAddress[address] = pair.map { values[..<$0].map(sanitizeValue) } ?? []
+                if pair == nil || shape.kind != "getter" { unprovenVariadicSites.insert(address) }
+                strategy = pair == nil ? "witness-unplaced" : "witness-shape"
+                continue
+            }
+            // A witness of a class-bound existential argument is named only
+            // where the call passes `swift_getObjectType(object)` and the
+            // argument's table last (`classBoundExistentialWitnessCall`):
+            // Self's metadata and Self's witness table, as above, and no
+            // source argument. `p.name()` read `Named.name() witness for
+            // arg0(swift_getObjectType(arg0))`, an argument for a
+            // requirement that takes none. The registers before the pair
+            // are the formals. A getter, or a requirement whose name shows
+            // an empty parameter list, takes nothing more; any other may
+            // take floating-point formals no register here counts.
+            if let callee = calleeByAddress[address],
+               let subject = Self.existentialWitnessSubject(callee),
+               let table = values.lastIndex(of: .existentialWitnessTable(argument: subject.argument)), table > 0 {
+                // The name is given only when the metadata is directly
+                // before the table.
+                argumentsByAddress[address] = values[..<(table - 1)].map(sanitizeValue)
+                if !subject.takesNoMore { unprovenVariadicSites.insert(address) }
+                strategy = "witness-existential"
+                continue
+            }
             // A runtime entry point of known C arity takes exactly its
             // parameters, unknown ones as `?`: with the trailing trim,
             // `memcpy` whose operands were all unknown read `memcpy()`, a
@@ -10529,6 +15892,22 @@ public struct Disassembler: Sendable {
                callee != "swift_willThrow", !isNameTwin(address) {
                 argumentsByAddress[address] = (0..<arity).map { $0 < values.count ? sanitizeValue(values[$0]) : .unknown }
                 strategy = "c-arity"
+                continue
+            }
+            // A generic type's metadata accessor in this image takes the
+            // request and its descriptor's key arguments: up to three
+            // directly, past three one pointer to them all
+            // (swift/lib/IRGen/MetadataRequest.cpp,
+            // `NumDirectGenericTypeMetadataAccessFunctionArgs`). Its body
+            // is a thunk that reads none of them (`adrp x4; add x4; b
+            // __swift_instantiateGenericMetadata`), so laid out from the
+            // body the call read `type metadata accessor for S2(…)`.
+            // Bound by the accessor's address, never its spelling.
+            if let target = callTargets[address],
+               let keys = resolver.accessorKeyCounts.keyCount(at: target, in: resolver.machO) {
+                let arity = 1 + (keys <= 3 ? keys : 1)
+                argumentsByAddress[address] = (0..<arity).map { $0 < values.count ? sanitizeValue(values[$0]) : .unknown }
+                strategy = "metadata-accessor-keys"
                 continue
             }
             // A C printf-family call passes its variadic arguments on the stack
@@ -10617,6 +15996,21 @@ public struct Disassembler: Sendable {
                     continue
                 }
             }
+            // A selector with no colon takes no argument after the receiver
+            // and `_cmd`, whatever x2 on hold: `[super init]` in `-[Fam
+            // initWithN:]` (Clang -O2, 0x894) listed the method's own arg0
+            // left in x2 as a third argument.
+            if let callee = calleeByAddress[address],
+               let selector = selectorName(callee: callee, arguments: values),
+               !selector.contains(":"), !isVariadicObjCSelector(selector) {
+                // A trailing unknown is left off, as a positional list
+                // leaves it: `objc_msgSend$description` loads x1 itself.
+                var laidOut = (0 ..< 2).map { $0 < values.count ? sanitizeValue(values[$0]) : AbstractValue.unknown }
+                while laidOut.last == .unknown { laidOut.removeLast() }
+                argumentsByAddress[address] = laidOut
+                strategy = "objc-nullary"
+                continue
+            }
             // A message send's explicit arguments follow its declared signature
             // across the x and v banks: a `double` argument is in d0, and the
             // integer after it in x2, not x3. Positionally, `[self
@@ -10669,6 +16063,18 @@ public struct Disassembler: Sendable {
                             else { continue }
                             explicit[argument] = site.stackArguments[offset / 8]
                         }
+                    }
+                    // A struct of two 64-bit integers in two x registers is
+                    // its two members, one a register: `[self take:(Pair){3,
+                    // 4} tail:9]` sets x2 and x3 and read `take:? tail:9`.
+                    // `sanitizeValue` keeps the pair only when both members
+                    // are known, so one proved register never stands for
+                    // the struct.
+                    for (argument, first) in ObjCArgumentABI.twoWordRegisterArguments(
+                        encoding: encoding, argumentCount: types.count) {
+                        explicit[argument] = .aggregate([first, first + 1].map {
+                            $0 < values.count ? values[$0] : .unknown
+                        })
                     }
                     argumentsByAddress[address] = ([receiver, selectorValue] + explicit).map(sanitizeValue)
                     laidOutTypes[address] = ["", ""] + types.map { type in
@@ -10853,10 +16259,12 @@ public struct Disassembler: Sendable {
                 argumentsByAddress[address] = bounded
                 // A body that loads from the caller's outgoing area takes
                 // stack arguments too: `c9(?)` claimed one argument where
-                // the call also passes 100 at [sp]. Their count is not
+                // the call also passes 100 at [sp]. So does a body that only
+                // makes an address there (`va_start`): `vsum(3)` for
+                // `vsum(3, 10, 20, 30)`. Their count is not
                 // proven, so the list ends in `…`. Possible GP inputs past
                 // the proved prefix have the same unresolved source arity.
-                if summary.readsIncomingStack || unprovenIntegerTail || unprovenFloatingTail {
+                if summary.mayTakeStackArguments || unprovenIntegerTail || unprovenFloatingTail {
                     unprovenVariadicSites.insert(address)
                 }
                 strategy = "body-reads"
@@ -10894,7 +16302,149 @@ public struct Disassembler: Sendable {
                 strategy = "unproven-arity"
                 continue
             }
-            if let values = sanitize(values) {
+            // A member an extension adds, called with its `self` in x20,
+            // takes its formals from x0 and nothing of `self` after them:
+            // a later register is the hidden Self metadata or witness
+            // table, or whatever the caller left. `(extension in
+            // GenExLib):GenExLib.Shape4.ext(Swift.Int) -> Swift.Int` on an
+            // opened existential read `ext(self: …, arg1, ?, ?, <the
+            // projected address>)`, x3 the temporary that address passed
+            // through. With every formal one general or one floating-point
+            // register, it shows exactly those. So does a protocol witness
+            // thunk, which has its requirement's convention: `protocol
+            // witness for sample.Shape.describe(self: …, 0x1000081f8,
+            // 0x1000080c0)` showed Self's metadata and the witness table.
+            // A specialization's name prints formals its body may no
+            // longer take, and is left as found.
+            if selfValueBySite[address] != nil, let callee = calleeByAddress[address],
+               Self.takesOnlyFormalsBesideContextSelf(callee),
+               let signature = DisassembledFunction.splitSignature(callee),
+               let range = DisassembledFunction.outermostArgumentListRange(of: signature.head),
+               case let parameters = DisassembledFunction.splitTopLevelArguments(signature.head[range])
+                   .filter({ !$0.trimmingCharacters(in: .whitespaces).isEmpty }),
+               case let classes = parameters.map({
+                   Self.scalarParameterClass($0, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex)
+               }),
+               classes.allSatisfy({ $0 == .integer || $0 == .floating }) {
+                // Each formal from its own bank, in order: a Double is in
+                // d0 whatever x0 holds.
+                var general = 0, floating = 0
+                argumentsByAddress[address] = classes.map { kind in
+                    if kind == .integer {
+                        defer { general += 1 }
+                        return general < values.count ? sanitizeValue(values[general]) : .unknown
+                    }
+                    defer { floating += 1 }
+                    return floating < site.floatArguments.count ? sanitizeValue(site.floatArguments[floating]) : .unknown
+                }
+                strategy = "extension-formals"
+                continue
+            }
+            // A float's member an extension adds takes `self` in a v
+            // register after its float formals, and nothing of it in a
+            // general one: its integer formals are the registers from x0
+            // and its float formals the ones from d0. `(extension in
+            // M):Swift.Double.scaled(Swift.Int) -> Swift.Int` called by
+            // `mov x0, x1; b` read `scaled(arg2, arg2)`, the formal and its
+            // source still in x1, and `mixed(Swift.Double, Swift.Int)` read
+            // `mixed(arg3, arg3)`. A mutating member takes the address of
+            // `self` in x20 and is laid out above.
+            if let callee = calleeByAddress[address],
+               callee.hasPrefix("(extension in "), let close = callee.range(of: "):"),
+               let signature = DisassembledFunction.splitSignature(callee),
+               let range = DisassembledFunction.outermostArgumentListRange(of: signature.head),
+               case let member = signature.head[close.upperBound..<range.lowerBound].dropLast(),
+               let dot = member.lastIndex(of: "."),
+               Self.extensionReceiverIsOneFloat(String(member[..<dot])),
+               case let parameters = DisassembledFunction.splitTopLevelArguments(signature.head[range])
+                   .filter({ !$0.trimmingCharacters(in: .whitespaces).isEmpty }),
+               case let classes = parameters.map({
+                   Self.scalarParameterClass($0, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex)
+               }),
+               classes.allSatisfy({ $0 == .integer || $0 == .floating }) {
+                var general = 0, floating = 0
+                argumentsByAddress[address] = classes.map { kind in
+                    if kind == .integer {
+                        defer { general += 1 }
+                        return general < values.count ? sanitizeValue(values[general]) : .unknown
+                    }
+                    defer { floating += 1 }
+                    return floating < site.floatArguments.count ? sanitizeValue(site.floatArguments[floating]) : .unknown
+                }
+                strategy = "extension-float-receiver"
+                continue
+            }
+            // A value type's member an extension adds, with no `self` in
+            // x20, takes its formals from x0 and then at most `self`'s
+            // words: a register past those is the caller's.
+            // `(extension in M):Swift.Int.emPlus(Swift.Int) -> Swift.Int`
+            // read `emPlus(arg2, arg0, arg2)`, the formal, `self`, and the
+            // formal's source still in x2. Whether the member is mutating,
+            // and so takes `self` by address instead, its name does not
+            // say; either way nothing past those registers is its argument.
+            if selfValueBySite[address] == nil, let callee = calleeByAddress[address],
+               callee.hasPrefix("(extension in "), let close = callee.range(of: "):"),
+               let signature = DisassembledFunction.splitSignature(callee),
+               let range = DisassembledFunction.outermostArgumentListRange(of: signature.head),
+               case let member = signature.head[close.upperBound..<range.lowerBound].dropLast(),
+               let dot = member.lastIndex(of: "."),
+               let words = Self.extensionReceiverWords(String(member[..<dot])),
+               case let parameters = DisassembledFunction.splitTopLevelArguments(signature.head[range])
+                   .filter({ !$0.trimmingCharacters(in: .whitespaces).isEmpty }),
+               parameters.allSatisfy({
+                   Self.scalarParameterClass($0, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex) == .integer
+               }),
+               values.count > parameters.count + words {
+                argumentsByAddress[address] = values.prefix(parameters.count + words).map(sanitizeValue)
+                strategy = "extension-value-bound"
+                continue
+            }
+            // A type metadata accessor of another image takes the request
+            // in x0 and, only when its type is generic, the arguments'
+            // metadata after it. The import's name does not say which, and
+            // there is no body to read: `type metadata accessor for
+            // GenExLib.Klass(0, arg1, arg2)` named the caller's own formals,
+            // still in x1 and x2, for a class that is not generic. Where a
+            // later register holds a value, it shows its request and an
+            // unknown tail. Only such an accessor gets this far: one in the
+            // image was laid out from its body, and a system library's from
+            // the SDK table's count.
+            if let callee = calleeByAddress[address], callee.hasPrefix("type metadata accessor for "),
+               let shown = sanitize(values), shown.dropFirst().contains(where: { $0 != .unknown }) {
+                argumentsByAddress[address] = [shown[0]]
+                unprovenVariadicSites.insert(address)
+                strategy = "metadata-accessor-request"
+                continue
+            }
+            // A callee of this image whose body proves it reads a register
+            // takes at least that many: trimmed of its unknown tail, a
+            // positional list can show fewer. `_ArrayBuffer.
+            // _consumeAndCreateNew()` takes its buffer, `self`, in x0 and
+            // reads it first thing; the caller's x0 was a word it loaded, and
+            // the call rendered `_consumeAndCreateNew()`, a method with no
+            // receiver. Only a list of one value per register is extended,
+            // and not for an extension member or a protocol witness, whose
+            // Self metadata and witness table follow the formals and would
+            // show as more source arguments (`Shape4.r2(arg0, ?, ?)` for a
+            // member with one formal).
+            if let target = callTargets[address], let summary = registerSummaries[target],
+               case let shown = sanitize(values) ?? [],
+               shown.count < summary.provenArgumentCount,
+               !shown.contains(where: { if case .aggregate = $0 { true } else { false } }),
+               let callee = calleeByAddress[address],
+               !Self.takesOnlyFormalsBesideContextSelf(layoutName(at: address, callee: callee)) {
+                argumentsByAddress[address] = shown
+                    + Array(repeating: AbstractValue.unknown, count: summary.provenArgumentCount - shown.count)
+                // A floor, as `body-reads` bounds it: a register the body
+                // may read through an opaque call is a possible further
+                // argument, so the list ends in `…`. A reabstraction thunk's
+                // forwarder read `TR(?, ?, ?)`; the thunk passes x0 and d0
+                // on through `blr x1`, so the Double was dropped.
+                if summary.argumentCount > summary.provenArgumentCount {
+                    unprovenVariadicSites.insert(address)
+                }
+                strategy = "body-floor"
+            } else if let values = sanitize(values) {
                 argumentsByAddress[address] = values
             } else if unavailableBodyInputSites.contains(address), strategy == "positional",
                       calleeByAddress[address] != nil {
@@ -10907,6 +16457,16 @@ public struct Disassembler: Sendable {
             }
         }
 
+        // In a function with no signature (a C symbol, a stripped body) an
+        // `argN` is the whole register the body read on entry, not a typed
+        // formal with undefined bits above its width: every bit of it is
+        // that word's. Passed on to an `int` parameter its low 32 bits are
+        // proven, where `lj(v) { longjmp(jb, v); }` rendered `longjmp(…,
+        // ?)` over a plain `mov x1, x0`.
+        let registerWordArgumentTypes = Self.registerWordArgumentTypes(
+            argumentTypes, isObjCMethod: function.objcMethod != nil,
+            signatureKnown: DisassembledFunction.signatureKnown(
+                displayName: function.analysisDisplayName, objcSignature: nil))
         // Apply a scalar argument's physical view before collecting producer
         // uses, as well as before rendering. A wider, unproved read becomes
         // unknown; its producer must still execute as a standalone call.
@@ -10915,7 +16475,8 @@ public struct Disassembler: Sendable {
             argumentsByAddress[address] = zip(values, types).map { rawValue, type in
                 let value: AbstractValue
                 if cIntegerArgumentSites.contains(address) {
-                    value = Self.cIntegerArgumentValue(rawValue, type: type, arguments: argumentTypes)
+                    value = Self.cIntegerArgumentValue(rawValue, type: type, arguments: registerWordArgumentTypes,
+                        atomType: integerScalarAtomType)
                 } else if swiftIntegerArgumentSites.contains(address) {
                     value = Self.integerScalarValue(rawValue, type: type,
                         arguments: argumentTypes, atomType: integerScalarAtomType)
@@ -10978,14 +16539,50 @@ public struct Disassembler: Sendable {
             return "\(enumType).\(name)"
         }
 
+        /// A select with an arm that is a case tag of `enumType`, each
+        /// such arm named and any other arm as it renders. Nil when no
+        /// arm is a tag.
+        func enumCaseSelect(_ value: AbstractValue, enumType: String, depth: Int) -> String? {
+            guard case .select(let condition, let whenTrue, let whenFalse) = value else { return nil }
+            func arm(_ value: AbstractValue) -> (text: String, named: Bool) {
+                if let name = enumCaseOperand(value, enumType: enumType) { return (name, true) }
+                if let nested = enumCaseSelect(value, enumType: enumType, depth: depth + 1) { return (nested, true) }
+                return (renderValue(value, depth: depth + 1), false)
+            }
+            let yes = arm(whenTrue), no = arm(whenFalse)
+            guard yes.named || no.named else { return nil }
+            return "(\(renderValue(condition, depth: depth + 1)) ? \(yes.text) : \(no.text))"
+        }
+
         /// The enum type of a comparison operand that is a seeded no-payload enum
         /// argument, unwrapping the optimizer's `& 0xFF` tag-extraction mask.
+        /// The no-payload enum a field at `offset` of `map` is declared,
+        /// when that field is whole at its own width and this image indexes
+        /// the enum.
+        func enumFieldType(_ map: FieldMap?, offset: Int) -> String? {
+            guard let map, let field = map.fields.first(where: { $0.offset == offset }),
+                  case .success(.whole(let name, _)) = map.lookup(offset: offset, bytes: field.bytes),
+                  let type = map.fieldTypeNames[name],
+                  enumCaseIndex.caseName(ofEnum: type, tag: 0) != nil
+            else { return nil }
+            return type
+        }
+
         func enumArgumentType(of value: AbstractValue) -> String? {
             switch value {
             case .argument(let index):
                 return argumentEnumTypes[index]
             case .selfFieldValue(offset: 0) where selfEnumType != nil:
                 return selfEnumType
+            // A field declared a no-payload enum holds its case's tag:
+            // `ldrb w8, [x20, #0x10]; cmp w8, #2` of `dir == .south` read
+            // `self.dir == 2`, raw value 2, `.east`. Only a whole field whose
+            // record names an enum this image indexes, so an Optional of it
+            // (nil is a tag past the cases) keeps its number.
+            case .selfFieldValue(let offset):
+                return enumFieldType(fieldMap, offset: offset)
+            case .argumentField(let argument, let offset):
+                return enumFieldType(argumentFieldMaps[argument] ?? classArgumentFieldMaps[argument], offset: offset)
             case .binary(.bitAnd, let inner, .immediate(let mask))
                 where mask == 0xFF || mask == 0xFFFF || mask == 0xFFFF_FFFF:
                 return enumArgumentType(of: inner)
@@ -11153,6 +16750,40 @@ public struct Disassembler: Sendable {
         ///    constant `N` → the proven range idiom `(0 <= x) && (x < N)`
         ///    (`x <ᵤ N ⇔ 0<=x && x<N` for `N < 2^63`);
         ///  · otherwise → the exposed unsigned operation `x <ᵁ y`.
+        /// The cases of `enumType` an unsigned compare of its tag with `n`
+        /// admits, as `x == A || x == B`, or `x != C && x != D` when the
+        /// excluded cases are fewer. Nil when every case or none passes, or
+        /// more than four would be listed.
+        func enumTagRange(_ op: AbstractBinaryOperator, _ n: UInt64, x: String, enumType: String) -> String? {
+            enumTagSet(x: x, enumType: enumType) { t in
+                switch op {
+                case .unsignedLess: return t < n
+                case .unsignedLessEqual: return t <= n
+                case .unsignedGreater: return t > n
+                case .unsignedGreaterEqual: return t >= n
+                default: return false
+                }
+            }
+        }
+
+        /// The cases of `enumType` whose tag `admits`, listed as in
+        /// `enumTagRange`.
+        func enumTagSet(x: String, enumType: String, admits: (UInt64) -> Bool) -> String? {
+            var names: [String] = []
+            while names.count <= 256, let name = enumCaseIndex.caseName(ofEnum: enumType, tag: names.count) {
+                names.append(name)
+            }
+            guard !names.isEmpty, names.count <= 256 else { return nil }
+            let admitted = names.indices.filter { admits(UInt64($0)) }
+            guard !admitted.isEmpty, admitted.count < names.count else { return nil }
+            let excluded = names.indices.filter { !admitted.contains($0) }
+            let (tags, eq, join) = admitted.count <= excluded.count
+                ? (admitted, "==", " || ") : (excluded, "!=", " && ")
+            guard tags.count <= 4 else { return nil }
+            let terms = tags.map { "\(x) \(eq) \(enumType).\(names[$0])" }
+            return terms.count == 1 ? "(\(terms[0]))" : "(\(terms.map { "(\($0))" }.joined(separator: join)))"
+        }
+
         func renderUnsignedComparison(
             _ op: AbstractBinaryOperator, _ lhs: AbstractValue, _ rhs: AbstractValue,
             negated: Bool, depth: Int
@@ -11170,6 +16801,15 @@ public struct Disassembler: Sendable {
             }
             let varType = TypeInference.typeOf(varSide, arguments: argumentTypes)
             let x = comparisonOperand(varSide, enumType: nil, depth: depth)
+            // A no-payload enum's value is its tag, and an ordered compare of
+            // tags is a set of cases: `level < .top` is `cmp w8, #3; cset
+            // lo`, and `self.odd <ᵁ 2` of `Odd: Int { five = 5, one = 1, … }`
+            // read as raw value under 2. Listed as the cases it admits, or
+            // the ones it excludes when fewer, which needs no Comparable.
+            if let n = constant, let enumType = enumArgumentType(of: varSide),
+               let listed = enumTagRange(viewOp, n, x: x, enumType: enumType) {
+                return listed
+            }
 
             // Proven unsigned (UInt): the unsigned compare IS a plain Swift `<`,
             // unless the other side is a signed value: Swift compares a UInt
@@ -11278,6 +16918,44 @@ public struct Disassembler: Sendable {
                     }
                 }
                 let effectiveOp = negated ? invertedComparison(op)! : op
+                // A payload enum lowered `{ i64, i8 }` passes its tag byte in
+                // the second register, and a case test compares it:
+                // `Tally { count(UInt64); missing }` tests `(w1 & 0xff) == 1`,
+                // which read as a number. The cases whose encoding fixes
+                // that byte to the compared value are the cases the test
+                // admits, listed as `enumTagSet` lists a no-payload enum's.
+                // Only the masked byte: the bits of the register above it
+                // are not the enum's.
+                if effectiveOp == .equal || effectiveOp == .notEqual {
+                    for (tagSide, litSide) in [(lhs, rhs), (rhs, lhs)] {
+                        guard case .binary(.bitAnd, .argumentField(let argument, 8), .immediate(0xFF)) = tagSide,
+                              case .immediate(let k) = litSide,
+                              let type = argumentWordTagEnumTypes[argument],
+                              let cases = payloadEnumIndex.casesByFixedByte(ofEnum: type, offset: 8),
+                              let text = Self.tagByteTest(
+                                  argument: argument, type: type, cases: cases, value: k, wantEqual: effectiveOp == .equal)
+                        else { continue }
+                        return text
+                    }
+                }
+                // A switch over cases whose tags differ in low bits only
+                // lowers to a masked compare: `case .w8, .w9` of a ten-case
+                // enum is `and w8, w0, #0xfe; cmp w8, #8`, which read
+                // `((arg0 & 254) == 8)`, a number, not two cases. Listed as
+                // the cases whose tag passes, read as `enumArgumentType`
+                // reads `(x & 0xFF)`: the operand is the tag.
+                if effectiveOp == .equal || effectiveOp == .notEqual {
+                    for (maskedSide, litSide) in [(lhs, rhs), (rhs, lhs)] {
+                        guard case .binary(.bitAnd, let inner, .immediate(let mask)) = maskedSide,
+                              case .immediate(let k) = litSide,
+                              let type = enumArgumentType(of: inner) else { continue }
+                        let x = comparisonOperand(inner, enumType: nil, depth: depth)
+                        let wantEqual = effectiveOp == .equal
+                        if let listed = enumTagSet(x: x, enumType: type, admits: { (($0 & mask) == k) == wantEqual }) {
+                            return listed
+                        }
+                    }
+                }
                 // Only intervene when there's something to improve: an enum to
                 // name (the immediate side is cased using the arg side's type),
                 // or a pending negation. Same type to both — only the immediate
@@ -11299,7 +16977,7 @@ public struct Disassembler: Sendable {
                 return "(\(l) \(effectiveOp.symbol) \(r))"
             case .callResult(let addr):
                 // `Enum.__derived_enum_equals(a, b)` is the synthesized `==`.
-                guard !nonScalarObjCResultSites.contains(addr), let callee = calleeByAddress[addr],
+                guard !nonScalarObjCResultSites.contains(addr), !twoWordObjCResultSites.contains(addr), let callee = calleeByAddress[addr],
                       callee.contains("__derived_enum_equals"),
                       let args = argumentsByAddress[addr], args.count == 2
                 else { return nil }
@@ -11360,6 +17038,91 @@ public struct Disassembler: Sendable {
             }
         }
 
+        // What x20 is called where no field names it: a forwarder's is its
+        // closure context, not a `self`.
+        let receiverName = Self.isPartialApplyForwarder(function) ? "context" : "self"
+        /// The name of the async function pointer record at an address: the
+        /// operation a spawn (`swift_task_create`, `swift_asyncLet_begin`)
+        /// is handed. Named where the record's relative word lands on a
+        /// function with one name that is an async function, by the funclet
+        /// index or by its own signature. A folded target is not named.
+        func asyncFunctionPointerName(at address: UInt64) -> String? {
+            guard let target = resolver.asyncFunctionPointerTarget(at: address) else { return nil }
+            return Self.asyncFunctionPointerName(
+                target: resolver.name(at: target), isFolded: resolver.foldedCandidates[target] != nil,
+                isIndexedAsync: asyncIndex.funclets[target] != nil,
+                symbolIsRecord: resolver.asyncRecordSymbols.isRecord(at: address, in: resolver.machO),
+                isSpawnOperation: spawnOperations.contains(address))
+        }
+        // The addresses this function hands a spawn as its operation.
+        let spawnOperations = Set(sites.compactMap { address, site -> UInt64? in
+            guard let callee = calleeByAddress[address], let index = Self.spawnOperationIndex[callee],
+                  site.arguments.indices.contains(index), case .address(let operation) = site.arguments[index]
+            else { return nil }
+            return operation
+        })
+        /// The awaited callee's error: `error` where no call of this
+        /// funclet has one of its own. Out of `renderValue`'s frame, like
+        /// `renderAddress`.
+        func awaitedErrorName(_ ordinal: Int) -> String {
+            analysis.callErrorSites.isEmpty ? "error" : "awaited\(ordinal)Error"
+        }
+        /// An address constant's name. Kept out of `renderValue`, whose
+        /// frame every level of a nested value pays for: with these
+        /// temporaries in it, a deep chain overflowed a worker's stack in
+        /// a debug build before the depth bound was reached.
+        // The addresses this function forms with an `add` onto a page.
+        var formedAddresses: Set<UInt64>?
+        /// `&name` for a global variable's address, when the function
+        /// forms that address. An `adrp` alone yields a page base, which
+        /// is where the page's first variable starts and may be on its
+        /// way to any offset: `adrp x1, page; b usePage` read
+        /// `usePage(?, &gCounter)` for a callee that stores at +0x10. An
+        /// address is named only where some `add` in the function lands
+        /// on it; a load or store through the page forms nothing.
+        func globalVariableAddress(_ address: UInt64) -> String? {
+            guard let name = resolver.dataSymbolName(at: address) else { return nil }
+            if formedAddresses == nil {
+                formedAddresses = Set(analysis.dataReferences.values.joined()
+                    .filter { $0.kind == .address }.map(\.address))
+            }
+            guard formedAddresses?.contains(address) == true else { return nil }
+            return "&" + name
+        }
+        func renderAddress(_ address: UInt64) -> String {
+            resolver.name(at: address) ?? objcIndex?.classObjectNames[address]
+                ?? asyncFunctionPointerName(at: address) ?? globalBlockName(at: address)
+                ?? globalVariableAddress(address)
+                ?? "0x" + String(address, radix: 16)
+        }
+        /// `block(<invoke>)` for the address of a global block literal the
+        /// image proves (`ReferenceResolver.globalBlockInvoke`). The value
+        /// is the block object, so it is not spelled as its invoke function
+        /// alone: that is what a C function pointer argument prints as.
+        func globalBlockName(at address: UInt64) -> String? {
+            guard let invoke = resolver.globalBlockInvoke(at: address),
+                  let name = resolver.name(at: invoke) else { return nil }
+            return "block(\(name))"
+        }
+        func stackBlockName(_ value: AbstractValue, at site: UInt64?) -> String? {
+            guard let site, case .frame(let offset) = value,
+                  let header = sites[site]?.stackBlockHeaders[offset],
+                  let invoke = resolver.stackBlockInvoke(header, frameOffset: offset),
+                  let name = resolver.name(at: invoke)
+            else { return nil }
+            return "block(\(name))"
+        }
+        /// A call's `self` as it prints after `self: `. A proven String
+        /// receiver's two words are one String: its literal, its field of
+        /// self, or the call that returned it.
+        func renderSelf(_ value: AbstractValue, at site: UInt64, depth: Int) -> String {
+            guard stringReceiverSelfSites.contains(site), case .aggregate(let words) = value, words.count == 2,
+                  let text = swiftStringLiteral(words[0], words[1])
+                    ?? selfStringField(words[0], words[1])
+                    ?? stringCallResult(words[0], words[1]).map({ renderValue(.callResult($0), depth: depth) })
+            else { return renderValue(value, depth: depth) }
+            return text
+        }
         func renderValue(_ rawValue: AbstractValue, depth: Int) -> String {
             // Precision is consumed by physical projections, not printed.
             // Peel it without another renderer frame: a chain of FP calls
@@ -11383,6 +17146,10 @@ public struct Disassembler: Sendable {
             switch value {
             case .genericMetadata(let name):
                 return "type metadata for \(name)"
+            case .selfIsaSnapshot where entryHoldsClassMetatype:
+                // The dynamic class: a subclass's metadata where the
+                // caller passed one, never the declaring class by name.
+                return Self.dynamicSelfTypeName
             case .unknown, .callResultHigh, .loadedBits, .loadedThrough, .loadedFrom, .selfIsaSnapshot, .genericWitnessTable,
                  .existentialWitnessTable:
                 // A String result's second word alone is no source value, nor
@@ -11400,6 +17167,13 @@ public struct Disassembler: Sendable {
                 return Self.renderImmediate(v)
             case .argument(let index):
                 return "arg\(index)"
+            case .callError(let site):
+                return Self.callErrorName(site, among: analysis.callErrorSites)
+            case .awaitError(let ordinal):
+                return awaitedErrorName(ordinal)
+            case .callThrew, .callLeftError, .armedErrorRegister, .awaitThrew:
+                // A flag, never a value (`sanitizeValue` drops it first).
+                return unknownRenderedValue()
             case .local(let id):
                 return Self.inductionVariableName(id)
             case .awaitResult(let ordinal):
@@ -11408,10 +17182,14 @@ public struct Disassembler: Sendable {
                 // Sanitised to `.unknown` before rendering; plumbing, not a value.
                 return unknownRenderedValue()
             case .address(let a):
-                return resolver.name(at: a) ?? objcIndex?.classObjectNames[a] ?? "0x" + String(a, radix: 16)
+                return renderAddress(a)
             case .loaded(let a):
                 // Sanitised above, so a surviving `.loaded` always has a name.
-                return resolver.loadedName(at: a) ?? unknownRenderedValue()
+                // A slot bound to a C symbol holds the symbol's address:
+                // `return &extValue` read `x0 = extValue`, the
+                // variable's value (boundaddress.c).
+                return resolver.loadedName(at: a).map { (resolver.bindsACSymbolAddress(at: a) ? "&" : "") + $0 }
+                    ?? unknownRenderedValue()
             case .frame(let offset):
                 // A frame-relative address: a local's address being passed
                 // (inout/indirect). Named by frame offset, the way a disassembler
@@ -11420,12 +17198,12 @@ public struct Disassembler: Sendable {
                 let magnitude = String(abs(offset), radix: 16)
                 return offset < 0 ? "local_\(magnitude)" : "frame_\(magnitude)"
             case .selfPointer:
-                return "self"
+                return receiverName
             case .selfField(let offset):
                 // `&self.breed`, when the field is nameable; otherwise the raw
                 // offset, which is still true.
                 guard let name = fieldName(at: offset, bytes: 0) else {
-                    return "&self+0x\(String(offset, radix: 16))"
+                    return "&\(receiverName)+0x\(String(offset, radix: 16))"
                 }
                 return "&\(fieldPath(name))"
             case .selfFieldValue(offset: 0) where selfEnumType != nil:
@@ -11451,9 +17229,11 @@ public struct Disassembler: Sendable {
                     }
                 }
                 guard let name = fieldName(at: offset, bytes: 1) else {
-                    return "self[0x\(String(offset, radix: 16))]"
+                    return "\(receiverName)[0x\(String(offset, radix: 16))]"
                 }
                 return fieldPath(name)
+            case .entrySelfFieldValue(let offset):
+                return "entry_self_\(offset)"
             case .selfVTableMethod(let offset):
                 // A bare method pointer (rarely rendered on its own — the call it
                 // feeds is named at the dispatch site). Name it when resolvable.
@@ -11462,6 +17242,14 @@ public struct Disassembler: Sendable {
                 return argumentFieldName(argument: argument, offset: offset)
             case .arrayLiteral(let site, let count):
                 return renderArrayLiteral(site: site, count: count, depth: depth)
+            case .typedErrorBuffer:
+                // A pointer no source value names.
+                return unknownRenderedValue()
+            case .tupleResultBuffer(let element):
+                return "&result.\(element)"
+            case .stackBuffer(let site):
+                guard let number = stackBufferNumbers[site] else { return unknownRenderedValue() }
+                return "buffer\(number)"
             case .indirectResultPointer:
                 // The caller-owned buffer this function returns into.
                 return "&result"
@@ -11478,6 +17266,9 @@ public struct Disassembler: Sendable {
                 // the raw offset.
                 guard depth < 6 else { return unknownRenderedValue() }
                 let call = boundResultSites[site] ?? renderValue(.callResult(site), depth: depth + 1)
+                // A generic result bound to a word-sized integer is that
+                // integer, whole: its buffer is the one word.
+                if wordSizedGenericResults.contains(site) { return call }
                 if let callee = calleeByAddress[site],
                    let type = Self.swiftReturnTypeName(ofDemangled: callee),
                    let layout = Self.completeValueLayout(of: type, fieldMaps: typeFieldMaps, classTypeIndex: classTypeIndex),
@@ -11646,6 +17437,8 @@ public struct Disassembler: Sendable {
                     guard case .immediate(let pattern) = operand else { return unknownRenderedValue() }
                     return Self.renderFloatingConstant(bits: pattern, width: bits, explicitWidth: true) ?? unknownRenderedValue()
                 case .floatResult: return inner
+                case .resultField(let path): return "\(inner).\(path)"
+                case .relativeWord, .descriptorCode: return unknownRenderedValue()
                 }
             case .aggregate(let values):
                 // A multi-word result's two words together: the call.
@@ -11756,12 +17549,19 @@ public struct Disassembler: Sendable {
                 // here, where they are still a clean per-argument list — the
                 // string-level fold can't, because a demangled closure/`throws`
                 // type embeds unbalanced parentheses that defeat its parser.
-                let arguments = DisassembledFunction.strippingGenericPlumbing(rawArguments)
+                // A metadata accessor's own arguments are its type's key
+                // arguments, not plumbing after formals: stripped,
+                // `Array<T>`'s accessor read `type metadata accessor for
+                // Swift.Array(0)`, the call a non-generic type's makes, and
+                // `t is Array<T>.Type` rendered `as? Swift.Array.Type`.
+                let arguments = callee.hasPrefix("type metadata accessor for ")
+                    ? rawArguments : DisassembledFunction.strippingGenericPlumbing(rawArguments)
                 if let send = DisassembledFunction.MessageSend(
-                    callee: callee, arguments: arguments, takesCommand: !directObjCSites.contains(addr)) {
+                    callee: callee, arguments: arguments, takesCommand: !directObjCSites.contains(addr),
+                    provesSuper: provenObjCSuperSends.contains(addr)) {
                     return send.rendered
                 }
-                let parts = selfValueBySite[addr].map { ["self: \(renderValue($0, depth: depth + 1))"] } ?? []
+                let parts = selfValueBySite[addr].map { ["self: \(renderSelf($0, at: addr, depth: depth + 1))"] } ?? []
                 return "\(displayCallee(callee, at: addr))(\((parts + arguments).joined(separator: ", ")))"
             }
         }
@@ -11838,11 +17638,20 @@ public struct Disassembler: Sendable {
                         index += 2
                         continue
                     }
-                    if case .immediate(let bits) = values[index],
+                    if let block = stackBlockName(values[index], at: site) {
+                        parts.append(block)
+                    } else if case .immediate(let bits) = values[index],
                        let constant = Self.renderTypedConstant(bits: bits, type: types[index]) {
                         parts.append(constant)
+                    } else if let enumCase = enumCaseOperand(values[index], enumType: types[index]) {
+                        // A no-payload enum's constant is its case's tag, not
+                        // its raw value: `use(.south)` of `Heading: Int
+                        // { north = 1, east = 2, south = 4, … }` passes 2, and
+                        // printed `use(2)` it read as `.east`.
+                        parts.append(enumCase)
                     } else {
-                        parts.append(renderValue(Self.floatingPointValue(values[index], type: types[index]), depth: depth))
+                        let rendered = renderValue(Self.floatingPointValue(values[index], type: types[index]), depth: depth)
+                        parts.append(DisassembledFunction.sourceMetatypeArgument(rendered, parameterType: types[index]) ?? rendered)
                     }
                     index += 1
                 }
@@ -11864,7 +17673,8 @@ public struct Disassembler: Sendable {
                     parts.append("\"\(ReferenceResolver.escapedLiteralText(string))\"")
                     index += 2
                 } else {
-                    parts.append(renderValue(values[index], depth: depth))
+                    parts.append(stackBlockName(values[index], at: site)
+                        ?? renderValue(values[index], depth: depth))
                     index += 1
                 }
             }
@@ -11888,14 +17698,15 @@ public struct Disassembler: Sendable {
                 normalizedArguments(callee: callee, values: values, at: site), depth: depth, site: site
             )
             if let send = DisassembledFunction.MessageSend(
-                callee: callee, arguments: arguments, takesCommand: !(site.map(directObjCSites.contains) ?? false)) {
+                callee: callee, arguments: arguments, takesCommand: !(site.map(directObjCSites.contains) ?? false),
+                provesSuper: site.map(provenObjCSuperSends.contains) ?? false) {
                 return send.rendered
             }
             // A value method's `self` words show on every path that renders
             // the call: the exits passed none, and the 9 in x2 vanished from
             // `return W.take(?)`. Only those words: an x20 `self` the tracer
             // records for a site stays on the paths that already showed it.
-            let selfText = selfText ?? site.flatMap { valueSelfBySite[$0] }.map { renderValue($0, depth: depth + 1) }
+            let selfText = selfText ?? site.flatMap { site in valueSelfBySite[site].map { renderValue($0, depth: depth + 1) } }
             let parts = (selfText.map { ["self: \($0)"] } ?? []) + arguments
             return "\(site.map { displayCallee(callee, at: $0) } ?? DisassembledFunction.strippedCallee(callee))(\(parts.joined(separator: ", ")))"
         }
@@ -11986,6 +17797,22 @@ public struct Disassembler: Sendable {
                        let source = ownFieldRange(first, bytes: access.bytes) {
                         return "\(path) = \(source)"
                     }
+                    // Both members of one send, in order, into a field of
+                    // two longs: `stp x0, x1, [x19, #0x10]` after
+                    // `bl objc_msgSend$pairFrom:` is `self->_kept = [self
+                    // pairFrom:arg0]`.
+                    if words.count == 2, let site = wholeTwoWordSend(words[0], words[1]),
+                       ObjCArgumentABI.isTwoIntegerWords(ObjCArgumentABI.withoutMemberNames(type)) {
+                        return "\(path) = \(renderValue(.callResult(site), depth: 0))"
+                    }
+                    // The same two members packed into one vector register:
+                    // at -O0 the pair is spilled to two slots and moved with
+                    // `ldur q0, [sp, #8]; str q0, [x8, #0x10]`.
+                    if words.count == 1, case .aggregate(let lanes) = words[0], lanes.count == 2,
+                       let site = wholeTwoWordSend(lanes[0], lanes[1]),
+                       ObjCArgumentABI.isTwoIntegerWords(ObjCArgumentABI.withoutMemberNames(type)) {
+                        return "\(path) = \(renderValue(.callResult(site), depth: 0))"
+                    }
                     return "\(path) = …"
                 default:
                     break
@@ -12034,6 +17861,17 @@ public struct Disassembler: Sendable {
             if objcFieldSyntax, field.type == "B", case .immediate(let raw) = value, raw <= 1 {
                 return "\(path) = \(raw == 0 ? "NO" : "YES")"
             }
+            // A field declared a no-payload enum holds its case's tag, not its
+            // raw value: `dir = .south` of `Dir: Int { north = 1, east, south,
+            // west }` stores 2, and `self.dir = 2` read as `.east`. Only a
+            // field whose record names an enum this image indexes: an
+            // Optional of it and a tag out of range keep the number. A store
+            // that spans several fields was rendered above and is not here.
+            if let whole = field.names.first,
+               let enumType = fieldMap?.fieldTypeNames[whole] {
+                if let enumCase = enumCaseOperand(value, enumType: enumType) { return "\(path) = \(enumCase)" }
+                if let select = enumCaseSelect(value, enumType: enumType, depth: 0) { return "\(path) = \(select)" }
+            }
             let typed = field.type.flatMap { floatingFieldValue(value, mangledType: $0) } ?? value
             return "\(path) = \(renderValue(typed, depth: 0))"
         }
@@ -12072,6 +17910,22 @@ public struct Disassembler: Sendable {
                   case .success(.whole(let name, _))? = fieldMap?.lookup(offset: offset, bytes: 16)
             else { return nil }
             return fieldPath(name)
+        }
+
+        /// The send a method that returns two longs hands on whole at this
+        /// `ret`: x0 and x1 there are that send's first and second member.
+        /// `bl objc_msgSend$pairFrom:; ret` in `forward:` is `return [self
+        /// pairFrom:(arg0 + 6)]`, where it read the bare send and
+        /// `return ?`.
+        func twoWordSendReturn(at insn: Instruction) -> UInt64? {
+            guard insn.controlFlow == .return,
+                  let encoding = function.objcMethod?.typeEncoding,
+                  let type = ObjCArgumentABI.returnType(encoding: encoding),
+                  ObjCArgumentABI.isTwoIntegerWords(type),
+                  let low = analysis.exitValues[insn.address].map(sanitizeValue),
+                  let high = analysis.exitYieldValues[insn.address].map(sanitizeValue)
+            else { return nil }
+            return wholeTwoWordSend(low, high)
         }
 
         /// A paired store that is no tuple of whole fields, as a tuple of what
@@ -12165,6 +18019,9 @@ public struct Disassembler: Sendable {
         } ?? false
 
         func integerScalarAtomType(_ value: AbstractValue) -> ValueType? {
+            if case .entrySelfFieldValue(let offset) = value {
+                return integerScalarAtomType(.selfFieldValue(offset: offset))
+            }
             if case .awaitResult(let ordinal) = value {
                 guard let info = function.asyncFunclet, let parent = info.parent else { return nil }
                 let resumes = info.chain.filter { address in
@@ -12232,15 +18089,105 @@ public struct Disassembler: Sendable {
                 // bytes actually read are available to a later conversion.
                 return isPart ? .unsignedInteger(width * 8) : classified
             }
+            // A C function's result has the width its declaration gives
+            // it, when the call is bound to the library that declares it. A
+            // function of this image with that name, or an import from
+            // another provider, proves nothing; `long`, a pointer and an
+            // enum have no narrow width, and a consumer's wish is no proof.
+            if case .callResult(let site) = value, namedABISites.contains(site),
+               let callee = calleeByAddress[site],
+               let type = DisassembledFunction.cPrototype(of: callee)?.resultType {
+                return TypeInference.classify(type)
+            }
             guard case .callResult(let site) = value,
                   !multiWordResultSites.contains(site), !nonScalarObjCResultSites.contains(site),
                   let callee = calleeByAddress[site],
                   Self.callResultBank(of: callee, enumCaseIndex: enumCaseIndex,
-                      classTypeIndex: classTypeIndex, cache: callResultBanks) == .integer,
+                      classTypeIndex: classTypeIndex, fieldMaps: typeFieldMaps, cache: callResultBanks) == .integer,
                   let type = Self.swiftReturnTypeName(forDemangledName: callee)
             else { return nil }
             let classified = TypeInference.classify(type)
             return classified.category == .integer ? classified : nil
+        }
+
+        /// The function value a `blr` calls, when another call returned it:
+        /// the register called is that call's first result word, the code,
+        /// and x20 is its second, the context, and the call's signature
+        /// returns a function. Either word alone, or the two from different
+        /// calls, is no function value.
+        func functionValueTarget(at insn: Instruction) -> AbstractValue? {
+            guard insn.controlFlow == .call, insn.branchTarget == nil, calleeByAddress[insn.address] == nil,
+                  case .callResult(let producer)? = analysis.indirectControlFlowTargets[insn.address],
+                  multiWordResultSites.contains(producer),
+                  sites[insn.address]?.x20Value == .callResultHigh(producer),
+                  let callee = calleeByAddress[producer],
+                  let type = DisassembledFunction.splitSignature(callee)?.result,
+                  SwiftLowering.isThickFunctionValue(type)
+            else { return nil }
+            return .aggregate([.callResult(producer), .callResultHigh(producer)])
+        }
+
+        /// The legacy coroutine activation a `blr` completes. IRGen ends a
+        /// `yield_once` access by calling the continuation its ramp
+        /// returned in x0, with the caller-allocated frame buffer in x0
+        /// and the abort flag in x1 (false on the normal path). Named
+        /// only when the register called is the x0 of a call to a
+        /// `.read` or `.modify` ramp, x0 here is the value that call took
+        /// as its buffer, and x1 is the constant 0 or, on the path a
+        /// throwing caller unwinds by (`abort_apply`), the constant 1. A
+        /// continuation with another call's buffer, any other flag or an
+        /// authenticated `blraa` names nothing.
+        func coroutineResume(at insn: Instruction) -> (ramp: String, aborts: Bool)? {
+            guard insn.controlFlow == .call, insn.branchTarget == nil, calleeByAddress[insn.address] == nil,
+                  insn.text.hasPrefix("blr\t") || insn.text.hasPrefix("blr "),
+                  case .callResult(let producer)? = analysis.indirectControlFlowTargets[insn.address],
+                  let callee = calleeByAddress[producer], Self.isLegacyCoroutineAccessorName(callee),
+                  let frame = sites[producer]?.arguments.first, frame != .unknown,
+                  let arguments = sites[insn.address]?.arguments, arguments.count >= 2,
+                  arguments[0] == frame, case .immediate(let flag) = arguments[1], flag <= 1
+            else { return nil }
+            return (callee, flag == 1)
+        }
+
+        /// The `yielding` accessor activation a `blr` completes. A
+        /// `yield_once_2` continuation takes the frame its ramp took in x0
+        /// and the allocator in x23, and no abort flag: a caller that
+        /// throws still runs the accessor's second half. Named only when
+        /// the register called is the x0 of a call to a `.yielding_borrow`
+        /// or `.yielding_mutate` ramp, x0 here is the frame that call
+        /// took, and x23 holds the same address at both. A legacy ramp,
+        /// another frame, and an allocator that is unknown or changed
+        /// name nothing.
+        func coroutineCompletion(at insn: Instruction) -> String? {
+            guard insn.controlFlow == .call, insn.branchTarget == nil, calleeByAddress[insn.address] == nil,
+                  insn.text.hasPrefix("blr\t") || insn.text.hasPrefix("blr "),
+                  case .callResult(let producer)? = analysis.indirectControlFlowTargets[insn.address],
+                  let callee = calleeByAddress[producer], Self.isYieldingAccessorName(callee),
+                  let frame = sites[producer]?.arguments.first, frame != .unknown,
+                  sites[insn.address]?.arguments.first == frame,
+                  let allocator = analysis.coroutineAllocators[producer],
+                  analysis.coroutineAllocators[insn.address] == allocator
+            else { return nil }
+            return callee
+        }
+
+        /// The block a `blr` invokes: the register called is the word at
+        /// +0x10 (`Block_layout.invoke`) of what a `_Block_copy` bound to
+        /// its library returned, and x0 at the call is that same result,
+        /// the object the invoke function takes ahead of the source
+        /// arguments. A class field at +0x10, another offset, a different
+        /// object in x0 and an authenticated `blraa` are no block invoke:
+        /// nothing is named.
+        func blockInvokeObject(at insn: Instruction) -> AbstractValue? {
+            guard insn.controlFlow == .call, insn.branchTarget == nil, calleeByAddress[insn.address] == nil,
+                  insn.detail?.id == AARCH64_INS_BLR,
+                  case .loadedFrom(let object, offset: let offset)? = analysis.indirectControlFlowTargets[insn.address],
+                  offset == AsyncFuncletIndex.blockInvokeOffset,
+                  case .callResult(let producer) = object,
+                  namedABISites.contains(producer), calleeByAddress[producer] == "_Block_copy",
+                  sites[insn.address]?.arguments.first == object
+            else { return nil }
+            return object
         }
 
         func typedReturnValue(_ rawValue: AbstractValue) -> AbstractValue {
@@ -12449,6 +18396,13 @@ public struct Disassembler: Sendable {
                let caseName = enumCaseIndex.caseName(ofEnum: returnTypeName, tag: Int(tag)) {
                 return "\(returnTypeName).\(caseName)"
             }
+            // A select of tags is a select of cases: `flag ? .east : .west`
+            // returns tag 1 or 3, and `return (!arg0 ? 3 : 1)` read as raw
+            // values. An arm that is not a constant renders as it did.
+            if case .select = value, let returnTypeName,
+               let named = enumCaseSelect(value, enumType: returnTypeName, depth: 0) {
+                return named
+            }
             // A payload enum returned as a constant empty case: unlike a no-payload
             // enum, the discriminant is NOT this single register — x0 holds the
             // payload and the tag lives in x1 for a two-register direct return. The
@@ -12522,6 +18476,10 @@ public struct Disassembler: Sendable {
             case "Sb": "Swift.Bool"
             case "Sd": "Swift.Double"
             case "Sf": "Swift.Float"
+            // A half's constant is its own 16-bit pattern (`fmov h1, #1.5`
+            // carries 0x3e00), which is no integer the field holds. Its field
+            // record is a symbolic reference, so the name is the resolved one.
+            case "s7Float16V", "Swift.Float16": "Swift.Float16"
             default: nil
             }
             if case .immediate(let bits) = value, let typeName,
@@ -12555,6 +18513,18 @@ public struct Disassembler: Sendable {
         /// when nothing about the buffer is provable there.
         func indirectReturn(at address: UInt64) -> (rendered: String, consumedValues: [AbstractValue])? {
             guard let exit = analysis.exitIndirectResults[address], !exit.poisoned else { return nil }
+            // The whole buffer was initialized by a copy witness for the
+            // declared result type itself: the storage is named, as
+            // `&result` names it at the witness call, which stays a
+            // statement. A witness for another type covers some other
+            // extent, and one this stage did not name proves none.
+            if let site = exit.copyInitialized {
+                // A store through the pointer after the copy poisons the
+                // buffer, so the copy is all there is.
+                guard Self.copyWitnessCoversResult(callee: calleeByAddress[site], resultType: returnTypeName)
+                else { return nil }
+                return ("result", [])
+            }
             // The whole buffer is one callee's result: `return callee(args)`.
             let wholeSite: UInt64? = exit.whole != nil && exit.stores.isEmpty
                 ? exit.whole : wholeCallResult(from: exit.stores)
@@ -12601,7 +18571,8 @@ public struct Disassembler: Sendable {
             for field in fields {
                 guard let store = exit.stores[field.offset], store.bytes == field.bytes else { return nil }
                 let value = sanitizeValue(store.value)
-                let text = renderFieldValue(value, mangledType: field.typeMangledName)
+                let text = renderFieldValue(value, mangledType: FieldMap.printableTypeName(
+                    mangled: field.typeMangledName, resolved: layout.fieldTypeNames[field.name]))
                 if text != "?" { known += 1 }
                 parts.append("\(field.name): \(text)")
                 values.append(value)
@@ -12744,6 +18715,11 @@ public struct Disassembler: Sendable {
             } : nil
         let typedErrorX0IsInactive = throwsSignature?.thrownType != nil
             && Self.hasIndirectFiveWordTypedThrowResult(function, fieldMaps: typeFieldMaps)
+        // The positive half: x0 is the error only where the direct schema
+        // is proven. The veto above stays as a second, independent refusal.
+        let typedErrorIsInX0 = throwsSignature?.thrownType != nil
+            && Self.provesDirectTypedErrorCarrier(
+                function, fieldMaps: typeFieldMaps, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex)
         // An async throwing function returns through its context's
         // ResumeParent with the error in x20, zero for none: `swift_allocError`
         // then `mov x20, x0; br x0` throws, `mov x20, #0; br x1` returns. A
@@ -12752,6 +18728,18 @@ public struct Disassembler: Sendable {
         // x20` with nothing writing x20 since. Both rendered as a bare
         // `return` (`if (x20 == 0) { return (awaited1 << 1) } else { return }`).
         let opaqueErrorProofTransfer = originalIndirectExitTransfers.contains { !asyncReturns.contains($0) }
+        /// A call to the runtime's own `swift_allocError`: that exact name,
+        /// bound to the library's function. Its result is a fresh error
+        /// box, never null. A prefix admitted any function spelled
+        /// `swift_allocError…`: one that returns null, copied to x21 before
+        /// a normal return, rendered `throw ?`.
+        func allocatesErrorBox(at site: UInt64) -> Bool {
+            guard let insn = function.instructions.first(where: { $0.address == site }) else { return false }
+            return DisassembledFunction.calleeName(of: insn) == "swift_allocError" && insn.facts.namedABIContract
+        }
+        /// The runtime's throw hooks, by their exact names. The provider
+        /// table does not list `swift_willThrow`, so no binding is asked.
+        let willThrowHooks: Set<String> = ["swift_willThrow", "swift_willThrowTyped", "swift_willThrowTypedImpl"]
         let asyncThrowExits: Set<UInt64> = {
             guard throwsSignature?.isThrowing == true, !asyncReturns.isEmpty else { return [] }
             var exits = Set<UInt64>()
@@ -12796,9 +18784,7 @@ public struct Disassembler: Sendable {
                 case .immediate(let value)?:
                     if value != 0 { exits.insert(address) }
                 case .callResult(let site)?:
-                    let callee = function.instructions.first { $0.address == site }
-                        .flatMap(DisassembledFunction.calleeName(of:)) ?? ""
-                    if callee.hasPrefix("swift_allocError") { exits.insert(address) }
+                    if allocatesErrorBox(at: site) { exits.insert(address) }
                 default:
                     if let block = blockOf[address], guardedNonZero(block, before: address, depth: 0) {
                         exits.insert(address)
@@ -12815,32 +18801,102 @@ public struct Disassembler: Sendable {
         // parameter is `mov x21, x0; bl swift_willThrow; …; ret`, and was
         // left an unresolved exit, as was any error not from
         // `swift_allocError`.
-        let willThrowErrors: [AbstractValue] = function.instructions.compactMap { insn in
+        let willThrowErrors: [(site: UInt64, value: AbstractValue)] = function.instructions.compactMap { insn in
+            // An in-image function of the hook's name may be called with
+            // anything in x21, null included: `mov x21, x1; bl
+            // swift_willThrow; mov x0, #8; ret` around one rendered
+            // `throw arg1`, and returns 8 when arg1 is zero. So a hook is
+            // evidence only when the call leaves the image. That also
+            // declines a `swift_willThrowTyped` the compiler emitted into
+            // this image; no fixture's render rests on one (seven typed
+            // images rendered the same with and without it).
             guard insn.controlFlow == .call,
-                  DisassembledFunction.calleeName(of: insn).map({ $0.hasPrefix("swift_willThrow") }) == true,
+                  let callee = DisassembledFunction.calleeName(of: insn), willThrowHooks.contains(callee),
+                  callTargets[insn.address] == nil,
                   let error = analysis.callSites[insn.address]?.errorValue
             else { return nil }
-            return error
+            return (insn.address, error)
+        }
+        // The hook proves its value an error only where the hook ran. On a
+        // path that does not pass it, the same value in x21 is whatever it
+        // is, null included: `b ? { x21 = e; swift_willThrow() } : { x21 =
+        // e }` rendered `throw arg1` on both arms.
+        let hookBlocks = willThrowErrors.isEmpty ? [] : cfg.basicBlocks(of: function, consumer: "throw-hook-dominance")
+        /// Whether every path from the entry to `address` runs the hook
+        /// call at `site`: in the same block before it, or in a block
+        /// without which `address` cannot be reached.
+        func hookDominates(_ site: UInt64, _ address: UInt64) -> Bool {
+            func block(of address: UInt64) -> BasicBlock? {
+                hookBlocks.first { $0.instructions.contains { $0.address == address } }
+            }
+            guard let entry = hookBlocks.first, let hook = block(of: site), let target = block(of: address)
+            else { return false }
+            if hook.startAddress == target.startAddress { return site < address }
+            let byStart = Dictionary(hookBlocks.map { ($0.startAddress, $0) }, uniquingKeysWith: { a, _ in a })
+            var seen: Set<UInt64> = [hook.startAddress]
+            var work = [entry.startAddress]
+            while let start = work.popLast() {
+                guard seen.insert(start).inserted, let next = byStart[start] else { continue }
+                if start == target.startAddress { return false }
+                work.append(contentsOf: next.successors)
+            }
+            return true
         }
         func isErrorBox(_ value: AbstractValue) -> Bool {
             guard case .callResult(let site) = value else { return false }
-            return function.instructions.first { $0.address == site }
-                .flatMap(DisassembledFunction.calleeName(of:))?.hasPrefix("swift_allocError") == true
+            return allocatesErrorBox(at: site)
         }
         /// Whether x21 at an exit is a proven thrown error: a non-zero flag
         /// (typed throws), a fresh `swift_allocError` box, or the error
         /// `swift_willThrow` was called with. Two unknowns are not the same
         /// value: a `ret` shared by a rethrow and a normal return has
         /// neither known.
-        func isThrownError(_ value: AbstractValue) -> Bool {
-            if value != .unknown, willThrowErrors.contains(value) { return true }
+        func isThrownError(_ value: AbstractValue, at address: UInt64) -> Bool {
+            if value != .unknown,
+               willThrowErrors.contains(where: { $0.value == value && hookDominates($0.site, address) }) { return true }
             switch value {
             case .immediate(let flag): return flag != 0
             case .callResult(let site):
-                let callee = function.instructions.first { $0.address == site }
-                    .flatMap(DisassembledFunction.calleeName(of:)) ?? ""
-                return callee.hasPrefix("swift_allocError")
+                return allocatesErrorBox(at: site)
             default: return false
+            }
+        }
+        // x21 is callee-saved: a call keeps it unless the callee may throw or
+        // its own body does not restore it (an outlined fragment).
+        func callPreservesX21(_ call: Instruction) -> Bool {
+            if tracer.clobbers(atCall: call).contains("x21") { return false }
+            return ValueTracer.provablyDoesNotThrow(call)
+        }
+        // An error no hook announced: a rethrow tests x21 after a throwing
+        // call and leaves with it as it is. Where x21 is proven nonzero
+        // (`SwiftErrorExitProof.errorPoints`) the exit is a throw, though
+        // of a value nothing names yet.
+        let provenErrors: (points: Set<UInt64>, edges: Set<CFGEdge>) = {
+            guard let signature = throwsSignature, signature.isThrowing, !signature.isAsync, !opaqueErrorProofTransfer
+            else { return ([], []) }
+            return SwiftErrorExitProof.errorPoints(
+                blocks: cfg.basicBlocks(of: function, consumer: "error-edge-proof"), entry: function.startAddress,
+                key: "x21", callPreserves: callPreservesX21)
+        }()
+        /// Whether the path that enters `exit`'s block from the block
+        /// ending at `end` arrives at `exit` with x21 a proven error.
+        /// A block that goes nowhere else has the throw printed at its
+        /// end. The error edge of the test itself (`cbnz x21, epilogue`,
+        /// swiftc's usual layout) has no block of its own: a throw at the
+        /// end of the test block read as unconditional, so that edge is
+        /// reported apart (`conditional`) and printed as an edge.
+        func errorReaches(_ exit: UInt64, from end: UInt64, conditional: Bool = false) -> Bool {
+            guard !provenErrors.edges.isEmpty else { return false }
+            let blocks = cfg.basicBlocks(of: function, consumer: "error-edge-proof")
+            guard let block = blocks.first(where: { $0.instructions.contains { $0.address == exit } }),
+                  provenErrors.edges.contains(CFGEdge(from: end, to: block.startAddress)),
+                  let from = blocks.first(where: { $0.instructions.last?.address == end }),
+                  conditional ? DisassembledFunction.isTwoWayTest(from)
+                              : Set(from.successors) == [block.startAddress]
+            else { return false }
+            return block.instructions.prefix(while: { $0.address != exit }).allSatisfy { insn in
+                if insn.controlFlow == .call { return callPreservesX21(insn) }
+                return insn.detail.map { !$0.writtenRegisterKeys.contains("x21") } ?? false
             }
         }
         // A throw that falls into the normal epilogue shares its `ret` with
@@ -12849,15 +18905,62 @@ public struct Disassembler: Sendable {
         // error makes that path end in a throw, at the end of its predecessor
         // block; when every path throws, the `ret` itself does.
         var mergedThrowEnds = Set<UInt64>()
+        // x0 at the shared `ret` along each of those paths: the typed error
+        // it throws, where x0 carries one. The shared block may be what
+        // writes it (`mov w21, #1; b tail` … `tail: mov w0, #1; ret`, the
+        // tag and a returned nothing folded into one instruction).
+        var mergedThrowValues: [UInt64: AbstractValue] = [:]
         var mergedThrowExits = Set<UInt64>()
+        // The error an async path rethrows, by the path's last instruction.
+        var mergedAsyncThrowErrors: [UInt64: AbstractValue] = [:]
+        // A test's own error edge into an exit other paths share: the test
+        // instruction, and the block that edge enters.
+        var errorEdgeThrows: [UInt64: UInt64] = [:]
         if throwsSignature?.isThrowing == true && !opaqueErrorProofTransfer {
+            let sharedExitBlocks = cfg.basicBlocks(of: function, consumer: "merged-throw-epilogue")
+            /// Whether the block a throwing path shares with the return does
+            /// nothing a reader sees before its `ret`. The throw is printed
+            /// at the end of the throwing path, ahead of that block, so work
+            /// in the block read as skipped by the throw: `defer {
+            /// log.entries = 99 }; if x == 3 { throw … }` rendered `throw ?`
+            /// and only then `arg0.entries = 99`, under a plain `return`.
+            /// A store and a call that is not runtime noise are such work.
+            /// An exit that is not found shares nothing provable.
+            func sharedBlockIsEpilogueOnly(before exit: UInt64) -> Bool {
+                guard let block = sharedExitBlocks.first(where: { $0.instructions.contains { $0.address == exit } })
+                else { return false }
+                for insn in block.instructions.prefix(while: { $0.address != exit }) {
+                    if insn.controlFlow == .call, !DisassembledFunction.isRuntimeNoise(insn) { return false }
+                    // Every store mnemonic (`str`, `stp`, `stur`, `strb`,
+                    // `st1`, …): none is part of an epilogue, which loads.
+                    if insn.text.hasPrefix("st") { return false }
+                }
+                return true
+            }
             for (exit, paths) in analysis.exitErrorValuesByPredecessor {
-                let throwing = paths.filter { isThrownError($0.value) }.map(\.key)
+                let onEdge = Set(paths.keys.filter { errorReaches(exit, from: $0, conditional: true) })
+                let throwing = paths.filter {
+                    isThrownError($0.value, at: $0.key) || errorReaches(exit, from: $0.key) || onEdge.contains($0.key)
+                }.map(\.key)
                 guard !throwing.isEmpty else { continue }
                 if throwing.count == paths.count {
                     mergedThrowExits.insert(exit)
+                } else if !sharedBlockIsEpilogueOnly(before: exit) {
+                    // Neither a throw before the shared work nor a return
+                    // after it is true of every path: the exit stays
+                    // unresolved.
+                    continue
                 } else {
-                    mergedThrowEnds.formUnion(throwing)
+                    mergedThrowEnds.formUnion(throwing.filter { !onEdge.contains($0) })
+                    for end in throwing where !onEdge.contains(end) {
+                        let value = analysis.exitValuesByPredecessor[exit]?[end] ?? .unknown
+                        // One path end, one value: two exits that disagree
+                        // leave it unknown.
+                        mergedThrowValues[end] = mergedThrowValues[end].map { $0 == value ? value : .unknown } ?? value
+                    }
+                    if let target = sharedExitBlocks.first(where: { $0.instructions.contains { $0.address == exit } })?.startAddress {
+                        for end in onEdge { errorEdgeThrows[end] = target }
+                    }
                     // The value returned is the normal paths' alone: the
                     // throwing one's x0 is what `swift_willThrow` left, and
                     // joined in, `plainThrow` read `return ((arg0 < 0) ? r1
@@ -12869,13 +18972,67 @@ public struct Disassembler: Sendable {
                     }
                     analysis.exitValues[exit] = normalValue(analysis.exitValuesByPredecessor[exit])
                     analysis.exitFloatValues[exit] = normalValue(analysis.exitFloatValuesByPredecessor[exit])
+                    // So is the result buffer: no throwing path initialized
+                    // it, and the caller reads it only where the function
+                    // returned. Every normal path must leave the same buffer
+                    // (a path that never touched it has none, and declines);
+                    // otherwise the join, true of every path, stands.
+                    let normalBuffers = paths.keys.filter { !throwing.contains($0) }
+                        .map { analysis.exitIndirectResultsByPredecessor[exit]?[$0] }
+                    if let buffer = Self.agreedResultBuffer(normalBuffers) {
+                        analysis.exitIndirectResults[exit] = buffer
+                    }
+                }
+            }
+            // The same for an async function that rethrows a callee's
+            // untyped error: `cbz x21, ok; mov x20, x21; b exit; ok: …; mov
+            // x20, #0; exit: br x1`. x20 at the shared return is the error on
+            // one path and zero on the other. A path throws where its x20
+            // is a call's error and its block is entered only by the edge on
+            // which that error is not nil. Every other path must hold zero,
+            // or the exit stays unresolved. A typed error is not in x20.
+            if throwsSignature?.isAsync == true, throwsSignature?.thrownType == nil {
+                var entering: [UInt64: [BasicBlock]] = [:]
+                for block in sharedExitBlocks {
+                    for successor in Set(block.successors) { entering[successor, default: []].append(block) }
+                }
+                for (exit, paths) in analysis.exitAsyncErrorValuesByPredecessor.sorted(by: { $0.key < $1.key }) {
+                    let throwing = paths.filter { end, value in
+                        guard case .callError = value,
+                              let block = sharedExitBlocks.first(where: { $0.instructions.last?.address == end }),
+                              let into = entering[block.startAddress], into.count == 1,
+                              let test = into[0].instructions.last, test.controlFlow == .conditionalBranch,
+                              Set(into[0].successors).count == 2,
+                              let taken = analysis.branchConditions[test.address]
+                        else { return false }
+                        let onTakenEdge = test.branchTarget == block.startAddress
+                        return Self.errorIsSet(value, where: taken, holds: onTakenEdge)
+                    }
+                    guard !throwing.isEmpty, throwing.count < paths.count,
+                          paths.allSatisfy({ throwing[$0.key] != nil || $0.value == .immediate(0) }),
+                          sharedBlockIsEpilogueOnly(before: exit)
+                    else { continue }
+                    mergedThrowEnds.formUnion(throwing.keys)
+                    for (end, value) in throwing { mergedAsyncThrowErrors[end] = value }
+                    let normal = (analysis.exitValuesByPredecessor[exit] ?? [:]).filter { throwing[$0.key] == nil }.map(\.value)
+                    analysis.exitValues[exit] = normal.first.flatMap { first in normal.allSatisfy { $0 == first } ? first : nil } ?? .unknown
+                    let normalFloat = (analysis.exitFloatValuesByPredecessor[exit] ?? [:]).filter { throwing[$0.key] == nil }.map(\.value)
+                    analysis.exitFloatValues[exit] = normalFloat.first.flatMap { first in normalFloat.allSatisfy { $0 == first } ? first : nil } ?? .unknown
+                    // With the throwing paths ended, what reaches the
+                    // return holds no error.
+                    analysis.exitAsyncErrorValues[exit] = .immediate(0)
                 }
             }
         }
         let throwExits: Set<UInt64> = {
             guard throwsSignature?.isThrowing == true, !opaqueErrorProofTransfer else { return [] }
-            return asyncThrowExits.union(mergedThrowExits).union(analysis.exitErrorValues.compactMap { address, value in
-                isThrownError(value) ? address : nil
+            // An exit only the error edge reaches has no x21 value to look
+            // up: the tracer knows nothing of what the callee left there.
+            let edgeProven = function.instructions.filter {
+                $0.controlFlow == .return && provenErrors.points.contains($0.address)
+            }.map(\.address)
+            return asyncThrowExits.union(mergedThrowExits).union(edgeProven).union(analysis.exitErrorValues.compactMap { address, value in
+                isThrownError(value, at: address) ? address : nil
             })
         }()
 
@@ -12894,21 +19051,20 @@ public struct Disassembler: Sendable {
             var edges = Set<CFGEdge>()
             for (exit, paths) in analysis.exitErrorValuesByPredecessor {
                 guard let to = blockStart[exit] else { continue }
-                for end in paths.keys where mergedThrowEnds.contains(end) {
+                for end in paths.keys where mergedThrowEnds.contains(end) || errorEdgeThrows[end] == to {
                     edges.insert(CFGEdge(from: end, to: to))
                 }
             }
             return edges
         }()
-        // x21 is callee-saved: a call keeps it unless the callee may throw or
-        // its own body does not restore it (an outlined fragment).
-        func callPreservesX21(_ call: Instruction) -> Bool {
-            if tracer.clobbers(atCall: call).contains("x21") { return false }
-            return ValueTracer.provablyDoesNotThrow(call)
-        }
         let syncNoErrorPoints = errorProofBlocks.isEmpty ? [] : SwiftErrorExitProof.noErrorPoints(
             blocks: errorProofBlocks, entry: function.startAddress, key: "x21",
             entryIsNoError: throwsSignature?.isAsync != true, excluding: mergedThrowEdges,
+            // A copy of x21 parked in a callee-saved register is the same
+            // value after a call that keeps that register.
+            copySurvives: { call, register in
+                Self.calleeSavedCopyRegisters.contains(register) && !tracer.clobbers(atCall: call).contains(register)
+            },
             callPreserves: callPreservesX21
         )
         // -Onone spills the incoming x21 and reloads it on the way out. The
@@ -12990,12 +19146,58 @@ public struct Disassembler: Sendable {
             return calls
         }()
 
+        // The same hand-on of a typed error, which the optimizer merges
+        // into one `ret`: x21 is only a flag and the error travels in x0,
+        // so both outcomes leave through two selects on the flag
+        // (`cmp x21, #0; csel x21, x21, x8, eq; csinc x0, x9, x0, ne`).
+        // Read as one outcome only where every half is proven: this
+        // function's error travels in x0 and its result in x0 too, x21 was
+        // zero going into the call, the exit's x21 is non-zero exactly
+        // where that call threw, x0 where it threw is the callee's x0
+        // whole, the callee throws the same type with a result in
+        // registers (so its x0 at a throw is its error), and x0 where it
+        // returned is built from its result. The value is that last lane.
+        let typedForwards: [UInt64: (site: UInt64, value: AbstractValue)] = {
+            // `typedErrorIsInX0` holds only for a synchronous Swift
+            // declaration, and an integer result register only for a
+            // direct result.
+            guard let errorType = throwsSignature?.thrownType, typedErrorIsInX0,
+                  functionReturnRegister == .integer
+            else { return [:] }
+            var forwards: [UInt64: (site: UInt64, value: AbstractValue)] = [:]
+            for insn in function.instructions where insn.controlFlow == .return {
+                let exit = insn.address
+                guard let flag = analysis.exitErrorValues[exit], let result = analysis.exitValues[exit],
+                      let lanes = Self.typedOutcomeLanes(result),
+                      Self.isTypedOutcomeFlag(flag, ofCallAt: lanes.site),
+                      syncNoErrorPoints.contains(lanes.site),
+                      Self.isWholeTypedError(
+                          lanes.threw, ofCallAt: lanes.site, errorType: errorType, enumCaseIndex: enumCaseIndex),
+                      let call = function.instructions.first(where: { $0.address == lanes.site }),
+                      let callee = DisassembledFunction.calleeName(of: call),
+                      let calleeSignature = DisassembledFunction.splitSignature(callee),
+                      calleeSignature.isThrowing, !calleeSignature.isAsync,
+                      calleeSignature.thrownType == errorType,
+                      Self.isPlainDeclarationHead(calleeSignature.head),
+                      Self.resultIsProvenDirect(
+                          calleeSignature.result, fieldMaps: typeFieldMaps,
+                          enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex)
+                else { continue }
+                var calls = Set<UInt64>()
+                collectCallResults(in: sanitizeValue(lanes.returned), into: &calls)
+                guard calls.contains(lanes.site) else { continue }
+                forwards[exit] = (lanes.site, lanes.returned)
+            }
+            return forwards
+        }()
+
         /// What a forwarding `ret` returns when the callee did not throw,
         /// as a value: the caller's result register built from the call's
         /// result (`count() + 1`), or a String's two words that are the
         /// call's whole String result. Nil when the value is not the call's
         /// (`mov x0, #7`), or the result does not travel in those registers.
         func throwingForwardValue(at address: UInt64) -> AbstractValue? {
+            if let typed = typedForwards[address] { return typed.value }
             guard let site = throwingForwardCalls[address] else { return nil }
             // A result through x8 is not read here.
             guard returnsDirectly else { return nil }
@@ -13024,6 +19226,8 @@ public struct Disassembler: Sendable {
         // renders: a return value, a call argument, a condition, a field store,
         // or a field-wise indirect return. Each such call is bound once.
         func collectWordSites(in value: AbstractValue, into sites: inout Set<UInt64>) {
+            // Built on a typed call's flag, it renders as none.
+            guard !Self.mentionsTypedFlag(value) else { return }
             switch value {
             case .indirectCallResultWord(let site, _):
                 sites.insert(site)
@@ -13124,16 +19328,24 @@ public struct Disassembler: Sendable {
         var directUses: [UInt64: Int] = [:]
         var directConsumers: [UInt64: Set<UInt64>] = [:]
         func countDirectUses(_ value: AbstractValue, at consumer: UInt64) {
+            // A value built on a typed call's flag renders as none
+            // (`sanitizeValue`), so the calls in it are not read here:
+            // counted, `catchTOne` bound a result nothing printed
+            // (`let r0 = tOneInt(arg0)` over `return ?`).
+            guard !Self.mentionsTypedFlag(value) else { return }
+            countRenderedUses(value, at: consumer)
+        }
+        func countRenderedUses(_ value: AbstractValue, at consumer: UInt64) {
             switch value {
             case .callResult(let site):
                 guard !nonScalarObjCResultSites.contains(site), !adoptedObjCSuperResults.contains(site) else { return }
                 directUses[site, default: 0] += 1
                 directConsumers[site, default: []].insert(consumer)
-            case .binary(_, let lhs, let rhs): countDirectUses(lhs, at: consumer); countDirectUses(rhs, at: consumer)
-            case .unary(_, let operand): countDirectUses(operand, at: consumer)
+            case .binary(_, let lhs, let rhs): countRenderedUses(lhs, at: consumer); countRenderedUses(rhs, at: consumer)
+            case .unary(_, let operand): countRenderedUses(operand, at: consumer)
             case .select(let condition, let whenTrue, let whenFalse):
-                countDirectUses(condition, at: consumer); countDirectUses(whenTrue, at: consumer); countDirectUses(whenFalse, at: consumer)
-            case .aggregate(let values): values.forEach { countDirectUses($0, at: consumer) }
+                countRenderedUses(condition, at: consumer); countRenderedUses(whenTrue, at: consumer); countRenderedUses(whenFalse, at: consumer)
+            case .aggregate(let values): values.forEach { countRenderedUses($0, at: consumer) }
             default: break
             }
         }
@@ -13145,23 +19357,70 @@ public struct Disassembler: Sendable {
         // call alone is no evidence of a result (every function ending in a
         // call leaves it), nor is an untouched first argument.
         let unprovenResultEligible = function.objcMethod == nil && functionReturnRegister == nil
-            && function.asyncFunclet == nil && !Self.isSwiftMangled(function.symbol)
-            && !DisassembledFunction.signatureKnown(displayName: function.analysisDisplayName, objcSignature: nil)
-            && registerSummaries[function.startAddress]?.resultEvidence != true
+            && function.asyncFunclet == nil
+            // A helper whose runtime contract returns a value needs no
+            // caller to say so, and its callers' reads decide nothing.
+            && (Self.signaturelessSwiftHelperReturnsAValue(function.analysisDisplayName)
+                || !Self.isSwiftMangled(function.symbol)
+                    && !DisassembledFunction.signatureKnown(displayName: function.analysisDisplayName, objcSignature: nil)
+                    && (registerSummaries[function.startAddress]?.resultEvidence != true
+                        || registerSummaries[function.startAddress]?.resultEvidenceLeavesX0Open == true))
         var unprovenResults: [UInt64: (value: AbstractValue, calls: Set<UInt64>)] = [:]
+        // Per `ret`: whether the function itself wrote x0, or d0, after
+        // its last call on every path there.
+        let resultsWritten = unprovenResultEligible && returnsDirectly
+            ? Self.resultRegistersWritten(in: cfg.basicBlocks(of: function, consumer: "written-result")) : [:]
         if unprovenResultEligible, returnsDirectly {
             for insn in function.instructions where isReturn(insn) {
+                // Where the function wrote d0 after its last call and left
+                // x0 as the call left it, d0 is the evidence of a result:
+                // `sink(buf, 1); return a + b` (a double, -O0) read
+                // `return // x0 = local_60`, the buffer passed to sink,
+                // in place of `d0 = ?`.
+                if let written = resultsWritten[insn.address], written.floating, !written.general { continue }
                 guard let raw = analysis.exitValues[insn.address],
-                      case let exit = sanitizeValue(raw), exit != .unknown, exit != .argument(0)
+                      case let exit = sanitizeValue(raw), exit != .unknown,
+                      // An untouched first argument says nothing of a
+                      // result. One the function put back in x0 after its
+                      // last call does: a C++ constructor returns its
+                      // object (`mov x0, x19; ret`), and read `x0 = ?`.
+                      // Where it wrote d0 too, both stay unsaid together.
+                      exit != .argument(0)
+                        || resultsWritten[insn.address].map({ $0.general && !$0.floating }) == true,
+                      // `x0 = x0`, the loop's last x0, says nothing of a result.
+                      exit != .local(ValueTracer.loopExitRegisterBase)
                 else { continue }
-                if Self.isLeftoverResult(exit) { continue }
+                // A call's result left in x0 is no proof of a result, except
+                // in a helper whose runtime contract returns one.
+                if Self.isLeftoverResult(exit), !Self.signaturelessSwiftHelperReturnsAValue(function.analysisDisplayName) {
+                    continue
+                }
                 var calls = Set<UInt64>()
                 guard Self.isCallFreeValue(exit, callSites: &calls) else { continue }
-                unprovenResults[insn.address] = (exit, calls)
+                // A call whose word prints `?` is no name to bind.
+                unprovenResults[insn.address] = (exit, calls.subtracting(multiWordResultSites))
                 countDirectUses(exit, at: insn.address)
             }
         }
         let unprovenResultCalls = unprovenResults.values.reduce(into: Set<UInt64>()) { $0.formUnion($1.calls) }
+        // A return whose x0 cannot be spelled, or whose result is in d0,
+        // still returns what the function wrote there after its last call.
+        var unprovenRegisters: [UInt64: String] = [:]
+        if unprovenResultEligible, returnsDirectly {
+            for (address, written) in resultsWritten {
+                let registers = (written.general ? ["x0 = ?"] : []) + (written.floating ? ["d0 = ?"] : [])
+                if !registers.isEmpty { unprovenRegisters[address] = registers.joined(separator: ", ") }
+            }
+            // Where one return has the function's own x0, the function
+            // returns a value, and a return that leaves a call's x0
+            // there returns that: `return f ? f(x) : -1` read
+            // `f(…); return` beside `return // x0 = 0xffffffff`.
+            for address in Self.leftoverResultExits(
+                written: resultsWritten.mapValues(\.general),
+                exits: analysis.exitValues.mapValues(sanitizeValue)) {
+                unprovenRegisters[address] = "x0 = ?"
+            }
+        }
         // A call with no name (an unresolved `blr`) renders its arguments and
         // consumes the results in them like any other call, so it uses them:
         // skipped here, a result it took was neither bound nor shown, and
@@ -13192,6 +19451,9 @@ public struct Disassembler: Sendable {
             && function.switchTargets[insn.address] == nil && !asyncReturns.contains(insn.address) {
             if let target = analysis.indirectControlFlowTargets[insn.address] { countDirectUses(target, at: insn.address) }
         }
+        for insn in function.instructions {
+            if let target = functionValueTarget(at: insn) { countDirectUses(target, at: insn.address) }
+        }
         for (address, access) in analysis.selfFieldAccesses {
             if let values = access.storedValues { values.forEach { countDirectUses($0, at: address) } }
             else if let value = access.storedValue { countDirectUses(value, at: address) }
@@ -13199,6 +19461,8 @@ public struct Disassembler: Sendable {
         if function.objcMethod.map({ !$0.returnsVoid }) == true {
             for insn in function.instructions {
                 objcReturnValue(at: insn).map { countDirectUses($0, at: insn.address) }
+                // A whole two-word result returned is one use of its send.
+                twoWordSendReturn(at: insn).map { countDirectUses(.callResult($0), at: insn.address) }
             }
         } else if function.objcMethod == nil, returnsDirectly,
                   let register = functionReturnRegister {
@@ -13271,7 +19535,9 @@ public struct Disassembler: Sendable {
                   // Rendered as `a == b` by renderBoolean before any binding is
                   // read: the synthesized equality is pure, and a `let` for it
                   // would never be used.
-                  !callee.contains("__derived_enum_equals")
+                  // A message of that spelling with a two-word result is
+                  // no comparison, and both its members read the binding.
+                  !callee.contains("__derived_enum_equals") || twoWordObjCResultSites.contains(site)
             else { return nil }
             // A literal-to-String conversion is pure compiler lowering. Keep
             // it visible to the interpolation folder; arbitrary String
@@ -13284,13 +19550,102 @@ public struct Disassembler: Sendable {
                UInt64(literal.utf8.count) == count { return nil }
             return site
         }
+        // A result stored to memory is named at the store, so its call is
+        // bound: spelled out there it would read as a second call, and
+        // spelled as its register (`mem64[arg1] = x0`) it said nothing.
+        var storedCalls = Set<UInt64>()
+        // Only a store to a raw address. A store into `self` names its
+        // field and spells its call in place (`self.count = plain(arg0)`),
+        // and a spill is no statement at all.
+        for write in analysis.memoryWrites.values where write.kind == "address" {
+            switch write.base {
+            case .selfPointer, .selfField: continue
+            default: break
+            }
+            for value in write.values { collectCallResults(in: sanitizeValue(value), into: &storedCalls) }
+        }
+        // Only a callee whose own Swift signature says which register its
+        // whole result is in: a runtime entry point's or an unnamed body's
+        // x0 is whatever the store happens to read.
+        storedCalls = storedCalls.filter { site in
+            guard let callee = calleeByAddress[site] else { return false }
+            switch Self.callResultBank(of: callee, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex,
+                                       fieldMaps: typeFieldMaps, cache: callResultBanks) {
+            case .integer, .floating, .scalarFloating, .integerField, .floatingField: return true
+            case .notOneRegister, .unknown: return false
+            }
+        }
+        // A send whose two members are stored together through a raw
+        // address is named at that store as well: `stp x0, x1, [x19]`
+        // after `bl objc_msgSend$pairFrom:` is `mem128[arg1] = r0`.
+        for write in analysis.memoryWrites.values where write.kind == "address" {
+            if let site = wholeTwoWordSendStored(by: write) { storedCalls.insert(site) }
+        }
+        // A whole pair a typed message returns, stored by one `stp` into a
+        // frame slot whose address the next call takes, is that local's
+        // initialisation and no dead spill: `stp x0, x1, [sp]; mov x2, sp;
+        // bl objc_msgSend$take:` is `let local_30 = r0`. Only in a body
+        // with no branch, where the store's scope needs no proof, only when
+        // nothing is written between the store and the call, and only the
+        // very next call: one in between could reach the local through an
+        // address taken earlier.
+        let straightLineLocalPair = !function.instructions.contains {
+            $0.controlFlow == .branch || $0.controlFlow == .conditionalBranch
+        }
+        var escapedLocalPairStores: [UInt64: (site: UInt64, name: String)] = [:]
+        /// Whether the first call after the instruction at `index` takes
+        /// the address of frame slot `slot`, with no memory write before it.
+        func nextCallTakes(_ slot: Int64, after index: Int) -> Bool {
+            for next in function.instructions.dropFirst(index + 1) {
+                if analysis.memoryWrites[next.address] != nil { return false }
+                if next.controlFlow == .call { return argumentsByAddress[next.address]?.contains(.frame(slot)) == true }
+            }
+            return false
+        }
+        for (storeAddress, write) in analysis.memoryWrites where write.kind == "frame" {
+            guard straightLineLocalPair,
+                  case .frame(let base) = write.base,
+                  let site = wholeTwoWordSendStored(by: write),
+                  let storeIndex = instructionIndexByAddress[storeAddress]
+            else { continue }
+            let (slot, overflow) = base.addingReportingOverflow(write.displacement)
+            guard !overflow, nextCallTakes(slot, after: storeIndex) else { continue }
+            escapedLocalPairStores[storeAddress] = (site, renderValue(.frame(slot), depth: 0))
+            storedCalls.insert(site)
+        }
+        // At -O0 the pair is two `str`, one after the other: `str x0, [sp,
+        // #8]; str x8, [sp, #0x10]`. The first member at a slot and the
+        // second at the word after it are the same local, and the
+        // assignment is printed at the second store. Members at two slots
+        // that are not neighbours fill no one local.
+        for (highAddress, highWrite) in analysis.memoryWrites where highWrite.kind == "frame" {
+            guard straightLineLocalPair, highWrite.values.count == 1,
+                  case .frame(let highBase) = highWrite.base,
+                  let highIndex = instructionIndexByAddress[highAddress], highIndex > 0,
+                  let lowWrite = analysis.memoryWrites[function.instructions[highIndex - 1].address],
+                  lowWrite.values.count == 1,
+                  case .frame(let lowBase) = lowWrite.base,
+                  let site = wholeTwoWordSend(sanitizeValue(lowWrite.values[0]), sanitizeValue(highWrite.values[0]))
+            else { continue }
+            let (lowSlot, lowOverflow) = lowBase.addingReportingOverflow(lowWrite.displacement)
+            let (highSlot, highOverflow) = highBase.addingReportingOverflow(highWrite.displacement)
+            guard !lowOverflow, !highOverflow, highSlot == lowSlot &+ 8,
+                  nextCallTakes(lowSlot, after: highIndex) else { continue }
+            escapedLocalPairStores[highAddress] = (site, renderValue(.frame(lowSlot), depth: 0))
+            storedCalls.insert(site)
+        }
         reusedResultSites = Set(reusedCalls).subtracting(wordSites)
-        for (index, site) in wordSites.union(reusedCalls).sorted().enumerated() { boundResultSites[site] = "r\(index)" }
+        for (index, site) in wordSites.union(reusedCalls).union(storedCalls).sorted().enumerated() {
+            boundResultSites[site] = "r\(index)"
+        }
 
         var consumedCallResults = Set<UInt64>()
         for insn in function.instructions where insn.controlFlow == .branch && insn.branchTarget == nil
             && function.switchTargets[insn.address] == nil && !asyncReturns.contains(insn.address) {
             if let target = analysis.indirectControlFlowTargets[insn.address] { collectCallResults(in: target, into: &consumedCallResults) }
+        }
+        for insn in function.instructions {
+            if let target = functionValueTarget(at: insn) { collectCallResults(in: target, into: &consumedCallResults) }
         }
         for access in analysis.selfFieldAccesses.values {
             if let value = access.storedValue {
@@ -13322,6 +19677,14 @@ public struct Disassembler: Sendable {
                    !isVariadicObjCSelector(selector) {
                     rendered = Array(rendered.prefix(2 + selector.filter { $0 == ":" }.count))
                 }
+                // A selector stub loads x1 itself, so what x1 held before
+                // the send is no argument and prints nowhere: the second
+                // member of an earlier two-word result left there
+                // (`bl objc_msgSend$pairFrom:; ...; b objc_msgSend$oneFrom:`)
+                // was taken as printed, and the first send vanished.
+                if let callee = calleeByAddress[insn.address], callee.hasPrefix("objc_msgSend$"), rendered.count > 1 {
+                    rendered[1] = .unknown
+                }
                 for value in rendered {
                     collectCallResults(in: value, into: &consumedCallResults)
                 }
@@ -13337,6 +19700,9 @@ public struct Disassembler: Sendable {
             // is one of them or nothing, never the method's result.
             if let value = objcReturnValue(at: insn) {
                 collectCallResults(in: value, into: &consumedCallResults)
+            } else if let site = twoWordSendReturn(at: insn) {
+                // The `return` spells the send, so it is no statement too.
+                consumedCallResults.insert(site)
             } else if function.objcMethod == nil, isReturn(insn),
                       normalReturnIsProven(at: insn.address),
                       !throwExits.contains(insn.address), returnsDirectly,
@@ -13401,8 +19767,53 @@ public struct Disassembler: Sendable {
             else { return nil }
             return leaf
         }()
+        /// What a `_read` accessor's ramp yields at this `ret`, when it is
+        /// proved: the accessor's type is one whole integer word, so the
+        /// yield is direct in x1; x0 there is a code address, the
+        /// continuation; and x1 is a value loaded from a field of self.
+        /// Anything else (an entry register passed through, a call's
+        /// result, a wider or indirect yield) stays `?`.
+        /// A tuple of two whole integer words yields two direct pieces,
+        /// in order, in x1 and x2: `yield (self.a, self.c)` when both are
+        /// self-field loads, and `?` for the whole yield when either is
+        /// not, so no piece is ever shown beside a guess for the other.
+        let readYieldPieces: Int? = {
+            guard let name = function.analysisName, !name.contains(".resume"),
+                  let separator = name.range(of: " : "), name[..<separator.lowerBound].hasSuffix(".read")
+            else { return nil }
+            let type = String(name[separator.upperBound...])
+            if Self.wordSizedIntegers.contains(type) { return 1 }
+            guard type.hasPrefix("("), type.hasSuffix(")"),
+                  case let elements = type.dropFirst().dropLast().components(separatedBy: ", "),
+                  elements.count == 2, elements.allSatisfy(Self.wordSizedIntegers.contains)
+            else { return nil }
+            return 2
+        }()
+        func scalarReadYield(at address: UInt64) -> String? {
+            guard let readYieldPieces,
+                  case .address? = analysis.exitValues[address].map(sanitizeValue),
+                  let value = analysis.exitYieldValues[address].map(sanitizeValue),
+                  case .selfFieldValue = value
+            else { return nil }
+            guard readYieldPieces == 2 else { return renderValue(value, depth: 0) }
+            guard let second = analysis.exitSecondYieldValues[address].map(sanitizeValue),
+                  case .selfFieldValue = second
+            else { return nil }
+            return "(\(renderValue(value, depth: 0)), \(renderValue(second, depth: 0)))"
+        }
+        // Every `ret` of a coroutine accessor's ramp is its yield: x0 is the
+        // continuation and the yielded value follows. Read as an ordinary
+        // return it said the accessor had finished, and `Pair.pick.read`
+        // (-O) read `self.hits += 1; return` with the value it yields
+        // unsaid (coroutineramp.swift).
+        let isCoroutineRamp = Self.isCoroutineRamp(function)
 
         var observedReturnPaths: [UInt64: AbstractValue]?
+        let frameWordExits = Self.frameWordExits(
+            in: cfg.basicBlocks(of: function, consumer: "frame-word-exit"), reads: analysis.frameWordReads,
+            constructed: { call in
+                Self.constructedObject(callee: calleeByAddress[call.address], arguments: argumentsByAddress[call.address])
+            })
         let scalarTailReturns = Self.scalarTailReturnSites(
             in: function, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex, cfg: cfg,
             isInImageFunction: { registerSummaries[$0] != nil },
@@ -13411,6 +19822,19 @@ public struct Disassembler: Sendable {
                 else { return nil }
                 return layout.signature
             })
+        // A tail call that is the return prints its arguments whatever the
+        // callee, runtime bookkeeping included (`return swift_retain(make())`
+        // for `bl make; b swift_retain`). A call among them is printed
+        // there, once: left out of the consumed set it was also a statement
+        // of its own, and one `bl` read as two calls.
+        for site in scalarTailReturns.sorted() {
+            guard let callee = calleeByAddress[site], isRuntimeNoise(callee, at: site) else { continue }
+            let values = argumentsByAddress[site] ?? []
+            for value in normalizedArguments(callee: callee, values: values, at: site) {
+                collectCallResults(in: value, into: &consumedCallResults)
+            }
+        }
+        consumedCallResults.subtract(boundResultSites.keys)
         func returnPath(at address: UInt64) -> ProbeValue {
             if observedReturnPaths == nil { observedReturnPaths = Probe.returnPathConditions(analysis, of: function, cfg: cfg) }
             return .abstractValue(observedReturnPaths?[address] ?? .unknown)
@@ -13428,6 +19852,7 @@ public struct Disassembler: Sendable {
         /// block into x22 first and stores each word alone, and the
         /// ResumeParent store surfaced as `mem64[x22 + 0x8] = (1) await
         /// resume partial function for …`.
+        let enteredAddresses = branchTargetAddresses.union(function.switchTargets.values.flatMap { $0 })
         func isCalleeContextHeader(_ write: MemoryWrite) -> Bool {
             guard case .callResult(let site) = write.base, write.indexRegister == nil, !write.indexed,
                   write.displacement >= 0, write.displacement + Int64(write.values.count * write.bytes) <= 16,
@@ -13438,31 +19863,114 @@ public struct Disassembler: Sendable {
         }
 
         /// value at the store); an indexed address is `base[?]`.
-        func memoryWriteStatement(_ write: MemoryWrite) -> String {
-            func rendered(_ value: AbstractValue, register: String?) -> String {
+        let readsSystemRegister = function.instructions.contains { $0.text.hasPrefix("mrs") }
+        let writebacks = Self.writebackMovedSites(in: cfg.basicBlocks(of: function, consumer: "writeback"))
+        func memoryWriteStatement(_ write: MemoryWrite, storeIndex: Int?) -> String {
+            func rendered(_ value: AbstractValue, register: String?, stored: Bool = false) -> String {
                 // A call's result is named by its register here: spelled out,
                 // `mem64[r0 + 0x28] = makeBox()` read as a second call.
+                // The value stored is the exception where every result in
+                // it is bound: its name is no second call.
                 var calls = Set<UInt64>()
                 collectCallResults(in: value, into: &calls)
-                if !calls.isEmpty { return register ?? "?" }
+                if !calls.isEmpty, !(stored && calls.allSatisfy({ boundResultSites[$0] != nil })) {
+                    return named(register, stored: stored)
+                }
                 let text = renderValue(sanitizeValue(value), depth: 0)
-                return text == "?" || text.isEmpty ? (register ?? "?") : text
+                return text == "?" || text.isEmpty ? named(register, stored: stored) : text
             }
-            var base = rendered(write.base, register: write.baseRegister)
+            /// The register stands for the value only where a statement
+            /// shows what last wrote it. A hidden runtime call has none:
+            /// `___swift_instantiateConcreteTypeFromMangledName` read `if
+            /// (?) { mem64[arg0] = x0 }`, x0 being the hidden
+            /// `swift_getTypeByMangledNameInContext2` result.
+            func named(_ register: String?, stored: Bool) -> String {
+                guard let register else { return "?" }
+                if Self.isMovedByWriteback(register, at: storeIndex.map { function.instructions[$0].address },
+                                           sites: writebacks) {
+                    return "?"
+                }
+                // A system register read is shown by its source: after `cbz
+                // x8, …` then `mrs x8, TPIDRRO_EL0`, `mem64[x8 + 0x330]`
+                // read as a store near address 0 under `if (x8 == 0)`.
+                if readsSystemRegister, let index = storeIndex,
+                   let source = Self.systemRegisterLastWriting(register, before: index, in: function.instructions,
+                                                               blockStarts: enteredAddresses) {
+                    return source
+                }
+                if stored, let index = storeIndex,
+                   let site = Self.callLastWriting(register, before: index, in: function.instructions,
+                                                   blockStarts: enteredAddresses),
+                   boundResultSites[site] == nil,
+                   calleeByAddress[site].map({
+                       isRuntimeNoise($0, at: site) || DisassembledFunction.isGenericPlumbingCallee($0)
+                   }) ?? false {
+                    return "?"
+                }
+                return register
+            }
+            // A constant base that is a variable's address stays a number
+            // when the store lands elsewhere (`globalStoreAddress` names
+            // the exact case): `&gCounter + 0x10` is `gPair[1]`.
+            var base: String
+            if case .address(let constant) = write.base, resolver.dataSymbolName(at: constant) != nil {
+                base = "0x" + String(constant, radix: 16)
+            } else {
+                base = rendered(write.base, register: write.baseRegister)
+            }
             if let register = write.indexRegister {
                 let index = rendered(write.index, register: register)
                 base += write.indexShift == 0 ? " + \(index)" : " + (\(index) << \(write.indexShift))"
             }
-            return zip(write.values, write.valueRegisters).enumerated().map { index, pair in
-                let (value, register) = pair
-                let offset = write.displacement + Int64(index * write.bytes)
-                if let field = Self.classArgumentFieldTarget(of: write, offset: offset, maps: classArgumentFieldMaps) {
-                    return "\(field) = \(rendered(value, register: register))"
-                }
+            // Both members of one send are its whole result: 16 bytes at
+            // the first word's address, named once.
+            if let site = wholeTwoWordSendStored(by: write), let name = boundResultSites[site] {
+                let offset = write.displacement
                 let address = offset == 0 ? base
                     : offset > 0 ? "\(base) + 0x\(String(offset, radix: 16))" : "\(base) - 0x\(String(-offset, radix: 16))"
-                return "mem\(write.bytes * 8)[\(address)] = \(rendered(value, register: register))"
-            }.joined(separator: "; ")
+                return "mem128[\(address)] = \(name)"
+            }
+            return Self.joinedAssignments(zip(write.values, write.valueRegisters).enumerated().map { index, pair in
+                let (value, register) = pair
+                let offset = write.displacement + Int64(index * write.bytes)
+                if let field = Self.classArgumentField(of: write, offset: offset, maps: classArgumentFieldMaps) {
+                    let path = "arg\(field.argument).\(field.name)"
+                    // A field declared a no-payload enum holds its case's
+                    // tag, not its raw value: `s.dir = .south` stores 2,
+                    // which `arg0.dir = 2` read as raw value 2.
+                    if let enumType = field.map.fieldTypeNames[field.name] {
+                        if let enumCase = enumCaseOperand(value, enumType: enumType) { return (path, enumCase) }
+                        if let select = enumCaseSelect(value, enumType: enumType, depth: 0) { return (path, select) }
+                    }
+                    return (path, rendered(value, register: register))
+                }
+                let address = Self.globalStoreAddress(of: write, offset: offset, dataSymbol: resolver.dataSymbolName)
+                    ?? (offset == 0 ? base
+                    : offset > 0 ? "\(base) + 0x\(String(offset, radix: 16))" : "\(base) - 0x\(String(-offset, radix: 16))")
+                return ("mem\(write.bytes * 8)[\(address)]", rendered(value, register: register, stored: true))
+            })
+        }
+
+        /// The tag a throwing path stored through the typed-error buffer:
+        /// the last store before `address` in its own block, when that is
+        /// one byte at the buffer's start with a known value and nothing
+        /// after it can have changed it. A call or any other store in
+        /// between declines.
+        let errorBufferBlocks = typedErrorBufferRegister == nil ? []
+            : cfg.basicBlocks(of: function, consumer: "typed-error-buffer")
+        func typedErrorBufferTag(before address: UInt64) -> Int? {
+            guard let block = errorBufferBlocks.first(where: { $0.instructions.contains { $0.address == address } })
+            else { return nil }
+            for insn in block.instructions.reversed() where insn.address <= address {
+                if insn.controlFlow == .call { return nil }
+                guard let write = analysis.memoryWrites[insn.address] else { continue }
+                guard write.base == .typedErrorBuffer, write.displacement == 0, write.bytes == 1,
+                      !write.indexed, write.indexRegister == nil, write.values.count == 1,
+                      case .immediate(let bits) = write.values[0], let tag = Int(exactly: bits)
+                else { return nil }
+                return tag
+            }
+            return nil
         }
 
         let signatureKnown = DisassembledFunction.signatureKnown(
@@ -13470,13 +19978,17 @@ public struct Disassembler: Sendable {
         // Whether each exit's indirect result renders as its return value.
         let everyExitRendersResult = !analysis.exitIndirectResults.isEmpty
             && analysis.exitIndirectResults.keys.allSatisfy { indirectReturn(at: $0) != nil }
-        let instructions = function.instructions.map { insn -> Instruction in
+        var instructions = function.instructions.map { insn -> Instruction in
             var sourceNotes: [String] = []
             var sourceType = insn.sourceType
             // Each exit is a note and a fact, appended in step; the
             // instruction carries `Exit.carried(from:)` of them.
             var exits: [Instruction.Exit] = []
             func noteExit(_ exit: Instruction.Exit) {
+                // A coroutine ramp's `ret` yields (below), and its x0 is the
+                // resume funclet: `return // x0 = sub_a2c` in a stripped
+                // image said the accessor had finished.
+                if isCoroutineRamp, insn.controlFlow == .return { return }
                 exits.append(exit)
                 sourceNotes.append(exit.note)
             }
@@ -13535,12 +20047,33 @@ public struct Disassembler: Sendable {
             if let detail = insn.detail, ValueTracer.plainStoreIDs.contains(detail.id.rawValue) {
                 let level: String
                 if let write = analysis.memoryWrites[insn.address] {
+                    let escapedLocal = escapedLocalPairStores[insn.address].flatMap { local -> String? in
+                        guard let result = boundResultSites[local.site] else { return nil }
+                        return "let \(local.name) = \(result)"
+                    }
+                    if let escapedLocal { noteStatement(.assignment(escapedLocal)) }
                     let shown = write.kind == "address"
                         || (write.kind == "result" && !(signatureKnown && everyExitRendersResult))
+                    // A store to the function's own frame that updates the
+                    // slot it writes is the source's assignment, not a spill.
+                    let update = write.kind == "context" && statements.isEmpty && !isCalleeContextHeader(write)
+                        ? instructionIndexByAddress[insn.address].flatMap {
+                            Self.asyncFrameUpdate(storeAt: $0, in: function.instructions, branchTargets: enteredAddresses)
+                        } : nil
+                    // A constant stored to a slot some funclet of the chain
+                    // updates is that variable's initial value.
+                    let initialization = update == nil && write.kind == "context" && write.base == .asyncContext
+                        && statements.isEmpty && !isCalleeContextHeader(write)
+                        ? Self.asyncFrameInitialization(insn, values: write.values, updatedSlots: asyncUpdatedSlots)
+                        : nil
                     level = isCalleeContextHeader(write) ? "context"
+                        : update != nil ? "frame-update"
+                        : initialization != nil ? "frame-initialization"
                         : !shown ? write.kind : !statements.isEmpty ? "semantic"
                         : write.indexed ? "unresolved" : "address"
-                    if level == "address" { noteStatement(.assignment(memoryWriteStatement(write))) }
+                    if let update { noteStatement(.assignment(update)) }
+                    if let initialization { noteStatement(.assignment(initialization)) }
+                    if level == "address" { noteStatement(.assignment(memoryWriteStatement(write, storeIndex: instructionIndexByAddress[insn.address]))) }
                 } else {
                     level = "unanalysed"
                 }
@@ -13558,7 +20091,7 @@ public struct Disassembler: Sendable {
                 // `return C.me()`, a call with no receiver.
                 let call = callExpression(
                     callee: callee, values: argumentsByAddress[insn.address] ?? [], site: insn.address,
-                    selfText: selfValueBySite[insn.address].map { renderValue($0, depth: 0) })
+                    selfText: selfValueBySite[insn.address].map { renderSelf($0, at: insn.address, depth: 0) })
                 let raw = AbstractValue.callResult(insn.address)
                 let projected = returnsNarrowInteger ? typedReturnValue(raw) : raw
                 if returnsNarrowInteger, projected != raw {
@@ -13573,6 +20106,17 @@ public struct Disassembler: Sendable {
             }
             if isObjCNonVoid, insn.controlFlow == .return, let field = twoWordFieldReturn(at: insn.address) {
                 noteExit(.normal(field))
+            } else if isObjCNonVoid, let site = twoWordSendReturn(at: insn) {
+                noteExit(.normal(renderReturnValue(.callResult(site), before: insn.address)))
+            } else if isObjCNonVoid, insn.controlFlow == .branch, let callee,
+                      objcReturnType.map(ObjCArgumentABI.isTwoIntegerWords) == true,
+                      twoWordObjCResultSites.contains(insn.address), !twoDoubleObjCResultSites.contains(insn.address),
+                      let values = argumentsByAddress[insn.address] {
+                // A tail send from a method that returns two longs itself
+                // leaves both members where the send put them: `add x2, x2,
+                // #6; b objc_msgSend$pairFrom:` is `return [self
+                // pairFrom:(arg0 + 6)]`, and printed the send with no return.
+                noteExit(.normal(callExpression(callee: callee, values: values, site: insn.address)))
             } else if isObjCNonVoid, insn.controlFlow == .return, let exit = objcReturnValue(at: insn) {
                 // A float constant is its value, not its bit pattern.
                 if objcReturnsOneFloat {
@@ -13590,6 +20134,17 @@ public struct Disassembler: Sendable {
                         // Its declared nonvoid exit remains a value exit even
                         // when the forwarded object is unknown or absent.
                         noteExit(.normal("?"))
+                    } else if twoWordObjCResultSites.contains(insn.address) {
+                        // A tail send hands this method's caller the
+                        // send's x0, its first member, never the struct:
+                        // `b objc_msgSend$range:` in a method returning a
+                        // long read `return [self range:arg0]`.
+                        let inTheSameBank = twoDoubleObjCResultSites.contains(insn.address)
+                            ? objcReturnType == "d" : objcReturnsInX0
+                        if inTheSameBank, let values = argumentsByAddress[insn.address] {
+                            let send = callExpression(callee: callee, values: values, site: insn.address)
+                            noteExit(.normal("\(send).\(ValueTracer.resultWordNames[0])"))
+                        }
                     } else if analysis.exitValues[insn.address] != nil,
                               !isRuntimeNoise(callee, at: insn.address),
                               !nonScalarObjCResultSites.contains(insn.address),
@@ -13618,25 +20173,56 @@ public struct Disassembler: Sendable {
             // stale register is never printed as a fabricated return.
             if mergedThrowEnds.contains(insn.address) {
                 facts.thenThrows = true
-                sourceNotes.append(DisassembledFunction.thenThrowNote)
+                // Named under the same proof as a throw at its own exit.
+                if let errorType = throwsSignature?.thrownType, typedErrorIsInX0, !typedErrorX0IsInactive,
+                   case .immediate(let tag)? = mergedThrowValues[insn.address].map(sanitizeValue),
+                   tag <= UInt64(Int.max),
+                   let caseName = enumCaseIndex.caseName(ofEnum: errorType, tag: Int(tag)) {
+                    facts.thrownValue = "\(errorType).\(caseName)"
+                } else if let errorType = throwsSignature?.thrownType, typedErrorBufferRegister != nil,
+                          let tag = typedErrorBufferTag(before: insn.address),
+                          let caseName = enumCaseIndex.caseName(ofEnum: errorType, tag: tag) {
+                    facts.thrownValue = "\(errorType).\(caseName)"
+                } else if let error = mergedAsyncThrowErrors[insn.address] {
+                    let rendered = renderValue(sanitizeValue(error), depth: 0)
+                    if rendered != "?" { facts.thrownValue = rendered }
+                }
+                sourceNotes.append(DisassembledFunction.thenThrowPrefix + (facts.thrownValue ?? "?"))
+            }
+            if let target = errorEdgeThrows[insn.address] {
+                facts.errorEdge = target
+                sourceNotes.append("\(DisassembledFunction.errorEdgeNote)0x\(String(target, radix: 16))")
             }
             if throwExits.contains(insn.address) {
-                // The normal result and typed error can share native return
+                // The normal result and typed error share native return
                 // registers only when both qualify for the combined schema.
+                // x0 names the case where that is proven, never where it
+                // is merely not disproven: under the indirect schema x0
+                // is undefined and may hold any other case's tag.
                 var thrown = "?"
-                if let errorType = throwsSignature?.thrownType, !typedErrorX0IsInactive,
+                if let errorType = throwsSignature?.thrownType, typedErrorIsInX0, !typedErrorX0IsInactive,
                    case .immediate(let tag)? = analysis.exitValues[insn.address].map(sanitizeValue),
                    tag <= UInt64(Int.max),
                    let caseName = enumCaseIndex.caseName(ofEnum: errorType, tag: Int(tag)) {
                     thrown = "\(errorType).\(caseName)"
+                } else if let errorType = throwsSignature?.thrownType, typedErrorBufferRegister != nil,
+                          let tag = typedErrorBufferTag(before: insn.address),
+                          let caseName = enumCaseIndex.caseName(ofEnum: errorType, tag: tag) {
+                    // The other schema: the error went through its buffer.
+                    thrown = "\(errorType).\(caseName)"
                 } else if throwsSignature?.thrownType == nil,
                           let error = analysis.exitErrorValues[insn.address].map(sanitizeValue),
-                          willThrowErrors.contains(error), !isErrorBox(error) {
+                          willThrowErrors.contains(where: { $0.value == error }), !isErrorBox(error) {
                     // An untyped error is one pointer in x21: the value
                     // `swift_willThrow` was given is what is thrown. A fresh
                     // `swift_allocError` box is no source value (its payload
                     // is stored into it afterwards), so it stays `?`.
                     thrown = renderValue(error, depth: 0)
+                } else if throwsSignature?.thrownType == nil, asyncReturns.contains(insn.address),
+                          case .awaitError? = analysis.exitAsyncErrorValues[insn.address] {
+                    // x20 untouched since the await resumed: the awaited
+                    // callee's error, rethrown.
+                    thrown = renderValue(.awaitError(function.asyncFunclet?.ordinal ?? 0), depth: 0)
                 }
                 noteExit(.throw(thrown))
             } else if function.objcMethod == nil, isReturn(insn), returnsDirectly,
@@ -13644,12 +20230,20 @@ public struct Disassembler: Sendable {
                 let rawExit = returnRegister == .floating
                     ? analysis.exitFloatValues[insn.address]
                     : analysis.exitValues[insn.address]
-                if let rawExit {
-                    let exit = sanitizeValue(rawExit)
-                    if exit != .unknown {
-                        noteExit(.normal(renderReturnValue(exit, before: insn.address)))
-                    }
+                let exit = rawExit.map(sanitizeValue) ?? .unknown
+                if exit != .unknown {
+                    noteExit(.normal(renderReturnValue(exit, before: insn.address)))
+                } else if let slot = Self.frameWordResult(in: returnRegister, slot: frameWordExits[insn.address]) {
+                    noteExit(.normal("mem64[\(renderValue(.frame(slot), depth: 0))]"))
                 }
+            } else if function.objcMethod == nil, isReturn(insn), normalReturnIsProven(at: insn.address),
+                      let buffer = tupleResultBufferElement,
+                      let direct = analysis.exitValues[insn.address].map(sanitizeValue), direct != .unknown {
+                // One element was written through its buffer; the other
+                // is x0.
+                var elements = ["result.\(buffer)", "result.\(buffer)"]
+                elements[1 - buffer] = renderReturnValue(direct, before: insn.address)
+                noteExit(.normal("(\(elements.joined(separator: ", ")))"))
             } else if function.objcMethod == nil, isReturn(insn), returnsDirectly,
                       normalReturnIsProven(at: insn.address), let returnTypeName,
                       let field = swiftTwoWordFieldReturn(at: insn.address, type: returnTypeName) {
@@ -13660,25 +20254,35 @@ public struct Disassembler: Sendable {
                 noteExit(.normal(string.rendered))
             } else if function.objcMethod == nil, isReturn(insn), returnsDirectly,
                       normalReturnIsProven(at: insn.address), let returnTypeName,
-                      case .immediate(let x0)? = analysis.exitValues[insn.address].map(sanitizeValue) {
+                      case .immediate(let x0)? = analysis.exitValues[insn.address].map(sanitizeValue),
+                      let caseName = payloadEnumIndex.caseName(
+                        ofEnum: returnTypeName, x0: x0,
+                        x1: analysis.exitYieldValues[insn.address].map(sanitizeValue).flatMap {
+                            if case .immediate(let value) = $0 { value } else { nil }
+                        }) {
                 // Not a proven single-register type, but a payload enum returned
                 // in x0/x1 is named by its exact byte pattern over both registers
                 // (`PayloadEnumCaseIndex`), which proves its own layout. Nothing
-                // else about x0 is read here.
-                let x1: UInt64? = {
-                    guard case .immediate(let value)? = analysis.exitYieldValues[insn.address].map(sanitizeValue)
-                    else { return nil }
-                    return value
-                }()
-                if let caseName = payloadEnumIndex.caseName(ofEnum: returnTypeName, x0: x0, x1: x1) {
-                    noteExit(.normal("\(returnTypeName).\(caseName)"))
-                }
+                // else about x0 is read here. Only where a case is named:
+                // taken for any constant x0, this ended the chain, and an
+                // async function's `return 17` below never ran.
+                noteExit(.normal("\(returnTypeName).\(caseName)"))
             } else if let unproven = unprovenResults[insn.address],
                       unproven.calls.allSatisfy({ boundResultSites[$0] != nil }) {
                 // No signature and no caller says whether x0 is a result, so
                 // it is shown as what x0 holds, never as the returned value
                 // (`unprovenResults`, above, for what qualifies).
-                noteExit(.unprovenResult(renderReturnValue(unproven.value, before: insn.address)))
+                // Where x0 is one of this coroutine's own continuations,
+                // x1 is what it yields: `yield 11` then `yield 29` read
+                // `x0 = f.resume.0` and `x0 = (… ? 0 : f.resume.1)` with
+                // neither value (yieldmany.sil).
+                let yielded = Self.continuationYield(
+                    exit: unproven.value, x1: analysis.exitYieldValues[insn.address].map(sanitizeValue),
+                    symbol: function.symbol, symbolAt: { address in resolver.name(at: address) })
+                noteExit(.unprovenResult(renderReturnValue(unproven.value, before: insn.address)
+                    + (yielded.map { ", x1 = \(renderValue($0, depth: 0))" } ?? "")))
+            } else if isReturn(insn), let registers = unprovenRegisters[insn.address] {
+                noteExit(.unprovenRegisters(registers))
             } else if asyncReturns.contains(insn.address), normalReturnIsProven(at: insn.address), let returnRegister = asyncReturnRegister {
                 let rawExit = returnRegister == .floating
                     ? analysis.exitFloatValues[insn.address]
@@ -13722,6 +20326,13 @@ public struct Disassembler: Sendable {
                     facts.awaitBinding = binding ?? ""
                     sourceNotes.append("await=\(binding ?? "")")
                 }
+            } else if asyncIndex.completionSends[insn.address]?.resume != nil {
+                // The send of an await of a method imported as async: its
+                // completion block resumes the continuation the funclet's
+                // `swift_continuation_await` waits on. The result is read
+                // from the continuation's buffer, so it gets no name here.
+                facts.awaitBinding = ""
+                sourceNotes.append("await=")
             }
 
             // A `br` through a register that no jump table, tracer target or
@@ -13738,14 +20349,68 @@ public struct Disassembler: Sendable {
                 // A load from a slot the program can rewrite is not its
                 // initial bind: `indirect_jump(puts)` named the callee that
                 // `indirectCallTarget` declines.
-                let target = analysis.indirectControlFlowTargets[insn.address]
+                let traced = analysis.indirectControlFlowTargets[insn.address]
                     .map { value -> AbstractValue in
                         if case .loaded(let slot) = value, !resolver.holdsFixedPointer(at: slot) { return .unknown }
                         return value
                     }
                     .map(sanitizeValue).map { renderValue($0, depth: 0) } ?? "?"
+                // A jump through a word of the vtable of the object a C++
+                // function was handed: the member its class declares
+                // there. Which override runs is the object's to say, so it
+                // is named as the declared member.
+                let target = traced != "?" ? traced
+                    : Self.cxxVirtualMember(
+                        function: function.symbol, target: analysis.indirectControlFlowTargets[insn.address],
+                        symbolAddress: resolver.definedSymbolAddress(named:),
+                        hasSymbol: resolver.hasDefinedSymbol(in:),
+                        pointer: { resolver.fixedFunctionTarget(for: .loaded($0)) },
+                        name: { resolver.names[$0] })
+                    ?? "?"
                 facts.indirectJumpTarget = target
                 sourceNotes.append(DisassembledFunction.indirectJumpNote + target)
+            }
+
+            if let target = functionValueTarget(at: insn) {
+                let text = renderValue(target, depth: 0)
+                facts.functionValueTarget = text
+                sourceNotes.append(DisassembledFunction.functionValueNote + text)
+            }
+
+            // A call through a word of the vtable of the object a C++
+            // function was handed names the member its class declares
+            // there, as the jump form does: `b->second() + 1` read
+            // `indirect_call(?, …)`. Its parameters are not laid out, so
+            // the values stay recovered.
+            if insn.controlFlow == .call,
+               let member = Self.cxxVirtualMember(
+                function: function.symbol, target: analysis.indirectControlFlowTargets[insn.address],
+                symbolAddress: resolver.definedSymbolAddress(named:),
+                hasSymbol: resolver.hasDefinedSymbol(in:),
+                pointer: { resolver.fixedFunctionTarget(for: .loaded($0)) },
+                name: { resolver.names[$0] }) {
+                facts.virtualCallTarget = member
+                sourceNotes.append(DisassembledFunction.virtualCallNote + member)
+            }
+
+            if let resume = coroutineResume(at: insn) {
+                facts.coroutineResume = resume.ramp
+                facts.coroutineResumeAborts = resume.aborts
+                sourceNotes.append((resume.aborts ? DisassembledFunction.coroutineAbortNote
+                                    : DisassembledFunction.coroutineResumeNote) + resume.ramp)
+            }
+
+            if let ramp = coroutineCompletion(at: insn) {
+                facts.coroutineCompletion = ramp
+                sourceNotes.append(DisassembledFunction.coroutineCompletionNote + ramp)
+            }
+
+            // The block is x0 of this call already, so no further use is
+            // counted for it: the renderer prints it once, as the target.
+            if let block = blockInvokeObject(at: insn) {
+                let text = renderValue(block, depth: 0)
+                facts.blockInvokeTarget = text
+                sourceNotes.append(DisassembledFunction.blockInvokeNote + text)
             }
 
             // A `_modify` accessor's ramp yields `&self.field` (the mutable
@@ -13766,6 +20431,9 @@ public struct Disassembler: Sendable {
                     noteStatement(.yield("&\(fieldPath(modifyProperty))"))
                 }
             }
+            if isCoroutineRamp, insn.controlFlow == .return, !yields {
+                noteStatement(.yield(scalarReadYield(at: insn.address) ?? "?"))
+            }
 
             // A flags-based conditional branch whose comparison the value tracer
             // reconstructed with real operands — baked as a `cond:` note the
@@ -13773,16 +20441,39 @@ public struct Disassembler: Sendable {
             // Only clean comparisons are baked: a call-result operand is left to
             // the structurer's text path, which inlines the send (`[x isKind…]`)
             // more readably than `([x isKind…] != 0)`.
-            if insn.controlFlow == .conditionalBranch,
+            if insn.controlFlow == .conditionalBranch, let raw = analysis.branchConditions[insn.address],
+               let thrown = Self.callOutcomeTest(raw) {
+                // A test of x21 that a call alone wrote: its error check.
+                // The tracer proves it, so a value loaded or copied into
+                // x21 since is never read as one.
+                let rendered = thrown ? "error != nil" : "error == nil"
+                facts.condition = rendered
+                sourceNotes.append("cond: \(rendered)")
+            } else if insn.controlFlow == .conditionalBranch,
                let raw = analysis.branchConditions[insn.address] {
                 let condition = sanitizeValue(raw)
                 var callResults = Set<UInt64>()
                 collectCallResults(in: condition, into: &callResults)
+                // A test of a call's error is the exception: baked, it
+                // names whose error it is (`error2 != nil`) where the text
+                // path can only say `error`.
                 if condition != .unknown, callResults.isEmpty,
-                   !Self.isTruthinessTest(condition) {
+                   !Self.isTruthinessTest(condition) || Self.isCallErrorTest(condition) {
                     let rendered = renderValue(condition, depth: 0)
                     facts.condition = rendered
                     sourceNotes.append("cond: \(rendered)")
+                } else if callResults.isEmpty, let operand = Self.zeroTestOperand(condition) {
+                    // A slot the loader binds to a symbol holds that
+                    // symbol's address, and a test of it against zero asks
+                    // whether a weak import was found: `&weakValue == 0`.
+                    // The bare name would read as the variable's value.
+                    // A C symbol's address is already spelled `&name`.
+                    let spelled = renderValue(operand, depth: 0)
+                    let rendered = (Self.isBoundAddress(operand, resolver: resolver) && !spelled.hasPrefix("&") ? "&" : "")
+                        + spelled
+                    // Not a value with an unknown part, nor a select
+                    // (`c ? a : b`), which reads worse than the register.
+                    if !rendered.contains("?") { facts.zeroTestOperand = rendered }
                 }
             }
             // Proven loop induction body updates (`total += i` | `i += 1`) on the
@@ -13791,6 +20482,12 @@ public struct Disassembler: Sendable {
             if let ordered = analysis.loopUpdates[insn.address], !ordered.isEmpty {
                 facts.loopUpdates = ordered
                 sourceNotes.append("loop-update: \(ordered.joined(separator: " | "))")
+            }
+            // What the registers a straight-line loop carries become on each
+            // lap, at the branch that closes it: printed before its test.
+            if let updates = analysis.loopRegisterUpdates[insn.address], !updates.isEmpty {
+                let statement = updates.joined(separator: "; ")
+                noteStatement(.assignment(statement))
             }
             if let bindings = analysis.loopInitializations[insn.address], !bindings.isEmpty {
                 let declarations = bindings.map(Self.loopDeclaration)
@@ -13803,6 +20500,12 @@ public struct Disassembler: Sendable {
                 sourceNotes.append("loop-entry: \(declarations.joined(separator: " | "))")
             }
 
+            // A release of a stack-promoted object can run its deinit, and
+            // hidden it took the deinit's effects with it: `log(2)` between
+            // `consume(x)` and `log(3)` vanished. It stays a statement.
+            if stackObjectReleaseSites.contains(insn.address) { facts.releasesStackObject = true }
+            if provenObjCSuperSends.contains(insn.address) { facts.provesObjCSuperSend = true }
+
             if directObjCSites.contains(insn.address) {
                 facts.isDirectObjCMethod = true
                 sourceNotes.append(DisassembledFunction.directObjCMethodNote)
@@ -13812,6 +20515,52 @@ public struct Disassembler: Sendable {
                let site = sites[insn.address],
                let helper = objcHelperStatement(callee: callee, site: site) {
                 noteStatement(.assignment(helper))
+            }
+
+            // A call to the compiler's own copy helper is the assignment it
+            // performs. The helper takes (source, destination, metadata…)
+            // and returns the destination (swift/lib/IRGen/Outlining.cpp,
+            // `getOrCreateOutlinedCopyAddrHelperFunction`): the reverse of
+            // a value witness's (destination, source). Only where both
+            // addresses are storage of the helper's own type: a field of
+            // self declared with it, or the whole result of a function that
+            // returns it. `&self.w` is also the address of w's first
+            // member, so a helper for that member's type (`outlined init
+            // with copy of P(&self.w, &result)` in a getter of `w.e`) stays
+            // a call. A pointer in an argument register stays a call too:
+            // whether it is the formal's own storage or a pointer's pointee
+            // is its type's to say. A frame local has no declared type, and
+            // `foldSwiftIdioms` steps over a temporary's copy by its
+            // helper name. So does a call whose returned destination
+            // something reads.
+            if let target = insn.branchTarget, insn.controlFlow == .call || insn.controlFlow == .branch,
+               let operation = resolver.outlinedCopyOperations[target],
+               let values = argumentsByAddress[insn.address], values.count >= 2,
+               !consumedCallResults.contains(insn.address), boundResultSites[insn.address] == nil {
+                func storage(_ value: AbstractValue) -> String? {
+                    switch sanitizeValue(value) {
+                    case .selfField(let offset):
+                        // The field that starts here, and its declared type
+                        // as its field record prints it.
+                        guard let fieldMap, case .success(let hit) = fieldMap.lookup(offset: offset, bytes: 1)
+                        else { return nil }
+                        let name: String
+                        switch hit {
+                        case .whole(let field, _): name = field
+                        case .part(let field, _, 0, _): name = field
+                        default: return nil
+                        }
+                        guard fieldMap.fieldTypeNames[name] == operation.type else { return nil }
+                        return fieldPath(name)
+                    case .indirectResultPointer:
+                        return returnTypeName == operation.type ? "result" : nil
+                    default:
+                        return nil
+                    }
+                }
+                if let source = storage(values[0]), let destination = storage(values[1]), source != destination {
+                    noteStatement(.assignment("\(destination) = \(operation.isTake ? "consume " : "")\(source)"))
+                }
             }
 
             // A vtable dispatch to one of `self`'s own setters is the assignment
@@ -13853,7 +20602,16 @@ public struct Disassembler: Sendable {
             if analysis.callSites[insn.address]?.adoptsObjCSuperResult == true,
                let callee,
                let values = argumentsByAddress[insn.address] {
-                noteStatement(.selfInitialization(callExpression(callee: callee, values: values)))
+                noteStatement(.selfInitialization(callExpression(callee: callee, values: values, site: insn.address)))
+            }
+
+            // What x0 is after a call that returns a one-field struct, for
+            // the structurer, which reads a tested x0 as the call before it.
+            if insn.controlFlow == .call, let callee,
+               case .integerField(let path) = Self.callResultBank(
+                of: callee, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex,
+                fieldMaps: typeFieldMaps, cache: callResultBanks) {
+                facts.resultField = path
             }
 
             // The one place a call bound for its field reads is spelled out.
@@ -13948,6 +20706,16 @@ public struct Disassembler: Sendable {
                 callee: .kept(insn.callee), facts: insn.facts
             )
             guard let site = sites[insn.address] else {
+                // A fact with no note of its own still has to be carried.
+                if sourceNotes.isEmpty, !consumedCallResults.contains(insn.address), facts.zeroTestOperand != nil {
+                    return Instruction(
+                        address: insn.address, text: insn.text, annotation: insn.annotation,
+                        controlFlow: flow, branchTarget: insn.branchTarget,
+                        callArguments: insn.callArguments, callSelf: insn.callSelf,
+                        resultConsumed: insn.resultConsumed, sourceType: insn.sourceType, detail: insn.detail,
+                        callee: .kept(insn.callee), facts: facts
+                    )
+                }
                 guard !sourceNotes.isEmpty || consumedCallResults.contains(insn.address) else { return untouched }
                 let merged = ([insn.annotation] + sourceNotes).compactMap { $0 }.joined(separator: "  ")
                 return Instruction(
@@ -13959,14 +20727,40 @@ public struct Disassembler: Sendable {
                 )
             }
 
-            let selfText = selfValueBySite[insn.address].map { renderValue($0, depth: 0) }
+            let selfText = selfValueBySite[insn.address].map { renderSelf($0, at: insn.address, depth: 0) }
+            let oneBlockArguments = Self.completionBlockFallbackArguments(
+                existing: argumentsByAddress[insn.address],
+                completion: asyncIndex.completionSends[insn.address], raw: site.arguments,
+                selector: callee.flatMap { selectorName(callee: $0, arguments: site.arguments) })
 
-            let rendered: [String] = (argumentsByAddress[insn.address]).map { values in
+            let rendered: [String] = (argumentsByAddress[insn.address] ?? oneBlockArguments).map { values in
                 // Clamp a fixed-ABI callee's arguments to its real arity before
                 // rendering the top-level statement, so a stale live register does
                 // not surface as a fabricated trailing argument (`abort([? x])`).
                 let clamped = callee.map { normalizedArguments(callee: $0, values: values, at: insn.address) } ?? values
-                return renderArguments(clamped, depth: 0, site: insn.address)
+                var parts = renderArguments(clamped, depth: 0, site: insn.address)
+                // A C++ callee that returns through x8 was handed the
+                // address to build its result at: `makeOwned(arg0)` did
+                // not say where the `Owned` went.
+                if let callee, let destination = Self.cxxResultDestination(
+                    callee: callee, convention: tracer.calleeConventions[insn.address], buffer: site.indirectResult) {
+                    parts.insert("result: \(renderValue(destination, depth: 1))", at: 0)
+                }
+                // The completion block of an imported-async call, wherever
+                // the site's own layout put the register that holds it. The
+                // value is matched, never a position or a keyword.
+                if let completion = asyncIndex.completionSends[insn.address],
+                   let placement = Self.completionBlockPlacement(
+                       completion: completion, raw: site.arguments, clamped: clamped,
+                       renderedCount: parts.count,
+                       selector: callee.flatMap { selectorName(callee: $0, arguments: site.arguments) }) {
+                    let renderedBlock = "block(invoke: \(renderValue(.address(completion.thunk), depth: 1)))"
+                    switch placement {
+                    case .replace(let slot): parts[slot] = renderedBlock
+                    case .append: parts.append(renderedBlock)
+                    }
+                }
+                return parts
             } ?? []
             guard !rendered.isEmpty || selfText != nil || !sourceNotes.isEmpty
                     || consumedCallResults.contains(insn.address)
@@ -13986,7 +20780,240 @@ public struct Disassembler: Sendable {
                 callee: .kept(insn.callee), facts: facts
             )
         }
+        let usedEntryBindings = entrySnapshotBindings.filter { binding in
+            instructions.contains { insn in
+                [insn.exit?.statement, insn.statement?.text, insn.binding?.statement, insn.annotation]
+                    .compactMap { $0 }.contains { DisassembledFunction.readsWord(binding.name, in: $0) }
+            }
+        }
+        if !usedEntryBindings.isEmpty, let first = instructions.first {
+            var facts = first.facts
+            facts.entrySnapshotBindings = usedEntryBindings
+            let notes = usedEntryBindings.map { "entry-snapshot=\($0.name):\($0.expression)" }
+            let annotation = ([first.annotation] + notes).compactMap { $0 }.joined(separator: "  ")
+            instructions[0] = Instruction(
+                address: first.address, text: first.text, annotation: annotation,
+                controlFlow: first.controlFlow, branchTarget: first.branchTarget,
+                callArguments: first.callArguments, callSelf: first.callSelf,
+                resultConsumed: first.resultConsumed, sourceType: first.sourceType,
+                detail: first.detail, calleeDisplayName: first.calleeDisplayName,
+                callee: .kept(first.callee), facts: facts)
+        }
+        // A closure of another function keeps its owner where it is called:
+        // `closure #1` alone reads as the caller's own closure, or as the
+        // caller itself.
+        for index in instructions.indices where instructions[index].callee.map(DisassembledFunction.mayNameClosure) == true {
+            let insn = instructions[index]
+            guard let callee = insn.callee,
+                  let owner = DisassembledFunction.foreignClosureOwner(
+                      of: demangleCache.presentation(of: callee), caller: function.displayName)
+            else { continue }
+            var facts = insn.facts
+            facts.closureOwner = owner
+            instructions[index] = Instruction(
+                address: insn.address, text: insn.text, annotation: insn.annotation,
+                controlFlow: insn.controlFlow, branchTarget: insn.branchTarget,
+                callArguments: insn.callArguments, callSelf: insn.callSelf,
+                resultConsumed: insn.resultConsumed, sourceType: insn.sourceType,
+                detail: insn.detail, calleeDisplayName: insn.calleeDisplayName,
+                callee: .kept(insn.callee), facts: facts)
+        }
         return function.replacingInstructions(instructions).retainingCFG(cfg)
+    }
+
+    /// The call that last wrote `register` (as a store prints it: `x0`,
+    /// `w3`, `d0`) before the instruction at `index`, in straight-line code
+    /// of its own block. Nil when another instruction writes it first, the
+    /// block starts first, or the register survives a call (x19-x28, the
+    /// low half of v8-v15).
+    /// The system register an `mrs` in the same block last copied into
+    /// `register` before instruction `index` (`TPIDRRO_EL0`), or nil when
+    /// anything else last wrote it, or the block starts first.
+    /// Whether `displayName` is a value witness whose runtime signature
+    /// returns a value (include/swift/ABI/ValueWitness.def): the copy and
+    /// take witnesses and `initializeBufferWithCopyOfBuffer` return the
+    /// destination, `getEnumTag` and `getEnumTagSinglePayload` an unsigned
+    /// tag. Its mangling prints no signature, so a return in one read as
+    /// void: `getEnumTagSinglePayload value witness for PO.Pair` (`add w0,
+    /// w8, #1; ret`, `mov w0, #0; ret`) read `return` on every path.
+    /// A compiler helper whose mangling prints no signature but whose
+    /// runtime contract returns a value: it keeps the comment on what x0
+    /// holds at its returns, as a signatureless C function does.
+    static func signaturelessSwiftHelperReturnsAValue(_ displayName: String) -> Bool {
+        valueWitnessReturnsAValue(displayName) || keyPathOperatorReturnsAValue(displayName)
+            || isLazyWitnessTableAccessor(displayName)
+    }
+
+    /// A lazy protocol witness table accessor returns the witness table,
+    /// cached or just made, but its mangling prints no signature, and its
+    /// conformance clause (`Swift.Int64 : Swift.BinaryInteger`) reads as
+    /// an accessor's ` : Type`: -Onone `$ss5Int64VABSzsWl` ends `ldr x0,
+    /// [sp, #8]; ret` and read as a void `return`.
+    static func isLazyWitnessTableAccessor(_ displayName: String) -> Bool {
+        let name = displayName.hasPrefix("merged ") ? displayName.dropFirst("merged ".count) : Substring(displayName)
+        return name.hasPrefix("lazy protocol witness table accessor for ")
+    }
+
+    /// A key path's index equality operator returns a Bool and its hash
+    /// operator an Int, but their mangling prints no signature, so a
+    /// `return` in one read as void. At -O the hash operator ends in a tail
+    /// call to `hashValue`, which renders as the call; at -Onone it calls
+    /// the witness with `bl` and returns its result with `ret`.
+    static func keyPathOperatorReturnsAValue(_ displayName: String) -> Bool {
+        let name = displayName.hasPrefix("merged ") ? displayName.dropFirst("merged ".count) : Substring(displayName)
+        return name.hasPrefix("key path index equality operator for ")
+            || name.hasPrefix("key path index hash operator for ")
+    }
+
+    static func valueWitnessReturnsAValue(_ displayName: String) -> Bool {
+        let name = displayName.hasPrefix("merged ") ? displayName.dropFirst("merged ".count) : Substring(displayName)
+        let returning = ["initializeBufferWithCopyOfBuffer", "initializeWithCopy", "assignWithCopy",
+                         "initializeWithTake", "assignWithTake", "getEnumTagSinglePayload", "getEnumTag"]
+        return returning.contains { name.hasPrefix($0 + " value witness for ") }
+    }
+
+    static func systemRegisterLastWriting(
+        _ register: String, before index: Int, in instructions: [Instruction], blockStarts: Set<UInt64>
+    ) -> String? {
+        guard let bank = register.first, "xw".contains(bank), let number = Int(register.dropFirst()), number <= 30
+        else { return nil }
+        let key = "x\(number)"
+        var position = index
+        while position > 0, position < instructions.count {
+            if blockStarts.contains(instructions[position].address) { return nil }
+            position -= 1
+            let prior = instructions[position]
+            guard prior.controlFlow == nil || prior.controlFlow == .sequential, let detail = prior.detail
+            else { return nil }
+            // Capstone marks no access on an `mrs` operand, so the text says
+            // what it writes.
+            let text = prior.text.split(separator: ";", maxSplits: 1)[0].trimmingCharacters(in: .whitespaces)
+            let parts = text.split(whereSeparator: { $0 == " " || $0 == "\t" || $0 == "," }).map(String.init)
+            if parts.first == "mrs" {
+                guard parts.count == 3, parts[1] == "x\(number)" else {
+                    if parts.count == 3, parts[1].dropFirst() == "\(number)" { return nil }
+                    continue
+                }
+                guard parts[2].allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" }) else { return nil }
+                return parts[2].uppercased()
+            }
+            if detail.operands.contains(where: {
+                if case .register(let written) = $0.operand { return $0.isWritten && written.key == key }
+                return false
+            }) { return nil }
+        }
+        return nil
+    }
+
+    static func callLastWriting(
+        _ register: String, before index: Int, in instructions: [Instruction], blockStarts: Set<UInt64>
+    ) -> UInt64? {
+        guard let bank = register.first, let number = Int(register.dropFirst()) else { return nil }
+        // A `where` clause binds only a case's last pattern, so each bank
+        // tests its own range.
+        let key: String
+        if "xw".contains(bank), number <= 17 {
+            key = "x\(number)"
+        } else if "qds".contains(bank), number < 8 || number > 15 {
+            key = "v\(number)"
+        } else {
+            return nil
+        }
+        var traced = key
+        var position = index
+        while position > 0, position < instructions.count {
+            if blockStarts.contains(instructions[position].address) { return nil }
+            position -= 1
+            let prior = instructions[position]
+            if prior.controlFlow == .call { return prior.address }
+            guard prior.controlFlow == nil || prior.controlFlow == .sequential, let detail = prior.detail
+            else { return nil }
+            if detail.operands.contains(where: {
+                if case .register(let written) = $0.operand { return $0.isWritten && written.key == traced }
+                return false
+            }) {
+                // A whole-register copy carries its source's value: -Onone
+                // stores the witness table through `mov x8, x0; stlr x8,
+                // [x9]`, and the search goes on for what wrote x0.
+                guard let source = Self.wholeRegisterCopySource(of: prior, into: traced) else { return nil }
+                traced = source
+            }
+        }
+        return nil
+    }
+
+    /// The register `mov xD, xS` copies into `destination` (`x<n>`), when
+    /// that is all the instruction does and the source is one a call does
+    /// not preserve. A `mov wD, wS` keeps half the value and an immediate,
+    /// `sp` or `xzr` source is no register's value.
+    static func wholeRegisterCopySource(of instruction: Instruction, into destination: String) -> String? {
+        guard instruction.text.hasPrefix("mov"), let detail = instruction.detail, detail.operands.count >= 2,
+              case .register(let written) = detail.operands[0].operand, detail.operands[0].isWritten,
+              written.key == destination,
+              case .register(let read) = detail.operands[1].operand, detail.operands[1].isRead,
+              read.widthBits == 64, read.number <= 17
+        else { return nil }
+        return read.key
+    }
+
+    /// For each general register that a pre- or post-indexed access moves
+    /// (`str x8, [x21, #0x10]!`), the instructions it may reach in its
+    /// moved state: on some path from such an access, with no other write
+    /// to the register in between. A statement there that names the
+    /// register does not say which of its values it means: `mem64[x21 +
+    /// 0x10] = 1; mem64[x21] = arg0` read as a store at offset 0, though the
+    /// second x21 is 0x10 further on (libCoroAccessors.opt `make`).
+    static func writebackMovedSites(in blocks: [BasicBlock]) -> [String: Set<UInt64>] {
+        func movedBase(_ insn: Instruction) -> String? {
+            guard let detail = insn.detail, detail.writeback else { return nil }
+            for info in detail.operands {
+                if case .memory(let base?, _, _) = info.operand, base.kind == .gpr { return base.key }
+            }
+            return nil
+        }
+        let registers = Set(blocks.flatMap { $0.instructions.compactMap(movedBase) })
+        guard !registers.isEmpty else { return [:] }
+        var sites: [String: Set<UInt64>] = [:]
+        let starts = Set(blocks.map(\.startAddress))
+        for register in registers.sorted() {
+            let calleeSaved = Int(register.dropFirst()).map { (19...28).contains($0) } ?? false
+            var entering = Set<UInt64>()
+            var reached = Set<UInt64>()
+            var work = blocks.map(\.startAddress)
+            let byStart = Dictionary(blocks.map { ($0.startAddress, $0) }, uniquingKeysWith: { a, _ in a })
+            while let start = work.popLast() {
+                guard let block = byStart[start] else { continue }
+                var moved = entering.contains(start)
+                for insn in block.instructions {
+                    if moved { reached.insert(insn.address) }
+                    if movedBase(insn) == register {
+                        moved = true
+                    } else if insn.detail?.operands.contains(where: {
+                        if case .register(let written) = $0.operand { return $0.isWritten && written.key == register }
+                        return false
+                    }) == true || insn.controlFlow == .call && !calleeSaved {
+                        // A call gives a caller-saved register a value of its
+                        // own; x19 to x28 keep the moved one across it.
+                        moved = false
+                    }
+                }
+                guard moved else { continue }
+                for successor in block.successors where starts.contains(successor) && !entering.contains(successor) {
+                    entering.insert(successor)
+                    work.append(successor)
+                }
+            }
+            if !reached.isEmpty { sites[register] = reached }
+        }
+        return sites
+    }
+
+    /// Whether `register`, named at the instruction `address`, may hold a
+    /// value a writeback moved there.
+    static func isMovedByWriteback(_ register: String, at address: UInt64?, sites: [String: Set<UInt64>]) -> Bool {
+        guard let address, let bank = register.first, "xw".contains(bank), let number = Int(register.dropFirst())
+        else { return false }
+        return sites["x\(number)"]?.contains(address) == true
     }
 
     /// The `memN[...] = value` statements of a function the full enrichment
@@ -13994,18 +21021,44 @@ public struct Disassembler: Sendable {
     /// store's level recorded. With no calls there is no call result to
     /// spell: a value is a constant, an argument, an address or, unproven,
     /// the instruction's register.
-    static func leafMemoryWrites(_ function: DisassembledFunction, analysis: FunctionAnalysis) -> [UInt64: String] {
+    /// `&name` for a store whose address is exactly a global variable's:
+    /// a constant base, no index, and the base plus the displacement
+    /// landing on the variable's first byte. An address inside a
+    /// variable, or past one, keeps its numbers: `&gCounter + 0x20` would
+    /// name a variable the store does not touch.
+    static func globalStoreAddress(of write: MemoryWrite, offset: Int64, dataSymbol: (UInt64) -> String?) -> String? {
+        guard case .address(let base) = write.base, write.indexRegister == nil,
+              let name = dataSymbol(base &+ UInt64(bitPattern: offset))
+        else { return nil }
+        return "&" + name
+    }
+
+    static func leafMemoryWrites(_ function: DisassembledFunction, analysis: FunctionAnalysis,
+                                 blocks: [BasicBlock], dataSymbol: (UInt64) -> String? = { _ in nil }) -> [UInt64: String] {
+        let readsSystemRegister = function.instructions.contains { $0.text.hasPrefix("mrs") }
+        let writebacks = writebackMovedSites(in: blocks)
+        let blockStarts = !readsSystemRegister ? [] : Set(function.instructions.indices.compactMap { index -> UInt64? in
+            let insn = function.instructions[index]
+            if index == 0 { return insn.address }
+            let prior = function.instructions[index - 1]
+            return prior.controlFlow != nil && prior.controlFlow != .sequential ? insn.address : nil
+        }).union(function.instructions.compactMap(\.branchTarget))
+        var storeIndex = 0
         func rendered(_ value: AbstractValue, register: String?) -> String {
             switch value {
             case .immediate(let bits): renderImmediate(bits)
             case .argument(let index): "arg\(index)"
             case .address(let address): "0x" + String(address, radix: 16)
             case .indirectResultPointer: "&result"
-            default: register ?? "?"
+            default: register.map {
+                if isMovedByWriteback($0, at: function.instructions[storeIndex].address, sites: writebacks) { return "?" }
+                return !readsSystemRegister ? $0 : systemRegisterLastWriting($0, before: storeIndex, in: function.instructions, blockStarts: blockStarts) ?? $0
+            } ?? "?"
             }
         }
         var statements: [UInt64: String] = [:]
-        for insn in function.instructions {
+        for (index, insn) in function.instructions.enumerated() {
+            storeIndex = index
             guard let detail = insn.detail, ValueTracer.plainStoreIDs.contains(detail.id.rawValue) else { continue }
             let level: String
             if let write = analysis.memoryWrites[insn.address] {
@@ -14018,12 +21071,13 @@ public struct Disassembler: Sendable {
                         let index = rendered(write.index, register: register)
                         base += write.indexShift == 0 ? " + \(index)" : " + (\(index) << \(write.indexShift))"
                     }
-                    statements[insn.address] = zip(write.values, write.valueRegisters).enumerated().map { index, pair in
+                    statements[insn.address] = joinedAssignments(zip(write.values, write.valueRegisters).enumerated().map { index, pair in
                         let offset = write.displacement + Int64(index * write.bytes)
-                        let address = offset == 0 ? base
-                            : offset > 0 ? "\(base) + 0x\(String(offset, radix: 16))" : "\(base) - 0x\(String(-offset, radix: 16))"
-                        return "mem\(write.bytes * 8)[\(address)] = \(rendered(pair.0, register: pair.1))"
-                    }.joined(separator: "; ")
+                        let address = globalStoreAddress(of: write, offset: offset, dataSymbol: dataSymbol)
+                            ?? (offset == 0 ? base
+                            : offset > 0 ? "\(base) + 0x\(String(offset, radix: 16))" : "\(base) - 0x\(String(-offset, radix: 16))")
+                        return ("mem\(write.bytes * 8)[\(address)]", rendered(pair.0, register: pair.1))
+                    })
                 }
             } else {
                 level = "unanalysed"
@@ -14031,6 +21085,109 @@ public struct Disassembler: Sendable {
             Probe.record(.memoryWrite, at: insn.address, ["level": .label(level)])
         }
         return statements
+    }
+
+    /// Whether a printed signature has an empty parameter list.
+    /// The function a back-deployment thunk or fallback stands for: `tick()
+    /// -> Swift.Int` of `back deployment thunk for BD2Lib.tick() ->
+    /// Swift.Int`. Both are emitted with the function's own type, so they
+    /// take its arguments. Laid out by position, a call to the thunk took
+    /// whatever its caller's registers held: `useTick(_ a:, _ b:)` read
+    /// `back deployment thunk for BD2Lib.tick(arg0, arg1)`.
+    static func backDeployedEntity(_ name: String) -> String? {
+        for prefix in ["back deployment thunk for ", "back deployment fallback for "] where name.hasPrefix(prefix) {
+            return String(name.dropFirst(prefix.count))
+        }
+        return nil
+    }
+
+    static func listsNoFormals(_ name: String) -> Bool {
+        guard let signature = DisassembledFunction.splitSignature(name),
+              let range = DisassembledFunction.outermostArgumentListRange(of: signature.head)
+        else { return false }
+        return DisassembledFunction.splitTopLevelArguments(signature.head[range])
+            .allSatisfy { $0.trimmingCharacters(in: .whitespaces).isEmpty }
+    }
+
+    /// Whether a body is proven to read no argument: no general or
+    /// floating register, nothing from the incoming stack, and no transfer
+    /// that could hand its caller's registers on unread.
+    /// `generic specialization <Swift.Int> of …`: every generic parameter
+    /// is concrete, so the function takes no metadata. Not a merged, partial
+    /// or signature-specialized one, whose names lead with something else.
+    static func isFullGenericSpecialization(_ name: String) -> Bool {
+        name.hasPrefix("generic specialization <")
+    }
+
+    /// A callee with no formals has nothing to forward where it is fully
+    /// specialized and the site has its receiver. Without the receiver, a
+    /// value passed in x0 may be the receiver, and is not dropped.
+    static func takesOnlyItsReceiver(_ name: String, receiverKnown: Bool) -> Bool {
+        isFullGenericSpecialization(name) && receiverKnown
+    }
+
+    static func readsNoArgument(
+        general: Int, floating: Int, mayReadFloating: UInt8, stack: Bool, opaqueTransfer: Bool
+    ) -> Bool {
+        general == 0 && floating == 0 && mayReadFloating == 0 && !stack && !opaqueTransfer
+    }
+
+    /// A one-parameter Objective-C send can have no ordinary argument layout
+    /// even while its x2 holds a proved completion block. The fallback is
+    /// limited to that exact register and selector arity.
+    static func completionBlockFallbackArguments(
+        existing: [AbstractValue]?, completion: AsyncFuncletIndex.CompletionSend?,
+        raw: [AbstractValue], selector: String?
+    ) -> [AbstractValue]? {
+        guard existing == nil, let completion, completion.register == 2,
+              let offset = UInt64(exactly: completion.blockOffset), raw.indices.contains(2),
+              raw[2] == .binary(.add, .asyncContext, .immediate(offset)),
+              selector?.filter({ $0 == ":" }).count == 1 else { return nil }
+        return [.unknown, .unknown, .unknown]
+    }
+
+    enum CompletionBlockPlacement: Equatable {
+        case replace(Int)
+        case append
+    }
+
+    /// Match the index's block-bearing register to the tracer's value at the
+    /// same call before assigning any source slot. A dropped final block has
+    /// one possible append position only when the selector and register agree.
+    static func completionBlockPlacement(
+        completion: AsyncFuncletIndex.CompletionSend, raw: [AbstractValue],
+        clamped: [AbstractValue], renderedCount: Int, selector: String?
+    ) -> CompletionBlockPlacement? {
+        guard let offset = UInt64(exactly: completion.blockOffset),
+              raw.indices.contains(completion.register), renderedCount == clamped.count else { return nil }
+        let block = AbstractValue.binary(.add, .asyncContext, .immediate(offset))
+        guard raw[completion.register] == block else { return nil }
+        let direct = clamped.indices.filter { clamped[$0] == block }
+        if direct.count == 1 { return .replace(direct[0]) }
+        let unknown = clamped.indices.filter { $0 >= 2 && clamped[$0] == .unknown }
+        let sourceCount = selector.map { 2 + $0.filter({ $0 == ":" }).count }
+        if direct.isEmpty, unknown.count == 1, sourceCount == clamped.count {
+            return .replace(unknown[0])
+        }
+        if direct.isEmpty, sourceCount == clamped.count + 1,
+           completion.register == clamped.count, completion.register >= 2 {
+            return .append
+        }
+        return nil
+    }
+
+    /// The statement one store makes of its targets and values. A pair
+    /// store writes both words at once, from values read before it. Printed
+    /// as two assignments in order, a second value that names the first
+    /// target read the new contents: `ldr x20, [x19, #0x10]; ldr x8, [x19,
+    /// #0x18]; stp x8, x20, [x19, #0x10]`, a swap, read `arg0.a = arg0.b;
+    /// arg0.b = arg0.a`. Then it is one tuple assignment, which reads every
+    /// value first.
+    static func joinedAssignments(_ parts: [(target: String, value: String)]) -> String {
+        if parts.count == 2, parts[1].value.contains(parts[0].target) {
+            return "(\(parts[0].target), \(parts[1].target)) = (\(parts[0].value), \(parts[1].value))"
+        }
+        return parts.map { "\($0.target) = \($0.value)" }.joined(separator: "; ")
     }
 
     /// The statement a field write makes. A tuple of Swift fields
@@ -14191,6 +21348,11 @@ public struct Disassembler: Sendable {
             let printed = node.print(using: .default)
             if preset != .default {
                 demangleCache.rememberPresentation(node.print(using: preset.options), for: printed)
+            }
+            // The analysis keeps printed names; this is how one finds the
+            // tree it was printed from (`SwiftEntitySignature.of(printed:)`).
+            if !printed.isEmpty, s.hasPrefix("$s") {
+                PrintedNameBridge.shared.register(mangled: s, printed: printed)
             }
             return printed.isEmpty ? nil : printed
         }

@@ -16,7 +16,7 @@ import Testing
     func model(named name: String, in image: MachOFile) throws -> Class {
         let models = UnrecordedTypes.all(in: image).compactMap { type -> Class? in
             guard case .class(let model) = type,
-                  (try? model.descriptor.name(in: image)) == name
+                  (try? model.descriptor.name(in: image.context)) == name
             else { return nil }
             return model
         }

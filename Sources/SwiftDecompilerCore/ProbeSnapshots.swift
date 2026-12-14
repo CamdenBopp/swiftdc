@@ -23,6 +23,12 @@ public extension ProbeValue {
                 return leaf("loaded-bits", ["address": .address(address), "bytes": .int(bytes)])
             case .callResult(let site): return leaf("call-result", ["site": .address(site)])
             case .callResultHigh(let site): return leaf("call-result-high", ["site": .address(site)])
+            case .callError(let site): return leaf("call-error", ["site": .address(site)])
+            case .awaitError(let ordinal): return leaf("await-error", ["ordinal": .int(ordinal)])
+            case .awaitThrew(let ordinal): return leaf("await-threw", ["ordinal": .int(ordinal)])
+            case .callThrew(let site): return leaf("call-threw", ["site": .address(site)])
+            case .callLeftError(let site): return leaf("call-left-error", ["site": .address(site)])
+            case .armedErrorRegister: return leaf("armed-error-register", [:])
             case .argument(let index): return leaf("argument", ["index": .int(index)])
             case .binary(let op, let lhs, let rhs):
                 return leaf("binary", ["operator": .label(op.probeID), "lhs": child(lhs), "rhs": child(rhs)])
@@ -46,6 +52,9 @@ public extension ProbeValue {
                     fields["operator"] = .label("float-result"); fields["bits"] = .int(bits); fields["upperZero"] = .bool(zero)
                 case .toInteger(let signed, let bits):
                     fields["operator"] = .label("to-integer"); fields["bits"] = .int(bits); fields["signed"] = .bool(signed)
+                case .resultField(let path): fields["operator"] = .label("result-field"); fields["path"] = .name(path)
+                case .relativeWord: fields["operator"] = .label("relative-word")
+                case .descriptorCode: fields["operator"] = .label("descriptor-code")
                 }
                 return leaf("unary", fields)
             case .select(let condition, let whenTrue, let whenFalse):
@@ -60,6 +69,7 @@ public extension ProbeValue {
             case .selfPointer: return leaf("self-pointer")
             case .selfField(let offset): return leaf("self-field", ["offset": .int(offset)])
             case .selfFieldValue(let offset): return leaf("self-field-value", ["offset": .int(offset)])
+            case .entrySelfFieldValue(let offset): return leaf("entry-self-field-value", ["offset": .int(offset)])
             case .selfVTableMethod(let offset): return leaf("self-vtable-method", ["offset": .int(offset)])
             case .selfIsaSnapshot: return leaf("self-isa-snapshot", [:])
             case .loadedThrough(let slot, let offset): return leaf("loaded-through", ["slot": .address(slot), "offset": .int(offset)])
@@ -73,6 +83,9 @@ public extension ProbeValue {
             case .frame(let offset): return leaf("frame", ["offset": .int(Int(offset))])
             case .local(let index): return leaf("local", ["index": .int(index)])
             case .indirectResultPointer: return leaf("indirect-result-pointer")
+            case .stackBuffer(let site): return leaf("stack-buffer", ["site": .int(Int(site))])
+            case .typedErrorBuffer: return leaf("typed-error-buffer")
+            case .tupleResultBuffer(let element): return leaf("tuple-result-buffer", ["element": .int(element)])
             case .indirectResultField(let offset): return leaf("indirect-result-field", ["offset": .int(offset)])
             case .indirectCallResultWord(let site, let offset): return leaf("indirect-call-result-word", ["site": .address(site), "offset": .int(offset)])
             case .asyncContext: return leaf("async-context")

@@ -7,8 +7,18 @@
 #                                      and local changes, plus Determinism and
 #                                      FixturePresence. Unknown sources run full.
 #   Tools/test.sh full                  tier 4: the enforcing suite (the gate's)
-#   Tools/test.sh quick                tier 4 except the dyld-cache memory and
-#                                      selected Go tests. For iteration only.
+#   Tools/test.sh quick                tier 4 except the dyld-cache memory
+#                                      test. For iteration only.
+#   Tools/test.sh go                   the Go tests, which no other tier runs
+#                                      (SWIFTDC_GO_TESTS=1; the longest takes
+#                                      28 minutes alone). Go is not a target.
+#   Tools/test.sh ghidra               the Ghidra bridge's tests, in its own
+#                                      package (Tools/GhidraBridge), which no
+#                                      other tier or the gate builds. Needs a
+#                                      JDK (JAVA_HOME, default openjdk@25) and
+#                                      Ghidra (GHIDRA_INSTALL_DIR, default
+#                                      Homebrew's); without Ghidra they pass
+#                                      without running.
 #
 # Subsystems: arm64 abi tracer cflow meta render audit. Every tier builds
 # tests first and requires fixtures. Before a push, run Tools/test.sh full.
@@ -48,10 +58,22 @@ if [ $# -eq 0 ] || [[ $1 == --help || $1 == -h ]]; then
   if [ $# -gt 0 ]; then exit 0; fi
   exit 2
 fi
+if [ "$1" = ghidra ]; then
+  if [ -z "${JAVA_HOME-}" ]; then
+    JAVA_HOME=$(brew --prefix openjdk@25)/libexec/openjdk.jdk/Contents/Home
+    export JAVA_HOME
+  fi
+  echo "test.sh: the Ghidra bridge's tests, JAVA_HOME=$JAVA_HOME" >&2
+  exec swift test --package-path Tools/GhidraBridge
+fi
 args=()
 case $1 in
   full) args=() ;;
-  quick) args=(--skip 'streamingWholeImageMemoryStaysLow|GoFunctionTableTests|goStackGrowth') ;;
+  quick) args=(--skip 'streamingWholeImageMemoryStaysLow') ;;
+  # The tests marked .goTier (GoTestTier.swift) report as skipped without
+  # the variable, in every other tier and in the gate.
+  go) export SWIFTDC_GO_TESTS=1
+      args=(--filter 'GoFunctionTableTests\.swift|goX8|goStackGrowth') ;;
   file)
     shift; [ $# -ge 1 ] || { echo "test.sh file <NameTests>..." >&2; exit 2; }
     re=$(printf '%s\\.swift|' "$@"); args=(--filter "${re%|}") ;;
@@ -103,7 +125,7 @@ case ${args[0]-} in
   --filter)
     printf 'test.sh: selecting test names and files matching %s; other tests are omitted\n' "${args[1]}" >&2 ;;
   --skip)
-    echo "test.sh: skipping the dyld-cache memory test and selected Go tests for iteration" >&2
+    echo "test.sh: skipping the dyld-cache memory test for iteration" >&2
     printf 'test.sh: exclusion regex %s\n' "${args[1]}" >&2 ;;
   *)
     echo "test.sh: running the full enforcing suite" >&2 ;;

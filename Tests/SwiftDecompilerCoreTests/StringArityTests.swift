@@ -75,10 +75,12 @@ private let fixture = "Fixtures/Sample/libStringArity.dylib"
     #expect(slots("M.f(Swift.String, Swift.String, Swift.String, Swift.String, Swift.Int) -> ()") == nil)
     // A typed throw may add an error pointer parameter.
     #expect(slots("M.f(Swift.String) throws(M.E) -> ()") == nil)
-    // Still declined: a closure, an existential, and an instance
-    // method of a type not known to be a class. (`Int?` is laid out in
+    // A function value is its function and its context, two registers
+    // (`ThickFunctionArgumentTests`).
+    #expect(slots("M.f(() -> Swift.Int, Swift.Int) -> Swift.Int") == [2, 1])
+    // Still declined: an existential, and an instance method of a type
+    // not known to be a class. (`Int?` is laid out in
     // `OptionalScalarTests`.)
-    #expect(slots("M.f(() -> Swift.Int, Swift.Int) -> Swift.Int") == nil)
     #expect(slots("M.f(Swift.CustomStringConvertible, Swift.Int) -> Swift.Int") == nil)
     // A generic value is its address; the metadata after the formals is
     // not laid out.
@@ -127,13 +129,15 @@ private let fixture = "Fixtures/Sample/libStringArity.dylib"
 /// A String result's second word copied into x20 before a call is no
 /// receiver: `string_high_receiver.s` keeps makeString's x1 in x22 and
 /// moves it to x20 before `String.hasPrefix`, whose self travels in x2 and
-/// x3, and the call read `hasPrefix(self: ?, "-", …)`.
+/// x3, and the call read `hasPrefix(self: ?, "-", …)`. The receiver is the
+/// whole String makeString returned.
 @Test func aStringResultsSecondWordInX20IsNoReceiverIfPresent() async throws {
     let path = "Fixtures/Sample/libStringHighReceiver.dylib"
     guard FileManager.default.fileExists(atPath: path) else { return }
     let functions = try await withStableDependencies { try await Disassembler().disassemble(path: path) }
     let text = try #require(functions.first { $0.displayName.hasPrefix("High.keptValue()") }).renderPseudo()
-    #expect(text.contains("Swift.String.hasPrefix(\"-\", High.makeString(3))") && !text.contains("self: ?"),
+    #expect(text.contains("let r0 = High.makeString(3)") && text.contains("Swift.String.hasPrefix(self: r0, \"-\")")
+            && !text.contains("self: ?"),
             Comment(rawValue: text))
 }
 

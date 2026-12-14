@@ -597,6 +597,10 @@ public struct ObjCMetadataIndex: Sendable {
     /// that is one of these addresses is the class itself: `adrp x8, …; add
     /// x0, x8, #0x180` before `objc_alloc` is `[SDFactory alloc]`.
     private(set) var classObjectNames: [UInt64: String] = [:]
+    /// Each class of this image by name, with the superclass its metadata
+    /// names. The superclass may be one of another image, which has no
+    /// entry of its own here.
+    var superclasses: [String: String] = [:]
     /// Every binding of each selector, in implementation-address order. A send
     /// asks for its selector's implementations; scanning every method of the
     /// image per send was 2,521 of 8,875 analysis samples on Fiery Feeds
@@ -611,6 +615,80 @@ public struct ObjCMetadataIndex: Sendable {
     /// out once. `-owner` implemented by 1,600 classes and sent from 3,200
     /// methods parsed 1,600 type encodings per send: 3,066 of 4,244 samples.
     private let sendFacts = SelectorSendFacts()
+    /// The addresses some instruction of the image branches straight to,
+    /// scanned on first use. Nil for an index built without its image.
+    private(set) var directBranches: DirectBranchTargets? = nil
+
+    /// Whether a `bl` or `b` in the image's code targets `address`. A
+    /// direct method is called by its symbol, so somewhere one does. An
+    /// implementation that is only installed at runtime is reached through
+    /// its address as data, and nothing branches to it.
+    func isBranchedToDirectly(_ address: UInt64) -> Bool {
+        directBranches?.contains(address) ?? false
+    }
+
+    /// Every target of a direct `b` or `bl` in the image's executable
+    /// sections, read as words: no decode, no function boundaries, so the
+    /// answer is the same on every entry path, filtered or not.
+    final class DirectBranchTargets: @unchecked Sendable {
+        private let lock = NSLock()
+        private var targets: Set<UInt64>?
+        private let machO: MachOFile
+
+        init(_ machO: MachOFile) { self.machO = machO }
+
+        func contains(_ address: UInt64) -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            if targets == nil { targets = Self.scan(machO) }
+            return targets?.contains(address) ?? false
+        }
+
+        /// `b` is `000101 imm26` and `bl` is `100101 imm26`: bits 30…26 are
+        /// `00101` for both, and the target is the word's address plus the
+        /// sign-extended offset times four.
+        static func targets(inWords words: [UInt32], at base: UInt64) -> Set<UInt64> {
+            var result = Set<UInt64>()
+            for (index, word) in words.enumerated() where word & 0x7C00_0000 == 0x1400_0000 {
+                let offset = Int64(Int32(bitPattern: word << 6) >> 6) * 4
+                let (site, carry) = base.addingReportingOverflow(UInt64(index) * 4)
+                guard !carry else { continue }
+                result.insert(UInt64(bitPattern: Int64(bitPattern: site) &+ offset))
+            }
+            return result
+        }
+
+        private static func scan(_ machO: MachOFile) -> Set<UInt64> {
+            var result = Set<UInt64>()
+            for section in machO.sections where section.segmentName == "__TEXT" && section.size >= 4 {
+                let attributes = section.flags.attributes
+                guard section.sectionName == "__text" || attributes.contains(.pure_instructions)
+                        || attributes.contains(.some_instructions) else { continue }
+                let base = UInt64(section.address)
+                guard let words = words(at: base, count: section.size / 4, in: machO) else { continue }
+                result.formUnion(targets(inWords: words, at: base))
+            }
+            return result
+        }
+
+        private static func words(at address: UInt64, count: Int, in machO: MachOFile) -> [UInt32]? {
+            if machO.isLoadedFromDyldCache, let full = machO.fullCache,
+               let fullOffset = full.fileOffset(of: address),
+               let subcache = full.cache(forFileOffset: fullOffset),
+               let url = full.url(forFileOffset: fullOffset),
+               let localOffset = subcache.fileOffset(of: address),
+               let handle = try? FileHandle(forReadingFrom: url) {
+                defer { try? handle.close() }
+                guard (try? handle.seek(toOffset: localOffset)) != nil,
+                      let data = try? handle.readDrained(upToCount: count * 4), data.count == count * 4
+                else { return nil }
+                return data.withUnsafeBytes { raw in
+                    (0..<count).map { raw.loadUnaligned(fromByteOffset: $0 * 4, as: UInt32.self) }
+                }
+            }
+            return try? machO.readElements(offset: machO.resolveOffset(at: address), numberOfElements: count)
+        }
+    }
 
     /// The facts of one selector's instance or class methods.
     private struct SendFacts {
@@ -621,6 +699,10 @@ public struct ObjCMetadataIndex: Sendable {
         let agreedTypes: [String]?
         let classesReturningVoid: Set<String>
         let allReturnVoid: Bool
+        let classesReturningTwoWords: Set<String>
+        let allReturnTwoWords: Bool
+        let classesReturningTwoDoubles: Set<String>
+        let allReturnTwoDoubles: Bool
     }
 
     private final class SelectorSendFacts: @unchecked Sendable {
@@ -653,11 +735,21 @@ public struct ObjCMetadataIndex: Sendable {
             let types = matching.map {
                 ObjCArgumentABI.parameterTypes(encoding: $0.typeEncoding, argumentCount: $0.argumentCount)
             }
+            let twoWords = matching.filter {
+                ObjCArgumentABI.returnType(encoding: $0.typeEncoding).map(ObjCArgumentABI.isTwoIntegerWords) == true
+            }
+            let twoDoubles = matching.filter {
+                ObjCArgumentABI.returnType(encoding: $0.typeEncoding).map(ObjCArgumentABI.isTwoDoubles) == true
+            }
             return SendFacts(
                 firstByClass: Dictionary(matching.map { ($0.className, $0) }, uniquingKeysWith: { first, _ in first }),
                 agreedTypes: types.first.flatMap { first in types.allSatisfy { $0 == first } ? first : nil },
                 classesReturningVoid: Set(matching.filter(\.returnsVoid).map(\.className)),
-                allReturnVoid: matching.allSatisfy(\.returnsVoid))
+                allReturnVoid: matching.allSatisfy(\.returnsVoid),
+                classesReturningTwoWords: Set(twoWords.map(\.className)),
+                allReturnTwoWords: twoWords.count == matching.count,
+                classesReturningTwoDoubles: Set(twoDoubles.map(\.className)),
+                allReturnTwoDoubles: twoDoubles.count == matching.count)
         }
     }
 
@@ -708,14 +800,27 @@ public struct ObjCMetadataIndex: Sendable {
     }
 
     /// The argument types a send of `selector` to an instance (or the class)
-    /// of `className` passes: that class's own declaration, provided every
+    /// of `className` passes: that class's own declaration, or the nearest
+    /// one it inherits through superclasses of this image, provided every
     /// indexed implementation of the selector agrees on the argument ABI
     /// (category aliases and subclass overrides included). An absent
     /// declaration is not an all-integer signature, and a disagreement
     /// declines. Recovered from the pre-merge stash (983aa25).
+    ///
+    /// The ancestry is the receiver's own: `Sub : Base` sends what `Base`
+    /// declares. A class that does not descend from a declaring one gets
+    /// nothing from the selector being declared somewhere, and a
+    /// superclass in another image ends the walk, since its declarations
+    /// are not indexed.
     func outgoingSignature(selector: String, className: String, isClassMethod: Bool) -> OutgoingSignature {
         let facts = sendFacts(selector, isClassMethod: isClassMethod)
-        guard let declared = facts.firstByClass[className] else { return .unavailable }
+        var declaring = className
+        var visited: Set<String> = [className]
+        while facts.firstByClass[declaring] == nil {
+            guard let parent = superclasses[declaring], visited.insert(parent).inserted else { return .unavailable }
+            declaring = parent
+        }
+        guard let declared = facts.firstByClass[declaring] else { return .unavailable }
         guard let types = facts.agreedTypes else { return .declined }
         return .known(encoding: declared.typeEncoding, types: types)
     }
@@ -764,6 +869,21 @@ public struct ObjCMetadataIndex: Sendable {
     func outgoingReturnsVoid(selector: String, className: String, isClassMethod: Bool) -> Bool {
         let facts = sendFacts(selector, isClassMethod: isClassMethod)
         return facts.classesReturningVoid.contains(className) && facts.allReturnVoid
+    }
+
+    /// Whether a send to a receiver of `className` returns a struct of two
+    /// 64-bit integers, one in x0 and one in x1: that class implements the
+    /// selector so, and no implementation in the image returns anything
+    /// else. Two implementations that disagree prove neither.
+    func outgoingReturnsTwoIntegerWords(selector: String, className: String, isClassMethod: Bool) -> Bool {
+        let facts = sendFacts(selector, isClassMethod: isClassMethod)
+        return facts.classesReturningTwoWords.contains(className) && facts.allReturnTwoWords
+    }
+
+    /// The same for a struct of two doubles, one in d0 and one in d1.
+    func outgoingReturnsTwoDoubles(selector: String, className: String, isClassMethod: Bool) -> Bool {
+        let facts = sendFacts(selector, isClassMethod: isClassMethod)
+        return facts.classesReturningTwoDoubles.contains(className) && facts.allReturnTwoDoubles
     }
 
     /// With no receiver identity, the explicit arguments are read one x
@@ -878,6 +998,11 @@ public struct ObjCMetadataIndex: Sendable {
             fieldMaps: buildFieldMaps(classes: snapshot.classes)
         )
         index.classObjectNames = snapshot.classObjects
+        // One record per class: the linker refuses two classes of a name.
+        index.superclasses = Dictionary(
+            snapshot.classes.compactMap { cls in cls.superClassName.map { (cls.name, $0) } },
+            uniquingKeysWith: { first, _ in first })
+        index.directBranches = DirectBranchTargets(machO)
         return index
     }
 

@@ -22,7 +22,7 @@ func genericClassPackWordsAreNotIndexedAsScalarMetadataIfPresent(path: String) t
     var checked: Set<String> = []
     for type in classes {
         guard case .class(let model) = type,
-              let name = try? model.descriptor.name(in: machO),
+              let name = try? model.descriptor.name(in: machO.context),
               name == "PackBox" || name == "PlainBox"
         else { continue }
 
