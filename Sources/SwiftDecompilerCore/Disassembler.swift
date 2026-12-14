@@ -9088,6 +9088,7 @@ public struct Disassembler: Sendable {
                 && [8, 16, 32].contains(destination.width ?? 0)
                 && source.width == destination.width
         }
+        let callerType = TypeInference.classify(caller.result, classTypeIndex: classTypeIndex)
         return Set(function.instructions.compactMap { insn in
             guard insn.controlFlow == .branch,
                   insn.branchTarget.map({ $0 < first.address || $0 > last.address }) ?? true,
@@ -9108,14 +9109,28 @@ public struct Disassembler: Sendable {
             // function: a subscript getter, an operator, an extension
             // member, a specialization that keeps its result. Their printed
             // heads failed the identifier test below.
-            if let callee = tailForwardingSignature(name), let result = callee.result {
-                return forwardsResult(result) ? insn.address : nil
+            if let callee = tailForwardingSignature(name), let result = callee.result, forwardsResult(result) {
+                return insn.address
             }
             if let callee = DisassembledFunction.splitSignature(name) {
-                guard !callee.isAsync, !callee.isThrowing, forwardsResult(callee.result),
-                      ordinaryHead(callee.head) || signatureSpecializationKeepsResult(callee.head) && ordinaryHead(withoutSpecializationClauses(callee.head))
-                else { return nil }
-                return insn.address
+                // An async or throwing callee does not return to this
+                // function's caller the way the branch suggests.
+                guard !callee.isAsync, !callee.isThrowing else { return nil }
+                // The same type, or, where this function's result is one
+                // proven register, another name for the same kind of
+                // value: `widen(Int) -> Int64` ending in `b scale`, an
+                // Int, and `Base.init() -> Base` ending in `b Sub.init`.
+                // x0 at this function's return is what the callee left.
+                // Not a result of another kind (`asUnsigned(Int) -> UInt`
+                // from that Int): the bits are the callee's and the value
+                // is not, and saying so needs the reinterpretation named.
+                // `()` and `Never` are no kind of value at all.
+                let sameKind = callerRegister != nil && !["()", "Swift.Never", "Never"].contains(callee.result)
+                    && TypeInference.classify(callee.result, classTypeIndex: classTypeIndex) == callerType
+                if forwardsResult(callee.result) || sameKind,
+                   ordinaryHead(callee.head) || signatureSpecializationKeepsResult(callee.head) && ordinaryHead(withoutSpecializationClauses(callee.head)) {
+                    return insn.address
+                }
             }
             // A property getter has no argument list: `String.count.getter :
             // Swift.Int`. Its type is its result.

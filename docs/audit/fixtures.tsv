@@ -1117,6 +1117,7 @@ libTailResult.dylib	-	0
 libTailResultSwift.O.dylib	-	0
 libTailRetain.dylib	-	0
 libTailValue.O.dylib	-	0
+libTailWhole.dylib	-	0
 libTerminalCall.dylib	-	0
 libTerminalCallKit.dylib	-	0
 libTerminalCallShadow.dylib	-	0

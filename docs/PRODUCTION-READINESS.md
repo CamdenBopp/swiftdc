@@ -1748,6 +1748,47 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-14: a tail call returns through a callee of the same kind of value
+
+FIXED (completeness; this commit). Measured at f0bfbf8a over every
+fifth fixture dylib: 125 one-statement functions declare a result and
+render a bare tail call. `scalarTailReturnSites` returned through a
+Swift callee only when its printed result type equals the caller's.
+`oracleDifference(Int64, Int64) -> Int64` ending in `b
+SnapshotLedger.difference() -> Int`, and `Base.init(Int) -> Base`
+ending in a branch to the identical `Sub.init`, read as calls whose
+result was dropped.
+
+A caller with one proven result register now also returns through a
+Swift callee that declares the same kind of value
+(`TypeInference.classify` equal), `()` and `Never` excepted. x0 at the
+caller's return is what the callee left. Still declined: a value of
+another kind (`asUnsigned(Int) -> UInt` from an Int), an async or
+throwing callee, a callee head that is no plain name, and any callee
+that declares nothing.
+
+Tried first and dropped: any named callee. A C symbol with no declared
+type may never return, and existing NamedABIContractTests failed on it;
+an outlined fragment may end the function with x0 as it was.
+
+Blast radius, 5,684 renders: 101 branches in 53 files gain `return` in
+the pseudo, structured and listing views, and nothing else changes. 88
+are a class's initializer that is a branch to another class's
+identical one. Cost -0.03% instructions, -0.03% footprint. Audit
+baseline unchanged at 5,956 but for the new image.
+
+Not covered: `Store.init() -> Store` of the packs corpus (a struct
+whose result register is not proven here), and callees with no
+declared type (issues.md, leftover-call-result-at-return).
+
+Verified: `aResultReturnsThroughACalleeOfTheSameKindIfPresent`
+(tailwhole.swift, -O), `aClassResultReturnsThroughAnotherClasssInitializerIfPresent`,
+`aTailOfAnotherTypeNeedsACalleeOfTheSameKind`. Mutations killed by
+Tools/mutate.py: same kind off, any caller, any kind, `()`, both
+spellings of Never, async and throwing callees. Three on a
+whole-register restriction survived, and it was removed as redundant
+with the kind test. Suite 3,195 passed (SWIFTDC_REQUIRE_FIXTURES=1).
+
 ## 2026-12-14: the property setter helper assigns an ivar only on self
 
 FIXED (soundness; 2711ebbe). Found while reading the `-[Kid

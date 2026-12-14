@@ -2594,6 +2594,9 @@ xcrun clang -arch arm64 -O2 -fno-stack-protector -dynamiclib -Wl,-undefined,dyna
 echo "==> a stored floating-point register, as it arrived and after it was written (fpstore.c, -O2)"
 xcrun clang -arch arm64 -O2 -dynamiclib -Wl,-undefined,dynamic_lookup fpstore.c -o libFPStore.dylib
 
+echo "==> a tail call from a function that returns one whole register, to callees of other and no declared types (tailwhole.swift, -O)"
+xcrun swiftc -O -parse-as-library -emit-library -module-name TailWhole tailwhole.swift -Xlinker -undefined -Xlinker dynamic_lookup -o libTailWhole.dylib
+
 echo "==> the runtime property setter as a tail call, on self and on another object (objcsetproperty.m, -O2)"
 $CLANG -arch arm64 -O2 -fobjc-arc -dynamiclib -framework Foundation objcsetproperty.m -o libObjCSetProperty.dylib
 
