@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-14: a written floating-point register is no longer the stored value's name
 
-FIXED (soundness; this commit). From the wrong-scored rows of
+FIXED (soundness; 33055ee5). From the wrong-scored rows of
 scores/2026-12-13: `fuse` in eleven builds of the frames corpus
 (`g_sink = (long)x`). The compiler converts in the vector register,
 `fcvtzs d0, d0; str d0, [x8]`, and the store printed
