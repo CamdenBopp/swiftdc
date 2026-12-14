@@ -9096,6 +9096,14 @@ public struct Disassembler: Sendable {
                   // prints `-> A`, and a tail call to it returns a Double.
                   case let name = insn.branchTarget.flatMap({ provenSignature($0, printed) }) ?? printed
             else { return nil }
+            // A merged body, reached by the branch that ends one of its
+            // originals: `bumpCount() -> Int` is `adrp/add x0, &gCount; b
+            // merged bumpCount()`. Whatever the body leaves in the result
+            // registers is this function's result, in this function's
+            // type, so the merged name's own type is not consulted: it is
+            // one original's, and the caller may be another. Read without
+            // this as a call whose result was dropped.
+            if isMergedBody(name) { return insn.address }
             // A callee the mangled name declares an ordinary synchronous
             // function: a subscript getter, an operator, an extension
             // member, a specialization that keeps its result. Their printed
@@ -9151,6 +9159,12 @@ public struct Disassembler: Sendable {
         else { return nil }
         return signature
     }
+
+    /// Whether a callee's printed name is a merged body's: `merged
+    /// MergedTail.countA() -> Swift.Int`, the one body the compiler kept
+    /// for functions that differ in a constant. It is a local symbol, so
+    /// a branch to it stays in the image.
+    static func isMergedBody(_ name: String) -> Bool { name.hasPrefix("merged ") }
 
     /// A protocol witness's requirement, `P4.P.f() -> Swift.Int` of
     /// `protocol witness for P4.P.f() -> Swift.Int in conformance P4.V :

@@ -1748,6 +1748,39 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-14: a function that ends in a branch to its merged body returns through it
+
+FIXED (completeness; this commit). From the wrong-scored rows of
+scores/2026-12-13: `bumpCount()` and `bumpMain()` of the globals corpus
+at -O and -Osize. Two functions that differ in one constant share a
+body, and each original is `adrp/add x0, &global; b merged …`. The
+structured view printed `merged ….bumpCount(&SG.gCount)` and stopped:
+a call whose result was dropped, in a function declared `-> Swift.Int`.
+
+`scalarTailReturnSites` accepted a tail branch only to a callee whose
+printed signature declares the caller's result type, and a merged name
+was excluded because it is one original's name. That exclusion was the
+wrong way round. The body's result registers are the caller's whatever
+the name says, so a branch to a merged body (`isMergedBody`) from a
+caller that returns one register, or one direct value, is its return.
+
+Before: `merged ….bumpCount(&SG.gCount)`. After: `return merged
+….bumpCount(&SG.gCount)`. A caller that returns nothing keeps the bare
+call. A tuple result still prints the bare call (its two registers are
+not modelled).
+
+Blast radius, 5,676 renders: 91 branches in 32 files gain `return` in
+the pseudo, structured and listing views, and nothing else changes
+but two `return ?` lines that followed such a call in
+libCallerFrameAlias.size and are now the same return. Largest:
+libStructFamily.Osize 14 sites. Cost -0.01% instructions, +0.33%
+footprint. Audit baseline unchanged at 5,956 but for the new image.
+
+Verified: `aBranchToAMergedBodyReturnsItsResultIfPresent`
+(mergedtail.swift, -O: Int pair, void pair, tuple pair),
+`onlyAMergedBodysNameIsOne`. 4 mutations killed by Tools/mutate.py.
+Suite 3,191 passed (SWIFTDC_REQUIRE_FIXTURES=1).
+
 ## 2026-12-14: a written floating-point register is no longer the stored value's name
 
 FIXED (soundness; 33055ee5). From the wrong-scored rows of

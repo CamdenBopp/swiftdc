@@ -616,6 +616,7 @@ libMergedClosure.size.dylib	-	0
 libMergedFloatConst.opt.dylib	-	0
 libMergedSpec.opt.dylib	-	0
 libMergedSpec.size.dylib	-	0
+libMergedTail.dylib	-	0
 libMergedThrow.opt.dylib	-	0
 libMergedWitness.dylib	-	0
 libMetaAccessorClient.dylib	-	0

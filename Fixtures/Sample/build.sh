@@ -2594,5 +2594,8 @@ xcrun clang -arch arm64 -O2 -fno-stack-protector -dynamiclib -Wl,-undefined,dyna
 echo "==> a stored floating-point register, as it arrived and after it was written (fpstore.c, -O2)"
 xcrun clang -arch arm64 -O2 -dynamiclib -Wl,-undefined,dynamic_lookup fpstore.c -o libFPStore.dylib
 
+echo "==> a function that ends in a branch to its merged body returns through it (mergedtail.swift, -O)"
+xcrun swiftc -O -parse-as-library -emit-library -module-name MergedTail mergedtail.swift -o libMergedTail.dylib
+
 echo "==> an imported symbol's address returned, stored and passed, beside its value (boundaddress.c, -O2)"
 xcrun clang -arch arm64 -O2 -dynamiclib -Wl,-undefined,dynamic_lookup boundaddress.c -o libBoundAddress.dylib
