@@ -18094,7 +18094,11 @@ public struct Disassembler: Sendable {
         /// operations more accurately than their low-level ABI argument list.
         func objcHelperStatement(callee: String, site: CallSite) -> String? {
             let args = site.arguments
-            if callee.hasPrefix("objc_setProperty"), args.count >= 4,
+            // The helper stores in the object it is given, and the offset
+            // names an ivar of this class only when that object is self:
+            // `objc_setProperty_atomic(other, _cmd, name, 8)` read
+            // `self->_aname = arg1`.
+            if callee.hasPrefix("objc_setProperty"), args.count >= 4, args[0] == .selfPointer,
                case .immediate(let rawOffset) = args[3],
                let offset = Int(exactly: rawOffset),
                let name = fieldName(at: offset, bytes: 1) {

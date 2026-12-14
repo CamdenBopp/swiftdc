@@ -1748,6 +1748,34 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-14: the property setter helper assigns an ivar only on self
+
+FIXED (soundness; this commit). Found while reading the `-[Kid
+setAname:]` rows of scores/2026-12-13. A tail call to
+`objc_setProperty…(object, _cmd, value, offset)` rendered `self->_ivar
+= value`, naming the ivar from the offset alone
+(`objcHelperStatement`). The object was never compared with self.
+
+Reduction (objcsetproperty.m, -O2): `- (void)setOn:(SPKid *)other
+name:(NSString *)name { objc_setProperty_atomic(other, _cmd, name, 8);
+}` is `mov x0, x2; mov x2, x3; mov w3, #8; b objc_setProperty_atomic`.
+
+Before: `self->_aname = arg1`, a write self never gets.
+After: `objc_setProperty_atomic(arg0, ?, arg1, 8)`.
+
+The idiom now requires the call's x0 to be self. The synthesized
+setters and a hand-written one on self keep `self->_aname = arg0` and
+`self->_cname = [arg0 copy]`.
+
+Blast radius, 5,680 renders: the new fixture's one statement, in each
+view; no other fixture and neither swift-syntax dylib changes. Cost
++0.06% instructions, -0.46% footprint. Audit baseline unchanged at
+5,956 but for the new image.
+
+Verified: `thePropertySetterHelperAssignsOnlySelfsIvarIfPresent`. 2
+mutations killed by Tools/mutate.py (any object accepted; no object
+accepted). Suite 3,192 passed (SWIFTDC_REQUIRE_FIXTURES=1).
+
 ## 2026-12-14: a function that ends in a branch to its merged body returns through it
 
 FIXED (completeness; 6ee3691f). From the wrong-scored rows of

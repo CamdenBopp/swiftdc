@@ -786,6 +786,7 @@ libObjCReturns.dylib	-	0
 libObjCSDKSelectors.dylib	store frame above-passed-address	10
 libObjCSDKSelectors.opt.dylib	-	0
 libObjCSendResults.dylib	-	0
+libObjCSetProperty.dylib	-	0
 libObjCStackBlocks.O0.dylib	store frame above-passed-address	84
 libObjCStackBlocks.O1.dylib	store frame above-passed-address	41
 libObjCStackBlocks.Os.dylib	store frame above-passed-address	55
