@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-14: a store at a stack address a call is given is shown
 
-FIXED (completeness; this commit). ARCHITECTURE-PLAN.md phase 4 step 2,
+FIXED (completeness; 3aa27a7b). ARCHITECTURE-PLAN.md phase 4 step 2,
 first slice. libEscapedStore `_build` (`struct Pair pair = { x, 7 };
 return consume(&pair)`) rendered `consume(…)` alone: the two words the
 callee reads were hidden as spills. A frame store the function never
