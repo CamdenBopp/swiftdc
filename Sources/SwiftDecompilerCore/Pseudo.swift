@@ -31,6 +31,15 @@ public extension DisassembledFunction {
         for (index, insn) in instructions.enumerated() {
             let recovered = Self.pseudoStatement(of: insn, hideRuntime: hideRuntime)
             if hideRuntime, recovered == nil, Self.isHiddenCall(insn) { hiddenCalls += 1 }
+            // For the audit only: nothing below reads it.
+            if Probe.isActive, let disposition = Self.callDisposition(of: insn, hideRuntime: hideRuntime) {
+                if let rule = disposition.rule {
+                    Probe.record(.renderedCall, at: insn.address,
+                                 ["disposition": .label(disposition.label), "rule": .label(rule)])
+                } else {
+                    Probe.record(.renderedCall, at: insn.address, ["disposition": .label(disposition.label)])
+                }
+            }
             let fallback: String? = if insn.controlFlow != .return { nil }
                 else if signatureThrows { Self.unresolvedSwiftExitStatement }
                 else if hasProvenMachineValueReturn { "return ?" }
@@ -85,6 +94,98 @@ public extension DisassembledFunction {
         if let fallThroughNote { lines.append("    \(fallThroughNote)") }
         lines.append("}")
         return lines.joined(separator: "\n")
+    }
+
+    /// What the views do with a call or a jump out of the function.
+    enum CallDisposition: Equatable, Sendable {
+        /// It has a statement of its own.
+        case rendered
+        /// It has a statement that says its target is not known.
+        case unresolved
+        /// Another statement stands for it, by the named rule.
+        case folded(CallFold)
+        /// No statement, by the named rule.
+        case hidden(CallHidingRule)
+
+        var label: String {
+            switch self {
+            case .rendered: "rendered"
+            case .unresolved: "unresolved"
+            case .folded: "folded"
+            case .hidden: "hidden"
+            }
+        }
+
+        var rule: String? {
+            switch self {
+            case .rendered, .unresolved: nil
+            case .folded(let fold): fold.rawValue
+            case .hidden(let rule): rule.rawValue
+            }
+        }
+    }
+
+    enum CallFold: String, Sendable {
+        /// The exit statement is the tail call: `return f(x)`.
+        case exit
+        /// A statement noted at the call describes it (a field write, a
+        /// yield, an executor hop).
+        case statement
+        /// The result is printed where it is used.
+        case resultConsumed = "result-consumed"
+    }
+
+    /// Why a named call has no statement. The reference-counting rules
+    /// are told apart because hiding each rests on a different claim.
+    enum CallHidingRule: String, Sendable {
+        case referenceCount = "reference-count"
+        case autorelease
+        case exclusivity
+        case uniquenessCheck = "uniqueness-check"
+        case taskAllocation = "task-allocation"
+        case stackProbe = "stack-probe"
+        case genericPlumbing = "generic-plumbing"
+    }
+
+    /// The disposition of a call boundary, or nil where `insn` is none: a
+    /// branch inside the function, or anything that is no transfer.
+    /// It mirrors `pseudoStatement`, and a test holds the two together on
+    /// every fixture.
+    static func callDisposition(of insn: Instruction, hideRuntime: Bool = true) -> CallDisposition? {
+        guard insn.controlFlow == .call || insn.controlFlow == .branch, !insn.isTrap else { return nil }
+        let callee = calleeName(of: insn)
+        // A branch with no callee and no register target stays inside the
+        // function.
+        if callee == nil, insn.controlFlow == .branch, insn.indirectJumpTarget == nil { return nil }
+        if insn.exit != nil { return insn.callBeforeReturn != nil ? .rendered : .folded(.exit) }
+        if insn.statement != nil { return .folded(.statement) }
+        if insn.binding != nil { return .rendered }
+        guard let callee else {
+            if insn.controlFlow == .branch {
+                return insn.awaitBinding == nil && insn.indirectJumpTarget == "?" ? .unresolved : .rendered
+            }
+            let known = insn.branchTarget != nil || insn.functionValueTarget != nil || insn.virtualCallTarget != nil
+                || insn.blockInvokeTarget != nil || insn.coroutineCompletion != nil || insn.coroutineResume != nil
+            return known ? .rendered : .unresolved
+        }
+        if insn.resultConsumed { return .folded(.resultConsumed) }
+        guard hideRuntime else { return .rendered }
+        // A cast's callee is in neither hidden list, so it needs no case of
+        // its own. A literal's can be an outlined copy, which is.
+        if arrayLiteralPlaceholder(callee: callee) != nil { return .rendered }
+        if isRuntimeNoise(insn) { return .hidden(runtimeNoiseRule(callee)) }
+        if isGenericPlumbingCallee(insn) { return .hidden(.genericPlumbing) }
+        return .rendered
+    }
+
+    /// Which kind of runtime bookkeeping a hidden callee is.
+    static func runtimeNoiseRule(_ callee: String) -> CallHidingRule {
+        if callee.hasPrefix("__chkstk") { return .stackProbe }
+        if callee.hasPrefix("swift_task_alloc") || callee.hasPrefix("swift_task_dealloc") { return .taskAllocation }
+        if callee.hasPrefix("swift_beginAccess") || callee.hasPrefix("swift_endAccess") { return .exclusivity }
+        if callee.hasPrefix("swift_isUniquelyReferenced") { return .uniquenessCheck }
+        if callee.lowercased().contains("autorelease") { return .autorelease }
+        return .referenceCount
     }
 
     /// A named call this view shows no statement for: runtime bookkeeping or

@@ -1748,6 +1748,48 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-14: every call says what the flat view did with it
+
+FIXED (diagnostics; this commit). ARCHITECTURE-PLAN.md phase 1, step
+1.1, for calls, and ARC-PLAN.md's split of the hidden reference-count
+calls. A hidden call was only counted per function, in the "no
+statement recovered" note. `DisassembledFunction.callDisposition`
+classifies each call or jump out of the function: rendered, unresolved,
+folded (`exit`, `statement`, `result-consumed`) or hidden
+(`reference-count`, `autorelease`, `exclusivity`, `uniqueness-check`,
+`task-allocation`, `stack-probe`, `generic-plumbing`). The flat view
+records it as `render.call` while a probe listens. No render changes.
+
+Measured over the 1,266 fixture dylibs (`--pseudo --probe <out>
+--probe-filter event=render.call`), 68,836 calls: 33,781 rendered,
+3,110 unresolved, 7,760 folded result-consumed, 2,932 folded exit,
+2,198 folded statement; hidden 5,937 reference-count, 5,307
+exclusivity, 3,709 autorelease, 2,945 generic-plumbing, 866
+task-allocation, 268 stack-probe, 23 uniqueness-check. 19,055 calls
+(28%) have no statement of their own that names them, and 9,669 of
+those are hidden by the callee's name alone, which ARC-PLAN.md phase
+A2 is to replace with pairing.
+
+Not covered yet: the structured view's own drops (a block it never
+emits) and the idiom fold over the flat statements. Whether a
+`result-consumed` call's consumer is itself rendered is not checked.
+
+Blast radius: 0 lines in the four views. Cost -0.05% instructions,
++0.05% footprint in total.
+
+Verified: `aCallHasOneDisposition`,
+`anUnnamedCallIsRenderedOnlyWithAKnownTarget`,
+`aHiddenCallNamesItsRule`,
+`dispositionsAgreeWithTheStatementsOnTheFixturesIfPresent` (every sixth
+fixture dylib, each instruction, both runtime settings: a call has a
+statement exactly when its disposition says so, and the sample holds
+all twelve dispositions), `theFlatViewRecordsEachCallsDispositionIfPresent`.
+33 mutations killed by Tools/mutate.py, one per branch of the
+classification and of the rule naming, and both halves of the event.
+Three survived a first run: two got tests, and the third was a case
+for casts that no input could reach, removed. Suite 3,176 passed
+(SWIFTDC_REQUIRE_FIXTURES=1).
+
 ## 2026-12-13: every hidden frame store says why it is hidden
 
 FIXED (diagnostics; 2b3bb63a). ARCHITECTURE-PLAN.md phase 1, step
