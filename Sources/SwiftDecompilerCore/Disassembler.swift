@@ -12209,6 +12209,98 @@ public struct Disassembler: Sendable {
         return x1
     }
 
+    /// Why a store to the function's own frame has no statement.
+    enum HiddenFrameStoreRule: String, Sendable {
+        /// The prologue saving a register the caller owns.
+        case entrySave = "entry-save"
+        /// The function loads the bytes back itself: a local or a spill.
+        case reloaded
+        /// Never loaded here, at or above a frame address a call was
+        /// given: memory a callee may read. Unexplained, so a finding.
+        case abovePassedAddress = "above-passed-address"
+        /// Never loaded here and below every address passed to a call:
+        /// a dead store or an outgoing stack argument.
+        case unread
+        /// The slot is not a constant frame offset.
+        case unclassified
+    }
+
+    /// The rule that explains each frame store, by its address. `passed`
+    /// holds the frame addresses calls were given in argument registers.
+    static func hiddenFrameStoreRules(
+        stores: [(address: UInt64, slot: Int64, bytes: Int, savesEntryRegister: Bool)],
+        passed: Set<Int64>, loads: [(slot: Int64, bytes: Int)]
+    ) -> [UInt64: HiddenFrameStoreRule] {
+        var result: [UInt64: HiddenFrameStoreRule] = [:]
+        for store in stores {
+            let end = store.slot + Int64(store.bytes)
+            if store.savesEntryRegister {
+                result[store.address] = .entrySave
+            } else if loads.contains(where: { $0.slot < end && store.slot < $0.slot + Int64($0.bytes) }) {
+                result[store.address] = .reloaded
+            } else if passed.contains(where: { $0 <= store.slot }) {
+                result[store.address] = .abovePassedAddress
+            } else {
+                result[store.address] = .unread
+            }
+        }
+        return result
+    }
+
+    /// The rule for each frame store of a function, from its analysis and
+    /// what its calls were given in their argument registers.
+    static func hiddenFrameStoreRules(
+        in function: DisassembledFunction, analysis: FunctionAnalysis, sites: [UInt64: CallSite]
+    ) -> [UInt64: HiddenFrameStoreRule] {
+        let firstWrites = firstRegisterWrites(in: function.instructions)
+        let indexByAddress = Dictionary(
+            function.instructions.enumerated().map { ($1.address, $0) }, uniquingKeysWith: { first, _ in first })
+        return hiddenFrameStoreRules(
+            stores: analysis.memoryWrites.sorted { $0.key < $1.key }.compactMap { address, write in
+                guard write.kind == "frame", !write.indexed, write.indexRegister == nil,
+                      case .frame(let base) = write.base,
+                      case let (slot, overflow) = base.addingReportingOverflow(write.displacement), !overflow,
+                      let index = indexByAddress[address]
+                else { return nil }
+                return (address, slot, write.bytes * write.values.count,
+                        savesAnEntryRegister(write.valueRegisters, at: index, firstWrites: firstWrites))
+            },
+            passed: Set(sites.values.flatMap(\.arguments).compactMap { value in
+                if case .frame(let slot) = value { slot } else { nil }
+            }),
+            loads: analysis.frameLoads.map { ($0.slot, $0.bytes) })
+    }
+
+    /// The index of the first instruction that writes each register
+    /// (`x19`, `v8`), by the key its operands carry.
+    static func firstRegisterWrites(in instructions: [Instruction]) -> [String: Int] {
+        var first: [String: Int] = [:]
+        for (index, instruction) in instructions.enumerated() {
+            for operand in instruction.detail?.operands ?? [] where operand.isWritten {
+                if case .register(let written) = operand.operand, first[written.key] == nil { first[written.key] = index }
+            }
+        }
+        return first
+    }
+
+    /// Whether a store at instruction `index` saves a register the caller
+    /// owns (x19 to x30, d8 to d15) that nothing in the function has
+    /// written yet: the prologue's save, not a value of the program's.
+    static func savesAnEntryRegister(_ registers: [String?], at index: Int, firstWrites: [String: Int]) -> Bool {
+        registers.contains { name in
+            guard let name, let bank = name.first, let number = Int(name.dropFirst()) else { return false }
+            let key: String
+            if "xw".contains(bank), (19...30).contains(number) {
+                key = "x\(number)"
+            } else if "qds".contains(bank), (8...15).contains(number) {
+                key = "v\(number)"
+            } else {
+                return false
+            }
+            return firstWrites[key].map { $0 >= index } ?? true
+        }
+    }
+
     /// The returns that leave a call's result in x0 in a function that
     /// writes x0 itself before another return: `written` says, per
     /// return, whether the function wrote x0 after its last call, and
@@ -19592,6 +19684,9 @@ public struct Disassembler: Sendable {
         let straightLineLocalPair = !function.instructions.contains {
             $0.controlFlow == .branch || $0.controlFlow == .conditionalBranch
         }
+        // Why each frame store has no statement of its own, for the audit:
+        // nothing here is rendered.
+        let hiddenFrameStoreRules = Self.hiddenFrameStoreRules(in: function, analysis: analysis, sites: sites)
         var escapedLocalPairStores: [UInt64: (site: UInt64, name: String)] = [:]
         /// Whether the first call after the instruction at `index` takes
         /// the address of frame slot `slot`, with no memory write before it.
@@ -20077,7 +20172,14 @@ public struct Disassembler: Sendable {
                 } else {
                     level = "unanalysed"
                 }
-                Probe.record(.memoryWrite, at: insn.address, ["level": .label(level)])
+                if level == "frame" {
+                    Probe.record(.memoryWrite, at: insn.address, [
+                        "level": .label(level),
+                        "rule": .label((hiddenFrameStoreRules[insn.address] ?? .unclassified).rawValue),
+                    ])
+                } else {
+                    Probe.record(.memoryWrite, at: insn.address, ["level": .label(level)])
+                }
             }
 
             // Parsed once per call or branch above; nil for anything else,
@@ -21056,6 +21158,7 @@ public struct Disassembler: Sendable {
             } ?? "?"
             }
         }
+        let frameStoreRules = hiddenFrameStoreRules(in: function, analysis: analysis, sites: analysis.callSites)
         var statements: [UInt64: String] = [:]
         for (index, insn) in function.instructions.enumerated() {
             storeIndex = index
@@ -21082,7 +21185,14 @@ public struct Disassembler: Sendable {
             } else {
                 level = "unanalysed"
             }
-            Probe.record(.memoryWrite, at: insn.address, ["level": .label(level)])
+            if level == "frame" {
+                Probe.record(.memoryWrite, at: insn.address, [
+                    "level": .label(level),
+                    "rule": .label((frameStoreRules[insn.address] ?? .unclassified).rawValue),
+                ])
+            } else {
+                Probe.record(.memoryWrite, at: insn.address, ["level": .label(level)])
+            }
         }
         return statements
     }

@@ -1748,6 +1748,44 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-13: every hidden frame store says why it is hidden
+
+FIXED (diagnostics; this commit). ARCHITECTURE-PLAN.md phase 1, step
+1.1, for stores. A store to the function's own frame has no statement,
+and nothing said why: `strncpy(buf, s, 63); buf[63] = 0` lost its
+terminator as a "spill" (issues.md escaped-stack-buffer-store). The
+`render.memory-write` probe now carries `rule` on a `frame` store:
+`entry-save` (a caller's register nothing has written yet), `reloaded`
+(the function loads the bytes back), `above-passed-address` (never
+loaded here, at or above a frame address a call was given in an
+argument register), `unread`, `unclassified`. The tracer records each
+frame load it resolves (`FunctionAnalysis.frameLoads`). No render
+changes.
+
+Measured over the 1,266 fixture dylibs (`swiftdc disasm <f> --pseudo
+--probe <out> --probe-filter event=render.memory-write`): 40,136
+entry-save, 31,633 reloaded, 21,315 unread, 5,622 above-passed-address
+in 1,787 functions, 848 unclassified. The 5,622 are the unexplained
+ones and the work list for the plan's phase 4; `unread` has not been
+split into dead stores and outgoing stack arguments yet.
+
+Blast radius (`Tools/blast-radius.sh … --real --perf`): 0 lines in all
+four views. Cost +0.20% instructions in total, footprint -0.01%. The
+perf rows' footprint moved +3% to +23%, which is noise: alternating the
+two binaries three times on libSwiftSyntax `--structured` gave 218 to
+246 MB for the old one and 220 to 226 MB for the new.
+
+Verified: `aHiddenFrameStoreIsExplainedByOneRule`,
+`onlyAnUnwrittenCallerRegisterIsASave`,
+`frameStoresAreLabelledWithTheirRuleIfPresent` (libEscapedStore),
+`aFrameLoadIsRecordedWithItsWidth`,
+`aPairStoreIsReloadedThroughEitherWord`. 27 mutations killed by
+Tools/mutate.py (rule precedence, each overlap bound, the save
+registers' ranges, first-write order, both load records and their
+widths, the pair store's width, both probe sites); three survived a
+first run and each got the test that kills it. Suite 3,171 passed
+(SWIFTDC_REQUIRE_FIXTURES=1).
+
 ## 2026-12-13: sprints 222 and 223 parked
 
 RECORD (docs). Owner decision, 2026-12-13. On closed-await-hop-oracle

@@ -580,6 +580,14 @@ public struct DataReference: Sendable, Equatable {
     public let kind: Kind
 }
 
+/// One load from the function's own frame: where, the slot's frame
+/// offset and the bytes read.
+public struct FrameLoad: Sendable, Equatable {
+    public let address: UInt64
+    public let slot: Int64
+    public let bytes: Int
+}
+
 public struct MemoryWrite: Sendable, Equatable {
     /// What the tracer proved the address is: `frame` (sp, or a register it
     /// followed from sp), `context` (an async context), `array` (an array
@@ -722,6 +730,9 @@ public struct FunctionAnalysis: Sendable {
     /// offset. The load is a fact, whatever wrote the slot (a callee given
     /// its address) and whether or not its content is known.
     public var frameWordReads: [UInt64: Int64] = [:]
+    /// Each load from this frame that names its slot. Not every load is here (a vector
+    /// structure load is not), so an absent slot is not proven unread.
+    public var frameLoads: [FrameLoad] = []
     /// x21 at each `ret`: in a throwing Swift function, the error it returns.
     public var exitErrorValues: [UInt64: AbstractValue] = [:]
     /// The calls whose x21 afterwards is a `.callError` token: the
@@ -2092,6 +2103,7 @@ public struct ValueTracer: Sendable {
                     recordUnboundedMemoryWrite: { result.asyncUnboundedMemoryWrites = true },
                     recordFieldAlias: { result.selfFieldAliasWidths[$0, default: []].insert($1) },
                     recordFrameRead: { result.frameWordReads[$0] = $1 },
+                    recordFrameLoad: { result.frameLoads.append($0) },
                     initializerEntry: entry?.isObjectiveCInitializer == true,
                     facts: facts
                 ) }
@@ -2539,6 +2551,7 @@ public struct ValueTracer: Sendable {
         recordUnboundedMemoryWrite: (() -> Void)? = nil,
         recordFieldAlias: ((Int, Int) -> Void)? = nil,
         recordFrameRead: ((UInt64, Int64) -> Void)? = nil,
+        recordFrameLoad: ((FrameLoad) -> Void)? = nil,
         initializerEntry: Bool = false,
         facts: FunctionFacts = FunctionFacts()
     ) {
@@ -3134,6 +3147,7 @@ public struct ValueTracer: Sendable {
               recordArrayElement: recordArrayElement, recordSlotStore: recordSlotStore,
               recordUnboundedMemoryWrite: recordUnboundedMemoryWrite, recordFieldAlias: recordFieldAlias,
               recordFrameRead: recordFrameRead,
+              recordFrameLoad: recordFrameLoad,
               writesFreshAllocation: storesIntoTaskAllocation(insn, registers: registers, facts: facts))
         // A frame address or context pointer transformed beyond the tracer's
         // arithmetic still points where it did, at an offset nothing tracks.
@@ -5276,6 +5290,7 @@ public struct ValueTracer: Sendable {
         recordUnboundedMemoryWrite: (() -> Void)? = nil,
         recordFieldAlias: ((Int, Int) -> Void)? = nil,
         recordFrameRead: ((UInt64, Int64) -> Void)? = nil,
+        recordFrameLoad: ((FrameLoad) -> Void)? = nil,
         writesFreshAllocation: Bool = false
     ) {
         guard let detail = insn.detail else {
@@ -5829,6 +5844,7 @@ public struct ValueTracer: Sendable {
             case .stackSlot(let key):
                 let offset = Self.stackOffset(from: key)
                 let bytes = Self.accessBytes(detail) ?? max(dest.widthBits / 8, 1)
+                if let offset { recordFrameLoad?(FrameLoad(address: insn.address, slot: offset, bytes: bytes)) }
                 var value = offset.map { Self.stackValue(at: $0, bytes: bytes, in: registers) } ?? .unknown
                 // A word stored from one register file and reloaded into the
                 // other is its bits reinterpreted, as an `fmov` would be: -Onone
@@ -6083,6 +6099,9 @@ public struct ValueTracer: Sendable {
             let target = memoryTarget(detail, in: registers)
             let registerBytes = detail.operands.first?.operand.register.map { $0.widthBits / 8 } ?? 8
             let objectAccess = argumentObjectAccess(detail, in: registers)
+            if case .stackSlot(let key)? = target, let offset = Self.stackOffset(from: key) {
+                recordFrameLoad?(FrameLoad(address: insn.address, slot: offset, bytes: registerBytes * 2))
+            }
             for (index, operand) in detail.operands.prefix(2).enumerated() {
                 guard let register = operand.operand.register else { continue }
                 // Each register is its own load: a pair that covers one wide

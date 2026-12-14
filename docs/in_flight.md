@@ -18,9 +18,12 @@ steps that change no output (phases 0 to 2). Decisions 1 (raw slot
 reads) and 2 (overflow check) are not taken: the auditor names the
 overflow fold as a hiding rule, which is today's behaviour.
 
-Step 1.1 in hand: probe events that give every call and every store a
-disposition (rendered, folded, hidden by a named rule, unresolved).
-Nothing verified yet.
+Step 1.1, stores: landed (fixed.md, 2026-12-13). Next: step 1.1 for
+calls, a `render.call` event with a disposition (rendered, bound,
+folded into a consumer, hidden by a named rule, unresolved), then the
+`swiftdc audit` command (1.2) and the fixture invariant (1.3). `unread`
+frame stores still need splitting into dead stores and outgoing stack
+arguments.
 
 ## #158, #170, #166 and unread-formal-stale-argument, started 2026-12-08
 
