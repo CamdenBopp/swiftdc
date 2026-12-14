@@ -12361,6 +12361,15 @@ public struct Disassembler: Sendable {
         register == .integer ? slot : nil
     }
 
+    /// Whether a value is the result of one call whose printed Swift
+    /// signature returns a word in x0. (A function of the image whose
+    /// callers read x0 would be proof too; `callerProvenResults` was tried
+    /// 2026-12-14 and fired on no fixture, so it is not consulted.)
+    static func isProvenWordResult(_ value: AbstractValue, calleeName: (UInt64) -> String?) -> Bool {
+        guard case .callResult(let site) = value, let name = calleeName(site) else { return false }
+        return swiftReturnRegister(forDemangledName: name) == .integer
+    }
+
     static func isLeftoverResult(_ value: AbstractValue) -> Bool {
         switch value {
         case .callResult: true
@@ -19524,7 +19533,12 @@ public struct Disassembler: Sendable {
                 else { continue }
                 // A call's result left in x0 is no proof of a result, except
                 // in a helper whose runtime contract returns one.
-                if Self.isLeftoverResult(exit), !Self.signaturelessSwiftHelperReturnsAValue(function.analysisDisplayName) {
+                // Nor where the call itself is proven to return a word in x0:
+                // `use(arg0)` then a bare `return` read as a void function,
+                // and x0 at the `ret` is that word whether or not the
+                // function's type says it returns it.
+                if Self.isLeftoverResult(exit), !Self.signaturelessSwiftHelperReturnsAValue(function.analysisDisplayName),
+                   !Self.isProvenWordResult(exit, calleeName: { calleeByAddress[$0] }) {
                     continue
                 }
                 var calls = Set<UInt64>()

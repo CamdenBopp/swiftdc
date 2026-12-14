@@ -1748,6 +1748,33 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-14: a return after a call proven to return a word says what x0 holds
+
+FIXED in part (completeness; this commit). The owner's decision of
+2026-12-14 on leftover-call-result-at-return. libStructFamily.Onone
+`_e_make_Pair`, the `@_cdecl` entry `bl StructFamily.e_make_Pair; ret`,
+rendered the bare call and read as a void function. A function with no
+signature that ends in a call leaves that call's x0 in x0; whether it
+returns it the machine code cannot say. Where that call's printed Swift
+signature returns a word in x0, the render is now `let r0 =
+StructFamily.e_make_Pair(arg0)` then `return // x0 = r0`, the form
+already used for a result no signature describes and true of x0 either
+way. A callee returning a Double, nothing, or with no signature (an
+imported `getpid`, `use`) keeps the bare call.
+
+Blast radius against 3aa27a7b's build: structured 68 files, 1,720
+changed lines: 557 bare calls became a bound call and a commented
+return, and 27 `return // x0 = ?` now name the call. Suite 3,223.
+Cost +0.04% instructions. Audit baseline unchanged, 4,553.
+
+DEAD END, same day: taking an in-image callee whose callers read x0
+(`CalleeRegisterSummary.callerProvenResults`) as proof too. It changed
+no fixture render, and two C reductions written for it did not fire
+either: a caller that returns right after the call counts as reading
+x21, which that analysis treats as a possible forwarded error. Removed
+with its plumbing. `alloca_after` (frames corpus, ten builds) ends in
+an imported `use` and is unchanged; it stays scored WRONG by decision.
+
 ## 2026-12-14: a store at a stack address a call is given is shown
 
 FIXED (completeness; 3aa27a7b). ARCHITECTURE-PLAN.md phase 4 step 2,
