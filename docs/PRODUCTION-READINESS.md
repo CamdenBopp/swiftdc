@@ -1748,6 +1748,29 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-14: the gate holds the fixtures' unexplained stores to a baseline
+
+FIXED (validation; this commit). ARCHITECTURE-PLAN.md phase 1, step
+1.3. `swiftdc audit` reported the unexplained stores and nothing failed
+when a change added one. `Tools/audit-baseline.py <swiftdc>` audits all
+1,266 fixture dylibs with a release binary (31 s, four at a time) and
+compares each image's findings, by reason, with
+`docs/audit/fixtures.tsv` (6,471 findings in 373 images at this
+commit). A rise, a new image with findings or an audit that stops
+running exits 1. A fall exits 4 until the baseline is rewritten with
+`--update` and committed with the fix. `Tools/integration-gate.sh` runs
+it as step 6 and fails on either.
+
+It runs in the gate and not in the suite because the debug binary
+takes several times longer over 1,266 images.
+
+Verified by injecting each failure and watching the exit code: the
+baseline one lower on libEscapedStore (1, `3 -> 4`), that image marked
+clean (1, `0 -> 4`), the binary from before `frame unclassified` was a
+finding (4, 848 fewer), a binary with no audit command (1, every audit
+fails), and the restored baseline (0). Two runs and `--jobs 2` give the
+same 6,471. No source change: no suite or blast radius is owed.
+
 ## 2026-12-14: `swiftdc audit` totals the labels and lists what has no reason
 
 FIXED (diagnostics; 65f0c1b9). ARCHITECTURE-PLAN.md phase 1, step

@@ -29,7 +29,11 @@
 #      self-test: a clean run must observe all 42 cases and 42 controls,
 #      and a failed render and a hidden call must each fail the audit by
 #      the identity injected (Tools/receiver-audit.py --self-test).
-#   6. With --push: git push origin HEAD:dev.
+#   6. The audit baseline: `swiftdc audit` on every fixture dylib with
+#      HEAD's release binary, held to docs/audit/fixtures.tsv
+#      (Tools/audit-baseline.py). More unexplained stores fail the gate,
+#      and so do fewer, until the baseline is committed with the fix.
+#   7. With --push: git push origin HEAD:dev.
 #
 # Release binaries are kept per commit under $SWIFTDC_BINARY_CACHE, so the
 # next gate's baseline is usually already built. A missing baseline is
@@ -156,7 +160,19 @@ python3 Tools/receiver-audit.py "$bins/$head/swiftdc" >> "$out/receiver-audit.tx
   || fail "receiver audit ($out/receiver-audit.txt)"
 cat "$out/receiver-audit.txt" >&2
 
-# 6. Push.
+# 6. The fixtures' unexplained operations against the committed baseline.
+step "audit baseline"
+arc=0
+python3 Tools/audit-baseline.py "$bins/$head/swiftdc" > "$out/audit-baseline.txt" 2>&1 || arc=$?
+cat "$out/audit-baseline.txt" >&2
+case $arc in
+  0) ;;
+  1) fail "the render hides or drops more stores with no reason ($out/audit-baseline.txt)" ;;
+  4) fail "fewer unexplained stores than docs/audit/fixtures.tsv: commit the baseline from Tools/audit-baseline.py --update" ;;
+  *) fail "audit baseline exited $arc ($out/audit-baseline.txt)" ;;
+esac
+
+# 7. Push.
 if [ $push = 1 ]; then
   step "pushing $head to origin/dev"
   git push origin "$head:refs/heads/dev"

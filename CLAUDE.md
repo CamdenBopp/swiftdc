@@ -210,10 +210,15 @@ around what a rebuild costs:
   Judge speed by instructions retired, never by wall time on this host:
   two runs agree to 0.1% in total at any load. Counts depend on code
   generation, so compare binaries built the same way.
+- **Audit baseline:** `Tools/audit-baseline.py <release swiftdc>` runs
+  `swiftdc audit` on every fixture dylib (30 s) and holds each image's
+  unexplained stores to `docs/audit/fixtures.tsv`. It exits 1 when any
+  count rises and 4 when one falls; after a fix, rerun with `--update`
+  and commit the file with the change. The gate runs it.
 - **Push only through the gate:** `Tools/integration-gate.sh --push`
   (fast-forward check, cached fixtures, full suite, release build, blast
-  radius and cost budget against origin/dev, one gate at a time on the
-  host). It tests the
+  radius and cost budget against origin/dev, the receiver audit and the
+  audit baseline, one gate at a time on the host). It tests the
   committed HEAD in its own worktree (`../compiler-gate`), so keep working
   while it runs; never edit in that tree.
 - **Chain the long pipeline in the background:** suite, fixture views, the
