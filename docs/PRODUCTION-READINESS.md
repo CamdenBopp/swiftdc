@@ -1748,6 +1748,40 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-14: code made for a local type no longer takes its function's signature
+
+FIXED (soundness; this commit). Found by Inquest's change list for
+ba201848: libPrivateWitness, `getEnumTagSinglePayload value witness for
+Badge #1 in PrivateWitness.badgeHash(_: Swift.Int, local: Swift.Bool)
+-> Swift.AnyHashable`, rendered `cbz w1` as `if (arg1 == 0)`. The
+tracer held `(arg1 & 0xffffffff) == 0`; the render dropped the mask
+because arg1 was taken for the enclosing function's `local: Bool`.
+`SwiftEntitySignature.read(entity:)` returned nil for a value witness,
+and `splitSignature` then read the printed text, whose only arrow is
+the enclosing function's. In libLocalTypes a witness of a type local to
+`make()`, which takes nothing, showed its destination as raw `x0`.
+
+Fourteen kinds of code the compiler makes for a type or a variable
+(value witness, metadata accessor, completion and instantiation
+functions, lazy, base and associated witness table accessors, method
+lookup, one-time initialization, and five outlined copies) now read as
+an entity with no formals and no result, so the text is never
+consulted for them. The tree-versus-text audit
+(`treeAndTextAuditIfPresent`) listed these names as `tree-none` all
+along; they are now `tree-nil:other` beside the key path helpers.
+
+Blast radius against fb8983be's build: 404 structured lines in 6 files
+(libLocalTypes and its two variants, libPrivateWitness,
+libEntitySignature.O, libSwiftOperators), all in such functions or a
+caller of one. Witnesses show `arg0`/`arg1` where they showed `x0`/`w1`
+and regain the 32-bit masks; `storeEnumTagSinglePayload` loses a
+`return ?` it never had; one caller's `swift_allocObject(?, …)` names
+the metadata accessor it called. A local type's metadata accessor
+loses the `return 0x8280` the wrong signature gave it and renders as
+every other metadata accessor does (issues.md,
+metadata-accessor-result-not-rendered). Cost -0.60% instructions.
+Audit baseline unchanged at 5,956.
+
 ## 2026-12-14: the tracer and the definitions table tell one story
 
 VALIDATION (architecture plan step 2.3; fb8983be). No render

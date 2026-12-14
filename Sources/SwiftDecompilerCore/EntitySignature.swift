@@ -279,6 +279,19 @@ extension SwiftEntitySignature {
              .mutateAccessor, .globalGetter, .materializeForSet:
             guard entity.children.count == 1, let storage = entity.children.first else { return nil }
             guard builder.readAccessor(entity.kind, of: storage) else { return nil }
+        case .valueWitness, .typeMetadataAccessFunction, .typeMetadataCompletionFunction,
+             .typeMetadataInstantiationFunction, .lazyProtocolWitnessTableAccessor, .baseWitnessTableAccessor,
+             .associatedTypeWitnessTableAccessor, .methodLookupFunction, .globalVariableOnceFunction,
+             .outlinedCopy, .outlinedConsume, .outlinedDestroy, .outlinedInitializeWithTake,
+             .outlinedInitializeWithCopy:
+            // Code the compiler makes for a type or a variable. It has no function type
+            // of its own, and for a type declared inside a function its
+            // name prints that function's: `getEnumTagSinglePayload value
+            // witness for Badge #1 in M.badgeHash(_: Swift.Int, local:
+            // Swift.Bool) -> Swift.AnyHashable`. With no tree the text
+            // was read, and the witness took `local` for its second
+            // argument, the empty-case count: `cbz w1` lost its 32-bit mask.
+            builder.kind = .other
         default:
             return nil
         }

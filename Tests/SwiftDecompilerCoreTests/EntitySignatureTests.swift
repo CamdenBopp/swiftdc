@@ -88,9 +88,11 @@ struct EntitySignatureTests {
         #expect(s.result == nil)
     }
 
-    /// Metadata and descriptors name no entity this reads.
+    /// Descriptors name no entity this reads. A metadata accessor is code
+    /// with no function type of its own (LocalTypeWitnessTests).
     @Test func metadataHasNoSignature() {
-        #expect(SwiftEntitySignature.of(mangled: "$s10AccessTwin5MeterCMa") == nil)
+        let accessor = SwiftEntitySignature.of(mangled: "$s10AccessTwin5MeterCMa")
+        #expect(accessor?.kind == .other && accessor?.declaresCallSignature == false)
         #expect(SwiftEntitySignature.of(mangled: "$s10AccessTwin5MeterCMn") == nil)
         #expect(SwiftEntitySignature.of(mangled: "not mangled") == nil)
     }
@@ -421,8 +423,15 @@ struct EntitySignatureTests {
             let disagreements = Set(byClass.keys.filter { !$0.hasPrefix("tree-none:") })
             let known: Set = ["tree-nil:deallocator", "tree-nil:destructor", "tree-nil:other", "result:allocator", "result:constructor"]
             #expect(disagreements.isSubset(of: known), "\(disagreements.sorted())")
-            let notHelpers = (byClass["tree-nil:other"] ?? []).filter {
-                !$0.contains("\tkey path getter for ") && !$0.contains("\tkey path setter for ")
+            // So does code made for a type declared inside a function,
+            // whose name carries that function's signature.
+            let madeForAType = [
+                "\ttype metadata accessor for ", " value witness for ", "\tlazy protocol witness table accessor for ",
+                "\tbase witness table accessor for ", "\ttype metadata completion function for ",
+            ]
+            let notHelpers = (byClass["tree-nil:other"] ?? []).filter { line in
+                !line.contains("\tkey path getter for ") && !line.contains("\tkey path setter for ")
+                    && !madeForAType.contains { line.contains($0) }
             }
             #expect(notHelpers.isEmpty, "\(notHelpers.prefix(5))")
         }
