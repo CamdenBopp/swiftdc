@@ -20024,7 +20024,7 @@ public struct Disassembler: Sendable {
                 // it is bound: its name is no second call.
                 var calls = Set<UInt64>()
                 collectCallResults(in: value, into: &calls)
-                if !calls.isEmpty, !(stored && calls.allSatisfy({ boundResultSites[$0] != nil })) {
+                if !calls.isEmpty, !calls.allSatisfy({ boundResultSites[$0] != nil }) {
                     // A result register names the call above it. Reloaded
                     // from a spill after another call, it named that one:
                     // `bl _convertErrorToNSError; …; bl swift_errorRelease;

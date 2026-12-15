@@ -222,7 +222,7 @@ import Testing
     guard FileManager.default.fileExists(atPath: opt) else { return }
     let optimized = try await withStableDependencies { try await Disassembler().disassemble(path: opt) }
     let sf = try #require(optimized.first { $0.displayName.hasPrefix("FloatReinterpret.sf(") }).renderStructured()
-    #expect(sf.contains("mem32[x0 + 0x20] = arg0\n"), "\(sf)")
+    #expect(sf.contains("mem32[r0 + 0x20] = arg0\n"), "\(sf)")
     // A dup's lanes stored through a pointer are the integer's words.
     let dup = "Fixtures/Sample/libDupBits.dylib"
     guard FileManager.default.fileExists(atPath: dup) else { return }

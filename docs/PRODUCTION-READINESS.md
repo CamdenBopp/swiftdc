@@ -1748,6 +1748,28 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-15: a store through a bound call result names it
+
+FIXED in part (completeness; this commit). libF6Classes.O `widthsWrite`
+rendered `let r0 = F6.makeWidths(0, 0, 0)` then `mem8[x20 + 0x10] = …`,
+x20 being `mov x20, x0` after the call: the reader had to find that x20
+is r0. fe0ca83b named a bound result in a store's value and left the
+address as its register. The address now names it too
+(`memoryWriteStatement.rendered`): `mem8[r0 + 0x10] = …`. An unbound
+result keeps its register, since spelled out it would read as a second
+call.
+
+Blast radius against eb8025e2's build: structured 351 files, 6,956
+changed lines, 3,478 removed and 3,478 added. 3,477 pairs differ only
+inside a store's brackets (`x20 + 0x10` became `r0 + 0x10`; 4,276
+bases of the form `rN + offset`). One is a field store's value:
+libF3Errors.Onone `deferTInner`, `arg0.count = x8` became `arg0.count =
+(arg0.count + r0)`, which is the source's `l.count &+= v`. Suite
+3,229. Cost -0.03% instructions. Audit baseline unchanged, 4,553.
+
+OPEN: a store through a result nothing binds still prints `?` or the
+register (store-base-unbound-call-result).
+
 ## 2026-12-14: a field read before a store through another pointer is not the field after it
 
 FIXED (soundness; eb8025e2). Found checking ARCHITECTURE-PLAN.md

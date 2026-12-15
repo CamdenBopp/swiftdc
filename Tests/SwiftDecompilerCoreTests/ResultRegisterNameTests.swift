@@ -42,13 +42,13 @@ import Testing
     #expect(text.contains("swift_allocObject(type metadata accessor for F6.Leaf(), 44, 7)\n"), Comment(rawValue: text))
     #expect(text.contains("mem64[x0 + 0x10] = arg1"), Comment(rawValue: text))
     #expect(!text.contains("mem64[? +"), Comment(rawValue: text))
-    // A register no call returns in names no call: x20 keeps its name
-    // whatever call is above it.
+    // A register no call returns in names no call: x20, a copy of the
+    // bound result, is never declined whatever call is above it.
     let widths = try await withStableDependencies {
         try await Disassembler().disassemble(path: path, functionFilter: "F6.widthsWrite(")
     }
     let write = try #require(widths.first { $0.displayName.hasPrefix("F6.widthsWrite(") }).renderStructured()
-    #expect(write.contains("    mem8[x20 + 0x10] = "), Comment(rawValue: write))
+    #expect(write.contains("    mem8[r0 + 0x10] = "), Comment(rawValue: write))
 }
 
 /// The nearest call above an instruction in its block.

@@ -57,13 +57,13 @@ func aStoredCallResultIsBoundAndNamedAtItsStoreIfPresent(image: String) async th
     // where the exclusivity check does, it was bound already.
     #expect(try body("Tally.recount") == ["self.count = StoredResult.plain(arg0)"])
     #expect(try body("Node.remember") == ["let r0 = StoredResult.plain(arg0)", "self.n = r0"])
-    // A store names a bound result as its value, never as its address:
-    // an object's own fields are still written through its register.
+    // A store names a bound result as its address too: the allocation
+    // is bound for its return, and its field is written through `r0`.
     if !unoptimized {
         // -O allocates in a specialization, -Osize in the method itself.
         let made = try body(image == "libStoredResult.opt.dylib"
             ? "function signature specialization <Arg[0] = Dead> of StoredResult.Node.other" : "Node.other")
-        #expect(made.contains("mem64[x0 + 0x10] = 0"), "\(image): \(made)")
+        #expect(made.contains("mem64[r0 + 0x10] = 0"), "\(image): \(made)")
     }
     // A metadata accessor is no call a reader sees: nothing is bound, and
     // with no statement showing what wrote x0 its register names nothing

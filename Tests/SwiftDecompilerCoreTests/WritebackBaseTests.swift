@@ -31,16 +31,17 @@ func aRegisterMovedByWritebackIsNotNamedIfPresent(image: String, name: String, e
     guard FileManager.default.fileExists(atPath: path) else { return }
     let functions = try await withStableDependencies { try await Disassembler().disassemble(path: path) }
     let make = try #require(functions.first { $0.displayName.hasPrefix("CoroAccessors.make(") })
-    #expect(make.renderStructured().contains("mem64[x21 + 0x10] = 1"), "\(make.renderStructured())")
+    #expect(make.renderStructured().contains("mem64[r0 + 0x10] = 1"), "\(make.renderStructured())")
 }
 
 /// Only a store a writeback reaches loses the name. A register written
 /// again after it (`ldr x0, [x3]`) names its new value, and a store no
-/// writeback of the register reaches keeps it: `mem64[x24 + 0x20] = x8`
-/// in `spanningFieldOracle`, whose x24 writebacks come later.
+/// writeback of the register reaches keeps it: `mem64[r1 + 0x20] = x8`
+/// in `spanningFieldOracle` (x24, the bound allocation), whose x24
+/// writebacks come later.
 @Test(arguments: [
     ("libWriteback.dylib", "_redefined", "mem64[x0] = arg2"),
-    ("libImportedReceiver.opt.dylib", "ImportedSelf.spanningFieldOracle(", "mem64[x24 + 0x20] = x8"),
+    ("libImportedReceiver.opt.dylib", "ImportedSelf.spanningFieldOracle(", "mem64[r1 + 0x20] = x8"),
 ])
 func aRegisterNoWritebackReachesKeepsItsNameIfPresent(image: String, name: String, expected: String) async throws {
     let path = "Fixtures/Sample/\(image)"
