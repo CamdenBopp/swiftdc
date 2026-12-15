@@ -2591,6 +2591,9 @@ xcrun clang -arch arm64 -O2 -dynamiclib -Wl,-U,_weakValue -Wl,-U,_weakFunction w
 echo "==> frame stores by why they are hidden: a save, a reloaded local, memory a call was given (escapedstore.c, -O2)"
 xcrun clang -arch arm64 -O2 -fno-stack-protector -dynamiclib -Wl,-undefined,dynamic_lookup escapedstore.c -o libEscapedStore.dylib
 
+echo "==> a field read before and after a store through a pointer that may alias it (pointerstorealias.swift, -O, exclusivity checks off so the loads are bare)"
+xcrun swiftc -O -enforce-exclusivity=unchecked -parse-as-library -emit-library -module-name PointerStoreAlias pointerstorealias.swift -o libPointerStoreAlias.dylib
+
 echo "==> a stored floating-point register, as it arrived and after it was written (fpstore.c, -O2)"
 xcrun clang -arch arm64 -O2 -dynamiclib -Wl,-undefined,dynamic_lookup fpstore.c -o libFPStore.dylib
 

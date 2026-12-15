@@ -13755,6 +13755,7 @@ public struct Disassembler: Sendable {
                                  entryHasResultBuffer: entryHasResultBuffer)
         let entrySnapshotBindings = Self.entrySnapshotBindings(entry: entry, fieldMap: fieldMap)
         tracer.valueSelfSnapshotOffsets = Set(entrySnapshotBindings.map(\.offset))
+        if case .swiftValueInstance? = entry { tracer.selfFieldsAreEntryWords = true }
         tracer.callFactsCache = callFactsCache
         tracer.entryFloatWidths = Self.entryFloatingWidths(entry, argumentTypes: argumentTypes,
             objcMethod: function.objcMethod, fieldMap: fieldMap, argumentFieldMaps: argumentFieldMaps)

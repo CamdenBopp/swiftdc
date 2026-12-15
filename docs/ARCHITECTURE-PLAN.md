@@ -389,6 +389,11 @@ contexts.
 6. The `self` never-aliases-other-pointers assumption, which the
    survey could not find a proof for, is either proven or removed
    (soundness). This is checked first, before any other step.
+   Checked 2026-12-14: it was false for a class or in-place `self`
+   (`let old = a; p.pointee = 5; return a + 3 * old` rendered both
+   loads as `self.a`), and is removed: a store through another
+   pointer forgets field names. Fields of an argument object already
+   did. See PRODUCTION-READINESS.md, same date.
 
 **Proof.** Emulator checks for rendered loads and stores (phase 1.5).
 For alias claims, fixtures built to alias on purpose: the same pointer

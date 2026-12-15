@@ -903,6 +903,10 @@ public struct ValueTracer: Sendable {
     /// values may be bound at entry when a later call invalidates the current
     /// field name. Only a complete local field layout supplies these offsets.
     var valueSelfSnapshotOffsets: Set<Int> = []
+    /// `self` is a value whose fields arrived in registers (x20, when it is
+    /// seeded at all, is class metadata): a field of it is an entry word,
+    /// which no store can change.
+    var selfFieldsAreEntryWords = false
     /// Loader-owned slots bound to `___chkstk_darwin`: a `blr` through one
     /// is the stack probe, which preserves everything but x9 and the flags.
     var stackProbeSlots: Set<UInt64> = []
@@ -3143,6 +3147,7 @@ public struct ValueTracer: Sendable {
         }()
         let inputs = noteFrameMemoryWrite(insn, into: &registers, frame: facts.frame)
         if !argumentObjectFields.isEmpty, let detail = insn.detail { noteArgumentObjectWrite(detail, into: &registers) }
+        if let detail = insn.detail { noteSelfFieldMayWrite(detail, into: &registers) }
         apply(insn, into: &registers, recordAccess: recordAccess,
               recordArrayElement: recordArrayElement, recordSlotStore: recordSlotStore,
               recordUnboundedMemoryWrite: recordUnboundedMemoryWrite, recordFieldAlias: recordFieldAlias,
@@ -7472,6 +7477,29 @@ public struct ValueTracer: Sendable {
     /// The register a full-width store stored from then holds the field's new
     /// value, so `h.v += 1; return h.v` needs no reload. Runs before the store
     /// is applied, which reads no field value from the state.
+    /// A store through a pointer that may point into `self` makes every
+    /// register holding an earlier field load a snapshot: `let old = a;
+    /// p.pointee = 5; return a &+ old &* 3` is `ldr x8, [x20, #0x10]; str
+    /// x9, [x0]; ldr x9, [x20, #0x10]`, and both loads rendered `self.a`.
+    /// The compiler reloads because it cannot rule the alias out, and
+    /// neither can this. Exempt are the memories that cannot be `self`:
+    /// the function's own frame and the indirect result (`noalias`). (An
+    /// async context and a fresh array cannot be either, but exempting them
+    /// changed no fixture, 2026-12-14.) A store to a field of
+    /// self is handled where it is applied. A by-value self whose fields
+    /// arrived in registers is not memory at all (`Linked.held`: `strh w20,
+    /// [x19, #0x10]` through `self.r` leaves x19 the entry word).
+    private func noteSelfFieldMayWrite(_ detail: StructuredInsn, into registers: inout State) {
+        guard !selfFieldsAreEntryWords, detail.operands.contains(where: { $0.operand.isMemory }),
+              !Self.readOnlyMemoryIDs.contains(detail.id.rawValue)
+        else { return }
+        switch memoryTarget(detail, in: registers) {
+        case .stackSlot?, .selfField?, .resultSlot?: return
+        default: break
+        }
+        Self.invalidateSelfFieldAliases(in: &registers)
+    }
+
     private func noteArgumentObjectWrite(_ detail: StructuredInsn, into registers: inout State) {
         guard detail.operands.contains(where: { $0.operand.isMemory }),
               !Self.readOnlyMemoryIDs.contains(detail.id.rawValue)

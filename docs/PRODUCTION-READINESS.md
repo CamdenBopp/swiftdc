@@ -1748,6 +1748,41 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-14: a field read before a store through another pointer is not the field after it
+
+FIXED (soundness; this commit). Found checking ARCHITECTURE-PLAN.md
+phase 4 step 6, the assumption that `self` never aliases another
+pointer. `final class Box { var a: Int … func throughPointer(_ p:
+UnsafeMutablePointer<Int>) -> Int { let old = a; p.pointee = 5; return
+a &+ old &* 3 } }` at -O is `ldr x8, [x20, #0x10]; str x9, [x0]; ldr
+x9, [x20, #0x10]; add x8, x8, x8, lsl #1; add x0, x9, x8`, and rendered
+`mem64[arg0] = 5` then `return (self.a + (self.a + (self.a << 1)))`.
+With `p == &box.a` the truth is `5 + 3 * old`. The same through another
+object of the class (`other.a = 7`), which may be self. The compiler
+reloads the field because it cannot rule the alias out; the tracer
+forgot field names at a call and at a store to a self field, and at no
+other store.
+
+A store through anything but the function's own frame, a field of self
+(handled where it is applied) or the indirect result (`noalias`) now
+forgets every register named as a self field
+(`ValueTracer.noteSelfFieldMayWrite`). Both functions render `return
+?`. A by-value self whose fields arrived in registers is not memory and
+is exempt (`selfFieldsAreEntryWords`; OrderedReceiver `Linked.held`
+keeps `return self.r`).
+
+Blast radius against b982c497's build: structured 4 files, 12 changed
+lines. The new fixture's two returns; libF6Classes -O and -Osize
+`Owner.back.modify`, `swift_unownedRetainStrong(self.back)` became
+`(?)`; libMultiYield.O `Holder.wide.read`, three stores into the
+coroutine frame name the register instead of the field. The last two
+are true losses, filed as fresh-allocation-store-forgets-self-fields.
+The five apps were not rerun. Suite 3,227. Cost +0.24% instructions.
+Audit baseline 4,553 (one new image, no findings).
+
+Not kept: exemptions for an async context and an array literal. They
+changed no fixture and their mutations survived.
+
 ## 2026-12-14: a return after a call proven to return a word says what x0 holds
 
 FIXED in part (completeness; b982c497). The owner's decision of

@@ -892,6 +892,7 @@ libPlatformRegister.dylib	-	0
 libPointerField.dylib	store frame above-passed-address	4
 libPointerField.opt.dylib	-	0
 libPointerField.size.dylib	-	0
+libPointerStoreAlias.dylib	-	0
 libPreserveCalls.dylib	-	0
 libPrivateResilient.O.dylib	-	0
 libPrivateResilient.Onone.dylib	-	0
