@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-15: a store through a bound call result names it
 
-FIXED in part (completeness; this commit). libF6Classes.O `widthsWrite`
+FIXED in part (completeness; 0ad4b037). libF6Classes.O `widthsWrite`
 rendered `let r0 = F6.makeWidths(0, 0, 0)` then `mem8[x20 + 0x10] = …`,
 x20 being `mov x20, x0` after the call: the reader had to find that x20
 is r0. fe0ca83b named a bound result in a store's value and left the
