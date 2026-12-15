@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-14: a field read before a store through another pointer is not the field after it
 
-FIXED (soundness; this commit). Found checking ARCHITECTURE-PLAN.md
+FIXED (soundness; eb8025e2). Found checking ARCHITECTURE-PLAN.md
 phase 4 step 6, the assumption that `self` never aliases another
 pointer. `final class Box { var a: Int … func throughPointer(_ p:
 UnsafeMutablePointer<Int>) -> Int { let old = a; p.pointee = 5; return
