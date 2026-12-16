@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-16: a tail call returns a same-type result of any layout
 
-FIXED (completeness; this commit). `boxVia(Int) -> Box` (`add x0, x0,
+FIXED (completeness; 5069f8e7). `boxVia(Int) -> Box` (`add x0, x0,
 #5; b boxMake`, Box two words) rendered `MergedTail.boxMake((arg0 +
 5))`, a call whose result looks dropped; so did `anyVia -> Any`
 (through x8) and `labelVia -> (String, Int)`. `scalarTailReturnSites`
