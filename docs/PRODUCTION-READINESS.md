@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-16: a super send does not print its pair
 
-FIXED (completeness; this commit). `-[CSScaleChild fromSuper]` in
+FIXED (completeness; db22d059). `-[CSScaleChild fromSuper]` in
 libObjCSuperScale read `mem64[local_20] = self; mem64[local_20 + 0x8] =
 x8` at -O2 and `mem64[local_38] = self` at -O0 before `return ([super
 scale] + 1.0)`: the `objc_super` pair the send is given, shown since
