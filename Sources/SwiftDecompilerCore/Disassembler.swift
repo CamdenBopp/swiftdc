@@ -5572,7 +5572,34 @@ public struct Disassembler: Sendable {
                 names[address] = "type descriptor for \(name)"
             }
         }
+        // A nominal type's metadata, by its own symbol: what its metadata
+        // accessor returns and what an allocation or a witness call is
+        // handed. Unnamed it printed raw, `return // x0 = 0x4068`.
+        var metadataSymbols: [UInt64: Set<String>] = [:]
+        for symbol in machO.symbols where Self.isTypeMetadataSymbol(symbol.name) {
+            guard let address = Self.sectionAddress(of: symbol) else { continue }
+            metadataSymbols[address, default: []].insert(symbol.name)
+        }
+        for (address, symbols) in metadataSymbols {
+            if let name = Self.typeMetadataName(of: symbols, demangle: { self.demangle($0) }) { names[address] = name }
+        }
         return names
+    }
+
+    /// Whether a symbol is a type's metadata: a Swift mangling that ends
+    /// in the `N` operator (docs/ABI/Mangling.rst, "type metadata"). It is
+    /// the address point, past the header words that `full type metadata`
+    /// (`Mf`) starts at.
+    static func isTypeMetadataSymbol(_ symbol: String) -> Bool {
+        symbol.hasPrefix("_$s") && symbol.hasSuffix("N")
+    }
+
+    /// The name of the metadata at an address, from the metadata symbols
+    /// there: `type metadata for M.T`. Nil when two symbols share the
+    /// address, since nothing says which type a reference means.
+    static func typeMetadataName(of symbols: Set<String>, demangle: (String) -> String?) -> String? {
+        guard symbols.count == 1, let symbol = symbols.first else { return nil }
+        return demangle(symbol)
     }
 
     /// Walk a function's instructions tracking `adrp` page registers, and when a

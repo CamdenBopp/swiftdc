@@ -33,15 +33,18 @@ import Testing
     #expect(strip("g(f(a, type metadata for A), x)") == "g(f(a), x)")
 }
 
-/// anymeta.swift: the cast to a struct of this module stays a runtime
-/// call, and its source type is the operand the instructions build.
+/// anymeta.swift: the cast to a struct of this module is `swift_dynamicCast`
+/// with five operands. Its target is the struct's metadata, named by its
+/// symbol, so the call reads as the conditional cast it is; while the
+/// address printed raw it stayed the runtime call. The source type, an
+/// address the instructions build, never reads as an empty group.
 @Test func aCastFromAnyKeepsItsSourceMetadataIfPresent() async throws {
     let path = "Fixtures/Sample/libAnyMeta.O.dylib"
     guard FileManager.default.fileExists(atPath: path) else { return }
     let functions = try await withStableDependencies { try await Disassembler().disassemble(path: path) }
     let asCol = try #require(functions.first { $0.displayName.hasPrefix("AnyMeta.asCol(") })
     for view in [asCol.renderStructured(), asCol.renderPseudo()] {
-        #expect(view.contains("swift_dynamicCast(local_40, local_30, (type metadata for Any + 8), "), Comment(rawValue: view))
+        #expect(view.contains("((local_30 as? AnyMeta.Col) != nil)"), Comment(rawValue: view))
         #expect(!view.contains(", (), "), Comment(rawValue: view))
     }
     let asInt = try #require(functions.first { $0.displayName.hasPrefix("AnyMeta.asInt(") }).renderStructured()

@@ -92,6 +92,6 @@ private func occurrences(of needle: String, in text: String) -> Int {
     }
     let function = try #require(functions.first { $0.displayName == "type metadata accessor for Sample.Widget" })
     let text = function.renderStructured()
-    #expect(text.contains("0x"), Comment(rawValue: text))
+    #expect(text.contains("type metadata for Sample.Widget"), Comment(rawValue: text))
     #expect(!text.contains("SDWidget"), Comment(rawValue: text))
 }

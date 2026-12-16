@@ -1748,6 +1748,37 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-16: a type metadata address is named
+
+FIXED (completeness; this commit). `type metadata accessor for
+MixedSelf.Gauge` rendered `return // x0 = 0x4068`, though the symbol
+table has `type metadata for MixedSelf.Gauge` at 0x4068. The resolver's
+name table held function starts, stubs and type descriptors, and no
+metadata. `referenceIndex` now adds each address that carries exactly
+one Swift symbol ending in the `N` operator (type metadata, the address
+point past the header words), by its demangled name. Two symbols at one
+address name nothing. A stripped image has no such symbol and is
+unchanged.
+
+Blast radius against 5069f8e7's build: structured and pseudo 6,300
+lines each in 608 images, listing 14,308, JSON 21,388. In structured:
+1,648 `return // x0 = type metadata for …` and 129 `return type
+metadata for …`; 480 `let rN = type metadata for …`; about 250 stores
+of a metadata address (existential and error boxes); `swift_allocError`
+and `swift_getWitnessTable` arguments. Named, a target type lets
+existing idioms apply: 57 `swift_dynamicCast(a, b, src, 0x4068, 6)`
+calls read `((b as? AnyMeta.Col) != nil)`, and a metatype argument
+reads `AccessorKeys.sink(AccessorKeys.PlainS.self)`. Cost -0.15%
+instructions, -0.39% footprint. Audit baseline unchanged, 4,553.
+
+A detail lost, true as far as it goes: the rule that hides trailing
+generic metadata arguments now also hides a named one on a runtime
+call, 202 lines: `swift_willThrowTypedImpl(r0, 0x8110)` reads
+`swift_willThrowTypedImpl(r0)`, `swift_arrayInitWithCopy(?, ?, ?,
+0x45868)` loses its element type, and an outlined value witness call
+its metadata. OPEN as runtime-call-trailing-metadata-hidden
+(issues.md).
+
 ## 2026-12-16: a tail call returns a same-type result of any layout
 
 FIXED (completeness; 5069f8e7). `boxVia(Int) -> Box` (`add x0, x0,

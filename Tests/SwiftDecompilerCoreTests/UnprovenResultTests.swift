@@ -47,6 +47,6 @@ import Testing
     guard FileManager.default.fileExists(atPath: swift) else { return }
     let swiftFunctions = try await withStableDependencies { try await Disassembler().disassemble(path: swift) }
     for function in swiftFunctions where function.displayName.hasPrefix("type metadata accessor") {
-        #expect(function.renderStructured().contains("return // x0 = 0x"), Comment(rawValue: function.renderStructured()))
+        #expect(function.renderStructured().contains("return // x0 = type metadata for MixedSelf."), Comment(rawValue: function.renderStructured()))
     }
 }
