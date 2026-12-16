@@ -1748,6 +1748,36 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-16: a tail call returns a same-type result of any layout
+
+FIXED (completeness; this commit). `boxVia(Int) -> Box` (`add x0, x0,
+#5; b boxMake`, Box two words) rendered `MergedTail.boxMake((arg0 +
+5))`, a call whose result looks dropped; so did `anyVia -> Any`
+(through x8) and `labelVia -> (String, Int)`. `scalarTailReturnSites`
+let a caller through its first guard only when its result's lowering
+was proven in registers. The layout is not needed: after the branch
+nothing else runs, so what the callee returns is what this function's
+caller receives, and x8 is still the buffer this function was handed.
+The guard now passes any concrete, non-empty result; the later checks
+are unchanged and still need the callee to declare the same type (or a
+merged body). A result with a generic parameter stays declined (`-> A`
+is by address here and may be a register in a specialization), as does
+a callee of another type (`otherVia`: a Box from a `(Int, Int)`
+callee). `SwiftLowering.isRegisterTuple` (889463e8) is covered by this
+rule and removed.
+
+Blast radius against 889463e8's build: 80 lines in each view in 8
+images, 40 tail calls gaining `return`: 4 in libMergedTail, 1 each in
+libClassParamClient and libStringReturns, 34 in five toolchain dylibs
+(struct results such as `TokenSyntax` and `PrecedenceRelation`, and
+`(bucket:found:)` from `__RawDictionaryStorage.find`). Five checked
+against their signatures. Cost -0.14% instructions. Audit baseline
+unchanged, 4,553.
+
+OPEN: the case as first filed, `Store.init() -> Store` ending in a
+branch to an initializer of its one field's type, is a callee of
+another type (tail-call-return-field-result, issues.md).
+
 ## 2026-12-15: a tail call returns a tuple of registers
 
 FIXED (completeness; 889463e8). `wideA() -> (Int, Int)` (`adrp/add

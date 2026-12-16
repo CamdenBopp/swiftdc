@@ -9074,11 +9074,17 @@ public struct Disassembler: Sendable {
         // result register of a callee that declares the same type.
         // `rep() -> Swift.String` ending in `b String.init(repeating:count:)`
         // read as a call whose result was dropped.
-        // A tuple of up to four one-register scalars is such a result too
-        // (`wideA() -> (Int, Int)` ending in `b merged wideA()`).
-        let forwardsWholeResult = callerRegister == nil
-            && (SwiftLowering.of(caller.result, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex) == .direct
-                || SwiftLowering.isRegisterTuple(caller.result, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex))
+        // The same holds for a result of any concrete type, in registers
+        // or through x8: after the branch nothing else runs, so what the
+        // callee returns its caller's caller receives, and x8 is still the
+        // buffer this function was handed. `Store.init() -> Store` ending
+        // in `b Store.make() -> Store` returns it, whatever a Store is.
+        // Not a result with a generic parameter: `-> A` is by address
+        // here and may be a register in a specialization, and the two
+        // `A`s need not be one type. Nothing is no value to return.
+        let lowering = SwiftLowering.of(caller.result, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex)
+        let forwardsWholeResult = callerRegister == nil && lowering != .zeroSized
+            && !["Void", "Never"].contains(caller.result) && !containsGenericParameterToken(caller.result)
         guard callerRegister != nil || forwardsWholeResult else { return [] }
         // An opposite-signedness narrow result consumes the same physical
         // low bits. Its source view is applied by typedReturnValue below;

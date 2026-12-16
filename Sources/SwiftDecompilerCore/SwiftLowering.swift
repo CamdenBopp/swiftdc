@@ -90,23 +90,6 @@ enum SwiftLowering: Equatable, Sendable {
         return .unknown
     }
 
-    /// Whether `type` is a tuple returned whole in registers: two to four
-    /// elements, each one integer or one floating-point register. Four
-    /// words is the most a result takes before it goes through x8, and
-    /// each bank has that many result registers. A tuple with any other
-    /// element (a String, a struct, a nested tuple) is not claimed.
-    static func isRegisterTuple(
-        _ type: String, enumCaseIndex: EnumCaseIndex = EnumCaseIndex(),
-        classTypeIndex: ClassTypeIndex = ClassTypeIndex()
-    ) -> Bool {
-        guard let elements = Disassembler.tupleElements(ofParameter: type),
-              elements.count <= maxDirectResultWords else { return false }
-        return elements.allSatisfy { element in
-            let lowering = of(element.type, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex)
-            return lowering == .oneInteger || lowering == .oneFloat
-        }
-    }
-
     /// The standard library's frozen fixed-width integers and `Bool`: one
     /// general register each, passed by value wherever they are `self`.
     static let fixedWidthIntegers: Set<String> = [

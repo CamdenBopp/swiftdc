@@ -60,14 +60,19 @@ import Testing
     #expect(sites(callee: "Example.leaf(Swift.Int) throws -> Swift.Int").isEmpty)
     #expect(sites(caller: "reabstraction thunk helper from Example.tail(Swift.Int) -> Swift.Int").isEmpty)
     #expect(sites(callee: "generic specialization <Swift.Int> of Example.leaf(Swift.Int) -> Swift.Int").isEmpty)
-    // A tuple of two words is handed on whole (`isRegisterTuple`); one of
-    // five goes through x8, and a tuple of another shape is another value.
+    // A result of any concrete type is handed on whole to a callee that
+    // declares the same type, in registers or through x8.
     #expect(sites(caller: "Example.tail() -> (Swift.Int, Swift.Int)",
                   callee: "Example.leaf() -> (Swift.Int, Swift.Int)") == [0x1000])
-    #expect(sites(caller: "Example.tail() -> (Swift.Int, Swift.Int, Swift.Int, Swift.Int, Swift.Int)",
-                  callee: "Example.leaf() -> (Swift.Int, Swift.Int, Swift.Int, Swift.Int, Swift.Int)").isEmpty)
+    #expect(sites(caller: "Example.tail() -> Example.Big", callee: "Example.leaf() -> Example.Big") == [0x1000])
     #expect(sites(caller: "Example.tail() -> (Swift.Int, Swift.Int)",
                   callee: "Example.leaf() -> (Swift.Int, Swift.Double)").isEmpty)
+    #expect(sites(caller: "Example.tail() -> Example.Big", callee: "Example.leaf() -> Example.Box").isEmpty)
+    // A generic result is its substitution's, and nothing is no value.
+    #expect(sites(caller: "Example.tail<A>(A) -> A", callee: "Example.leaf<A>(A) -> A").isEmpty)
+    #expect(sites(caller: "Example.tail() -> Example.Pair<A>", callee: "Example.leaf() -> Example.Pair<A>").isEmpty)
+    #expect(sites(caller: "Example.tail() -> Void", callee: "Example.leaf() -> Void").isEmpty)
+    #expect(sites(caller: "Example.tail() -> Never", callee: "Example.leaf() -> Never").isEmpty)
 }
 
 @Test func tailReturnProbesDoNotClaimTheirArgumentRegisterAsResultIfPresent() async throws {

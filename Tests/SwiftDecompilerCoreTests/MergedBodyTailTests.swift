@@ -59,18 +59,12 @@ import Testing
     #expect(try body("MergedTail.pairVia(") == ["return MergedTail.pairMake((arg0 + 1))"])
     // One integer and one floating-point register.
     #expect(try body("MergedTail.mixedVia(") == ["return MergedTail.mixedMake((arg0 + 2))"])
-    // A String element is two words of a layout not modelled: not claimed.
-    #expect(try body("MergedTail.labelVia(") == ["MergedTail.labelMake((arg0 + 4))"])
-}
-
-@Test func onlyATupleOfUpToFourScalarsIsARegisterTuple() {
-    #expect(SwiftLowering.isRegisterTuple("(Swift.Int, Swift.Int)"))
-    #expect(SwiftLowering.isRegisterTuple("(a: Swift.Int, b: Swift.Double)"))
-    #expect(SwiftLowering.isRegisterTuple("(Swift.Int, Swift.Int, Swift.Int, Swift.Int)"))
-    // Five words go through x8.
-    #expect(!SwiftLowering.isRegisterTuple("(Swift.Int, Swift.Int, Swift.Int, Swift.Int, Swift.Int)"))
-    #expect(!SwiftLowering.isRegisterTuple("(Swift.String, Swift.Int)"))
-    #expect(!SwiftLowering.isRegisterTuple("(Swift.Int, ())"))
-    #expect(!SwiftLowering.isRegisterTuple("(Swift.Int) -> Swift.Int"))
-    #expect(!SwiftLowering.isRegisterTuple("Swift.Int"))
+    #expect(try body("MergedTail.labelVia(") == ["return MergedTail.labelMake((arg0 + 4))"])
+    // A struct of two words, and an existential through x8: the type is
+    // the callee's, so its layout does not matter.
+    #expect(try body("MergedTail.boxVia(") == ["return MergedTail.boxMake((arg0 + 5))"])
+    #expect(try body("MergedTail.anyVia(") == ["return MergedTail.anyMake((arg0 + 7))"])
+    // A Box from a callee that returns (Int, Int): the same two registers,
+    // and another type. Not claimed.
+    #expect(try body("MergedTail.otherVia(") == ["MergedTail.pairMake((arg0 + 8))"])
 }
