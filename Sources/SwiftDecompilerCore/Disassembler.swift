@@ -17729,7 +17729,7 @@ public struct Disassembler: Sendable {
                 // Swift.Array(0)`, the call a non-generic type's makes, and
                 // `t is Array<T>.Type` rendered `as? Swift.Array.Type`.
                 let arguments = callee.hasPrefix("type metadata accessor for ")
-                    ? rawArguments : DisassembledFunction.strippingGenericPlumbing(rawArguments)
+                    ? rawArguments : DisassembledFunction.strippingGenericPlumbing(rawArguments, callee: callee)
                 if let send = DisassembledFunction.MessageSend(
                     callee: callee, arguments: arguments, takesCommand: !directObjCSites.contains(addr),
                     provesSuper: provenObjCSuperSends.contains(addr)) {

@@ -1748,6 +1748,33 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-16: a runtime call keeps its type operands
+
+FIXED (completeness; this commit). `strippingGenericPlumbing` drops the
+trailing run of metadata and witness arguments from every call, which
+is where a Swift generic call passes them, after its formals. A
+runtime entry is a C function and its type operand is one of its
+formals: `swift_willThrowTypedImpl(local_13, type metadata for
+F3Errors.Plain, <witness table>)` read `swift_willThrowTypedImpl(
+local_13)`, and `t is Array<T>.Type` read `swift_dynamicCastMetatype(
+arg0) != 0`, a cast to nothing. The strip now takes the callee and
+keeps every argument of a plain `swift_…` name (`isRuntimeEntry`), at
+the pseudo statement, at a nested or bound call in enrichment, and in
+the string-level nested strip, which reads the callee from the text
+before the group with its qualification (`M.swift_like(…)` is a Swift
+function). The structurer's own strip was tried with the callee too
+and changed nothing on any tested input, so it is left as it was.
+
+Blast radius against cbc4d484's build: structured and pseudo 684 lines
+each in 58 images, 342 calls regaining operands: 163
+`swift_willThrowTypedImpl`, 86 `swift_arrayInitWithCopy`, 77
+`swift_arrayDestroy`, 9 `swift_dynamicCastMetatype`, 3 each
+`swift_unexpectedErrorTyped` and
+`swift_distributedActor_remote_initialize`, 1 `swift_dynamicCastClass`.
+Listing 14 lines (the same calls where they are bound or returned).
+Cost +0.05% instructions, +0.68% footprint. Audit baseline unchanged,
+4,553.
+
 ## 2026-12-16: a type metadata address is named
 
 FIXED (completeness; cbc4d484). `type metadata accessor for

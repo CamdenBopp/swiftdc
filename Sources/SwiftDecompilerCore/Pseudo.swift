@@ -354,7 +354,7 @@ public extension DisassembledFunction {
         if hideRuntime, let cast = swiftCastIdiom(callee: callee, arguments: rawArguments) { return cast }
         if hideRuntime, let literal = arrayLiteralPlaceholder(callee: callee) { return literal }
         if hideRuntime, isRuntimeNoise(insn) || isGenericPlumbingCallee(insn) { return nil }
-        let arguments = hideRuntime ? strippingGenericPlumbing(rawArguments) : rawArguments
+        let arguments = hideRuntime ? strippingGenericPlumbing(rawArguments, callee: callee) : rawArguments
         if let send = MessageSend(callee: callee, arguments: arguments, takesCommand: !insn.isDirectObjCMethod,
                                   provesSuper: insn.facts.provesObjCSuperSend) {
             // The send of an imported-async await (`completionSends`).
@@ -1881,10 +1881,22 @@ public extension DisassembledFunction {
     /// so only a trailing run of them is removed — a metadata operand that
     /// precedes real arguments (e.g. the type operand of `swift_allocObject`) is
     /// preserved.
-    static func strippingGenericPlumbing(_ arguments: [String]) -> [String] {
+    static func strippingGenericPlumbing(_ arguments: [String], callee: String? = nil) -> [String] {
+        // A runtime entry is a C function: its type operand is an argument
+        // it was written with, not a generic parameter passed after the
+        // formals. Stripped, `swift_willThrowTypedImpl(r0, type metadata
+        // for F3Errors.Coded, …)` read `swift_willThrowTypedImpl(r0)` and
+        // `swift_arrayInitWithCopy(dest, src, n, T)` lost its element type.
+        if let callee, isRuntimeEntry(callee) { return arguments }
         var kept = arguments.filter { !$0.hasPrefix("default argument ") }
         while let last = kept.last, isGenericPlumbingArgument(last) { kept.removeLast() }
         return kept
+    }
+
+    /// Whether a callee is one of the Swift runtime's C entry points, by
+    /// the prefix every one of them carries (RuntimeFunctions.def).
+    static func isRuntimeEntry(_ callee: String) -> Bool {
+        callee.hasPrefix("swift_") && callee.allSatisfy { $0.isLetter || $0.isNumber || $0 == "_" }
     }
 
     /// The compact rendering of a Swift array-literal / varargs construction — a
