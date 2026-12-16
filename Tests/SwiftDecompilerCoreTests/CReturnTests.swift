@@ -65,9 +65,11 @@ func aCFunctionsWrittenResultIsShownIfPresent(image: String) async throws {
     guard let scale = try await structured("_cr_scale", in: image) else { return }
     // The result is d0, written by `fmadd` after the call.
     #expect(scale == ["cr_fuse(…)", "return // d0 = ?"], "\(scale)")
-    // It ends right after a call and returns nothing.
+    // It ends right after a call and returns nothing. At -O2 the call is
+    // a tail call, `b cr_sink`, and nothing in the image says whether what
+    // cr_sink leaves in x0 is a result.
     let void = try #require(try await structured("_cr_void", in: image))
-    #expect(void == ["cr_sink(…)"], "\(void)")
+    #expect(void == (image.contains(".O2.") ? ["cr_sink(…)", "return // x0 = ?"] : ["cr_sink(…)"]), "\(void)")
     // A value that can be spelled is still spelled.
     let pick = try #require(try await structured("_cr_pick", in: image))
     #expect(pick.last == "return // x0 = ((arg0 >= 0) ? 2 : 1)", "\(pick)")

@@ -119,3 +119,51 @@ private func tailValueBody(_ name: String, view: String) async throws -> [String
         #expect(nothing == ["TailValue.note((arg0 + 4))"], "\(view) \(nothing)")
     }
 }
+
+/// The flat view, and so a body of one block in the structured view, says
+/// the same after a tail call: `tr_relay` is `b tr_ext`, and `tr_ext(…)`
+/// alone read as a call whose result is dropped.
+@Test func theFlatViewSaysWhatATailCallMayReturnIfPresent() async throws {
+    let path = "Fixtures/Sample/libTailResult.dylib"
+    guard FileManager.default.fileExists(atPath: path) else {
+        #expect(ProcessInfo.processInfo.environment["SWIFTDC_REQUIRE_FIXTURES"] == nil, "missing \(path)")
+        return
+    }
+    let functions = try await withStableDependencies { try await Disassembler().disassemble(path: path) }
+    func body(_ name: String, _ render: (DisassembledFunction) -> String) throws -> [String] {
+        let function = try #require(functions.first { $0.displayName == name }, "\(name)")
+        return render(function).components(separatedBy: "\n").dropFirst()
+            .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty && $0 != "}" }
+    }
+    let exit = ControlFlowStructure.tailCallReturn
+    #expect(try body("_tr_relay") { $0.renderPseudo() } == ["tr_ext(…)", exit])
+    #expect(try body("_tr_relay") { $0.renderStructured() } == ["tr_ext(…)", exit])
+    #expect(try body("_tr_pick") { $0.renderPseudo() } == ["tr_ext(…)", exit, "tr_ext(…)", exit])
+    // `free` is declared to return nothing, and an exit already recovered
+    // is not said twice.
+    #expect(try body("_tr_drop") { $0.renderPseudo() } == ["free(arg0)", "tr_ext(…)", exit])
+    #expect(try body("_tr_note") { $0.renderPseudo() } == ["tr_ext(…)", "return // x0 = 7"])
+}
+
+/// A caller that reads the result proves there is one: the exit is the
+/// `return ?` the structured view prints, in a body of one block too.
+@Test func theFlatViewReturnsACallerProvenResultAfterATailCallIfPresent() async throws {
+    let path = "Fixtures/Sample/libCallerProven.dylib"
+    guard FileManager.default.fileExists(atPath: path) else { return }
+    let functions = try await withStableDependencies { try await Disassembler().disassemble(path: path) }
+    let tail = try #require(functions.first { $0.displayName == "_tailLeaf" })
+    let flat = tail.renderPseudo().components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+    let call = try #require(flat.firstIndex(of: "leaf()"), "\(flat)")
+    #expect(flat[call + 1] == "return ?", "\(flat)")
+    #expect(!flat.contains(ControlFlowStructure.tailCallReturn), "\(flat)")
+}
+
+/// A signature that returns `()` says the function returns nothing.
+@Test func theFlatViewKeepsATailCallInAFunctionWithASignatureIfPresent() async throws {
+    let path = "Fixtures/Sample/libTailResultSwift.O.dylib"
+    guard FileManager.default.fileExists(atPath: path) else { return }
+    let functions = try await withStableDependencies { try await Disassembler().disassemble(path: path) }
+    let relay = try #require(functions.first { $0.displayName.hasPrefix("TailResultSwift.relayNothing(") })
+    #expect(relay.renderPseudo().contains("tr_void(…)"))
+    #expect(!relay.renderPseudo().contains(ControlFlowStructure.tailCallReturn), Comment(rawValue: relay.renderPseudo()))
+}

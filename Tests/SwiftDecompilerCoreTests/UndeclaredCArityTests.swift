@@ -54,9 +54,9 @@ private func importStatements(_ name: String) async throws -> [String]? {
           let t4 = try await importStatements("t4"),
           let d4 = try await importStatements("d4")
     else { return }
-    #expect(t1 == ["g0(…)", "h0(…)"])
-    #expect(c2 == ["extd(…)", "sinkD(…)"])
-    #expect(t4 == ["ext(…)"])
+    #expect(t1 == ["g0(…)", "h0(…)", "return // x0 = ?"])
+    #expect(c2 == ["extd(…)", "sinkD(…)", "return // x0 = ?"])
+    #expect(t4 == ["ext(…)", "return // x0 = ?"])
     // `add x0, x0, x19` after the call: what x0 holds at the return, with
     // the call bound so it is spelled once.
     #expect(d4 == ["let r0 = ext(…)", "return // x0 = (r0 + arg1)"])

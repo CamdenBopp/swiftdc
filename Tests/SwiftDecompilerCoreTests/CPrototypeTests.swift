@@ -21,8 +21,8 @@ import Foundation
     }
     #expect(try statements("_drawQuad") == ["glBegin(7)", "glTexCoord2f(?, ?)", "glVertex3f(?, ?, ?)", "glEnd()"])
     #expect(try statements("_drawConstant") == ["glVertex3f(1.0, 2.0, 0.5)"])
-    #expect(try statements("_findChar") == ["strchr(?, ?)"])
-    #expect(try statements("_flushThenNotify") == ["glFlush()", "notifyDone(…)"])
+    #expect(try statements("_findChar") == ["strchr(?, ?)", "return // x0 = ?"])
+    #expect(try statements("_flushThenNotify") == ["glFlush()", "notifyDone(…)", "return // x0 = ?"])
     // CGRectInset's CGRect comes back in d0-d3: d0 is its origin.x, not the
     // call (`glVertex2d(CGRectInset(), ?)`).
     #expect(try statements("_insetVertex").last == "glVertex2d(?, ?)")
@@ -34,7 +34,7 @@ import Foundation
     // v registers, so what follows it is placed too.
     #expect(try statements("_insetVertex").first == "CGRectInset(?, 0.5, 0.5)")
     #expect(try statements("_fillNull") == ["CGContextFillRect(0, ?)"])
-    #expect(try statements("_offsetConstant") == ["CGRectOffset(?, 5.0, 6.0)"])
+    #expect(try statements("_offsetConstant") == ["CGRectOffset(?, 5.0, 6.0)", "return // x0 = ?"])
     #expect(try statements("_drawNull") == ["CGContextDrawImage(0, ?, 0)"])
 }
 

@@ -21,6 +21,20 @@ public extension DisassembledFunction {
         }
     }
 
+    /// What the flat view says after a tail call in a function with no
+    /// signature, as the structured view does (`exitAfterTailCall`): a
+    /// caller that reads the result proves one (`return ?`); otherwise x0
+    /// may be a result when nothing declares the callee returns none.
+    /// Nil where a signature says what the function returns, and for
+    /// anything that is not a branch to a named callee.
+    private func exitAfterTailCall(_ insn: Instruction) -> String? {
+        guard insn.controlFlow == .branch, let callee = Self.calleeName(of: insn),
+              !Self.signatureKnown(displayName: analysisDisplayName, objcSignature: objcMethod?.signature)
+        else { return nil }
+        if callerProvenResult { return "return ?" }
+        return ControlFlowStructure.resultMayBeAValue(callee) ? ControlFlowStructure.tailCallReturn : nil
+    }
+
     private func renderPseudoBody(hideRuntime: Bool) -> String {
         var lines = ["\(displayName) {"] + foldedSymbolNote(indent: "    ")
         if let objcMethod { lines.append("    // \(objcMethod.signature)") }
@@ -29,7 +43,11 @@ public extension DisassembledFunction {
         var declarations: [Int: String] = [:]   // statement index -> declared name
         var hiddenCalls = 0
         for (index, insn) in instructions.enumerated() {
-            let recovered = Self.pseudoStatement(of: insn, hideRuntime: hideRuntime)
+            var recovered = Self.pseudoStatement(of: insn, hideRuntime: hideRuntime)
+            // A tail call that ends a path: a body of one block is rendered
+            // here in both views, and `ext(…)` alone read as a call whose
+            // result is dropped.
+            if let statement = recovered, let exit = exitAfterTailCall(insn) { recovered = statement + "\n" + exit }
             if hideRuntime, recovered == nil, Self.isHiddenCall(insn) { hiddenCalls += 1 }
             // For the audit only: nothing below reads it.
             if Probe.isActive, let disposition = Self.callDisposition(of: insn, hideRuntime: hideRuntime) {

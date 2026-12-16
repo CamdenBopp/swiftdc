@@ -16,7 +16,7 @@ import Testing
         try #require(functions.first { $0.symbol == symbol }, "\(symbol)").renderStructured()
             .components(separatedBy: "\n").dropFirst().dropLast().map { $0.trimmingCharacters(in: .whitespaces) }
     }
-    #expect(try lines("_ri_hook_after") == ["ri_g(…)", "__ri_hook(…)", "__ri_hook2(…)"])
+    #expect(try lines("_ri_hook_after") == ["ri_g(…)", "__ri_hook(…)", "__ri_hook2(…)", "return // x0 = ?"])
     #expect(try lines("_ri_hook_keep").first == "__ri_enter(…)")
 }
 

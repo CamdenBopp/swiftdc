@@ -1748,6 +1748,35 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-16: the flat view says what a tail call may return
+
+FIXED (completeness; this commit). `_tr_relay` in libTailResult (`int
+tr_relay(int x) { return tr_ext(x + 1); }`, a single `b tr_ext`)
+rendered `tr_ext(…)` and nothing else in both views: a body of one
+block is rendered by the flat view, which printed a tail call and no
+exit, where the structured view prints `return // x0 = ?` after one in
+a body of several blocks (`exitAfterTailCall`). The flat view now
+appends the same exit after a tail call in a function with no
+signature: `return ?` where a caller that reads the result proves one,
+else `return // x0 = ?` where nothing declares the callee returns
+none (`free` does). A function with a signature is unchanged.
+
+Ten guards the structurer's path carries (throwing, async, a coroutine
+ramp, an await, an executor hop, an indirect jump, an exit already
+recovered, a branch inside the function, a key path operator) were
+drafted in and each survived its mutation; a render of every fixture
+with and without them differed nowhere, so they are not in the rule.
+
+Blast radius against 50381a52's build: pseudo 702 lines in 236 images
+(534 `return // x0 = ?`, 168 `return ?`), structured 567 in 229 (410
+and 157, the bodies of one block), nothing removed, listing and JSON
+unchanged. Cost +0.01% instructions. Audit baseline unchanged, 4,553.
+
+OPEN: a function with a signature whose tail call is not proven its
+return still prints the call alone in the flat view where the
+structured view prints `return ?` (tail-call-exit-in-pseudo-signature,
+issues.md).
+
 ## 2026-12-16: a runtime call keeps its type operands
 
 FIXED (completeness; 50381a52). `strippingGenericPlumbing` drops the
