@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-15: a store through an allocation binds it
 
-FIXED (completeness; this commit). typed-error-inactive-Osize-oracle
+FIXED (completeness; 20e48e1f). typed-error-inactive-Osize-oracle
 `Main.main` rendered `swift_allocObject(…, 256, 7)`, an outlined call,
 then `mem64[? + 0x38] = type metadata for Swift.String`: the store went
 through the allocation, which had no name, and x0 beside another call
