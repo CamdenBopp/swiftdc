@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-16: a type metadata address is named
 
-FIXED (completeness; this commit). `type metadata accessor for
+FIXED (completeness; cbc4d484). `type metadata accessor for
 MixedSelf.Gauge` rendered `return // x0 = 0x4068`, though the symbol
 table has `type metadata for MixedSelf.Gauge` at 0x4068. The resolver's
 name table held function starts, stubs and type descriptors, and no
