@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-16: the flat view says what a tail call may return
 
-FIXED (completeness; this commit). `_tr_relay` in libTailResult (`int
+FIXED (completeness; facc1c96). `_tr_relay` in libTailResult (`int
 tr_relay(int x) { return tr_ext(x + 1); }`, a single `b tr_ext`)
 rendered `tr_ext(…)` and nothing else in both views: a body of one
 block is rendered by the flat view, which printed a tail call and no
