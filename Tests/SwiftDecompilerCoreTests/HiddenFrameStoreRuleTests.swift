@@ -139,6 +139,33 @@ import Testing
     #expect(rules[0x1008] == .unread)
 }
 
+/// The two words a proven `super` send is given are explained by the
+/// send, `[super sel]`: `stp x0, x8, [sp]` then `mov x0, sp` printed
+/// `mem64[local_20] = self; mem64[local_20 + 0x8] = x8` beside it.
+/// Nothing past the pair is covered, and a pair no send proves is not.
+@Test func aProvenSuperSendsPairIsExplainedByItsSend() {
+    typealias Store = (address: UInt64, slot: Int64, bytes: Int, savesEntryRegister: Bool)
+    func rule(_ store: Store, pairs: Set<Int64>, loads: [(slot: Int64, bytes: Int)] = [])
+        -> Disassembler.HiddenFrameStoreRule? {
+        Disassembler.hiddenFrameStoreRules(stores: [store], passed: [-32], loads: loads, superPairs: pairs)[store.address]
+    }
+    // Both words at once, and each alone.
+    #expect(rule((0x10, -32, 16, false), pairs: [-32]) == .objcSuperPair)
+    #expect(rule((0x10, -32, 8, false), pairs: [-32]) == .objcSuperPair)
+    #expect(rule((0x10, -24, 8, false), pairs: [-32]) == .objcSuperPair)
+    // The same stores with no proven send are what a callee was given.
+    #expect(rule((0x10, -32, 16, false), pairs: []) == .atPassedAddress)
+    #expect(rule((0x10, -24, 8, false), pairs: []) == .abovePassedAddress)
+    // Past the pair's end, or reaching past it, or below it.
+    #expect(rule((0x10, -16, 8, false), pairs: [-32]) == .abovePassedAddress)
+    #expect(rule((0x10, -24, 16, false), pairs: [-32]) == .abovePassedAddress)
+    #expect(rule((0x10, -40, 8, false), pairs: [-32]) == .unread)
+    // A pair the function loads back is still its own local.
+    #expect(rule((0x10, -32, 16, false), pairs: [-32], loads: [(-24, 8)]) == .reloaded)
+    // A slot as far from the pair as two can be is not in it.
+    #expect(rule((0x10, Int64.max - 8, 8, false), pairs: [Int64.min]) == .abovePassedAddress)
+}
+
 /// A pair store is both its words: loading the second alone reads it.
 @Test func aPairStoreIsReloadedThroughEitherWord() throws {
     // sub sp, sp, #0x20; stp x0, x1, [sp]; ldr x2, [sp, #8];

@@ -632,7 +632,9 @@ plain stores by level and rule, then the operations with no statement
 and no rule that explains why. Today those are stores labelled `frame
 at-passed-address` (the store starts at a frame address a call was
 given), `frame above-passed-address` (it starts above one), `frame
-unclassified`, `unresolved` or `unanalysed`. `--json` prints every finding, `--limit` bounds the text
+unclassified`, `unresolved` or `unanalysed`. A frame store inside the two
+words a proven `super` send is given is labelled `frame objc-super-pair`
+and is explained: `[super sel]` says both words. `--json` prints every finding, `--limit` bounds the text
 list, and `--fail-on-findings` exits 1 when there is any. An audit that
 analysed nothing is checked against the image's function starts: it
 fails when they list functions, and says the image has no code when

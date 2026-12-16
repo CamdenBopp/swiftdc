@@ -1748,6 +1748,27 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-16: a super send does not print its pair
+
+FIXED (completeness; this commit). `-[CSScaleChild fromSuper]` in
+libObjCSuperScale read `mem64[local_20] = self; mem64[local_20 + 0x8] =
+x8` at -O2 and `mem64[local_38] = self` at -O0 before `return ([super
+scale] + 1.0)`: the `objc_super` pair the send is given, shown since
+frame stores at an address a call is given became statements
+(3aa27a7b), with the class word a raw register. The re-score at
+facc1c96 moved 13 builds from correct to partial on it. A frame store
+inside the 16 bytes at the address a proven `super` send has in x0 now
+has the rule `objc-super-pair`: it is hidden, and the audit counts it
+as explained, since `[super sel]` says both words. A send that is not
+proven `super` keeps its stores.
+
+Blast radius against c7b859b4's build: 167 lines removed in each of
+the structured and flat views in 46 images (102 `self; x8` pairs, 55
+`self` words, 10 `self; ?`), nothing added; listing and JSON 334
+annotation lines. Cost -0.02% instructions. Audit findings fell on the
+-O0 images, where the class word was a separate store above the passed
+address (docs/audit/fixtures.tsv updated).
+
 ## 2026-12-16: re-score at facc1c96
 
 RECORD (validation). `Tools/ghidra-compare/scores/2026-12-16/`: 30 code

@@ -13,6 +13,30 @@ func aProvenSuperScalarResultSurvivesSDKSelectorVetoIfPresent(level: String) asy
     #expect(view.contains("return ([super scale] + 1.0)"), "\(level):\n\(view)")
 }
 
+/// The send says its receiver and where the search starts, so the two
+/// words built for it on the frame are not statements: at -O2 the method
+/// read `mem64[local_20] = self; mem64[local_20 + 0x8] = x8` before the
+/// send, and at -O0 `mem64[local_38] = self`.
+@Test(arguments: ["O0", "O2", "Os"])
+func aProvenSuperSendDoesNotPrintItsPairIfPresent(level: String) async throws {
+    let path = "Fixtures/Sample/libObjCSuperScale.\(level).dylib"
+    guard FileManager.default.fileExists(atPath: path) else { return }
+    let functions = try await withStableDependencies {
+        try await Disassembler(preset: .simplified).disassemble(path: path, functionFilter: "CSScaleChild fromSuper")
+    }
+    let method = try #require(functions.first)
+    for view in [method.renderStructured(), method.renderPseudo()] {
+        let body = view.components(separatedBy: "\n").dropFirst().dropLast()
+            .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.hasPrefix("//") }
+        #expect(body == ["return ([super scale] + 1.0)"], "\(level): \(body)")
+    }
+    // The audit explains each of the pair's stores by the send, whether
+    // one `stp` or two `str`: none is counted as given to a callee.
+    let report = try await withStableDependencies { try await AuditReport.audit(machO: try BinaryLoader.loadMachO(path: path)) }
+    #expect(report.stores["frame objc-super-pair", default: 0] == (level == "O0" ? 6 : 3), "\(level): \(report.stores)")
+    #expect(report.stores["address", default: 0] == 0, "\(level): \(report.stores)")
+}
+
 @Test func superScalarProofRequiresBoundHeaderAndExactClassSlot() {
     #expect(ValueTracer.objcSuperHeaderOffset(
         bound: true, callee: "objc_msgSendSuper2", address: .frame(-32)) == -32)

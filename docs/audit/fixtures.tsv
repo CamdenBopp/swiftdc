@@ -383,10 +383,10 @@ libExistentialWitnessOracle.Onone.dylib	store frame above-passed-address	6
 libExistentialWitnessOracle.dylib	store frame above-passed-address	6
 libExistentialWitnessOracle.resilient.dylib	store frame above-passed-address	6
 libExportedAsync.O.dylib	store frame above-passed-address	5
-libExportedAsync.Onone.dylib	store frame above-passed-address	14
+libExportedAsync.Onone.dylib	store frame above-passed-address	12
 libExportedAsync.Osize.dylib	-	0
 libExportedThrows.O.dylib	-	0
-libExportedThrows.dylib	store frame above-passed-address	7
+libExportedThrows.dylib	store frame above-passed-address	5
 libExtensionMemberClient.dylib	-	0
 libExtensionMemberKit.dylib	-	0
 libExtract.dylib	-	0
@@ -549,7 +549,7 @@ libInputShapeNoStarts.stripped.dylib	store frame unclassified	3
 libInt64Fields.dylib	-	0
 libInt64Fields.onone.dylib	-	0
 libIntConvert.dylib	-	0
-libInterfaceFacts.Onone.dylib	store frame above-passed-address	43
+libInterfaceFacts.Onone.dylib	store frame above-passed-address	40
 libInterfaceFacts.dylib	store frame above-passed-address	1
 libInterfaceFacts.noreflection.dylib	store frame above-passed-address	1
 libIsaMask.dylib	store frame above-passed-address	1
@@ -730,7 +730,7 @@ libObjCDirect.dylib	-	0
 libObjCDirectEntry.O0.dylib	-	0
 libObjCDirectEntry.O1.dylib	-	0
 libObjCDroppedResult.dylib	-	0
-libObjCFactoryReturn.O0.dylib	store frame above-passed-address	9
+libObjCFactoryReturn.O0.dylib	store frame above-passed-address	8
 libObjCFactoryReturn.dylib	-	0
 libObjCFieldCopy.O0.dylib	-	0
 libObjCFieldCopy.dylib	-	0
@@ -805,30 +805,30 @@ libObjCStaticDoubleOther.Os.dylib	-	0
 libObjCStaticDoubleShort.dylib	-	0
 libObjCStaticDoubleWritable.Os.dylib	-	0
 libObjCStructLanes.dylib	-	0
-libObjCSuperInitializer.O0.dylib	store frame above-passed-address	14
+libObjCSuperInitializer.O0.dylib	store frame above-passed-address	7
 libObjCSuperInitializer.Os.dylib	-	0
 libObjCSuperInitializer.dylib	-	0
-libObjCSuperLocal.ARC.O0.dylib	store frame above-passed-address	29
+libObjCSuperLocal.ARC.O0.dylib	store frame above-passed-address	15
 libObjCSuperLocal.ARC.O1.dylib	store frame above-passed-address	1
 libObjCSuperLocal.ARC.Os.dylib	-	0
-libObjCSuperLocal.MRC.O0.dylib	store frame above-passed-address	29
+libObjCSuperLocal.MRC.O0.dylib	store frame above-passed-address	15
 libObjCSuperLocal.MRC.O1.dylib	store frame above-passed-address	1
 libObjCSuperLocal.MRC.Os.dylib	-	0
 libObjCSuperMeta.dylib	-	0
-libObjCSuperPair.O0.dylib	store frame above-passed-address	20
+libObjCSuperPair.O0.dylib	store frame above-passed-address	16
 libObjCSuperPair.O2.dylib	store frame above-passed-address	5
 libObjCSuperPair.Os.dylib	store frame above-passed-address	5
 libObjCSuperPairPatched.dylib	-	0
-libObjCSuperScale.O0.dylib	store frame above-passed-address	7
+libObjCSuperScale.O0.dylib	store frame above-passed-address	4
 libObjCSuperScale.O2.dylib	-	0
 libObjCSuperScale.Os.dylib	-	0
 libObjCThunkReturn.dylib	-	0
 libObjCUntypedFloat.dylib	store frame above-passed-address	7
 libObjCUntypedFloat.opt.dylib	store frame above-passed-address	1
-libObjCUntypedStruct.dylib	store frame above-passed-address	12
+libObjCUntypedStruct.dylib	store frame above-passed-address	11
 libObjCUntypedStruct.opt.dylib	-	0
 libObjCVReturns.dylib	-	0
-libObjCVReturnsO0.dylib	store frame above-passed-address	8
+libObjCVReturnsO0.dylib	store frame above-passed-address	4
 libObjCVariadicSelectors.dylib	-	0
 libOldMangledHelper.dylib	-	0
 libOldMangledHelper.stripped.dylib	-	0

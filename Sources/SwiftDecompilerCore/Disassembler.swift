@@ -12280,6 +12280,10 @@ public struct Disassembler: Sendable {
         case entrySave = "entry-save"
         /// The function loads the bytes back itself: a local or a spill.
         case reloaded
+        /// One of the two words a proven `super` send is given: self and
+        /// the class the search starts above. The send, `[super sel]`,
+        /// says both.
+        case objcSuperPair = "objc-super-pair"
         /// Never loaded here, and it starts at a frame address a call was
         /// given: the first bytes of the object the callee received,
         /// whatever its size. Unexplained, so a finding.
@@ -12296,11 +12300,19 @@ public struct Disassembler: Sendable {
     }
 
     /// The rule that explains each frame store, by its address. `passed`
-    /// holds the frame addresses calls were given in argument registers.
+    /// holds the frame addresses calls were given in argument registers,
+    /// `superPairs` those a proven `super` send was given as its pair.
     static func hiddenFrameStoreRules(
         stores: [(address: UInt64, slot: Int64, bytes: Int, savesEntryRegister: Bool)],
-        passed: Set<Int64>, loads: [(slot: Int64, bytes: Int)]
+        passed: Set<Int64>, loads: [(slot: Int64, bytes: Int)], superPairs: Set<Int64> = []
     ) -> [UInt64: HiddenFrameStoreRule] {
+        /// Whether the store lies inside the two words at `pair`.
+        func isInPair(_ store: (slot: Int64, bytes: Int), _ pair: Int64) -> Bool {
+            // A wrapped difference is in 0..<16 only when the true one is.
+            let offset = store.slot &- pair
+            return offset >= 0 && offset < objcSuperPairBytes
+                && Int64(store.bytes) <= objcSuperPairBytes - offset
+        }
         var result: [UInt64: HiddenFrameStoreRule] = [:]
         for store in stores {
             let end = store.slot + Int64(store.bytes)
@@ -12308,6 +12320,8 @@ public struct Disassembler: Sendable {
                 result[store.address] = .entrySave
             } else if loads.contains(where: { $0.slot < end && store.slot < $0.slot + Int64($0.bytes) }) {
                 result[store.address] = .reloaded
+            } else if superPairs.contains(where: { isInPair((store.slot, store.bytes), $0) }) {
+                result[store.address] = .objcSuperPair
             } else if passed.contains(store.slot) {
                 result[store.address] = .atPassedAddress
             } else if passed.contains(where: { $0 <= store.slot }) {
@@ -12318,6 +12332,9 @@ public struct Disassembler: Sendable {
         }
         return result
     }
+
+    /// The size of `struct objc_super`: the receiver and a class.
+    static let objcSuperPairBytes: Int64 = 16
 
     /// The rule for each frame store of a function, from its analysis and
     /// what its calls were given in their argument registers.
@@ -12340,7 +12357,10 @@ public struct Disassembler: Sendable {
             passed: Set(sites.values.flatMap(\.arguments).compactMap { value in
                 if case .frame(let slot) = value { slot } else { nil }
             }),
-            loads: analysis.frameLoads.map { ($0.slot, $0.bytes) })
+            loads: analysis.frameLoads.map { ($0.slot, $0.bytes) },
+            superPairs: Set(sites.values.compactMap { site in
+                if site.provesObjCSuperSend, case .frame(let slot)? = site.arguments.first { slot } else { nil }
+            }))
     }
 
     /// The index of the first instruction that writes each register
