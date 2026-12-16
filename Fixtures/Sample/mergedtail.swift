@@ -9,9 +9,14 @@
 //   countA / countB   `g += 1; return g`: `return merged ….countA(&gA)`
 //                     and `return merged ….countA(&gB)`. The merged name
 //                     is one original's; both return through it.
-//   wideA / wideB     the same with a two-word tuple result. A tuple's
-//                     lowering is not modelled, so these still read as
-//                     the call alone (issues.md).
+//   wideA / wideB     the same with a two-word tuple result, returned
+//                     in x0 and x1: `return merged ….wideA(&gA)`.
+//   pairVia, mixedVia a tail call to an ordinary function of the same
+//                     tuple type: (Int, Int) in x0/x1, (Int, Double) in
+//                     x0/d0. `return pairMake((arg0 + 1))`.
+//   fiveVia           five words go through x8, and labelVia's String
+//                     element is two words of a layout not modelled:
+//                     neither is claimed, and both read as the call.
 //   touchA / touchB   `g += 2`, returning nothing: the call alone, no
 //                     `return` of a value.
 public var gA = 0
@@ -25,3 +30,15 @@ public var gB = 0
 
 @inline(never) public func touchA() { gA += 2 }
 @inline(never) public func touchB() { gB += 2 }
+
+@inline(never) public func pairMake(_ x: Int) -> (Int, Int) { gA &+= x; return (gA, x &* 7) }
+@inline(never) public func pairVia(_ x: Int) -> (Int, Int) { pairMake(x &+ 1) }
+
+@inline(never) public func mixedMake(_ x: Int) -> (Int, Double) { gB &+= x; return (gB, Double(x) * 0.5) }
+@inline(never) public func mixedVia(_ x: Int) -> (Int, Double) { mixedMake(x &+ 2) }
+
+@inline(never) public func fiveMake(_ x: Int) -> (Int, Int, Int, Int, Int) { gA &+= x; return (gA, x, x &* 2, x &* 3, x &* 4) }
+@inline(never) public func fiveVia(_ x: Int) -> (Int, Int, Int, Int, Int) { fiveMake(x &+ 3) }
+
+@inline(never) public func labelMake(_ x: Int) -> (String, Int) { gB &+= x; return (String(gB), x) }
+@inline(never) public func labelVia(_ x: Int) -> (String, Int) { labelMake(x &+ 4) }

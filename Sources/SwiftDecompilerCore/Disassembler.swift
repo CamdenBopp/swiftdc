@@ -9074,8 +9074,11 @@ public struct Disassembler: Sendable {
         // result register of a callee that declares the same type.
         // `rep() -> Swift.String` ending in `b String.init(repeating:count:)`
         // read as a call whose result was dropped.
+        // A tuple of up to four one-register scalars is such a result too
+        // (`wideA() -> (Int, Int)` ending in `b merged wideA()`).
         let forwardsWholeResult = callerRegister == nil
-            && SwiftLowering.of(caller.result, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex) == .direct
+            && (SwiftLowering.of(caller.result, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex) == .direct
+                || SwiftLowering.isRegisterTuple(caller.result, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex))
         guard callerRegister != nil || forwardsWholeResult else { return [] }
         // An opposite-signedness narrow result consumes the same physical
         // low bits. Its source view is applied by typedReturnValue below;

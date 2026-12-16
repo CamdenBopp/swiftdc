@@ -60,8 +60,14 @@ import Testing
     #expect(sites(callee: "Example.leaf(Swift.Int) throws -> Swift.Int").isEmpty)
     #expect(sites(caller: "reabstraction thunk helper from Example.tail(Swift.Int) -> Swift.Int").isEmpty)
     #expect(sites(callee: "generic specialization <Swift.Int> of Example.leaf(Swift.Int) -> Swift.Int").isEmpty)
+    // A tuple of two words is handed on whole (`isRegisterTuple`); one of
+    // five goes through x8, and a tuple of another shape is another value.
     #expect(sites(caller: "Example.tail() -> (Swift.Int, Swift.Int)",
-                  callee: "Example.leaf() -> (Swift.Int, Swift.Int)").isEmpty)
+                  callee: "Example.leaf() -> (Swift.Int, Swift.Int)") == [0x1000])
+    #expect(sites(caller: "Example.tail() -> (Swift.Int, Swift.Int, Swift.Int, Swift.Int, Swift.Int)",
+                  callee: "Example.leaf() -> (Swift.Int, Swift.Int, Swift.Int, Swift.Int, Swift.Int)").isEmpty)
+    #expect(sites(caller: "Example.tail() -> (Swift.Int, Swift.Int)",
+                  callee: "Example.leaf() -> (Swift.Int, Swift.Double)").isEmpty)
 }
 
 @Test func tailReturnProbesDoNotClaimTheirArgumentRegisterAsResultIfPresent() async throws {

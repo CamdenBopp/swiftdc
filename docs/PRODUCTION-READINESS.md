@@ -1748,6 +1748,26 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-15: a tail call returns a tuple of registers
+
+FIXED (completeness; this commit). `wideA() -> (Int, Int)` (`adrp/add
+x0, &gA; b merged wideA()`) rendered `merged ….wideA(&MergedTail.gA)`,
+a call whose result looks dropped, and `pairVia(Int) -> (Int, Int)`
+(`add x0, x0, #1; b pairMake`) the same. `scalarTailReturnSites`
+forwarded a result of several registers only when `SwiftLowering` called
+it `.direct`, and a tuple is `.unknown`. `SwiftLowering.isRegisterTuple`
+now proves a tuple of two to four elements, each one integer or one
+floating-point register (four words is the most a result takes before
+x8, and each bank has four result registers); the branch hands on all
+of them to a callee of the same type or a merged body. A tuple with a
+String, a struct or a nested tuple, and one of five words, is not
+claimed (`labelVia`, `fiveVia`).
+
+Blast radius against 63696318's build: 8 lines in each view, all in
+libMergedTail (wideA, wideB, pairVia, mixedVia gain `return`); nothing
+on the other fixtures or the toolchain dylibs. Cost +0.13%
+instructions, +0.21% footprint. Audit baseline unchanged, 4,553.
+
 ## 2026-12-15: a type metadata accessor says what it returns
 
 FIXED (completeness; 63696318). `type metadata accessor for
