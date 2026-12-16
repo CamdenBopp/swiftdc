@@ -3147,7 +3147,7 @@ public struct ValueTracer: Sendable {
         }()
         let inputs = noteFrameMemoryWrite(insn, into: &registers, frame: facts.frame)
         if !argumentObjectFields.isEmpty, let detail = insn.detail { noteArgumentObjectWrite(detail, into: &registers) }
-        if let detail = insn.detail { noteSelfFieldMayWrite(detail, into: &registers) }
+        if let detail = insn.detail { noteSelfFieldMayWrite(detail, into: &registers, facts: facts) }
         apply(insn, into: &registers, recordAccess: recordAccess,
               recordArrayElement: recordArrayElement, recordSlotStore: recordSlotStore,
               recordUnboundedMemoryWrite: recordUnboundedMemoryWrite, recordFieldAlias: recordFieldAlias,
@@ -7489,16 +7489,29 @@ public struct ValueTracer: Sendable {
     /// self is handled where it is applied. A by-value self whose fields
     /// arrived in registers is not memory at all (`Linked.held`: `strh w20,
     /// [x19, #0x10]` through `self.r` leaves x19 the entry word).
-    private func noteSelfFieldMayWrite(_ detail: StructuredInsn, into registers: inout State) {
+    /// Nor can memory a call just allocated be `self`, which was there
+    /// before the call: a coroutine's frame filled from self's fields read
+    /// `mem64[r0 + 0x10] = x23` for `= self.d` (libMultiYield.O
+    /// `Holder.wide.read`).
+    private func noteSelfFieldMayWrite(_ detail: StructuredInsn, into registers: inout State, facts: FunctionFacts) {
         guard !selfFieldsAreEntryWords, detail.operands.contains(where: { $0.operand.isMemory }),
               !Self.readOnlyMemoryIDs.contains(detail.id.rawValue)
         else { return }
         switch memoryTarget(detail, in: registers) {
         case .stackSlot?, .selfField?, .resultSlot?: return
+        case .throughValue(.callResult(let site), _)?
+            where facts.calls[site].map({ Self.freshAllocationCallees.contains($0.callee) }) == true: return
         default: break
         }
         Self.invalidateSelfFieldAliases(in: &registers)
     }
+
+    /// Runtime calls that return memory nothing else points to yet. Only
+    /// the one a fixture needs: `swift_allocObject` and `swift_task_alloc`
+    /// are the same case and changed no render (2026-12-15), an object's
+    /// initialising stores being followed by a call or a store that
+    /// forgets the fields anyway.
+    private static let freshAllocationCallees: Set<String> = ["swift_coroFrameAlloc"]
 
     private func noteArgumentObjectWrite(_ detail: StructuredInsn, into registers: inout State) {
         guard detail.operands.contains(where: { $0.operand.isMemory }),

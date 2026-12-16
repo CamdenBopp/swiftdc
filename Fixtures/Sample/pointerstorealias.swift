@@ -10,6 +10,9 @@
 //   noStore         no store between the loads: one value, a * 4.
 //   Cell.throughPointer  a struct mutated in place: self is an address
 //                   in x20, and p may point into it.
+//   throughReturned the same through a pointer a call returned, which
+//                   may be &self.a. The field is read after the call, so
+//                   only the store stands between the two loads.
 public final class Box {
     public var a: Int
     public var b: Int
@@ -26,6 +29,14 @@ public final class Box {
     public func throughOther(_ other: Box) -> Int {
         let old = a
         other.a = 7
+        return a &+ old &* 3
+    }
+
+    @inline(never)
+    public func throughReturned() -> Int {
+        let p = somePointer()
+        let old = a
+        p.pointee = 5
         return a &+ old &* 3
     }
 
@@ -57,4 +68,11 @@ public struct Cell {
         b = 1
         return a &+ old &* 3
     }
+}
+
+public var slot = 0
+
+@_optimize(none)
+public func somePointer() -> UnsafeMutablePointer<Int> {
+    withUnsafeMutablePointer(to: &slot) { $0 }
 }

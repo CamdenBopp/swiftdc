@@ -1748,6 +1748,36 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-15: a store into a fresh coroutine frame keeps field reads
+
+FIXED (completeness; this commit). eb8025e2 made every store through a
+pointer that might be `self` forget the fields read before it, and took
+true detail with it where the pointer is memory the function just
+allocated: libMultiYield.O `Holder.wide.read` fills its
+`swift_coroFrameAlloc` frame from self's fields and read `mem64[r0 +
+0x10] = x23; mem64[r0 + 0x18] = x8`, and libF6Classes.O
+`Owner.back.modify` read `swift_unownedRetainStrong(?)`. The frame did
+not exist before the call, so it cannot be `self`.
+`noteSelfFieldMayWrite` exempts a store through the result of
+`swift_coroFrameAlloc`, read from the tracer's call facts. Now `= self.d;
+… = self.e` and `swift_unownedRetainStrong(self.back)`.
+
+A pointer any other call returned may be `&self.a`:
+pointerstorealias.swift `throughReturned` (`let p = somePointer(); let
+old = a; p.pointee = 5; return a &+ old &* 3`) renders `return ?`, and
+exempting every call result rendered four times the field.
+
+Blast radius against 20e48e1f's build: structured 2 files, 6 lines, the
+two functions above. libF6Classes.Osize does not change: its frame
+pointer passes through an outlined function. Suite 3,239. Cost +0.07%
+instructions, -0.28% footprint. Audit baseline unchanged, 4,553.
+
+DEAD END: `swift_allocObject` and `swift_task_alloc` in the same list
+changed no fixture render and were removed. An object's initialising
+stores are followed by a release, a call or a store to a global, each
+of which forgets the fields anyway (tried with a `freshStore` reduction,
+which rendered `return ?` either way).
+
 ## 2026-12-15: a store through an allocation binds it
 
 FIXED (completeness; 20e48e1f). typed-error-inactive-Osize-oracle

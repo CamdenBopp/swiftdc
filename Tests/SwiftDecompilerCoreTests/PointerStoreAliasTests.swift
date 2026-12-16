@@ -52,3 +52,29 @@ private func body(_ name: String) async throws -> [String]? {
     let text = functions.map { $0.renderStructured() }.joined(separator: "\n")
     #expect(text.contains("return MultiYield.Wide(a: self.a, b: self.c, c: self.d, d: self.e, e: self.a)"))
 }
+
+/// A pointer a call returned may point at the field as well:
+/// `somePointer().pointee = 5` between the two loads.
+@Test func aStoreThroughAReturnedPointerForgetsAnEarlierFieldReadIfPresent() async throws {
+    guard let lines = try await body("Box.throughReturned") else { return }
+    #expect(lines == ["let r0 = PointerStoreAlias.somePointer()", "mem64[r0] = 5", "return ?"])
+}
+
+/// Memory a call just allocated cannot be self, which was there before
+/// the call: a coroutine's frame filled from self's fields keeps their
+/// names. It read `mem64[r0 + 0x10] = x23; mem64[r0 + 0x18] = x8`.
+@Test func aStoreIntoAFreshAllocationKeepsFieldReadsIfPresent() async throws {
+    for (image, expected) in [
+        ("libMultiYield.O.dylib", "mem64[r0 + 0x10] = self.d; mem64[r0 + 0x18] = self.e"),
+        ("libF6Classes.O.dylib", "swift_unownedRetainStrong(self.back)\n    mem64[r0 + 0x18] = x0"),
+    ] {
+        let path = "Fixtures/Sample/\(image)"
+        guard FileManager.default.fileExists(atPath: path) else {
+            #expect(ProcessInfo.processInfo.environment["SWIFTDC_REQUIRE_FIXTURES"] == nil, "missing \(path)")
+            continue
+        }
+        let functions = try await withStableDependencies { try await Disassembler(preset: .default).disassemble(path: path) }
+        let text = functions.map { $0.renderStructured() }.joined(separator: "\n")
+        #expect(text.contains(expected), "\(image)")
+    }
+}
