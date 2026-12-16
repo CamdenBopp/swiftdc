@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-15: a type metadata accessor says what it returns
 
-FIXED (completeness; this commit). `type metadata accessor for
+FIXED (completeness; 63696318). `type metadata accessor for
 LocalTypes.Outer` (`adrp x0; add x0; mov x1, #0; ret`) rendered `// no
 statement recovered from 4 instructions`, and a class's accessor
 (`bl objc_opt_self` on the address) the bare statement `0x8570`. The
