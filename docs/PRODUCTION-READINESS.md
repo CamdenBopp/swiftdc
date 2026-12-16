@@ -1748,6 +1748,21 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-16: re-score at facc1c96
+
+RECORD (validation). `Tools/ghidra-compare/scores/2026-12-16/`: 30 code
+commits after 233e9c48, 855 changed renders, 302 scored rows examined,
+81 function-builds changed score. No row became wrong. swiftdc interface
+1768 / 43 / 790 to 1732 / 42 / 827 (correct / wrong / declined); body
+1056 / 1113 / 184 / 248 to 1044 / 1150 / 159 / 248. Body wrong fell by
+25. 49 builds went down to a decline: 36 void C functions that end in a
+tail call now say `return // x0 = ?` (the binary cannot tell them from
+the value-returning ones the same line fixed), and 13 ObjC methods
+print the `objc_super` pair with a raw class register
+(`objc-super-pair-printed`, issues.md). Each was checked against the
+listing. Command:
+`Tools/ghidra-compare/tally.py Tools/ghidra-compare/scores/2026-12-16`.
+
 ## 2026-12-16: the flat view says what a tail call may return
 
 FIXED (completeness; facc1c96). `_tr_relay` in libTailResult (`int
