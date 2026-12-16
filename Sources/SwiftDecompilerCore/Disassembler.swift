@@ -19784,8 +19784,28 @@ public struct Disassembler: Sendable {
             escapedLocalPairStores[highAddress] = (site, renderValue(.frame(lowSlot), depth: 0))
             storedCalls.insert(site)
         }
+        // A result a store is written through is named at that store too:
+        // `swift_allocObject(…)`, `OUTLINED_FUNCTION_7(?, ?)`, `mem64[? +
+        // 0x38] = …` said nothing of where the store went. Only a callee
+        // proven to return a pointer in x0: an allocation the runtime
+        // returns, a global's addressor, or a Swift signature whose whole
+        // result is that register.
+        var baseCalls = Set<UInt64>()
+        // The result itself, not one of two a join chose between: `(c ?
+        // r0 : r1) + 0x20` named a result outside the branch that bound it.
+        for write in analysis.memoryWrites.values {
+            if case .callResult(let site) = sanitizeValue(write.base) { baseCalls.insert(site) }
+        }
+        baseCalls = baseCalls.filter { site in
+            guard let callee = calleeByAddress[site] else { return false }
+            if Self.pointerReturningRuntimeCalls.contains(callee) || callee.contains(".unsafeMutableAddressor : ") {
+                return true
+            }
+            return Self.callResultBank(of: callee, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex,
+                                       fieldMaps: typeFieldMaps, cache: callResultBanks) == .integer
+        }
         reusedResultSites = Set(reusedCalls).subtracting(wordSites)
-        for (index, site) in wordSites.union(reusedCalls).union(storedCalls).sorted().enumerated() {
+        for (index, site) in wordSites.union(reusedCalls).union(storedCalls).union(baseCalls).sorted().enumerated() {
             boundResultSites[site] = "r\(index)"
         }
 
@@ -21091,6 +21111,12 @@ public struct Disassembler: Sendable {
         }
         return nil
     }
+
+    /// Runtime entry points that return the address of the memory they
+    /// allocated in x0, by the runtime's own declarations.
+    static let pointerReturningRuntimeCalls: Set<String> = [
+        "swift_allocObject", "swift_coroFrameAlloc",
+    ]
 
     /// Whether a register is one a call returns a value in (x0 to x7, v0
     /// to v7): beside a call statement its name reads as that call's result.

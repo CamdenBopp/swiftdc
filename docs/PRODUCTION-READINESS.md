@@ -1748,6 +1748,46 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-15: a store through an allocation binds it
+
+FIXED (completeness; this commit). typed-error-inactive-Osize-oracle
+`Main.main` rendered `swift_allocObject(…, 256, 7)`, an outlined call,
+then `mem64[? + 0x38] = type metadata for Swift.String`: the store went
+through the allocation, which had no name, and x0 beside another call
+is declined. On the fixture dylibs 666 unbound results were a store's
+base: swift_allocObject 294, swift_task_alloc 150, swift_coroFrameAlloc
+28, global addressors and Swift callees the rest.
+
+A call whose result is exactly a raw store's base is now bound when the
+callee is proven to return a pointer in x0: `swift_allocObject`,
+`swift_coroFrameAlloc`, a global's `unsafeMutableAddressor`, or a Swift
+callee whose signature returns one word (`callResultBank == .integer`).
+`let r1 = swift_allocObject(…, 256, 7)` then `mem64[r1 + 0x38] = …`.
+A callee with no such proof (`complete_frame_return_self`,
+`objc_allocWithZone`, an unnamed body) stays a bare call and its store
+keeps the register.
+
+Two shapes were tried and left out. `swift_task_alloc`: its header
+stores are hidden, so the binding printed `let r0 = swift_task_alloc(?)`
+with nothing reading the name (57 such lines on the fixtures). A base
+that is a join of two results: `mem64[((c) ? r0 : r1) + 0x20]` in
+libF6Classes `make` named r1 outside the branch that bound it, so only
+a base that is one result binds it.
+
+Blast radius against 0ad4b037's build: structured 133 files, 15,780
+changed lines (8,527 of them in the two libSwiftParserDiagnostics
+builds). 6,383 lines pair up after renaming registers and results (a
+later binding's number moves, and a store's `x0`/`x20`/`?` base becomes
+`rN`). Unpaired: 1,251 `let rN =` allocations for 1,101 bare ones (150
+were inside `malloc_size(swift_allocObject(…))`, now `malloc_size(rN)`
+under the binding), 139 addressors, 8 Swift callees, 21 `mem64[? + N]`
+bases named. Ten stored values and two bases that are a select of
+results now spell it, every result in them being bound
+(`mem64[&result] = ((c) ? r0 : r1)`), by fe0ca83b's and 0ad4b037's
+rule; the fixtures already had 35 such lines. Suite 3,237. Cost -0.01%
+instructions, +0.30% footprint; libGenExUse.Osize `--pseudo` +9.3%
+(3.9G to 4.3G). Audit baseline unchanged, 4,553.
+
 ## 2026-12-15: a store through a bound call result names it
 
 FIXED in part (completeness; 0ad4b037). libF6Classes.O `widthsWrite`

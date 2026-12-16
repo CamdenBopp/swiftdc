@@ -22,7 +22,10 @@ import Testing
         try await Disassembler().disassemble(path: path, functionFilter: "F6.Owner.back.modify")
     }
     let text = try #require(functions.first { $0.displayName.hasPrefix("F6.Owner.back.modify") }).renderStructured()
-    #expect(text.contains("    swift_unownedRetainStrong(self.back)\n    mem64[? + 0x18] = x8\n"), Comment(rawValue: text))
+    // The frame is bound now (a store goes through it), so the store
+    // names it: it printed `mem64[? + 0x18] = x8` while it had no name.
+    #expect(text.contains("    let r0 = swift_coroFrameAlloc(40, 0xb54b)\n"), Comment(rawValue: text))
+    #expect(text.contains("    swift_unownedRetainStrong(self.back)\n    mem64[r0 + 0x18] = x8\n"), Comment(rawValue: text))
     #expect(!text.contains("mem64[x0 + 0x18]"), Comment(rawValue: text))
 }
 
