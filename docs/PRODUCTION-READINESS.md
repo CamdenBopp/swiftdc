@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-16: a runtime call keeps its type operands
 
-FIXED (completeness; this commit). `strippingGenericPlumbing` drops the
+FIXED (completeness; 50381a52). `strippingGenericPlumbing` drops the
 trailing run of metadata and witness arguments from every call, which
 is where a Swift generic call passes them, after its formals. A
 runtime entry is a C function and its type operand is one of its
