@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-15: a tail call returns a tuple of registers
 
-FIXED (completeness; this commit). `wideA() -> (Int, Int)` (`adrp/add
+FIXED (completeness; 889463e8). `wideA() -> (Int, Int)` (`adrp/add
 x0, &gA; b merged wideA()`) rendered `merged ….wideA(&MergedTail.gA)`,
 a call whose result looks dropped, and `pairVia(Int) -> (Int, Int)`
 (`add x0, x0, #1; b pairMake`) the same. `scalarTailReturnSites`
