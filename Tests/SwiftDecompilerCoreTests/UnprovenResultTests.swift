@@ -40,12 +40,13 @@ import Testing
     let quiet = try structured("_quiet")
     #expect(!quiet.contains("// x0"), Comment(rawValue: quiet))
 
-    // A Swift symbol is outside the rule: its mangling names what it is,
-    // and a metadata accessor's x0 is its result, not a guess about one.
+    // A Swift symbol is outside the rule: its mangling names what it is.
+    // A metadata accessor's runtime contract returns the metadata in x0,
+    // so it says what x0 holds (`isTypeMetadataAccessor`).
     let swift = "Fixtures/Sample/libMixedSelf.dylib"
     guard FileManager.default.fileExists(atPath: swift) else { return }
     let swiftFunctions = try await withStableDependencies { try await Disassembler().disassemble(path: swift) }
     for function in swiftFunctions where function.displayName.hasPrefix("type metadata accessor") {
-        #expect(!function.renderStructured().contains("// x0"), Comment(rawValue: function.renderStructured()))
+        #expect(function.renderStructured().contains("return // x0 = 0x"), Comment(rawValue: function.renderStructured()))
     }
 }

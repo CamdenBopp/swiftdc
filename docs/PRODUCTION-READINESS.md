@@ -1748,6 +1748,37 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-15: a type metadata accessor says what it returns
+
+FIXED (completeness; this commit). `type metadata accessor for
+LocalTypes.Outer` (`adrp x0; add x0; mov x1, #0; ret`) rendered `// no
+statement recovered from 4 instructions`, and a class's accessor
+(`bl objc_opt_self` on the address) the bare statement `0x8570`. The
+mangling prints no signature, so nothing gave the function a result.
+By the runtime's contract an accessor returns a `MetadataResponse`, the
+metadata in x0 and its state in x1 (include/swift/Runtime/Metadata.h).
+`signaturelessSwiftHelperReturnsAValue` now counts an accessor
+(`isTypeMetadataAccessor`), as it does a value witness and a lazy
+witness table accessor: `return // x0 = 0x4068`, and `let r0 = 0x8570`
+then `return // x0 = r0`. The comment form says what x0 holds and
+claims nothing of x1.
+
+Blast radius against 11dc821e's build: structured 600 files, 5,184
+lines. Added: 1,704 `return // x0 = <address>`, 562 `return // x0 = rN`
+with 512 `let rN = <address>` (a class's `objc_opt_self`) and 50 `let
+rN = __swift_instantiateGenericMetadata(…)` or
+`swift_getForeignTypeMetadata(…)` for the same bare call, 40 `return //
+x0 = ?`. Removed: 1,440 `// no statement recovered` placeholders, 512
+bare addresses, 46 bare `return`s, and 249 tail calls to an outlined
+`mov x1, #0; ret` (`OUTLINED_FUNCTION_6()`, `sub_3564()`) that the
+return now stands for. Three stripped local-type accessors lose a
+`return ?` the enclosing function's arrow still gave them
+(libLocalTypesNamed.stripped). Suite 3,241. Cost +0.03% instructions,
++0.32% footprint. Audit baseline unchanged, 4,553.
+
+OPEN: the address prints raw (`0x4068`), not as `type metadata for
+LocalTypes.Outer` (metadata-address-not-named, issues.md).
+
 ## 2026-12-15: a store into a fresh coroutine frame keeps field reads
 
 FIXED (completeness; 11dc821e). eb8025e2 made every store through a

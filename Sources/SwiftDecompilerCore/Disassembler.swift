@@ -21048,7 +21048,17 @@ public struct Disassembler: Sendable {
     /// holds at its returns, as a signatureless C function does.
     static func signaturelessSwiftHelperReturnsAValue(_ displayName: String) -> Bool {
         valueWitnessReturnsAValue(displayName) || keyPathOperatorReturnsAValue(displayName)
-            || isLazyWitnessTableAccessor(displayName)
+            || isLazyWitnessTableAccessor(displayName) || isTypeMetadataAccessor(displayName)
+    }
+
+    /// A type metadata accessor returns a `MetadataResponse`: the metadata
+    /// in x0 and its state in x1 (include/swift/Runtime/Metadata.h,
+    /// `swift::MetadataResponse`). Its mangling prints no signature, so
+    /// `adrp x0; add x0; bl objc_opt_self; mov x1, #0; ret` read as the
+    /// bare statement `0x8570`.
+    static func isTypeMetadataAccessor(_ displayName: String) -> Bool {
+        let name = displayName.hasPrefix("merged ") ? displayName.dropFirst("merged ".count) : Substring(displayName)
+        return name.hasPrefix(metadataAccessorPrefix)
     }
 
     /// A lazy protocol witness table accessor returns the witness table,

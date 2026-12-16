@@ -98,7 +98,9 @@ private func wholeImage(_ path: String) async throws -> [DisassembledFunction] {
     let functions = try await wholeImage(fixture)
     #expect(functions.contains { $0.source == .address })
     #expect(!functions.contains { $0.render().contains("decline this name") })
-    #expect(functions.contains { $0.renderPseudo().contains("OUTLINED_FUNCTION_6(") })
+    // (Not `OUTLINED_FUNCTION_6`, `mov x1, #0; ret`: only metadata
+    // accessors branch to it, and they now show the return it makes.)
+    #expect(functions.contains { $0.renderPseudo().contains("OUTLINED_FUNCTION_11(") })
 }
 
 /// Every function of a C dylib is an export: no local symbol, and no start
