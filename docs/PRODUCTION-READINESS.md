@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-15: a store into a fresh coroutine frame keeps field reads
 
-FIXED (completeness; this commit). eb8025e2 made every store through a
+FIXED (completeness; 11dc821e). eb8025e2 made every store through a
 pointer that might be `self` forget the fields read before it, and took
 true detail with it where the pointer is memory the function just
 allocated: libMultiYield.O `Holder.wide.read` fills its
