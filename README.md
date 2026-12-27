@@ -166,6 +166,14 @@ fixture scoring, manifest defaults and the Swift API.
 | `-o, --output <file>` | Write to a file |
 | `--json` | Structured JSON, for `jq` or for diffing two builds |
 
+`analyze` and `disasm` also take `--memory-budget <MB>`. The listing,
+`--cfg`, `--json` and `analyze` hold every instruction of the image in
+memory, about 1.5 KB each (2.25 KB for JSON). A run expected to pass the
+budget (4,096 MB by default, or `SWIFTDC_MEMORY_BUDGET_MB`; 0 for no limit)
+is refused before it starts, with an error that says so. `disasm --pseudo`
+and `--structured` stream and are not limited, and neither is a run
+filtered with `--function`.
+
 `xrefs` takes everything except `--list-binaries`. `layout` takes everything
 except `--image-path`, `--list-binaries` and `--demangle`. `devices` takes
 only `--json`, not `-o`.

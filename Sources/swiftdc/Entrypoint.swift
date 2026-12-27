@@ -191,6 +191,9 @@ struct AnalyzeCommand: AsyncParsableCommand {
     @Flag(name: .long, help: "Emit structured JSON instead of text.")
     var json = false
 
+    @Option(name: .customLong("memory-budget"), help: "Megabytes a whole-image run may plan to use (default 4096, or SWIFTDC_MEMORY_BUDGET_MB; 0 for no limit). A run that holds every instruction at once and would pass it is refused.")
+    var memoryBudget: Int?
+
     @OptionGroup var probe: ProbeOptions
 
     func run() async throws {
@@ -204,15 +207,21 @@ struct AnalyzeCommand: AsyncParsableCommand {
 
     private func runAnalyze() async throws {
         let report = AnalysisReport(preset: demangle)
+        let budget = try MemoryBudget.resolve(option: memoryBudget, environment: ProcessInfo.processInfo.environment)
         let result: (text: String, disassemblyError: String?)
         if image != nil || imagePath != nil || cache != nil {
             let machO = try BinaryLoader.loadMachO(
                 path: path, architecture: architecture, image: image, imagePath: imagePath, cachePath: cache, binary: binary
             )
+            try budget.requireFits(instructions: Disassembler().instructionCount(of: machO), json: json)
             result = await report.report(machO: machO, json: json)
         } else if let path {
             // Accept an .app/.framework/.ipa, resolving to a real Mach-O for llvm-objdump.
             let resolved = try BinaryLoader.resolveBinaryInput(path, binary: binary)
+            // The report holds every decoded instruction of the image.
+            if let machO = try? BinaryLoader.load(path: resolved, architecture: architecture) {
+                try budget.requireFits(instructions: Disassembler().instructionCount(of: machO), json: json)
+            }
             result = try await report.report(path: resolved, architecture: architecture, json: json)
         } else {
             throw BinaryLoadError("Provide a binary path, or --image <name> to analyze a dyld shared-cache image.")
@@ -440,6 +449,9 @@ struct DisasmCommand: AsyncParsableCommand {
     @Flag(name: .long, help: "Like --pseudo, but folds the CFG into if/else structure (goto for loops).")
     var structured = false
 
+    @Option(name: .customLong("memory-budget"), help: "Megabytes a whole-image run may plan to use (default 4096, or SWIFTDC_MEMORY_BUDGET_MB; 0 for no limit). A run that holds every instruction at once and would pass it is refused.")
+    var memoryBudget: Int?
+
     @OptionGroup var probe: ProbeOptions
 
     func run() async throws {
@@ -523,15 +535,26 @@ struct DisasmCommand: AsyncParsableCommand {
         let functions: [DisassembledFunction]
         // Declared by the binary itself; 0 when the load command is absent.
         var declared = 0
+        // From here every decoded instruction of what is disassembled is
+        // held at once. Unfiltered, that is the whole image: refuse one
+        // that is expected to pass the memory budget before decoding it.
+        // A filter decodes only what it matches.
+        let budget = try MemoryBudget.resolve(option: memoryBudget, environment: ProcessInfo.processInfo.environment)
+        let holdsWholeImage = (function ?? "").isEmpty
         if isCacheImage {
             // dyld shared-cache image: no standalone file for llvm-objdump, so
             // decode in-process with Capstone.
             let machO = try loadDecodableImage()
+            if holdsWholeImage { try budget.requireFits(instructions: disassembler.instructionCount(of: machO), json: json) }
             declared = disassembler.declaredFunctionCount(in: machO)
             functions = await disassembler.disassemble(machO: machO, functionFilter: function)
         } else if let path {
             // Accept an .app/.framework/.ipa, resolving to a real Mach-O for llvm-objdump.
             let resolved = try BinaryLoader.resolveBinaryInput(path, binary: binary)
+            // A file this cannot load fails below with its own error.
+            if holdsWholeImage, let machO = try? BinaryLoader.load(path: resolved, architecture: architecture) {
+                try budget.requireFits(instructions: disassembler.instructionCount(of: machO), json: json)
+            }
             do {
                 functions = try await disassembler.disassemble(
                     path: resolved, architecture: architecture, functionFilter: function

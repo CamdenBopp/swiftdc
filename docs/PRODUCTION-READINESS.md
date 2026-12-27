@@ -1748,6 +1748,56 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-27: a whole-image run over the memory budget is refused
+
+FIXED (robustness; Q14 of STABLE-1.0.md; this commit). The plain
+listing, `--cfg`, `--json` and `analyze` hold every decoded instruction
+of the image at once. Nothing in the tool bounded that: safety on this
+16 GB host rested on `Tools/audit/guard.sh` killing the process from
+outside, and a run without the guard has taken the host down.
+
+`MemoryBudget` estimates the cost from the image's own instruction
+count (its code bytes over four) before anything is decoded, and
+refuses a run expected to pass the budget with an error that names what
+fits: `disasm --pseudo` and `--structured`, which stream, or
+`--function`. The budget is 4,096 MB by default, set with
+`--memory-budget <MB>` or `SWIFTDC_MEMORY_BUDGET_MB`, and 0 is no
+limit. A mistyped value is an error, never the default. A filtered run
+is not checked: it decodes only what it matches.
+
+The estimate is 64 MB plus 1.5 KB an instruction for the listing and
+2.25 KB for JSON, each rounded up from peak footprint measured with the
+release build of 6ea51071 (`/usr/bin/time -l`):
+
+| Image | Instructions | Listing | JSON |
+|---|---|---|---|
+| libSwiftParserDiagnostics | 76,838 | 148 MB | 198 MB |
+| libSwiftParser | 235,376 | 307 MB | 464 MB |
+| libSwiftSyntax | 665,462 | 971 MB | 1,419 MB |
+
+So the default refuses a listing above about 2.7 million instructions
+and JSON above about 1.8 million. Not covered: `xrefs`, `dump`,
+`layout`, `interface` and `objc`, whose cost is not the instruction
+array and is not measured here; and the estimate is not checked on an
+image larger than libSwiftSyntax.
+
+Verified: MemoryBudgetTests (five tests: the estimate against the three
+measurements, the precedence of option, environment and default, the
+boundary, the image's count against what is decoded, and the command
+line on a fixture and a dyld-cache image: refused for the listing,
+`--cfg`, `--json` and `analyze`; not for the streamed views or a
+filter). Fifteen mutations killed by
+Tools/mutate.py: zero as a limit, a run at the budget refused, JSON
+costed as the listing, no fixed cost, a wrapping estimate, the option
+ignored, a negative option accepted, the environment ignored, a
+mistyped value taken as the default, instructions counted as bytes,
+and each of the five call sites (disasm on a file and on a cache
+image, a filtered run checked too, analyze on a file and on a cache
+image). No render moved: the blast radius against 6ea51071's build is
+empty in all four views; cost +0.19% instructions over 5,696 renders
+(the check loads the image once more). Suite 3,268 green
+(SWIFTDC_REQUIRE_FIXTURES=1).
+
 ## 2026-12-27: a function says how many stores it does not show
 
 FIXED (completeness, no silent omission; Q7 by decision 5 of

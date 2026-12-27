@@ -133,7 +133,7 @@ Baselines are from `Tools/ghidra-compare/scores/2026-12-16` (revision `facc1c96`
 | Id | Threshold | Baseline |
 |---|---|---|
 | Q13 (gate) | The gate's cost budget holds on every commit | [Current budget](../Tools/blast-radius.sh) flags instruction increases of 10% per input from 2 billion instructions or 3% overall, and peak footprint increases of 50% per input from 64 MiB or 10% in aggregate |
-| Q14 (gate) | A built-in memory budget: an array-mode run that would exceed it refuses with an error naming the streaming alternative | None today; safety rests on an external guard script |
+| Q14 (gate) | A built-in memory budget: an array-mode run that would exceed it refuses with an error naming the streaming alternative | Built in since 2026-12-27 (`MemoryBudget`, fixed.md): 4,096 MB by default for the listing, `--cfg`, `--json` and `analyze`. Not yet measured for `xrefs`, `dump`, `layout`, `interface`, `objc` |
 | Q15 (target) | Streamed `--pseudo` and `--structured` on the largest open-source corpus app stay under 4 GB peak footprint | No evidence at HEAD |
 
 ### Completeness (targets)
