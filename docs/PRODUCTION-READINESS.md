@@ -1748,6 +1748,50 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-27: every JSON output is a versioned object
+
+FIXED (correctness of the interface; decision 2 of STABLE-1.0.md; this
+commit). Sixteen `--json` outputs were surveyed with the release build
+of 08666f4b. Nine were bare arrays (`disasm`, `dump`, `objc` headers,
+`layout`, `layout --self-index`, `xrefs --function`, `--unreferenced`,
+`--data`, `--string`), and none but `score` carried a version, so no
+later release could add to them without breaking a reader.
+
+Each is now one object with `schema: "swiftdc-<kind>/1"` (`JSONSchema`,
+thirteen kinds, after the `swiftdc-score/1` the score report already
+used), the arrays under a named field (`functions`, `declarations`,
+`headers`, `types`, `bindings`, `symbols`, `strings`).
+docs/JSON-SCHEMA.md lists each kind's fields. This breaks a reader of
+the nine arrays on purpose, before 1.0.
+
+The encoders' fallbacks are gone too: a payload that failed to encode
+printed `[]` or `{}`, an empty answer for a failure. It is now a
+precondition, since the payloads are strings and numbers.
+
+`MemoryRegressionTests` read the array with `try?` and would have
+skipped itself under the new shape; it reads the envelope.
+`Tools/readiness/measure.py` reads either shape.
+
+Blast radius against eeed5cee's build: structured, pseudo and listing
+unchanged. The JSON view changed in all 1,424 inputs, 22,956,498 diff
+lines, by the envelope and the indentation it adds. Checked by
+parsing both renders: in 1,421 the new document is exactly
+`{"schema": "swiftdc-disasm/1", "functions": <the old array>}`; the
+other three carry a warning line on standard error ahead of the JSON
+and were read by eye. Cost -0.02% instructions over 5,700 renders.
+The audit baseline reads `audit --json` and is unchanged.
+
+OPEN: the typed facts are still text in `annotation` and `statement`
+(F6); `layout --at` ignores `--json` (layout-at-ignores-json).
+
+Verified: `everyJSONOutputIsAnObjectOfItsSchemaIfPresent` runs 20
+commands through the built binary and checks each document's schema
+and fields, that every declared kind is produced, and that the
+document names it. Sixteen mutations killed by Tools/mutate.py: three
+outputs back to bare arrays, three empty answers back to `[]`, eight
+outputs carrying another kind's schema or none, and the document
+helper adding no schema. Suite 3,273 green (SWIFTDC_REQUIRE_FIXTURES=1).
+
 ## 2026-12-27: the version names the source revision
 
 FIXED (diagnostics; F7 of STABLE-1.0.md; 36afd6a0). `swiftdc

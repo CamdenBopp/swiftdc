@@ -79,7 +79,18 @@ private struct FunctionDTO: Encodable {
     let blocks: [BlockDTO]
 }
 
+private struct FunctionsDTO: Encodable {
+    let schema = JSONSchema.disasm.rawValue
+    let functions: [FunctionDTO]
+}
+
+private struct DeclarationsDTO: Encodable {
+    let schema = JSONSchema.dump.rawValue
+    let declarations: [String]
+}
+
 private struct ReportDTO: Encodable {
+    let schema = JSONSchema.analyze.rawValue
     let declarations: [String]
     let objc: [String]
     let functions: [FunctionDTO]
@@ -88,8 +99,10 @@ private struct ReportDTO: Encodable {
 }
 
 private struct ObjCReportDTO: Encodable {
+    let schema = JSONSchema.objc.rawValue
     let headers: [String]
-    let methods: [FunctionDTO]
+    /// Absent when only the headers were asked for.
+    let methods: [FunctionDTO]?
 }
 
 private func hex(_ value: UInt64) -> String { "0x" + String(value, radix: 16) }
@@ -97,10 +110,10 @@ private func hex(_ value: UInt64) -> String { "0x" + String(value, radix: 16) }
 private func jsonEncode<T: Encodable>(_ value: T) -> String {
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-    guard let data = try? encoder.encode(value), let string = String(data: data, encoding: .utf8) else {
-        return "[]"
-    }
-    return string
+    // A DTO of strings and numbers always encodes. Failing here is a
+    // programmer error, never an empty document.
+    guard let data = try? encoder.encode(value) else { preconditionFailure("a JSON output did not encode") }
+    return String(decoding: data, as: UTF8.self)
 }
 
 private extension DisassembledFunction {
@@ -154,8 +167,8 @@ private extension DisassembledFunction {
 }
 
 public extension Array where Element == DisassembledFunction {
-    /// JSON array of the disassembled functions.
-    func jsonString() -> String { jsonEncode(map(\.dto)) }
+    /// The disassembled functions (`swiftdc-disasm/1`).
+    func jsonString() -> String { jsonEncode(FunctionsDTO(functions: map(\.dto))) }
 }
 
 /// Split a reconstructed-declarations dump into individual declaration blocks
@@ -178,12 +191,12 @@ public func objcReportJSON(headers: [String], methods: [DisassembledFunction]) -
     jsonEncode(ObjCReportDTO(headers: headers, methods: methods.map(\.dto)))
 }
 
-/// JSON array of declaration blocks parsed from a declarations dump.
+/// The declaration blocks of a declarations dump (`swiftdc-dump/1`).
 public func declarationsJSON(_ dump: String) -> String {
-    jsonEncode(declarationBlocks(dump))
+    jsonEncode(DeclarationsDTO(declarations: declarationBlocks(dump)))
 }
 
-/// JSON array of pre-split string blocks (e.g. ObjC headers).
-public func jsonStrings(_ strings: [String]) -> String {
-    jsonEncode(strings)
+/// Objective-C headers alone (`swiftdc-objc/1` with no `methods`).
+public func objcHeadersJSON(_ headers: [String]) -> String {
+    jsonEncode(ObjCReportDTO(headers: headers, methods: nil))
 }

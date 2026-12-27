@@ -143,6 +143,7 @@ public struct AuditReport: Sendable, Equatable {
     public func json() throws -> String {
         struct Encoded: Encodable {
             struct Item: Encodable { let address: String, function: String, operation: String, reason: String }
+            let schema = JSONSchema.audit.rawValue
             let analysed: Int, functions: Int, calls: [String: Int], stores: [String: Int], unexplained: Int, findings: [Item]
         }
         let encoder = JSONEncoder()

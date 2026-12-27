@@ -150,7 +150,7 @@ private func stringReport(_ image: String, _ text: String, json: Bool = false) a
 
 @Test func theStringReportHasAJSONFormIfPresent() async throws {
     guard let text = try await stringReport("libStrXrefs.dylib", "audit unique", json: true) else { return }
-    let rows = try #require(try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [[String: Any]])
+    let rows = try jsonPayload(text, "strings", schema: .xrefsString)
     #expect(rows.count == 2)
     let first = try #require(rows.first)
     #expect(first["text"] as? String == "audit unique")
@@ -170,7 +170,8 @@ private func stringReport(_ image: String, _ text: String, json: Bool = false) a
     let objectArguments = try #require(first["objectArguments"] as? [[String: String]])
     #expect(objectArguments.map { "\($0["function"] ?? "") \($0["use"] ?? "")" } == ["_objectPassed x0 at CFShow"])
     #expect((rows.last?["objects"] as? [String]) == [])
-    #expect(try await stringReport("libStrXrefs.dylib", "no such text", json: true) == "[\n\n]")
+    let none = try #require(try await stringReport("libStrXrefs.dylib", "no such text", json: true))
+    #expect(try jsonPayload(none, "strings", schema: .xrefsString).isEmpty)
 }
 
 /// The command path: the same report through the built binary, and

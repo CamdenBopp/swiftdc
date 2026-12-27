@@ -128,7 +128,7 @@ private func absenceImage(_ path: String) async throws -> [DisassembledFunction]
 @Test func asyncAbsenceJSONCarriesOnlyPositiveProof() throws {
     let proven = try absenceFunction([0xf94006c1,0xd61f0020])
     let unknown = try absenceFunction([0xaa0003f6,0xf94006c1,0xd61f0020])
-    let values = try #require(JSONSerialization.jsonObject(with: Data([proven,unknown].jsonString().utf8)) as? [[String:Any]])
+    let values = try jsonPayload([proven, unknown].jsonString(), "functions", schema: .disasm)
     let first = try #require(values[0]["async"] as? [String:Any])
     let second = try #require(values[1]["async"] as? [String:Any])
     #expect(first["suspendsNowhere"] as? Bool == true)

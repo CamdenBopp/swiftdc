@@ -401,7 +401,7 @@ private func textStatement(of insn: Instruction) -> String? {
             #expect(Array(lines) == body, "\(name) \(view):\n\(text)")
         }
         // JSON spells each instruction's statement the same way.
-        let json = try #require(try JSONSerialization.jsonObject(with: Data([function].jsonString().utf8)) as? [[String: Any]])
+        let json = try jsonPayload([function].jsonString(), "functions", schema: .disasm)
         let statements = (json.first?["instructions"] as? [[String: Any]] ?? []).compactMap { $0["statement"] as? String }
         #expect(statements == body, "\(name) json: \(statements)")
     }

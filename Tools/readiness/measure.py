@@ -180,7 +180,14 @@ def swiftdc_functions(swiftdc, path):
     if rc != 0:
         return rc, None
     try:
-        return rc, json.loads(out)
+        document = json.loads(out)
+        # `swiftdc-disasm/1`: an object holding the functions. A bare array
+        # is the output of a build before 2026-12-27.
+        if isinstance(document, dict):
+            if not str(document.get("schema", "")).startswith("swiftdc-disasm/"):
+                return rc, None
+            return rc, document["functions"]
+        return rc, document
     except json.JSONDecodeError:
         return rc, None
 

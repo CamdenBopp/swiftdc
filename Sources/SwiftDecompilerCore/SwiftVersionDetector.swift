@@ -236,9 +236,6 @@ public extension SwiftVersionReport {
         object["platform"] = platform
         object["minOS"] = minOS
         object["sdk"] = sdk
-        guard let data = try? JSONSerialization.data(
-            withJSONObject: object, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-        ) else { return "{}" }
-        return String(decoding: data, as: UTF8.self)
+        return JSONSchema.swiftVersion.document(object)
     }
 }

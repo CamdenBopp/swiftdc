@@ -167,9 +167,9 @@ struct XrefsCommand: AsyncParsableCommand {
     private func renderUnreferenced(_ graph: CallGraph) -> String {
         let addresses = graph.unreferenced()
         if json {
-            return jsonText(addresses.map {
+            return JSONSchema.xrefsUnreferenced.document(["functions": addresses.map {
                 ["address": hex($0), "name": graph.name(of: $0)] as [String: Any]
-            })
+            }])
         }
         var lines = addresses.map { "\(hex($0))  \(graph.name(of: $0))" }
         lines.append("")
@@ -190,11 +190,11 @@ struct XrefsCommand: AsyncParsableCommand {
     private func renderCrossReferences(_ graph: CallGraph, needle: String, folded: [UInt64]) -> String {
         let matches = Set(graph.addresses(matching: needle) + folded).sorted()
         guard !matches.isEmpty else {
-            return json ? "[]" : "// No function matched '\(needle)'."
+            return json ? JSONSchema.xrefs.document(["functions": [Any]()]) : "// No function matched '\(needle)'."
         }
 
         if json {
-            return jsonText(matches.map { address in
+            return JSONSchema.xrefs.document(["functions": matches.map { address in
                 [
                     "address": hex(address),
                     "name": graph.name(of: address),
@@ -207,7 +207,7 @@ struct XrefsCommand: AsyncParsableCommand {
                          "selfDispatch": $0.isSelfDispatch] as [String: Any]
                     },
                 ] as [String: Any]
-            })
+            }])
         }
 
         var blocks: [String] = []
@@ -246,9 +246,3 @@ struct XrefsCommand: AsyncParsableCommand {
     private func hex(_ address: UInt64) -> String { "0x" + String(address, radix: 16) }
 }
 
-private func jsonText(_ value: Any) -> String {
-    guard let data = try? JSONSerialization.data(
-        withJSONObject: value, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-    ) else { return "[]" }
-    return String(decoding: data, as: UTF8.self)
-}

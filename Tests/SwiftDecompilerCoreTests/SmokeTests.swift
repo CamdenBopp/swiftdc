@@ -799,8 +799,7 @@ private func assembledFunction(
     let functions = try await withStableDependencies {
         try await Disassembler(preset: .simplified).disassemble(path: path)
     }
-    let parsed = try JSONSerialization.jsonObject(with: Data(functions.jsonString().utf8))
-    let array = try #require(parsed as? [[String: Any]])
+    let array = try jsonPayload(functions.jsonString(), "functions", schema: .disasm)
     #expect(!array.isEmpty)
     #expect(array.first?["address"] is String)
     #expect(array.first?["instructions"] is [Any])

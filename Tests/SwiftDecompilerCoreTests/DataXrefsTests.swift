@@ -107,7 +107,7 @@ func anUnmatchedNameSaysHowManySymbolsWereSearchedIfPresent(image: String, needl
 
 @Test func theJSONReportCarriesEachKindIfPresent() async throws {
     guard let report = try await dataReport("libGlobalData.dylib", "gCounter", json: true) else { return }
-    let rows = try #require(try JSONSerialization.jsonObject(with: Data(report.utf8)) as? [[String: Any]])
+    let rows = try jsonPayload(report, "symbols", schema: .xrefsData)
     #expect(rows.count == 1)
     let row = try #require(rows.first)
     #expect(row["name"] as? String == "gCounter")
@@ -117,7 +117,8 @@ func anUnmatchedNameSaysHowManySymbolsWereSearchedIfPresent(image: String, needl
     #expect(functions("reads") == ["_readCounter"])
     #expect(functions("addresses") == ["_addressOfCounter"])
     let none = try #require(try await dataReport("libGlobalData.dylib", "noSuchGlobal", json: true))
-    #expect(none == "[\n\n]")
+    // Nothing matched is the same document with no symbols.
+    #expect(try jsonPayload(none, "symbols", schema: .xrefsData).isEmpty)
 }
 
 /// An image whose table names no data symbol reads differently from a

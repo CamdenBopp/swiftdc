@@ -83,10 +83,7 @@ public enum DataCrossReferences {
                 }
                 return row
             }
-            guard let data = try? JSONSerialization.data(
-                withJSONObject: rows, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
-            else { return "[]" }
-            return String(decoding: data, as: UTF8.self)
+            return JSONSchema.xrefsData.document(["symbols": rows])
         }
         guard !matched.isEmpty else {
             return symbols.isEmpty

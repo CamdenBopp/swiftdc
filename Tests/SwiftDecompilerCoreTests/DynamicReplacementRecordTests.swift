@@ -66,8 +66,7 @@ func aReplacementSaysWhichDeclarationItReplacesIfPresent(image: String) async th
         }
         #expect(Set(functions.map(\.displayName)).isSuperset(of: expected.keys), "\(label)")
         // The JSON carries the same relation, and only for a replacement.
-        let values = try #require(
-            JSONSerialization.jsonObject(with: Data(functions.jsonString().utf8)) as? [[String: Any]])
+        let values = try jsonPayload(functions.jsonString(), "functions", schema: .disasm)
         let said = Dictionary(values.compactMap { value in
             (value["replaces"] as? String).flatMap { replaced in (value["name"] as? String).map { ($0, replaced) } }
         }, uniquingKeysWith: { first, _ in first })

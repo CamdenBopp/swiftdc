@@ -54,7 +54,7 @@ struct LayoutXrefsContentTests {
         #expect(text.contains("radius: Sd"), Comment(rawValue: text))
         let control = text.unicodeScalars.filter { $0.value < 0x20 && $0 != "\n" }
         #expect(control.isEmpty, "control bytes: \(control.map(\.value))")
-        let types = try #require(try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [[String: Any]])
+        let types = try jsonPayload(json, "types", schema: .layout)
         let circle = try #require(types.first { $0["type"] as? String == "Circle" })
         let fields = try #require(circle["fields"] as? [[String: Any]])
         #expect(fields.first { $0["name"] as? String == "center" }?["type"] as? String == "sample.Point", "\(fields)")
@@ -82,7 +82,7 @@ struct LayoutXrefsContentTests {
         #expect(text.contains("sample.Widget  // instance size unknown"), Comment(rawValue: text))
         #expect(!text.contains("sample.Widget  // instance size 0 bytes"), Comment(rawValue: text))
         #expect(text.contains("sample.Stack  // instance size 8 bytes"), Comment(rawValue: text))
-        let types = try #require(try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [[String: Any]])
+        let types = try jsonPayload(json, "types", schema: .layout)
         let widget = try #require(types.first { $0["type"] as? String == "sample.Widget" })
         #expect(widget["instanceSize"] is NSNull, "\(widget)")
     }
@@ -96,7 +96,7 @@ struct LayoutXrefsContentTests {
                         "Fixtures/Sample/libReconstruction.opt.dylib"] {
             guard FileManager.default.fileExists(atPath: fixture),
                   let json = try run(["disasm", fixture, "--json"]) else { continue }
-            let functions = try #require(try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [[String: Any]])
+            let functions = try jsonPayload(json, "functions", schema: .disasm)
             for mode in ["--structured", "--pseudo"] {
                 guard let text = try run(["disasm", fixture, mode]) else { continue }
                 let headers = text.split(separator: "\n").filter { line in

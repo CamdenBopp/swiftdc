@@ -81,7 +81,7 @@ struct LayoutCommand: AsyncParsableCommand {
             unnamed = unnamed.filter { $0.type.lowercased().contains(needle) }
         }
         guard !maps.isEmpty || !unnamed.isEmpty else {
-            try emit(json ? "[]" : "// No Swift types with a resolvable field layout.", to: output)
+            try emit(json ? JSONSchema.layout.document(["types": [Any]()]) : "// No Swift types with a resolvable field layout.", to: output)
             return
         }
 
@@ -94,7 +94,7 @@ struct LayoutCommand: AsyncParsableCommand {
 
     private func renderSelfIndex(_ index: SelfTypeIndex) -> String {
         guard index.count > 0 else {
-            return json ? "[]" : "// No class vtable slots — no `self` bindings."
+            return json ? JSONSchema.layoutSelfIndex.document(["bindings": [Any]()]) : "// No class vtable slots — no `self` bindings."
         }
         if json {
             let payload = index.all.map { entry -> [String: Any] in
@@ -107,10 +107,7 @@ struct LayoutCommand: AsyncParsableCommand {
                     "source": ["vtableSlot": ["type": type, "slot": slot]],
                 ]
             }
-            guard let data = try? JSONSerialization.data(
-                withJSONObject: payload, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-            ) else { return "[]" }
-            return String(decoding: data, as: UTF8.self)
+            return JSONSchema.layoutSelfIndex.document(["bindings": payload])
         }
         var lines = index.all.map { entry -> String in
             guard case .vtableSlot(_, let slot) = entry.binding.source else { return "" }
@@ -184,10 +181,7 @@ struct LayoutCommand: AsyncParsableCommand {
             ] as [String: Any]
         }
         payload += unnamed.map { ["type": $0.type, "unnamedStorage": $0.comment] as [String: Any] }
-        guard let data = try? JSONSerialization.data(
-            withJSONObject: payload, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-        ) else { return "[]" }
-        return String(decoding: data, as: UTF8.self)
+        return JSONSchema.layout.document(["types": payload])
     }
 
     private func describe(_ failure: FieldLookupFailure) -> String {

@@ -58,7 +58,7 @@ private func funcletSymbols(of entry: String, in functions: [DisassembledFunctio
             let name = String(function.displayName.prefix { $0 != "(" })
             result[name] = function.asyncHeaderLine()
             // The JSON says so of its chain, and only where it is proven.
-            let values = try #require(JSONSerialization.jsonObject(with: Data([function].jsonString().utf8)) as? [[String: Any]])
+            let values = try jsonPayload([function].jsonString(), "functions", schema: .disasm)
             let json = try #require(values.first?["async"] as? [String: Any])
             #expect(json["chainIsWhole"] as? Bool == (path == whole ? true : nil), "\(path): \(name)")
         }

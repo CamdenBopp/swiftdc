@@ -224,10 +224,7 @@ public enum StringCrossReferences {
                     },
                 ]
             }
-            guard let data = try? JSONSerialization.data(
-                withJSONObject: rows, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
-            else { return "[]" }
-            return String(decoding: data, as: UTF8.self)
+            return JSONSchema.xrefsString.document(["strings": rows])
         }
         guard !addresses.isEmpty else {
             guard index.hasStringSections else {

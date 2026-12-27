@@ -114,10 +114,7 @@ public enum SelectorCrossReferences {
                 ["site": hex($0.site.address), "function": $0.function, "via": label($0.site.kind)]
             }
             row["loads"] = loads.map { ["site": hex($0.site.address), "function": $0.function] }
-            guard let data = try? JSONSerialization.data(
-                withJSONObject: row, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
-            else { return "{}" }
-            return String(decoding: data, as: UTF8.self)
+            return JSONSchema.xrefsSelector.document(row)
         }
         guard matched else {
             if known.isEmpty {

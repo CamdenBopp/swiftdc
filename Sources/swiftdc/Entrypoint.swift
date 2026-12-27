@@ -100,7 +100,7 @@ struct ObjCCommand: AsyncParsableCommand {
         if includeMethods { try Disassembler.requireDecodableCode(machO) }
         guard includeMethods else {
             if json {
-                try emit(jsonStrings(blocks), to: output)
+                try emit(objcHeadersJSON(blocks), to: output)
             } else {
                 try emit(blocks.isEmpty ? "// No Objective-C metadata found." : blocks.joined(separator: "\n\n"), to: output)
             }

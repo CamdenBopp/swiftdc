@@ -164,7 +164,7 @@ fixture scoring, manifest defaults and the Swift API.
 | `--binary <name>` | In a bundle or `.ipa`, analyze this embedded framework |
 | `--list-binaries` | List the main executable and embedded frameworks, then exit |
 | `-o, --output <file>` | Write to a file |
-| `--json` | Structured JSON, for `jq` or for diffing two builds |
+| `--json` | Structured JSON, for `jq` or for diffing two builds. Each output is one object with a `schema` field; [docs/JSON-SCHEMA.md](docs/JSON-SCHEMA.md) lists the fields |
 
 `analyze` and `disasm` also take `--memory-budget <MB>`. The listing,
 `--cfg`, `--json` and `analyze` hold every instruction of the image in

@@ -58,7 +58,9 @@ private func timed(_ args: [String]) -> (footprint: Int, stdout: Data)? {
 }
 
 private func instructionCount(_ json: Data) -> Int? {
-    guard let functions = try? JSONSerialization.jsonObject(with: json) as? [[String: Any]]
+    guard let document = try? JSONSerialization.jsonObject(with: json) as? [String: Any],
+          document["schema"] as? String == JSONSchema.disasm.rawValue,
+          let functions = document["functions"] as? [[String: Any]]
     else { return nil }
     return functions.reduce(0) { $0 + (($1["instructions"] as? [Any])?.count ?? 0) }
 }
