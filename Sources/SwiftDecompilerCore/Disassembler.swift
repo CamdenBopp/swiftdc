@@ -5332,6 +5332,18 @@ public struct Disassembler: Sendable {
         // Sections named with `--section` follow `__text` in the listing.
         if zip(parsed, parsed.dropFirst()).contains(where: { $0.address >= $1.address }) {
             parsed.sort { $0.address < $1.address }
+            // llvm-objdump prints `__text` once more for each `--section`
+            // when the section lacks S_ATTR_PURE_INSTRUCTIONS, so every
+            // instruction arrived several times. Two blocks then started
+            // at one address and the analysis trapped on a duplicate key
+            // (found by fuzzing, 2026-12-27). An address is one
+            // instruction, and the lines for it are the same bytes decoded
+            // again: one is kept.
+            var last: UInt64?
+            parsed = parsed.filter { instruction in
+                defer { last = instruction.address }
+                return instruction.address != last
+            }
         }
         if parsed.isEmpty {
             let knownStarts = functionStarts(of: machO).count

@@ -502,13 +502,6 @@ Six more read-only agents, same rules, on the Objective-C backlog. All six repor
 - Second fix landed 2026-12-27: unplaced-receiver-printed-absent (fixed.md).
 - Third fix landed 2026-12-27: conditional-tail-call-dropped (fixed.md). Next: the bare `return` of a signatureless function whose result is unknown (22 C builds), then the overflow notation once the owner chooses.
 - Fourth fix landed 2026-12-27: unexplained-store-marker (Q7 by decision 5; fixed.md).
-- Q10, 2026-12-27: the gate has a bounded fuzz step (step 7; its command was run by hand and the fuzzer seen to exit 1 on a stand-in that traps and one that exits 3; the gate itself has not run since). A campaign of 4 x 25,000 container mutants (libSample, libReconstruction, libAsyncFns, libObjCAggregateArgs; seeds 1001 to 1004; release build of 6ea51071) started 2026-12-27; logs in the scratchpad `fz/`. Metadata mutants follow.
+- Q10, 2026-12-27: the gate has a bounded fuzz step (189cd604). The first campaign (4 x 25,000 container mutants, release build of 6ea51071) found a trap in the listing path, 19 crashes in the two runs that finished, all one defect: objdump-listing-repeats-trap, fixed (fixed.md). Its count does not stand. The campaign restarts from zero on the fixed build; metadata mutants follow.
 - Q14 landed 2026-12-27 (fixed.md).
 - Left in M1: re-render every row scored wrong and confirm or correct its cause; held-out corpus; fuzz in the gate; absolute time and footprint baselines.
-
-## objdump-listing-repeats-trap (robustness, found by the Q10 campaign): started 2026-12-27
-
-- Source: the fuzz campaign of 2026-12-27 (container mutants of libObjCAggregateArgs, seed 1004, release build of 6ea51071): 11 of 25,000 mutants trapped in `disasm`, every one with load-command byte 171 changed. 225,000 runs, 0 timeouts.
-- Mechanism found: byte 171 is the top byte of `__TEXT,__text`'s flags. With S_ATTR_PURE_INSTRUCTIONS clear, `llvm-objdump -d --macho`, given the `--section` arguments swiftdc adds for the image's other code sections, prints `__text` once more for each: address 0x840 appears three times. The instruction stream then holds each instruction three times, the CFG two blocks at one address, and `ValueTracer.resolveAcyclicSelects` traps in `Dictionary(uniqueKeysWithValues:)`: "Fatal error: Duplicate values for key: '2112'".
-- Reproduced with the release build of 6ea51071 on a reduction: `Fixtures/Sample/clearpureinstructions.py libObjCAggregateArgs.dylib libTextNotPure.dylib` (one byte differs). `disasm`, `--cfg`, `--json` and `analyze` exit 133 (SIGTRAP); `--pseudo`, `--structured`, `xrefs` and `audit` exit 0, since they decode with Capstone.
-- Plan: drop repeated addresses from the objdump stream where it is sorted; make the two dictionaries keyed by an input address (`resolveAcyclicSelects`, `selfDispatchSites`) keep the first value; a build.sh stanza and a test on every entry point. The three other campaigns are still running.

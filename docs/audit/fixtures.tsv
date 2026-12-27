@@ -1121,6 +1121,7 @@ libTailWhole.dylib	-	0
 libTerminalCall.dylib	-	0
 libTerminalCallKit.dylib	-	0
 libTerminalCallShadow.dylib	-	0
+libTextNotPure.dylib	store frame above-passed-address	2
 libTfSelf.dylib	-	0
 libThickFunction.dylib	-	0
 libThickFunction.opt.dylib	-	0

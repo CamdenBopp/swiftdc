@@ -1748,6 +1748,47 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-27: a listing llvm-objdump prints more than once is read once
+
+FIXED (robustness; found by the Q10 fuzz campaign; this commit). Two
+of the four campaigns of 2026-12-27 (25,000 container mutants each,
+release build of 6ea51071) ended with traps in `disasm`: 11 on
+libObjCAggregateArgs and 8 on libAsyncFns, every one a mutant whose
+load-command byte 171 changed. That byte is the top of
+`__TEXT,__text`'s flags. With S_ATTR_PURE_INSTRUCTIONS clear,
+`llvm-objdump -d --macho`, given the `--section` arguments swiftdc adds
+for the image's other code sections, prints `__text` once more for
+each. Every instruction arrived three times, two blocks started at one
+address, and `ValueTracer.resolveAcyclicSelects` trapped in
+`Dictionary(uniqueKeysWithValues:)`: "Duplicate values for key:
+'2112'". The listing, `--cfg`, `--json` and `analyze` exited 133; the
+pseudocode views, `xrefs` and `audit` decode in process and were not
+affected.
+
+The objdump stream now drops a repeated address where it is sorted
+(`objdumpInstructions`). Two dictionaries keyed by an input address
+were hardened in a first draft and then left alone: with the stream
+fixed no test reaches them, and two code sections made to cover the
+same addresses do not trap the in-process decoder (tried by hand).
+
+The reduction is a fixture: `clearpureinstructions.py` clears the one
+bit on libObjCAggregateArgs (`libTextNotPure.dylib`).
+
+Blast radius against de675823's build: one input moved, the new
+fixture, in the two views that trapped on it (listing 406 lines, JSON
+1,970: a trap message became the listing). Nothing else changed in any
+view. Cost +0.02% instructions over 5,700 renders. Audit baseline: the
+new image adds two findings, the same two its original has.
+
+Verified: RepeatedListingTests. The changed image differs from the
+original in one byte; its functions, listings and structured bodies
+equal the original's through the library, and thirteen commands print
+of it exactly what they print of the original. Two mutations killed by
+Tools/mutate.py (repeats kept; only the first instruction's repeat
+dropped). Suite 3,275 green (SWIFTDC_REQUIRE_FIXTURES=1). The campaign
+is to be rerun from the start on the fixed build: its count so far
+does not stand.
+
 ## 2026-12-27: every JSON output is a versioned object
 
 FIXED (correctness of the interface; decision 2 of STABLE-1.0.md;
