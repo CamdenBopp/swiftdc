@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-27: a folded overflow guard leaves a line
 
-FIXED (soundness under decision 1, no silent omission; this commit).
+FIXED (soundness under decision 1, no silent omission; d85a9a08).
 `imO.addTrap(Int, Int) -> Int` (comparison corpus, intmath -O) is
 `adds x0, x0, x1; b.vs trap; ret` and the structured view rendered
 `return (arg0 + arg1)`: the check and the path that traps were gone,
