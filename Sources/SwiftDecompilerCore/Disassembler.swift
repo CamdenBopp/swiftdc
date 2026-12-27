@@ -10946,6 +10946,17 @@ public struct Disassembler: Sendable {
         return generics.contains(root) && type.allSatisfy { $0.isLetter || $0.isNumber || $0 == "_" || $0 == "." }
     }
 
+    /// The call whose result is the executor a hop is given, when the
+    /// hop's two executor words (after the resume function) are the two
+    /// words of that one call's result. Nil when either word is anything
+    /// else: a low word beside another call's high word names no executor.
+    static func executorProducer(of hopArguments: [AbstractValue]) -> UInt64? {
+        guard hopArguments.count >= 3, case .callResult(let site) = hopArguments[1],
+              hopArguments[2] == .callResultHigh(site)
+        else { return nil }
+        return site
+    }
+
     /// How many leading argument registers a call to a merged function may
     /// show, or nil for any other callee: the more of its printed formals
     /// and the registers its body may read. A formal the body ignores is
@@ -20667,6 +20678,15 @@ public struct Disassembler: Sendable {
                 case .executorHop:
                     let executor: String = {
                         guard let values = sites[insn.address]?.arguments, values.count >= 3 else { return "?" }
+                        // The two words of one call's result: the executor
+                        // is what that call returns. Printed `?`, the call
+                        // was counted as consumed here and appeared nowhere
+                        // (`dispatch thunk of Actor.unownedExecutor.getter`).
+                        if let site = Self.executorProducer(of: values), let producer = calleeByAddress[site] {
+                            return callExpression(
+                                callee: producer, values: argumentsByAddress[site] ?? [], depth: 1, site: site,
+                                selfText: selfValueBySite[site].map { renderSelf($0, at: site, depth: 1) })
+                        }
                         if values[1] == .immediate(0), values[2] == .immediate(0) { return "generic" }
                         if case .callResult(let site) = values[1], values[2] == .callResult(site),
                            calleeByAddress[site] == "swift_task_getMainExecutor" {

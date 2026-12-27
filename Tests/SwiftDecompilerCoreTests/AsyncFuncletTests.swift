@@ -325,7 +325,8 @@ private func structured(_ path: String, _ filter: String) async throws -> String
 }
 
 /// An executor hop is named only when both executor operands prove it
-/// (`generic` for the null executor); otherwise it declines with `?`. The
+/// (`generic` for the null executor, or the call both words come from);
+/// otherwise it declines with `?`. The
 /// continuation reads storage exposed across the hop. `fetchOrThrow`'s
 /// parameter crosses it by proof: the entry hops to the generic executor
 /// first, so its formal is in x0, and the only store of the context pointer
@@ -339,8 +340,45 @@ private func structured(_ path: String, _ filter: String) async throws -> String
     #expect(throwing.contains("if (arg0 < 0) {"))
     #expect(throwing.contains("return arg0"))
     guard let main = try await structured(strippedFixture, "onMainAwait") else { return }
-    #expect(main.contains("await hop_to_executor(?)"))
+    // The main actor's executor is what the getter returns, both words.
+    #expect(main.contains("await hop_to_executor(dispatch thunk of Swift.Actor.unownedExecutor.getter(self: ?))"),
+            Comment(rawValue: main))
     #expect(main.contains("return (awaited1 + 1)"), Comment(rawValue: main))
+}
+
+/// The executor of a hop is two words. Where they are the two words of one
+/// call's result, the hop names that call: `onMainAwait` hops back to the
+/// main actor with what `Actor.unownedExecutor.getter` returned, and read
+/// `await hop_to_executor(?)` with the getter's call nowhere in the text.
+@Test func anExecutorHopNamesTheCallThatReturnsItsExecutorIfPresent() async throws {
+    let path = "Fixtures/Sample/libAsyncFns.dylib"
+    guard FileManager.default.fileExists(atPath: path) else {
+        #expect(ProcessInfo.processInfo.environment["SWIFTDC_REQUIRE_FIXTURES"] == nil, "missing \(path)")
+        return
+    }
+    let functions = try await withStableDependencies { try await Disassembler().disassemble(path: path) }
+    let resume = try #require(functions.first {
+        $0.displayName == "(1) await resume partial function for AsyncFns.onMainAwait(Swift.Int) async -> Swift.Int"
+    })
+    let hop = "await hop_to_executor(dispatch thunk of Swift.Actor.unownedExecutor.getter(self: ?))"
+    for text in [resume.renderPseudo(), resume.renderStructured()] {
+        #expect(text.components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.contains(hop),
+                Comment(rawValue: text))
+    }
+    // A hop whose executor is not one call's two words still declines.
+    let other = functions.flatMap { [$0.renderStructured()] }.joined(separator: "\n")
+    #expect(other.contains("await hop_to_executor(generic)"))
+}
+
+@Test func anExecutorIsOneCallsTwoWords() {
+    let resume = AbstractValue.address(0x1000)
+    #expect(Disassembler.executorProducer(of: [resume, .callResult(0x40), .callResultHigh(0x40)]) == 0x40)
+    // The high word of another call, an unknown one, or none.
+    #expect(Disassembler.executorProducer(of: [resume, .callResult(0x40), .callResultHigh(0x80)]) == nil)
+    #expect(Disassembler.executorProducer(of: [resume, .callResult(0x40), .unknown]) == nil)
+    #expect(Disassembler.executorProducer(of: [resume, .callResult(0x40), .callResult(0x40)]) == nil)
+    #expect(Disassembler.executorProducer(of: [resume, .callResult(0x40)]) == nil)
+    #expect(Disassembler.executorProducer(of: [resume, .immediate(0), .immediate(0)]) == nil)
 }
 
 /// Negative: at -Onone the funclets reload the context through stack spills

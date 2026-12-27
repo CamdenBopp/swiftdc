@@ -1748,6 +1748,43 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-27: an executor hop names the call that returns its executor
+
+FIXED (completeness, omission; from the Q7 call accounting; this
+commit). `onMainAwait`'s resume funclet (libAsyncFns) calls `dispatch
+thunk of Actor.unownedExecutor.getter` and hops to what it returns:
+`bl getter; … mov x2, x1; ldr x1, [sp, #0x10]; b swift_task_switch`.
+The hop read `await hop_to_executor(?)`, and the getter's call, counted
+as consumed by the hop, was nowhere in the text. A hop named its
+executor only for the null pair (`generic`) and the main executor's
+own getter.
+
+Where the hop's two executor words are the two words of one call's
+result (`executorProducer`), the hop prints that call:
+`await hop_to_executor(dispatch thunk of Swift.Actor.unownedExecutor
+.getter(self: ?))`. A low word beside any other high word still
+declines.
+
+Blast radius against ad07da83's build: 26 hops in 12 inputs, in each
+of the three text views (the listing's note carries the same text) and
+JSON: 17 now read `…unownedExecutor.getter(self: ?)` and 9
+`…getter(self: r0)`, where the actor is a bound result. Nothing else
+moved. Cost +0.03% instructions over 5,700 renders. Audit baseline
+unchanged.
+
+OPEN: 27 hops whose executor comes through
+`_swift_implicitisolationactor_to_executor_cast` still read `?` with
+the cast unshown: only one of the two words is tracked there
+(consumed-call-leaves-no-trace, issues.md).
+
+Verified: `anExecutorHopNamesTheCallThatReturnsItsExecutorIfPresent`
+(both views), the stripped fixture's line in
+`rendersExecutorHopsAndSpilledParametersIfPresent`, and
+`anExecutorIsOneCallsTwoWords`. Four mutations killed by
+Tools/mutate.py: the hop never naming a call, the second word
+unchecked, two words not required, the call's receiver dropped. Suite
+3,281 green (SWIFTDC_REQUIRE_FIXTURES=1).
+
 ## 2026-12-27: a merged function's call shows no register its body cannot read
 
 FIXED (soundness; ad07da83). `NoFormalsForward.push(inout [Int],
