@@ -86,7 +86,7 @@ Each is a gate unless marked target.
 | F4 | One diagnostic message never covers two causes | Existing rule; known violations listed in section 6 |
 | F5 | A function that lost analysis to a cap or budget says so in its text | Proposed; today it says nothing (GAPS.md) |
 | F6 | `--json` carries the callee and the typed facts the text views use | Proposed; GAPS.md records `disasm --json` without them, not re-checked |
-| F7 | `swiftdc --version` prints the version and the source revision | Proposed. The current version string is `0.0.1` without a revision |
+| F7 | `swiftdc --version` prints the version and the source revision | Done 2026-12-27 (fixed.md): `0.0.1 (fdaf31f45d8a)`. The version number itself is still 0.0.1 |
 
 ## 5. Quality criteria and thresholds
 

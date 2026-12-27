@@ -1748,6 +1748,27 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-27: the version names the source revision
+
+FIXED (diagnostics; F7 of STABLE-1.0.md; this commit). `swiftdc
+--version` printed `0.0.1`, which does not say which source built the
+binary. A build-tool plugin (`Plugins/SourceRevision`) writes the
+checkout's 12-digit commit into a source file of the `swiftdc` target
+before every build, with `+modified` when a tracked file differs from
+it and `unknown` where there is no git checkout; the file is rewritten
+only when its text changes. `--version` prints `0.0.1 (fdaf31f45d8a)`.
+
+Verified: `theVersionNamesTheSourceRevisionIfPresent` runs the built
+binary and checks that the revision is a commit of the repository
+(`git cat-file -t`). Four mutations killed by Tools/mutate.py: the
+version alone, a seven-digit revision, the revision never read, and
+the revision of another directory. The script run by hand on a
+directory with no git checkout writes `unknown`. No render moved
+(blast radius against c86fe440's build empty in four views; cost
+-0.01%). Suite 3,269 green (SWIFTDC_REQUIRE_FIXTURES=1). Not checked:
+a build from a source archive end to end, which waits for the release
+candidate's clean-checkout build.
+
 ## 2026-12-27: a whole-image run over the memory budget is refused
 
 FIXED (robustness; Q14 of STABLE-1.0.md; c86fe440). The plain

@@ -283,8 +283,11 @@ let package = Package(
                 "SwiftDecompilerCore",
                 "MobileDevice",
                 .product(name: "ArgumentParser", package: "swift-argument-parser"),
-            ]
+            ],
+            // `swiftdc --version` names the source revision that built it.
+            plugins: ["SourceRevision"]
         ),
+        .plugin(name: "SourceRevision", capability: .buildTool()),
         .testTarget(
             name: "SwiftDecompilerCoreTests",
             dependencies: [

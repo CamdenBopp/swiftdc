@@ -8,7 +8,8 @@ struct SwiftDC: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "swiftdc",
         abstract: "A Swift-aware Mach-O decompiler: reconstructed declarations + annotated ARM64.",
-        version: SwiftDecompiler.version,
+        // The library version and the source revision the build came from.
+        version: "\(SwiftDecompiler.version) (\(SourceRevision.value))",
         subcommands: [
             AnalyzeCommand.self, DumpCommand.self, InterfaceCommand.self, ObjCCommand.self,
             DisasmCommand.self, XrefsCommand.self, LayoutCommand.self, SwiftVersionCommand.self,
