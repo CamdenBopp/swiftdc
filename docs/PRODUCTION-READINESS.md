@@ -1750,8 +1750,8 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-27: an executor hop names the call that returns its executor
 
-FIXED (completeness, omission; from the Q7 call accounting; this
-commit). `onMainAwait`'s resume funclet (libAsyncFns) calls `dispatch
+FIXED (completeness, omission; from the Q7 call accounting;
+6bfa9bd2). `onMainAwait`'s resume funclet (libAsyncFns) calls `dispatch
 thunk of Actor.unownedExecutor.getter` and hops to what it returns:
 `bl getter; … mov x2, x1; ldr x1, [sp, #0x10]; b swift_task_switch`.
 The hop read `await hop_to_executor(?)`, and the getter's call, counted
