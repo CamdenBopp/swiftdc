@@ -1748,6 +1748,37 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-27: the typed facts are JSON fields
+
+FIXED (completeness of the interface; F6 of STABLE-1.0.md; this
+commit). `disasm --json` carried the facts the text views read only as
+text, inside `annotation` and `statement`: a reader had to parse `→
+name`, `self=…` and `cond: …` out of a string that can hold a rendered
+literal. Each instruction now has `callee`, `receiver`,
+`receiverUnplaced`, `condition` and `storeUnexplained`, each absent
+where it does not apply, and each function `unexplainedStores`, the
+count the pseudocode views' note gives. docs/JSON-SCHEMA.md lists
+them. Additive within `swiftdc-disasm/1`.
+
+Blast radius against c2b8f007's build: the three text views unchanged;
+JSON gained 230,053 lines in 1,299 inputs (164,610 `callee`, 31,673
+`storeUnexplained`, 10,510 `receiver`, 10,395 `condition`, 4,362
+`unexplainedStores`, 4,141 `receiverUnplaced`), and 4,362 `symbol`
+lines gained the comma before the new last field. Cost +0.12%
+instructions and +0.80% footprint over 5,700 renders. Audit baseline
+unchanged.
+
+OPEN: an exit and its value, a binding, the loop notes and a field read
+are still text only.
+
+Verified: JSONFactsTests (three tests: a call's callee with an
+unplaced and a placed receiver and an instruction with none of them; a
+branch's condition, and a `cbz` with none; a function's count and its
+instructions' flags against the audit's count). Nine mutations killed
+by Tools/mutate.py: each field absent, the two booleans always
+present, the count absent and a zero count printed. Suite 3,278 green
+(SWIFTDC_REQUIRE_FIXTURES=1).
+
 ## 2026-12-27: a listing llvm-objdump prints more than once is read once
 
 FIXED (robustness; found by the Q10 fuzz campaign; c2b8f007). Two

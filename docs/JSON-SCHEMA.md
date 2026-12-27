@@ -38,18 +38,28 @@ null, when it does not apply, unless the table says null.
 | `objectiveC` (optional) | For an Objective-C IMP: `owner`, `class`, `category`, `selector`, `kind`, `typeEncoding`, `signature` |
 | `async` (optional) | Its place in an async function's funclet chain |
 | `replaces` (optional) | The declaration this function dynamically replaces |
-| `instructions` | Each `address`, `text`, and where they apply `annotation`, `controlFlow`, `branchTarget`, `arguments`, `statement` |
+| `unexplainedStores` (optional) | How many of its stores the pseudocode views do not show and no rule explains hiding: the count their note gives. Absent for none |
+| `instructions` | Each `address`, `text`, and where they apply `annotation`, `controlFlow`, `branchTarget`, `arguments`, `statement`, and the facts below |
 | `blocks` | The control-flow graph: each block's `address` and `successors` |
 
 `statement` is the pseudocode statement the flat view prints for that
 instruction, in the notation of [NOTATION.md](NOTATION.md).
 
+The facts the text views read are fields of an instruction too, each
+absent where it does not apply:
+
+| Field | Meaning |
+|---|---|
+| `callee` | For a call, or a branch to a named function: its printed name |
+| `receiver` | The receiver a layout placed for the call, as the views print it |
+| `receiverUnplaced` | `true` for a call to an instance member whose receiver no layout placed: the views print `self: ?` |
+| `condition` | For a conditional branch whose comparison was rebuilt: the comparison, true when the branch is taken |
+| `storeUnexplained` | `true` for a store the pseudocode views show nothing for and no rule explains hiding |
+
 ## Not in the JSON yet
 
-- The typed facts the text views read (the callee, the receiver, whether
-  a receiver is unplaced, a store that is not shown): only `annotation`
-  and `statement` carry them, as text (F6 of STABLE-1.0.md).
-- A function's count of stores not shown
-  (`unexplained-store-note-not-in-json`, issues.md).
+- The other typed facts (an exit and its value, a binding, the loop
+  notes, a field read): only `annotation` and `statement` carry them, as
+  text.
 - `layout --at` prints text whether or not `--json` is given.
 - `devices`, `apps` and `research` are experimental and unversioned.

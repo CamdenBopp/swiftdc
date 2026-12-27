@@ -19,6 +19,19 @@ private struct InstructionDTO: Encodable {
     let arguments: [String]?
     /// Source-like statement recovered for this instruction, when any.
     let statement: String?
+    /// The typed facts the text views read, each absent where it does not
+    /// apply. For a call or a branch to a named function: its name.
+    let callee: String?
+    /// The receiver a layout placed for the call.
+    let receiver: String?
+    /// True for a call to an instance member whose receiver no layout
+    /// placed: the text views print `self: ?`.
+    let receiverUnplaced: Bool?
+    /// For a conditional branch whose comparison was rebuilt: it.
+    let condition: String?
+    /// True for a store the pseudocode views show nothing for and no
+    /// rule explains hiding.
+    let storeUnexplained: Bool?
 }
 
 private struct BlockDTO: Encodable {
@@ -74,6 +87,9 @@ private struct FunctionDTO: Encodable {
     /// The declaration this function is the dynamic replacement for, by
     /// the image's replacement records; absent for any other function.
     let replaces: String?
+    /// How many of its stores the pseudocode views do not show and no
+    /// rule explains hiding: the count their note gives. Absent for none.
+    let unexplainedStores: Int?
     let instructions: [InstructionDTO]
     /// Basic blocks (control-flow graph) recovered via Capstone.
     let blocks: [BlockDTO]
@@ -146,6 +162,7 @@ private extension DisassembledFunction {
                 )
             },
             replaces: replacedDeclaration,
+            unexplainedStores: { $0 == 0 ? nil : $0 }(instructions.count { $0.facts.storeUnexplained }),
             instructions: instructions.map {
                 InstructionDTO(
                     address: hex($0.address),
@@ -156,7 +173,12 @@ private extension DisassembledFunction {
                         ? nil : $0.controlFlow?.rawValue,
                     branchTarget: $0.branchTarget.map(hex),
                     arguments: $0.callArguments,
-                    statement: DisassembledFunction.pseudoStatement(of: $0, hideRuntime: true)
+                    statement: DisassembledFunction.pseudoStatement(of: $0, hideRuntime: true),
+                    callee: $0.callee,
+                    receiver: $0.callSelf,
+                    receiverUnplaced: $0.facts.receiverUnplaced ? true : nil,
+                    condition: $0.condition,
+                    storeUnexplained: $0.facts.storeUnexplained ? true : nil
                 )
             },
             blocks: cfg.blocks.map {

@@ -85,7 +85,7 @@ Each is a gate unless marked target.
 | F3 | An empty result is checked against an independent oracle before it is returned, on every entry point | Existing rule; an audit of every entry point: no evidence |
 | F4 | One diagnostic message never covers two causes | Existing rule; known violations listed in section 6 |
 | F5 | A function that lost analysis to a cap or budget says so in its text | Proposed; today it says nothing (GAPS.md) |
-| F6 | `--json` carries the callee and the typed facts the text views use | Proposed; GAPS.md records `disasm --json` without them, not re-checked |
+| F6 | `--json` carries the callee and the typed facts the text views use | Partly done 2026-12-27 (fixed.md): `callee`, `receiver`, `receiverUnplaced`, `condition`, `storeUnexplained` and a function's `unexplainedStores` are fields. Exits, bindings, loop notes and field reads are still text |
 | F7 | `swiftdc --version` prints the version and the source revision | Done 2026-12-27 (fixed.md): `0.0.1 (fdaf31f45d8a)`. The version number itself is still 0.0.1 |
 
 ## 5. Quality criteria and thresholds
@@ -209,7 +209,7 @@ Ordered by dependency. I give no dates: this project lands about ten code commit
 
 **M3. Nothing silently missing.** Markers for unexplained stores and for analysis lost to a bound, then phases 3 and 4 as far as they go. Exit: Q7 and Q8 hold on fixtures and on the held-out corpus.
 
-**M4. Interface freeze** (started 2026-12-27: [NOTATION.md](NOTATION.md) drafted; [CLI-SURFACE.md](CLI-SURFACE.md) lists the subcommands, options and exit codes and `CLISurfaceTests` pins them; `--version` carries the revision. every `--json` output carries a `schema` ([JSON-SCHEMA.md](JSON-SCHEMA.md)). Left: the typed facts as JSON fields (F6), the notation still unwritten, forks listed with their deltas, a changelog)**.** Notation reference, JSON schema version, exit-code table, `--version`, forks pinned by revision, a changelog. Exit: a compatibility test pins the CLI surface and the schema.
+**M4. Interface freeze** (started 2026-12-27: [NOTATION.md](NOTATION.md) drafted; [CLI-SURFACE.md](CLI-SURFACE.md) lists the subcommands, options and exit codes and `CLISurfaceTests` pins them; `--version` carries the revision. every `--json` output carries a `schema` ([JSON-SCHEMA.md](JSON-SCHEMA.md)). Left: the remaining typed facts as JSON fields (F6), the notation still unwritten, forks listed with their deltas, a changelog)**.** Notation reference, JSON schema version, exit-code table, `--version`, forks pinned by revision, a changelog. Exit: a compatibility test pins the CLI surface and the schema.
 
 **M5. Release candidate.** Full validation (section 8), a fresh re-score, two weeks of soak on the open-source corpus with no new soundness entry. Exit: the checklist in section 9, then the owner merges `dev` into `master` and tags.
 
