@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-27: a listing llvm-objdump prints more than once is read once
 
-FIXED (robustness; found by the Q10 fuzz campaign; this commit). Two
+FIXED (robustness; found by the Q10 fuzz campaign; c2b8f007). Two
 of the four campaigns of 2026-12-27 (25,000 container mutants each,
 release build of 6ea51071) ended with traps in `disasm`: 11 on
 libObjCAggregateArgs and 8 on libAsyncFns, every one a mutant whose
