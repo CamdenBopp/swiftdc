@@ -1762,7 +1762,7 @@ other commands (`dump`, `layout`, `interface`, `objc`, `xrefs`,
 
 ## 2026-12-27: a conditional branch out of the function is printed
 
-FIXED (soundness; this commit). `_tail_noreturn_cmp` (comparison
+FIXED (soundness; 6b4c529e). `_tail_noreturn_cmp` (comparison
 corpus, linker shapes2) is `cmp x0, #0xa; b.gt shared_b; b shared_a`
 and rendered `shared_a(?, …)` then `return // x0 = ?` in both views: a
 call that runs unconditionally. The listing and `--cfg` show the branch
