@@ -1751,7 +1751,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 ## 2026-12-27: a function says how many stores it does not show
 
 FIXED (completeness, no silent omission; Q7 by decision 5 of
-STABLE-1.0.md; this commit). `swiftdc audit libAsyncFns.dylib` lists
+STABLE-1.0.md; 6ea51071). `swiftdc audit libAsyncFns.dylib` lists
 three stores in `FetchError.hash(into:)` with no statement and no rule
 that explains hiding them (`frame above-passed-address`); the
 pseudocode printed its two statements and nothing about the three. The
