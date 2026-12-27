@@ -1748,6 +1748,48 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-27: a merged function's call shows no register its body cannot read
+
+FIXED (soundness; this commit). `NoFormalsForward.push(inout [Int],
+Int)` (libNoFormalsForward.size) calls `merged generic specialization
+<Swift.Int> of Array._makeUniqueAndReserveCapacityIfNotUnique()` and
+rendered `(self: arg0, <the specialization it calls>, arg1)`. The
+merged body is `mov x19, x0; ldr x21, [x20]; … add x1, x8, #1; … blr
+x19`: it reads x0 and x20 and writes x1 before any read. The trailing
+`arg1` was the caller's own second parameter, still in x1: an argument
+the callee does not take. `swiftdc lab` showed the layout
+`positional(2)`.
+
+A merged function takes its first original's parameters and then one
+for each constant the originals differ in, which its printed signature
+does not list, so its call is laid out by position. That list now
+stops at the more of its printed formals and the registers its body
+may read (`mergedCallCeiling`). A formal the body ignores is still an
+argument, and a summary that claims nothing may read every register,
+so nothing is trimmed there.
+
+Dead ends, both measured on every fixture: laying merged calls out by
+the body's proven reads alone (`body-reads`) declined 58 file-views of
+correct arguments to `?` (`scaleA(arg1, 2002)` became `(?, ?, ?)`);
+the same ceiling for every callee dropped declared formals the body
+ignores (`CodingKey.init(intValue:)(arg0)` became `()`).
+
+Blast radius against bae82088's build, fixtures and the swift-syntax
+dylibs: one line of one image in each view (the call above, without
+its `arg1`; seven JSON lines for the same instruction). Cost -0.02%
+instructions over 5,700 renders. Audit baseline unchanged.
+
+OPEN: the other caller in that fixture, `pushText`, shows the merged
+call with no receiver at all (merged-specialization-call-arguments
+keeps that half in issues.md).
+
+Verified: `aFullySpecializedCalleeWithNoFormalsTakesOnlyItsReceiverIfPresent`
+(one argument, the receiver, and nothing after the specialization) and
+`aMergedCalleeIsBoundedByItsFormalsAndItsBody`. Five mutations killed
+by Tools/mutate.py: no ceiling, a ceiling for every callee, the body
+alone, the printed formals alone, an unsplit name bounded by the body.
+Suite 3,279 green (SWIFTDC_REQUIRE_FIXTURES=1).
+
 ## 2026-12-27: the typed facts are JSON fields
 
 FIXED (completeness of the interface; F6 of STABLE-1.0.md;

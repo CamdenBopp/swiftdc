@@ -10946,6 +10946,23 @@ public struct Disassembler: Sendable {
         return generics.contains(root) && type.allSatisfy { $0.isLetter || $0.isNumber || $0 == "_" || $0 == "." }
     }
 
+    /// How many leading argument registers a call to a merged function may
+    /// show, or nil for any other callee: the more of its printed formals
+    /// and the registers its body may read. A formal the body ignores is
+    /// still an argument, and the constants appended after the formals are
+    /// only in the body.
+    static func mergedCallCeiling(callee: String, mayRead: Int) -> Int? {
+        guard callee.hasPrefix("merged ") else { return nil }
+        let formals = DisassembledFunction.splitSignature(callee).flatMap { signature in
+            DisassembledFunction.outermostArgumentListRange(of: signature.head).map {
+                DisassembledFunction.splitTopLevelArguments(signature.head[$0])
+                    .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.count
+            }
+        }
+        // A name this cannot split bounds nothing.
+        return formals.map { max($0, mayRead) }
+    }
+
     /// Whether a call that shows no receiver has one all the same: the
     /// callee's own mangled tree says it is an instance member, so its
     /// receiver is unknown, not absent. `Swift.Array.subscript.getter(arg1)`
@@ -16693,7 +16710,23 @@ public struct Disassembler: Sendable {
                 }
                 strategy = "body-floor"
             } else if let values = sanitize(values) {
-                argumentsByAddress[address] = values
+                // A merged function takes its first original's parameters
+                // and then one for each constant the originals differ in,
+                // which its printed signature does not list, so its call is
+                // laid out by position. A register past both its printed
+                // formals and the highest one its body may read holds what
+                // the caller left there, not an argument:
+                // `_makeUniqueAndReserveCapacityIfNotUnique(self: arg0, <the
+                // specialization it calls>, arg1)`, where the body writes x1
+                // before reading it. A declared formal the body ignores is
+                // still an argument, so the printed count is kept, and a
+                // summary that claims nothing may read every register.
+                let ceiling = calleeByAddress[address].flatMap { callee in
+                    callTargets[address].flatMap { registerSummaries[$0] }.flatMap {
+                        Self.mergedCallCeiling(callee: callee, mayRead: $0.argumentCount)
+                    }
+                } ?? values.count
+                argumentsByAddress[address] = values.count > ceiling ? Array(values.prefix(ceiling)) : values
             } else if unavailableBodyInputSites.contains(address), strategy == "positional",
                       calleeByAddress[address] != nil {
                 // Only an unplaced positional layout needs this decline.

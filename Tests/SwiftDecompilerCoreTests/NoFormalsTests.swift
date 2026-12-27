@@ -76,6 +76,14 @@ import Testing
         $0.contains("_makeUniqueAndReserveCapacityIfNotUnique")
     })
     #expect(merged.contains("merged") && merged.contains("_consumeAndCreateNew"), "\(merged)")
+    // And nothing after it: the body writes x1 before reading it, so the
+    // caller's own second parameter, still in x1, is no argument. Laid out
+    // by position the call ended `…, arg1)`.
+    let call = try #require(push.instructions.first {
+        DisassembledFunction.calleeName(of: $0)?.contains("_makeUniqueAndReserveCapacityIfNotUnique") == true
+    })
+    #expect(call.callArguments?.count == 1 && call.callSelf == "arg0", "\(String(describing: call.callArguments))")
+    #expect(merged.hasSuffix("-> Swift._ArrayBuffer<A>)"), "\(merged)")
 }
 
 @Test func onlyAFullGenericSpecializationHasNoMetadataToTake() {
@@ -94,4 +102,18 @@ import Testing
     // A generic function takes metadata its list omits.
     #expect(!Disassembler.takesOnlyItsReceiver("M.Box.reset() -> ()", receiverKnown: true))
     #expect(!Disassembler.takesOnlyItsReceiver("merged " + full, receiverKnown: true))
+}
+
+/// A merged function's call shows no register past both its printed
+/// formals and what its body may read. A formal the body ignores is still
+/// an argument; another callee is not bounded this way.
+@Test func aMergedCalleeIsBoundedByItsFormalsAndItsBody() {
+    let none = "merged generic specialization <Swift.Int> of Swift.Array._makeUniqueAndReserveCapacityIfNotUnique() -> ()"
+    #expect(Disassembler.mergedCallCeiling(callee: none, mayRead: 1) == 1)
+    #expect(Disassembler.mergedCallCeiling(callee: none, mayRead: 0) == 0)
+    let two = "merged M.pick(Swift.Int, Swift.Int) -> Swift.Int"
+    #expect(Disassembler.mergedCallCeiling(callee: two, mayRead: 3) == 3)
+    #expect(Disassembler.mergedCallCeiling(callee: two, mayRead: 1) == 2)
+    #expect(Disassembler.mergedCallCeiling(callee: "M.pick(Swift.Int, Swift.Int) -> Swift.Int", mayRead: 1) == nil)
+    #expect(Disassembler.mergedCallCeiling(callee: "merged sub_1000", mayRead: 1) == nil)
 }
