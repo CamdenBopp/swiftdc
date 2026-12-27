@@ -502,4 +502,5 @@ Six more read-only agents, same rules, on the Objective-C backlog. All six repor
 - Second fix landed 2026-12-27: unplaced-receiver-printed-absent (fixed.md).
 - Third fix landed 2026-12-27: conditional-tail-call-dropped (fixed.md). Next: the bare `return` of a signatureless function whose result is unknown (22 C builds), then the overflow notation once the owner chooses.
 - Fourth fix landed 2026-12-27: unexplained-store-marker (Q7 by decision 5; fixed.md).
+- Q10, 2026-12-27: the gate has a bounded fuzz step (step 7; its command was run by hand and the fuzzer seen to exit 1 on a stand-in that traps and one that exits 3; the gate itself has not run since). A campaign of 4 x 25,000 container mutants (libSample, libReconstruction, libAsyncFns, libObjCAggregateArgs; seeds 1001 to 1004; release build of 6ea51071) started 2026-12-27; logs in the scratchpad `fz/`. Metadata mutants follow.
 - Left in M1: re-render every row scored wrong and confirm or correct its cause; held-out corpus; fuzz in the gate; absolute time and footprint baselines.

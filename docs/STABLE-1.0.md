@@ -119,7 +119,7 @@ Baselines are from `Tools/ghidra-compare/scores/2026-12-16` (revision `facc1c96`
 | Id | Threshold | Baseline |
 |---|---|---|
 | Q9 | Five separate processes give byte-identical output for every fixture in all four views and JSON, and parallel output equals `SWIFTDC_SERIAL=1` | Passed at `df0b7b52` (2026-12-27): `Tools/determinism-matrix.py`, 1,414 inputs, 38,178 processes, 0 cells differ. To be rerun at the release revision |
-| Q10 | A fuzz run of at least 100,000 mutated Mach-O inputs per entry point: zero traps, zero runs over 60 s | Fuzzing is manual and not in the gate (GAPS.md M-8) |
+| Q10 | A fuzz run of at least 100,000 mutated Mach-O inputs per entry point: zero traps, zero runs over 60 s | The gate has a bounded run since 2026-12-27 (`Tools/integration-gate.sh` step 7: 120 container and 40 metadata mutants of libSample, every entry point). The 100,000-mutant campaign: in progress, see PRODUCTION-READINESS.md |
 | Q11 | Full enforcing suite green with zero known flaky tests | 3,251 passed at `db22d059`; two load-sensitive tests on record |
 
 ### Optimization levels (gate)

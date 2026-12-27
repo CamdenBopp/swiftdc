@@ -33,7 +33,14 @@
 #      HEAD's release binary, held to docs/audit/fixtures.tsv
 #      (Tools/audit-baseline.py). More unexplained stores fail the gate,
 #      and so do fewer, until the baseline is committed with the fix.
-#   7. With --push: git push origin HEAD:dev.
+#   7. A bounded fuzz run with HEAD's release binary (Tools/fuzz.swift):
+#      $SWIFTDC_GATE_FUZZ_CONTAINER (120) mutants of libSample's load
+#      commands and $SWIFTDC_GATE_FUZZ_METADATA (40) of its metadata
+#      sections, fixed seeds, every entry point. A trap, an exit code
+#      above 1 or a run over the tool's time limit fails the gate. It is
+#      a regression check, about three minutes; the 100,000-mutant
+#      campaign of docs/STABLE-1.0.md (Q10) is run by hand.
+#   8. With --push: git push origin HEAD:dev.
 #
 # Release binaries are kept per commit under $SWIFTDC_BINARY_CACHE, so the
 # next gate's baseline is usually already built. A missing baseline is
@@ -172,7 +179,24 @@ case $arc in
   *) fail "audit baseline exited $arc ($out/audit-baseline.txt)" ;;
 esac
 
-# 7. Push.
+# 7. Malformed input fails as an error, never a trap or a hang.
+step "bounded fuzz run"
+for mode in container metadata; do
+  case $mode in
+    container) mutants=${SWIFTDC_GATE_FUZZ_CONTAINER:-120} seed=7 ;;
+    metadata) mutants=${SWIFTDC_GATE_FUZZ_METADATA:-40} seed=1234 ;;
+  esac
+  # No mutants is no evidence: refuse rather than pass an empty run.
+  [ "$mutants" -gt 0 ] || fail "the gate's fuzz run needs at least one $mode mutant"
+  if ! swift Tools/fuzz.swift $mode Fixtures/Sample/libSample.dylib "$mutants" $seed "$bins/$head/swiftdc" \
+      > "$out/fuzz-$mode.txt" 2>&1; then
+    cat "$out/fuzz-$mode.txt" >&2
+    fail "fuzz run ($out/fuzz-$mode.txt)"
+  fi
+  cat "$out/fuzz-$mode.txt" >&2
+done
+
+# 8. Push.
 if [ $push = 1 ]; then
   step "pushing $head to origin/dev"
   git push origin "$head:refs/heads/dev"

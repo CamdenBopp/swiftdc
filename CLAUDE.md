@@ -217,8 +217,8 @@ around what a rebuild costs:
   and commit the file with the change. The gate runs it.
 - **Push only through the gate:** `Tools/integration-gate.sh --push`
   (fast-forward check, cached fixtures, full suite, release build, blast
-  radius and cost budget against origin/dev, the receiver audit and the
-  audit baseline, one gate at a time on the host). It tests the
+  radius and cost budget against origin/dev, the receiver audit, the
+  audit baseline and a bounded fuzz run, one gate at a time on the host). It tests the
   committed HEAD in its own worktree (`../compiler-gate`), so keep working
   while it runs; never edit in that tree.
 - **Chain the long pipeline in the background:** suite, fixture views, the
