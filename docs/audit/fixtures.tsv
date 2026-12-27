@@ -1193,6 +1193,7 @@ libUnknownReturn.dylib	-	0
 libUnmanagedPiece.dylib	store frame above-passed-address	6
 libUnmanagedPiece.opt.dylib	-	0
 libUnmanagedPiece.size.dylib	-	0
+libUnplacedSelf.Onone.dylib	store frame above-passed-address	12
 libUnprovenResult.dylib	-	0
 libUnrecordedType.dylib	-	0
 libUntrackedArgs.dylib	-	0

@@ -43,7 +43,7 @@ func anUnoptimizedExportedThrowingThunkDeclinesIfPresent(selector: String) async
     guard let lines = try await exportedThunkLines("libExportedThrows.dylib", selector) else { return }
     #expect(lines.contains("if (error != nil) {"), "\(lines)")
     #expect(lines.contains("Foundation._convertErrorToNSError(error)"), "\(lines)")
-    #expect(lines.contains("Swift.AutoreleasingUnsafeMutablePointer.pointee.setter(?)"), "\(lines)")
+    #expect(lines.contains("Swift.AutoreleasingUnsafeMutablePointer.pointee.setter(self: ?, ?)"), "\(lines)")
     // The converted error is stored where the setter is told to read
     // it. It was reloaded from a spill under `swift_errorRelease`, so its
     // register names nothing (ResultRegisterNameTests).

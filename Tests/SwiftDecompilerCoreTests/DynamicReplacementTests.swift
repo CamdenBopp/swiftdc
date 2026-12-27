@@ -25,11 +25,11 @@ import Testing
         }
     }
     // The exact body of a member that is not `dynamic` is what runs, so a
-    // receiver it never reads is still dropped (-Onone: -O and -Osize fold
+    // receiver it never reads is not placed, and is printed unknown (-Onone: -O and -Osize fold
     // `Plain.value` away).
     let path = "Fixtures/Sample/libDynamicReplace.Onone.dylib"
     guard FileManager.default.fileExists(atPath: path) else { return }
     let functions = try await withStableDependencies { try await Disassembler().disassemble(path: path) }
     let plain = try #require(functions.first { $0.displayName.hasPrefix("DynRepl.callerPlain(") }).renderStructured()
-    #expect(plain.contains("return DynRepl.Plain.value()"), "\(plain)")
+    #expect(plain.contains("return DynRepl.Plain.value(self: ?)"), "\(plain)")
 }

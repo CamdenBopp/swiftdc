@@ -308,6 +308,10 @@ public struct Instruction: Sendable {
         /// The exact target body matches a load-only boxed-existential
         /// projection. Its spelling or provider supplies no memory proof.
         var bodyProjectsBoxedExistential: Bool = false
+        /// A call to an instance member whose receiver no layout placed
+        /// (`self=?` with no `callSelf`): the receiver is unknown, not
+        /// absent, and the call is printed with `self: ?`.
+        var receiverUnplaced: Bool = false
         /// For a call or branch to a closure that is not the caller's own:
         /// the closure's owner, which its rendered name keeps
         /// (`DisassembledFunction.foreignClosureOwner`).
@@ -10916,6 +10920,19 @@ public struct Disassembler: Sendable {
         return generics.contains(root) && type.allSatisfy { $0.isLetter || $0.isNumber || $0 == "_" || $0 == "." }
     }
 
+    /// Whether a call that shows no receiver has one all the same: the
+    /// callee's own mangled tree says it is an instance member, so its
+    /// receiver is unknown, not absent. `Swift.Array.subscript.getter(arg1)`
+    /// for `a[i]` read as a subscript of nothing. Not when the call already
+    /// prints more arguments than the callee declares: the extra ones are
+    /// the receiver's words by position (`String.count.getter(?, ?)`). The
+    /// metadata and witness tables a generic callee is passed after them are
+    /// not counted, as they are not printed.
+    static func receiverIsUnplaced(callee: String, printed arguments: [String]) -> Bool {
+        guard let signature = SwiftEntitySignature.of(printed: callee), signature.isInstanceMember else { return false }
+        return DisassembledFunction.strippingGenericPlumbing(arguments, callee: callee).count <= signature.formals?.count ?? 0
+    }
+
     /// The type a method of `callee` belongs to: `M.W.take(…)` -> `M.W`.
     /// Nil for a free function or a name this cannot split.
     static func valueMethodReceiver(_ callee: String) -> String? {
@@ -17755,7 +17772,9 @@ public struct Disassembler: Sendable {
                     provesSuper: provenObjCSuperSends.contains(addr)) {
                     return send.rendered
                 }
-                let parts = selfValueBySite[addr].map { ["self: \(renderSelf($0, at: addr, depth: depth + 1))"] } ?? []
+                let parts = selfValueBySite[addr].map { ["self: \(renderSelf($0, at: addr, depth: depth + 1))"] }
+                    ?? (selfDispatchSites[addr] == nil && Self.receiverIsUnplaced(callee: callee, printed: arguments)
+                        ? ["self: ?"] : [])
                 return "\(displayCallee(callee, at: addr))(\((parts + arguments).joined(separator: ", ")))"
             }
         }
@@ -17901,6 +17920,8 @@ public struct Disassembler: Sendable {
             // `return W.take(?)`. Only those words: an x20 `self` the tracer
             // records for a site stays on the paths that already showed it.
             let selfText = selfText ?? site.flatMap { site in valueSelfBySite[site].map { renderValue($0, depth: depth + 1) } }
+                ?? ((site.map { selfDispatchSites[$0] == nil } ?? true)
+                    && Self.receiverIsUnplaced(callee: callee, printed: arguments) ? "?" : nil)
             let parts = (selfText.map { ["self: \($0)"] } ?? []) + arguments
             return "\(site.map { displayCallee(callee, at: $0) } ?? DisassembledFunction.strippedCallee(callee))(\(parts.joined(separator: ", ")))"
         }
@@ -20990,7 +21011,6 @@ public struct Disassembler: Sendable {
                 )
             }
 
-            let selfText = selfValueBySite[insn.address].map { renderSelf($0, at: insn.address, depth: 0) }
             let oneBlockArguments = Self.completionBlockFallbackArguments(
                 existing: argumentsByAddress[insn.address],
                 completion: asyncIndex.completionSends[insn.address], raw: site.arguments,
@@ -21025,12 +21045,19 @@ public struct Disassembler: Sendable {
                 }
                 return parts
             } ?? []
-            guard !rendered.isEmpty || selfText != nil || !sourceNotes.isEmpty
+            let selfText = selfValueBySite[insn.address].map { renderSelf($0, at: insn.address, depth: 0) }
+            // `callSelf` stays the receiver a layout placed. One that none
+            // placed is its own fact: the call is printed with `self: ?`.
+            let unplacedReceiver = selfText == nil
+                && (callee.map { Self.receiverIsUnplaced(callee: $0, printed: rendered) } ?? false)
+            guard !rendered.isEmpty || selfText != nil || unplacedReceiver || !sourceNotes.isEmpty
                     || consumedCallResults.contains(insn.address)
             else { return untouched }
 
             var notes = sourceNotes
             if let selfText { notes.append("self=\(selfText)") }
+            if unplacedReceiver { notes.append("self=?") }
+            facts.receiverUnplaced = unplacedReceiver
             if !rendered.isEmpty { notes.append("args(" + rendered.joined(separator: ", ") + ")") }
             let merged = ([insn.annotation] + notes).compactMap { $0 }.joined(separator: "  ")
             return Instruction(

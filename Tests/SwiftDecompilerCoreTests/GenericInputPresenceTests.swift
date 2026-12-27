@@ -618,7 +618,7 @@ private func setterInputProgram() -> GenericInputProgram {
                 }
                 let statement = DisassembledFunction.callStatement(of: call, hideRuntime: false)
                 let expected = "Foundation.URLComponents.queryItems.setter("
-                    + (call.callSelf.map { "self: \($0), " } ?? "") + "?)"
+                    + "self: \(call.callSelf ?? "?"), ?)"
                 #expect(statement == expected, Comment(rawValue: caller.renderPseudo()))
             }
         }
@@ -636,7 +636,9 @@ private func setterInputProgram() -> GenericInputProgram {
         for mode in setterInputModes {
             let prefix = "sub_setter_input_caller_" + target + "_" + mode + " {"
             let text = try #require(renderedStream.first { $0.hasPrefix(prefix) })
-            let expected = mode == "snapshot" || mode == "self" ? ", ?)" : "setter(?)"
+            // A receiver no layout placed is printed unknown; `callSelf`,
+            // checked above, still says none was placed.
+            let expected = mode == "snapshot" || mode == "self" ? ", ?)" : "setter(self: ?, ?)"
             #expect(text.contains(expected), Comment(rawValue: text))
             #expect(!text.contains("73"), Comment(rawValue: text))
         }

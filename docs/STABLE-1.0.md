@@ -157,7 +157,7 @@ Statuses are per record unless a commit is given. Items marked "not re-rendered"
    | Cause | Builds | Where |
    |---|---|---|
    | Overflow or precondition trap omitted | 44 | Swift only. Reproduced: `addTrap` at -O renders `return (arg0 + arg1)` for `adds; b.vs; ret; brk`. The structured view folds the guard on purpose (`overflow-guard-folded-silently`, issues.md). Notation decided by the owner on 2026-12-26: Swift's spelling, `+` for a checked operation and `&+` for a wrapping one |
-   | Receiver or argument of a call omitted | 31 | Swift only, 25 at -Onone. Soundness by decision 6 |
+   | Receiver or argument of a call omitted | 31 | Swift only, 25 at -Onone. Soundness by decision 6. An unplaced receiver is printed `self: ?` since 2026-12-27 (`unplaced-receiver-printed-absent`, fixed.md); to be re-scored. Left: `unplaced-receiver-closure-formal` and the dropped non-receiver arguments |
    | Result omitted (no return, bare return) | 29 | C 22 (sanitizer builds), Swift 7. Three Swift builds are fixed by db22dc4b, to be re-scored (`tail-call-exit-in-pseudo-signature`) |
    | Store omitted (initial value, buffer, zeroing) | 26 | Swift 17 (string buffers), C 9 |
    | Loop or switch-arm statement omitted | 21 | Swift 10, C 11 |

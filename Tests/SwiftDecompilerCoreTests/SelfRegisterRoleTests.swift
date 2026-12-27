@@ -44,7 +44,7 @@ private let selfRegisterRoleFixture = "Fixtures/Sample/libSelfRegisterRole.dylib
         }
         let unused = try #require(functions.first { $0.displayName.hasPrefix("SelfRole.unusedWrapper(") })
         for text in [unused.renderPseudo(), unused.renderStructured()] {
-            #expect(text.contains("return SelfRole.Tiny.unusedContext()"), Comment(rawValue: text))
+            #expect(text.contains("return SelfRole.Tiny.unusedContext(self: ?)"), Comment(rawValue: text))
             #expect(!text.contains("29"), Comment(rawValue: text))
         }
         for (caller, callee) in [("contextWrapper", "mutatingRead"), ("forwardingWrapper", "forwardingRead")] {

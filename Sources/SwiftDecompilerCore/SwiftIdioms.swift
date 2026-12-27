@@ -74,13 +74,13 @@ extension DisassembledFunction {
         while index < statements.count {
             let statement = statements[index]
             if statement.contains("DefaultStringInterpolation.appendLiteral") {
-                guard let inner = firstArgument(of: statement),
+                guard let inner = firstFormalArgument(of: statement),
                       let literal = stringLiteralValue(ofInit: inner)
                 else { return nil }
                 components += literal
                 index += 1
             } else if statement.contains("DefaultStringInterpolation.appendInterpolation") {
-                let value = firstArgument(of: statement) ?? "?"
+                let value = firstFormalArgument(of: statement) ?? "?"
                 components += "\\(\(value))"
                 sawInterpolation = true
                 index += 1
@@ -179,6 +179,14 @@ extension DisassembledFunction {
     /// The first top-level argument of a rendered call expression, or nil when it
     /// takes none. Handles a callee that itself contains parentheses (e.g.
     /// `(extension in Swift):…`) by taking the *last* top-level `(...)` group.
+    /// The first argument after the receiver, when the call spells one
+    /// (`appendLiteral(self: ?, "a")`): the builder is no piece of the string.
+    static func firstFormalArgument(of expression: String) -> String? {
+        guard let arguments = outermostArgumentList(of: expression) else { return nil }
+        return splitTopLevelArguments(arguments).map { $0.trimmingCharacters(in: .whitespaces) }
+            .first { !$0.hasPrefix("self: ") }
+    }
+
     static func firstArgument(of expression: String) -> String? {
         guard let arguments = outermostArgumentList(of: expression) else { return nil }
         return splitTopLevelArguments(arguments).first

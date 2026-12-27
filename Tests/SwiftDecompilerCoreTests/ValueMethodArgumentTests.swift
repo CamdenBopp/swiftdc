@@ -24,7 +24,7 @@ struct ValueMethodArgumentTests {
     /// `_combine()`, calls that take nothing.
     @Test func anUntrackedParameterOfAValueMethodIsUnknownIfPresent() async throws {
         guard let boxed = try await pseudo("appendBoxed"), let mix = try await pseudo("mix") else { return }
-        #expect(boxed.contains("Swift.String.append(?)"), Comment(rawValue: boxed))
+        #expect(boxed.contains("Swift.String.append(self: ?, ?)"), Comment(rawValue: boxed))
         // Seeded, the `inout` Hasher is `self` in x20 and v is x1, so the
         // call is mutating and x1 is its one parameter, not a `self` word:
         // as found it read `_combine(arg1, arg1)`.
@@ -43,7 +43,7 @@ struct ValueMethodArgumentTests {
         let unnamed = try #require(functions.first { $0.displayName.hasPrefix("sub_") && $0.renderPseudo().contains("String.append") })
         let text = unnamed.renderPseudo()
         #expect(text.contains("Swift.String.append(self: arg0, ?)\n"), Comment(rawValue: text))
-        #expect(text.contains("Swift.String.append(?)"), Comment(rawValue: text))
+        #expect(text.contains("Swift.String.append(self: ?, ?)"), Comment(rawValue: text))
     }
 
     /// A non-mutating method's `self` follows its formal parameters and is

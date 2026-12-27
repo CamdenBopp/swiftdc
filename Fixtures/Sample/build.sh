@@ -124,6 +124,9 @@ $SWIFTC -O -emit-library -module-name TailResultSwift tailresultswift.swift -Xli
 echo "==> Swift functions whose body ends in a tail call: a String and an Int? forwarded whole, and a generic, a mismatched and a void control (tailvalue.swift, -O)"
 $SWIFTC -parse-as-library -O -emit-library -module-name TailValue tailvalue.swift -o libTailValue.O.dylib
 
+echo "==> imported instance members whose receiver no layout places: an Array subscript and swapAt, with a String getter and an initializer as controls (unplacedself.swift, -Onone)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name UnplacedSelf unplacedself.swift -o libUnplacedSelf.Onone.dylib
+
 echo "==> C functions whose result cannot be spelled: a slot-built bool, a d0 result (creturn.c, -O0 and -O2)"
 xcrun clang -arch arm64 -O0 -dynamiclib -undefined dynamic_lookup creturn.c -o libCReturn.O0.dylib
 xcrun clang -arch arm64 -O2 -dynamiclib -undefined dynamic_lookup creturn.c -o libCReturn.O2.dylib

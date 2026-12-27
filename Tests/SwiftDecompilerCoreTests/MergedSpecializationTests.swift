@@ -22,11 +22,11 @@ private func mergedSpecialization(in image: String) async throws -> [String]? {
     guard let views = try await mergedSpecialization(in: "libMergedSpec.opt.dylib") else { return }
     for text in views {
         // s(s(K) ^ n), s(n &* 3), s(n &+ 7), s(n &- 11): n is arg1, K arg2.
-        #expect(text.contains("Swift.Double.scaled(((extension in MergedSpec):Swift.Double.scaled(arg2) ^ arg1))"),
+        #expect(text.contains("Swift.Double.scaled(self: ?, ((extension in MergedSpec):Swift.Double.scaled(self: ?, arg2) ^ arg1))"),
                 Comment(rawValue: text))
-        #expect(text.contains("Swift.Double.scaled((arg1 + (arg1 << 1)))"), Comment(rawValue: text))
-        #expect(text.contains("Swift.Double.scaled((arg1 + 7))"), Comment(rawValue: text))
-        #expect(text.contains("Swift.Double.scaled((arg1 - 11))"), Comment(rawValue: text))
+        #expect(text.contains("Swift.Double.scaled(self: ?, (arg1 + (arg1 << 1)))"), Comment(rawValue: text))
+        #expect(text.contains("Swift.Double.scaled(self: ?, (arg1 + 7))"), Comment(rawValue: text))
+        #expect(text.contains("Swift.Double.scaled(self: ?, (arg1 - 11))"), Comment(rawValue: text))
         #expect(!text.contains("scaled(?)") && !text.contains("scaled()"), Comment(rawValue: text))
     }
 }
@@ -36,7 +36,7 @@ private func mergedSpecialization(in image: String) async throws -> [String]? {
 @Test func aMergedSpecializationReadsItsConstantAtOsizeIfPresent() async throws {
     guard let views = try await mergedSpecialization(in: "libMergedSpec.size.dylib") else { return }
     for text in views {
-        #expect(text.contains("(extension in MergedSpec):Swift.Double.scaled(arg2)\n"), Comment(rawValue: text))
+        #expect(text.contains("(extension in MergedSpec):Swift.Double.scaled(self: ?, arg2)\n"), Comment(rawValue: text))
     }
 }
 

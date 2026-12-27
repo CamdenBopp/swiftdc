@@ -109,10 +109,10 @@ private func extensionMemberViews(_ name: String) async throws -> [String]? {
 }
 
 /// A two-word receiver is not cut to one word past its formal: its call is
-/// left as another layout decided it.
+/// left as another layout decided it, the receiver unknown.
 @Test func anExtensionMemberOfATwoWordValueIsNotBoundToOneWordIfPresent() async throws {
     guard let views = try await extensionMemberViews("viaBuffer") else { return }
     for text in views {
-        #expect(text.contains("Swift.UnsafeRawBufferPointer.emCount(…)"), "\(text)")
+        #expect(text.contains("Swift.UnsafeRawBufferPointer.emCount(self: ?, …)"), "\(text)")
     }
 }

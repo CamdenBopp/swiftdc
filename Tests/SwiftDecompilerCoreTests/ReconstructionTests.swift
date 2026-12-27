@@ -1409,7 +1409,7 @@ private func structuredText(_ name: String, in fixture: String) async throws -> 
     func text(_ name: String, in functions: [DisassembledFunction]) throws -> String {
         try #require(functions.first { $0.displayName.hasPrefix(name) }).renderStructured()
     }
-    for (requirement, call) in [("count", "Reader.count(?)"), ("ratio", "Reader.ratio(?)"), ("title", "Reader.title()")] {
+    for (requirement, call) in [("count", "Reader.count(?)"), ("ratio", "Reader.ratio(?)"), ("title", "Reader.title(self: ?)")] {
         let body = try text("protocol witness for ThrowForward.Source.\(requirement)()", in: functions)
         // The call is the return's, not also a statement of its own.
         #expect(body.contains("return try ") && body.components(separatedBy: call).count == 2

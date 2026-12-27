@@ -6,7 +6,7 @@ private let floatSelfImages = ["Onone", "O", "Osize"].map { "Fixtures/Sample/lib
 
 /// floatself.swift at three levels. A member an extension adds to a float
 /// takes `self` in a v register, so its integer formals are the registers
-/// from x0 and nothing after them: `x.scaled(k)`, made by `mov x0, x1; b`,
+/// from x0 and nothing after them, the receiver unknown: `x.scaled(k)`, made by `mov x0, x1; b`,
 /// read `scaled(arg2, arg2)`, the formal and its source still in x1.
 @Test(arguments: floatSelfImages)
 func aFloatsExtensionMemberTakesItsFormalsOnlyIfPresent(path: String) async throws {
@@ -17,24 +17,24 @@ func aFloatsExtensionMemberTakesItsFormalsOnlyIfPresent(path: String) async thro
         return [function.renderStructured(), function.renderPseudo()]
     }
     for text in try views("useThird") {
-        #expect(text.contains("Swift.Double.scaled(arg2) + arg1)"), Comment(rawValue: text))
+        #expect(text.contains("Swift.Double.scaled(self: ?, arg2) + arg1)"), Comment(rawValue: text))
     }
     for text in try views("tailThird") {
-        #expect(text.contains("return (extension in FloatSelf):Swift.Double.scaled(arg2)\n"), Comment(rawValue: text))
+        #expect(text.contains("return (extension in FloatSelf):Swift.Double.scaled(self: ?, arg2)\n"), Comment(rawValue: text))
     }
     for text in try views("tailFloat") {
-        #expect(text.contains("Swift.Float.scaledF(arg2)\n"), Comment(rawValue: text))
+        #expect(text.contains("Swift.Float.scaledF(self: ?, arg2)\n"), Comment(rawValue: text))
     }
     for text in try views("tailHalf") {
-        #expect(text.contains("Swift.Float16.scaledH(arg2)\n"), Comment(rawValue: text))
+        #expect(text.contains("Swift.Float16.scaledH(self: ?, arg2)\n"), Comment(rawValue: text))
     }
     // The Double formal from d0 and the Int from x0: `x.mixed(y, k)`.
     for text in try views("tailMixed") {
-        #expect(text.contains("Swift.Double.mixed(arg1, arg3)\n"), Comment(rawValue: text))
+        #expect(text.contains("Swift.Double.mixed(self: ?, arg1, arg3)\n"), Comment(rawValue: text))
     }
     // Two integer formals, each from its own register: `x.pair(k, n)`.
     for text in try views("tailPair") {
-        #expect(text.contains("Swift.Double.pair(arg2, arg1)\n"), Comment(rawValue: text))
+        #expect(text.contains("Swift.Double.pair(self: ?, arg2, arg1)\n"), Comment(rawValue: text))
     }
     // A mutating member's `self` is an address in x20.
     for text in try views("tailBump") {

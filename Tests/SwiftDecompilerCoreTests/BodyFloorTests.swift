@@ -38,7 +38,7 @@ import Testing
         $0.displayName.hasPrefix("protocol witness for GenExLib.Shape4.r2(Swift.Int) -> Swift.Int in conformance GenExLib.Dflt")
     })
     let r2 = witness.renderStructured()
-    #expect(r2.contains("return (extension in GenExLib):GenExLib.Shape4.r2(arg0)\n"), Comment(rawValue: r2))
+    #expect(r2.contains("return (extension in GenExLib):GenExLib.Shape4.r2(self: ?, arg0)\n"), Comment(rawValue: r2))
 
     let generics = try await withStableDependencies { try await Disassembler(preset: .default).disassemble(path: genericPath) }
     let oracle = try #require(generics.first { $0.displayName.hasPrefix("ImportedSelf.spanningFieldOracle(") })

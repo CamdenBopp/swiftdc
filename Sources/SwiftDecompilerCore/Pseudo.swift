@@ -412,7 +412,7 @@ public extension DisassembledFunction {
             guard let binding = insn.awaitBinding else { return call }
             return binding.isEmpty ? "await \(call)" : "let \(binding) = await \(call)"
         }
-        let parts = insn.callSelf.map { ["self: \($0)"] + arguments } ?? arguments
+        let parts = (insn.callSelf ?? (insn.facts.receiverUnplaced ? "?" : nil)).map { ["self: \($0)"] + arguments } ?? arguments
         let role = insn.facts.calleeRole ?? ""
         let call = "\(role)\(strippedCallee(insn.calleeDisplayName ?? callee, closureOwner: insn.facts.closureOwner))(\(parts.joined(separator: ", ")))"
         // A suspension point: the tail call is an `await`, and its result is

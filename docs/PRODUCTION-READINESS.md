@@ -1748,6 +1748,64 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-27: a receiver no layout placed is printed unknown
+
+FIXED (soundness by decision 6 of STABLE-1.0.md; this commit). `at(_ a:
+[Int], _ i: Int) -> Int { a[i] }` at -Onone passes the index in x0 and
+the array in x1 (`mov x0, x1; ldr x1, [sp]`), and rendered
+`Swift.Array.subscript.getter(arg1)`: a subscript of nothing. The
+layout placed the formals (`swift-leading(1)`) and nothing said the
+call takes a receiver. 31 scored builds are wrong for this, 25 of them
+at -Onone.
+
+A call is now printed `self: ?` when its callee's mangled tree says it
+is an instance member (`SwiftEntitySignature.isInstanceMember`), no
+layout placed a receiver, and it prints no more arguments than the
+callee declares (`Disassembler.receiverIsUnplaced`). More printed
+arguments than formals are the receiver's words by position
+(`String.count.getter(?, ?)`) and get no marker; the metadata and
+witness tables after a generic callee's formals are not counted. A
+dispatch through `self` already spells its receiver.
+
+`callSelf` is unchanged: it stays the receiver a layout placed, which
+the receiver oracle and three other suites pin as absent for these
+calls. The marker is a fact of its own, `Facts.receiverUnplaced`, with
+a `self=?` note in the listing, read by the two statement renderers;
+the nested render and `callExpression` ask the same rule. A first
+draft that set `callSelf` to `?` failed 87 expectations in 10 tests.
+
+The interpolation fold read an append's first argument as its piece,
+so `appendLiteral(self: ?, "a")` stopped folding: it now reads the
+first argument after the receiver (`firstFormalArgument`).
+
+Blast radius against db22dc4b's build, fixtures and the swift-syntax
+dylibs: structured 3,975 lines in 428 images, pseudo 3,231, listing
+4,660 (the note) and JSON 8,730 (its `annotation` and `statement`
+fields carry the same text), every line an existing call gaining the
+marker and none removed, but three: an interpolation that printed its
+builder as a piece (`"\(self: local_70)"`) now prints the piece
+(`"\(arg0)"`). Cost +0.00% instructions over 5,692 renders. Audit
+baseline: the new fixture adds one image with 12 findings; no other
+count moved. On the comparison corpus the -Onone collection rows
+(`at`, `byteAt`, `i32At`, `rangeSum`, `closedSum`, `sw`, `dsum`, `dot`,
+`wsum`, `clast`, `empty`) now show the marker.
+
+OPEN (issues.md): a call whose closure argument prints as two words
+against one formal (`LazySequenceProtocol.map(closure, 0)`) is still
+unmarked (unplaced-receiver-closure-formal). JSON carries the marker
+in `annotation` and `statement`; its `callSelf` stays absent.
+
+Verified: UnplacedSelfTests (seven tests on `libUnplacedSelf.Onone`,
+unplacedself.swift, and one on libSwiftErrorProbe), with
+FloatReceiverTests, SelfDispatchTests and SelfTailTests as witnesses.
+Fourteen mutations killed by Tools/mutate.py: the statement path off
+and always on, any signature as an instance member, no argument bound,
+plumbing counted, each view ignoring the fact, no listing note, the
+untouched guard, the interpolation piece, and the nested render and
+`callExpression` each off and each marking a self dispatch. Pinned
+text updated in 12 test files. Suite 3,259 green
+(SWIFTDC_REQUIRE_FIXTURES=1).
+
 ## 2026-12-27: a signature's result exits after an unproven tail call
 
 FIXED (completeness; db22dc4b). `G.Store.init() -> G.Store` (packs
