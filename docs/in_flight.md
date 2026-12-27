@@ -493,7 +493,7 @@ Six more read-only agents, same rules, on the Objective-C backlog. All six repor
 
 ## stable-1.0 M1: measure before fixing, started 2026-12-26
 
-- Source: docs/STABLE-1.0.md, whose eight decisions the owner accepted on 2026-12-26. Base: dev at c74153a1, equal to origin/dev. Local work only: no pushes in this slice.
+- Source: docs/STABLE-1.0.md, whose eight decisions the owner accepted on 2026-12-26. Base: dev at c74153a1. The first 28 commits were pushed through the gate at 2fc5e4fa on 2026-12-27, when the owner lifted the local-only hold.
 - Done and committed (55c250df): `Tools/ghidra-compare/by-level.py` (split by language and level; exits 0 and reconciles with tally.py on scores/2026-12-13 and 2026-12-16; lists the 8 phantom rows) and `Tools/ghidra-compare/wrong-causes.py` (cause per wrong row from its note; 162 builds, none unclassified). scores/2026-12-16 gained WRONG-CAUSES.tsv, a corrected `Wrap.double` row and a correction section in SUMMARY.md. docs/STABLE-1.0.md records the decisions and the measured baselines.
 - Evidence used: the corpus rebuilt with corpus/build.sh into the session scratchpad (check.sh: 173 dylibs, 0 not matching), and a release build of c74153a1.
 - Findings filed in issues.md: `overflow-guard-folded-silently` (44 Swift builds, reproduced, needs a notation decision), `swift-callee-tail-call-from-signatureless`, `stale-score-rows`.
@@ -502,6 +502,6 @@ Six more read-only agents, same rules, on the Objective-C backlog. All six repor
 - Second fix landed 2026-12-27: unplaced-receiver-printed-absent (fixed.md).
 - Third fix landed 2026-12-27: conditional-tail-call-dropped (fixed.md). Next: the bare `return` of a signatureless function whose result is unknown (22 C builds), then the overflow notation once the owner chooses.
 - Fourth fix landed 2026-12-27: unexplained-store-marker (Q7 by decision 5; fixed.md).
-- Q10, 2026-12-27: the gate has a bounded fuzz step (189cd604). The first campaign (4 x 25,000 container mutants, release build of 6ea51071) found a trap in the listing path, 19 crashes in the two runs that finished, all one defect: objdump-listing-repeats-trap, fixed (fixed.md). Its count does not stand. The campaign restarts from zero on the fixed build; metadata mutants follow.
+- Q10, 2026-12-27: the gate has a bounded fuzz step (189cd604), first run inside the gate at 2fc5e4fa (116 s, 1,480 runs, clean). The first campaign (4 x 25,000 container mutants, release build of 6ea51071) found a trap in the listing path, 19 crashes in the two runs that finished, all one defect: objdump-listing-repeats-trap, fixed (fixed.md). Its count does not stand. The campaign restarts from zero on the fixed build; metadata mutants follow.
 - Q14 landed 2026-12-27 (fixed.md).
 - Left in M1: re-render every row scored wrong and confirm or correct its cause; held-out corpus; fuzz in the gate; absolute time and footprint baselines.

@@ -236,8 +236,9 @@ Ordered by dependency. I give no dates: this project lands about ten code commit
 
 ## Status of the gates, 2026-12-27
 
-Measured at local `dev` `8ba15498`, 27 commits ahead of `origin/dev` and
-not pushed. Each line's evidence is in
+Measured at `dev` `2fc5e4fa`, pushed through the gate on 2026-12-27 (28
+commits; the gate's own fuzz step ran for the first time: 1,480 runs, 0
+crashes, 0 timeouts; total cost against `c74153a1` +0.59% instructions). Each line's evidence is in
 [PRODUCTION-READINESS.md](PRODUCTION-READINESS.md) and
 [fixed.md](fixed.md).
 
