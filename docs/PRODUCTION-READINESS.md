@@ -1750,8 +1750,8 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-27: every JSON output is a versioned object
 
-FIXED (correctness of the interface; decision 2 of STABLE-1.0.md; this
-commit). Sixteen `--json` outputs were surveyed with the release build
+FIXED (correctness of the interface; decision 2 of STABLE-1.0.md;
+de675823). Sixteen `--json` outputs were surveyed with the release build
 of 08666f4b. Nine were bare arrays (`disasm`, `dump`, `objc` headers,
 `layout`, `layout --self-index`, `xrefs --function`, `--unreferenced`,
 `--data`, `--string`), and none but `score` carried a version, so no
