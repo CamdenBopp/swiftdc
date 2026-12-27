@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-27: a whole-image run over the memory budget is refused
 
-FIXED (robustness; Q14 of STABLE-1.0.md; this commit). The plain
+FIXED (robustness; Q14 of STABLE-1.0.md; c86fe440). The plain
 listing, `--cfg`, `--json` and `analyze` hold every decoded instruction
 of the image at once. Nothing in the tool bounded that: safety on this
 16 GB host rested on `Tools/audit/guard.sh` killing the process from
