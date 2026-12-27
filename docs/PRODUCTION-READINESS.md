@@ -1748,6 +1748,47 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-27: a function says how many stores it does not show
+
+FIXED (completeness, no silent omission; Q7 by decision 5 of
+STABLE-1.0.md; this commit). `swiftdc audit libAsyncFns.dylib` lists
+three stores in `FetchError.hash(into:)` with no statement and no rule
+that explains hiding them (`frame above-passed-address`); the
+pseudocode printed its two statements and nothing about the three. The
+fixtures hold 4,510 such findings in 286 images.
+
+Each store the probe labels with a member of
+`AuditReport.unexplainedStores` now also carries a fact,
+`Facts.storeUnexplained`, set where the probe is recorded (the full
+enrichment and the leaf path, `leafStores`). A function with any
+prints, first under its header in the flat and the structured view,
+`// N stores not shown and not explained (see swiftdc audit)`. The
+audit is unchanged and still lists each finding by address: the note
+makes the omission visible, it does not explain it. Proving the
+extents (architecture phase 4) removes notes and does not gate 1.0.
+
+Blast radius against 6b4c529e's build, fixtures and the swift-syntax
+dylibs: 4,361 lines added in 346 images in each of the two pseudocode
+views, every one the note, nothing else moved; listing and JSON
+unchanged. Cost +0.09% instructions over 5,696 renders. Audit baseline
+unchanged (1,273 images, 4,510 findings).
+
+OPEN: JSON has no function-level field for the note
+(unexplained-store-note-not-in-json, issues.md), and the audit has
+no finding category for a hidden call, so Q7's "every call" half is
+not measured yet (audit-has-no-call-findings, issues.md).
+
+Verified: `everyUnexplainedStoreIsCountedInItsFunctionsTextIfPresent`
+(eight images: every finding kind the fixtures have, the leaf path, an
+async header, an Objective-C signature line, and one image with no
+finding). It holds each function's note, in both views, to the audit's
+count for that function, which comes from the probe events of a
+streamed run. Nine mutations killed by Tools/mutate.py: the fact
+unset, and not carried, on the full path; nothing unexplained, the
+early return, and the fact unset on the leaf path; always plural; each
+view without the note; the flat note after the header's own notes.
+Suite 3,263 green (SWIFTDC_REQUIRE_FIXTURES=1).
+
 ## 2026-12-27: output is identical across five processes on every fixture
 
 MEASURED (determinism; Q9 of STABLE-1.0.md, at df0b7b52).

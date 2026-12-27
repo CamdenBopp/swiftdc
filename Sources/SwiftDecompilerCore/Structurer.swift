@@ -102,6 +102,8 @@ public extension DisassembledFunction {
         }
         if result.lines.first == header {
             result.lines.insert(contentsOf: foldedSymbolNote(indent: "    "), at: 1)
+            // First under the header, where the flat view prints it.
+            if let line = unexplainedStoreLine() { result.lines.insert("    \(line)", at: 1) }
         }
         let entryBindings = (instructions.first?.facts.entrySnapshotBindings ?? []).filter { binding in
             result.lines.contains { Self.readsWord(binding.name, in: $0) }

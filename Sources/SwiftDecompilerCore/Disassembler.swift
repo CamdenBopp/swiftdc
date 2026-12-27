@@ -312,6 +312,11 @@ public struct Instruction: Sendable {
         /// (`self=?` with no `callSelf`): the receiver is unknown, not
         /// absent, and the call is printed with `self: ?`.
         var receiverUnplaced: Bool = false
+        /// A plain store the render shows nothing for and no rule
+        /// explains hiding (`AuditReport.unexplainedStores`): the
+        /// function's text counts these in a note, so the omission is
+        /// not silent.
+        var storeUnexplained: Bool = false
         /// For a call or branch to a closure that is not the caller's own:
         /// the closure's owner, which its rendered name keeps
         /// (`DisassembledFunction.foreignClosureOwner`).
@@ -833,6 +838,15 @@ public struct DisassembledFunction: Sendable {
     func headerNoteLines() -> [String] {
         let lines = [cxxDeclarationLine(), asyncHeaderLine(), replacementLine()].compactMap { $0 }
         return lines.isEmpty ? [specializedLayoutLine()].compactMap { $0 } : lines
+    }
+
+    /// The stores of this function that the pseudocode views show nothing
+    /// for and no rule explains hiding, counted: an omission the text
+    /// owns up to. `swiftdc audit` lists each one by address.
+    func unexplainedStoreLine() -> String? {
+        let count = instructions.count { $0.facts.storeUnexplained }
+        guard count > 0 else { return nil }
+        return "// \(count) \(count == 1 ? "store" : "stores") not shown and not explained (see swiftdc audit)"
     }
 
     /// For a function whose symbol is a C++ mangling: its declaration.
@@ -14605,9 +14619,10 @@ public struct Disassembler: Sendable {
             // No facts is still an observed unknown result, not an absent exit.
             // Do not run unrelated enrichment when only this contract is known:
             // the exit, and the stores no other fact describes, are all added.
-            let stores = Self.leafMemoryWrites(function, analysis: analysis, blocks: cfg.basicBlocks(of: function, consumer: "writeback"),
-                                               dataSymbol: resolver.dataSymbolName)
-            guard function.hasProvenMachineValueReturn || !stores.isEmpty else {
+            let leaf = Self.leafStores(function, analysis: analysis, blocks: cfg.basicBlocks(of: function, consumer: "writeback"),
+                                       dataSymbol: resolver.dataSymbolName)
+            let stores = leaf.statements
+            guard function.hasProvenMachineValueReturn || !stores.isEmpty || !leaf.unexplained.isEmpty else {
                 return function.retainingCFG(cfg)
             }
             let type = DisassembledFunction.splitSignature(function.analysisDisplayName)?.result
@@ -14619,6 +14634,16 @@ public struct Disassembler: Sendable {
                     return Instruction(
                         address: insn.address, text: insn.text,
                         annotation: [insn.annotation, statement].compactMap { $0 }.joined(separator: "  "),
+                        controlFlow: insn.controlFlow, branchTarget: insn.branchTarget,
+                        callArguments: insn.callArguments, callSelf: insn.callSelf,
+                        resultConsumed: insn.resultConsumed, sourceType: insn.sourceType, detail: insn.detail,
+                        calleeDisplayName: insn.calleeDisplayName, callee: .kept(insn.callee), facts: facts)
+                }
+                if leaf.unexplained.contains(insn.address) {
+                    var facts = insn.facts
+                    facts.storeUnexplained = true
+                    return Instruction(
+                        address: insn.address, text: insn.text, annotation: insn.annotation,
                         controlFlow: insn.controlFlow, branchTarget: insn.branchTarget,
                         callArguments: insn.callArguments, callSelf: insn.callSelf,
                         resultConsumed: insn.resultConsumed, sourceType: insn.sourceType, detail: insn.detail,
@@ -20354,11 +20379,10 @@ public struct Disassembler: Sendable {
                 } else {
                     level = "unanalysed"
                 }
-                if level == "frame" {
-                    Probe.record(.memoryWrite, at: insn.address, [
-                        "level": .label(level),
-                        "rule": .label((hiddenFrameStoreRules[insn.address] ?? .unclassified).rawValue),
-                    ])
+                let rule = level == "frame" ? (hiddenFrameStoreRules[insn.address] ?? .unclassified).rawValue : nil
+                facts.storeUnexplained = AuditReport.unexplainedStores.contains(rule.map { "\(level) \($0)" } ?? level)
+                if let rule {
+                    Probe.record(.memoryWrite, at: insn.address, ["level": .label(level), "rule": .label(rule)])
                 } else {
                     Probe.record(.memoryWrite, at: insn.address, ["level": .label(level)])
                 }
@@ -20991,7 +21015,8 @@ public struct Disassembler: Sendable {
             )
             guard let site = sites[insn.address] else {
                 // A fact with no note of its own still has to be carried.
-                if sourceNotes.isEmpty, !consumedCallResults.contains(insn.address), facts.zeroTestOperand != nil {
+                if sourceNotes.isEmpty, !consumedCallResults.contains(insn.address),
+                   facts.zeroTestOperand != nil || facts.storeUnexplained {
                     return Instruction(
                         address: insn.address, text: insn.text, annotation: insn.annotation,
                         controlFlow: flow, branchTarget: insn.branchTarget,
@@ -21380,6 +21405,13 @@ public struct Disassembler: Sendable {
 
     static func leafMemoryWrites(_ function: DisassembledFunction, analysis: FunctionAnalysis,
                                  blocks: [BasicBlock], dataSymbol: (UInt64) -> String? = { _ in nil }) -> [UInt64: String] {
+        leafStores(function, analysis: analysis, blocks: blocks, dataSymbol: dataSymbol).statements
+    }
+
+    /// A leaf's stores: the statement of each one shown, and the addresses
+    /// of those with no statement and no rule that explains hiding them.
+    static func leafStores(_ function: DisassembledFunction, analysis: FunctionAnalysis, blocks: [BasicBlock],
+                           dataSymbol: (UInt64) -> String? = { _ in nil }) -> (statements: [UInt64: String], unexplained: Set<UInt64>) {
         let readsSystemRegister = function.instructions.contains { $0.text.hasPrefix("mrs") }
         let writebacks = writebackMovedSites(in: blocks)
         let firstWrites = firstRegisterWrites(in: function.instructions)
@@ -21405,6 +21437,7 @@ public struct Disassembler: Sendable {
         }
         let frameStoreRules = hiddenFrameStoreRules(in: function, analysis: analysis, sites: analysis.callSites)
         var statements: [UInt64: String] = [:]
+        var unexplained = Set<UInt64>()
         for (index, insn) in function.instructions.enumerated() {
             storeIndex = index
             guard let detail = insn.detail, ValueTracer.plainStoreIDs.contains(detail.id.rawValue) else { continue }
@@ -21430,16 +21463,15 @@ public struct Disassembler: Sendable {
             } else {
                 level = "unanalysed"
             }
-            if level == "frame" {
-                Probe.record(.memoryWrite, at: insn.address, [
-                    "level": .label(level),
-                    "rule": .label((frameStoreRules[insn.address] ?? .unclassified).rawValue),
-                ])
+            let rule = level == "frame" ? (frameStoreRules[insn.address] ?? .unclassified).rawValue : nil
+            if AuditReport.unexplainedStores.contains(rule.map { "\(level) \($0)" } ?? level) { unexplained.insert(insn.address) }
+            if let rule {
+                Probe.record(.memoryWrite, at: insn.address, ["level": .label(level), "rule": .label(rule)])
             } else {
                 Probe.record(.memoryWrite, at: insn.address, ["level": .label(level)])
             }
         }
-        return statements
+        return (statements, unexplained)
     }
 
     /// Whether a printed signature has an empty parameter list.

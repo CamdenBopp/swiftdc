@@ -501,4 +501,5 @@ Six more read-only agents, same rules, on the Objective-C backlog. All six repor
 - Q9 measured 2026-12-27 with `Tools/determinism-matrix.py` (d1475d09) at df0b7b52: 1,414 inputs, 38,178 processes, 0 cells differ. Not yet covered: the other commands, the swift-syntax dylibs, the corpus apps.
 - Second fix landed 2026-12-27: unplaced-receiver-printed-absent (fixed.md).
 - Third fix landed 2026-12-27: conditional-tail-call-dropped (fixed.md). Next: the bare `return` of a signatureless function whose result is unknown (22 C builds), then the overflow notation once the owner chooses.
+- Fourth fix landed 2026-12-27: unexplained-store-marker (Q7 by decision 5; fixed.md).
 - Left in M1: re-render every row scored wrong and confirm or correct its cause; held-out corpus; fuzz in the gate; absolute time and footprint baselines.

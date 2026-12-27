@@ -42,7 +42,10 @@ func aWrappedScalarIsNamedByItsPathIfPresent(image: String) async throws {
 func aSharedRegisterOrPointeeIsNotNamedIfPresent(image: String) async throws {
     guard let two = try await text("readTwo", in: image) else { return }
     #expect(two == "return ?")
-    #expect(try await text("readRef", in: image) == "return ?")
+    // At -Onone its copies of the wrapper above a passed address are
+    // counted as not shown.
+    #expect(try await text("readRef", in: image)
+        == (image == unoptimized ? "// 4 stores not shown and not explained (see swiftdc audit)\nreturn ?" : "return ?"))
 }
 
 /// The path itself, on hand-built layouts.

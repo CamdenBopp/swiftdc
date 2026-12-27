@@ -15,6 +15,12 @@ private func functions() async throws -> [DisassembledFunction]? {
     return try await withStableDependencies { try await Disassembler(preset: .default).disassemble(path: path) }
 }
 
+/// The note a function with `count` unexplained stores opens with: the
+/// -Onone copies above the buffer `copy` is given are not shown.
+private func unshown(_ count: Int) -> String {
+    "// \(count) stores not shown and not explained (see swiftdc audit)"
+}
+
 /// A function's structured body, one trimmed statement per element.
 private func body(_ name: String, in functions: [DisassembledFunction]) throws -> [String] {
     let function = try #require(functions.first {
@@ -28,14 +34,14 @@ private func body(_ name: String, in functions: [DisassembledFunction]) throws -
     guard let functions = try await functions() else { return }
     // The argument is stored where `copy` is told to read it.
     #expect(try body("useInt", in: functions)
-        == ["mem64[local_28] = arg0", "let r0 = GenericResult.copy<A>(local_28)", "return (r0 + 1)"])
+        == [unshown(2), "mem64[local_28] = arg0", "let r0 = GenericResult.copy<A>(local_28)", "return (r0 + 1)"])
     #expect(try body("useIntSink", in: functions)
-        == ["mem64[local_28] = arg0", "let r0 = GenericResult.copy<A>(local_28)", "GenericResult.sink(r0)"])
+        == [unshown(2), "mem64[local_28] = arg0", "let r0 = GenericResult.copy<A>(local_28)", "GenericResult.sink(r0)"])
     #expect(try body("useUnsigned", in: functions)
-        == ["mem64[local_28] = arg0", "let r0 = GenericResult.copy<A>(local_28)", "return (r0 ^ 5)"])
+        == [unshown(2), "mem64[local_28] = arg0", "let r0 = GenericResult.copy<A>(local_28)", "return (r0 ^ 5)"])
     // The result is the second parameter, whose metadata is in x3.
     #expect(try body("useSecond", in: functions)
-        == ["mem64[local_30] = arg0", "mem64[local_38] = arg1",
+        == [unshown(4), "mem64[local_30] = arg0", "mem64[local_38] = arg1",
             "let r0 = GenericResult.second<A, B>(local_30, local_38)", "return (r0 - 2)"])
     // The inner result is copied to a local and passed on by address.
     #expect(try body("useTwice", in: functions).suffix(2)
@@ -54,7 +60,7 @@ private func body(_ name: String, in functions: [DisassembledFunction]) throws -
         #expect(!lines.contains { $0.hasPrefix("let r0") }, "\(name): \(lines)")
     }
     #expect(try body("useByte", in: functions)
-        == ["mem8[local_1a] = (arg0 & 255)", "GenericResult.copy<A>(local_1a)", "GenericResult.sinkByte(?)"])
+        == [unshown(2), "mem8[local_1a] = (arg0 & 255)", "GenericResult.copy<A>(local_1a)", "GenericResult.sinkByte(?)"])
 }
 
 /// Which register carries a parameter's metadata, from the printed name
