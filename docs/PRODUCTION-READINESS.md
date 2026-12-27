@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-27: a merged function's call shows no register its body cannot read
 
-FIXED (soundness; this commit). `NoFormalsForward.push(inout [Int],
+FIXED (soundness; ad07da83). `NoFormalsForward.push(inout [Int],
 Int)` (libNoFormalsForward.size) calls `merged generic specialization
 <Swift.Int> of Array._makeUniqueAndReserveCapacityIfNotUnique()` and
 rendered `(self: arg0, <the specialization it calls>, arg1)`. The
