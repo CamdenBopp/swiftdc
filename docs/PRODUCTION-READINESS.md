@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-27: a receiver no layout placed is printed unknown
 
-FIXED (soundness by decision 6 of STABLE-1.0.md; this commit). `at(_ a:
+FIXED (soundness by decision 6 of STABLE-1.0.md; df0b7b52). `at(_ a:
 [Int], _ i: Int) -> Int { a[i] }` at -Onone passes the index in x0 and
 the array in x1 (`mov x0, x1; ldr x1, [sp]`), and rendered
 `Swift.Array.subscript.getter(arg1)`: a subscript of nothing. The
