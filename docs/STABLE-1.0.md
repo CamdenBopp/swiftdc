@@ -234,6 +234,35 @@ Ordered by dependency. I give no dates: this project lands about ten code commit
 - a clean-checkout build and suite on the named release toolchain;
 - a privacy sweep: no private app code, string literal, function body or audit report anywhere in the tree or the release notes.
 
+## Status of the gates, 2026-12-27
+
+Measured at local `dev` `8ba15498`, 27 commits ahead of `origin/dev` and
+not pushed. Each line's evidence is in
+[PRODUCTION-READINESS.md](PRODUCTION-READINESS.md) and
+[fixed.md](fixed.md).
+
+| Gate | State | What is left |
+|---|---|---|
+| Q1 soundness entries | Open | 16 entries in issues.md are tagged soundness; 3 of them reproduce today (the overflow guard, the closure-formal receiver, the merged call's missing receiver) |
+| Q2 no false value | Open | The dropped conditional tail call and the merged call's false argument are fixed. An absent receiver is marked. Open: a closure or String formal withholds the marker; the overflow notation; a re-score to confirm |
+| Q3, Q4 wrong ceilings | Not measured since the fixes | A re-score of the rows these commits moved |
+| Q5 emulator oracle | Not re-run | |
+| Q6 stripped naming | Not re-run | One wrong name on record (2026-12-11) |
+| Q7 no silent store or call | Stores: met by the note. Calls: 29 leave no trace | 27 executor casts, 2 outlined calls, about 12 not triaged |
+| Q8 no bare return | Open | A C function that returns its last call's result (`leftover-call-result-bare-return`); a hidden runtime tail call |
+| Q9 determinism | Passed at `df0b7b52` | Rerun at the release revision; the other commands and the corpus apps |
+| Q10 fuzzing | In progress | The first campaign found a trap, fixed in `c2b8f007`. On the fixed build two of four runs are done: 450,000 runs, 0 crashes, 0 timeouts. Metadata mutants not started |
+| Q11 suite, no flaky test | Green, 3,281 tests | Two load-sensitive tests on record were not seen to fail in the 15 complete runs of 2026-12-27, most under load; not proven gone |
+| Q12 levels | Split exists | Recompute after the re-score |
+| Q13 cost budget | Holds on every commit | |
+| Q14 memory budget | Met for the listing, `--cfg`, `--json`, `analyze` | `xrefs`, `dump`, `layout`, `interface`, `objc` not measured |
+| F5 marker for a lost analysis | Not started | |
+| F6 JSON facts | Partly | Exits, bindings, loop notes, field reads |
+| F7 version and revision | Met | The number is still 0.0.1 |
+| M4 interface freeze | Partly | Notation still unwritten for async and coroutines; forks listed with their deltas; a changelog |
+| arm64e (decision 4) | Not started | An independent oracle fixture set |
+| Held-out corpus, soak, released toolchain | Not started | |
+
 ## 9. Go or no-go checklist
 
 No-go if any line is unchecked.
