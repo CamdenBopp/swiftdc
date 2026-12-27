@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-27: the version names the source revision
 
-FIXED (diagnostics; F7 of STABLE-1.0.md; this commit). `swiftdc
+FIXED (diagnostics; F7 of STABLE-1.0.md; 36afd6a0). `swiftdc
 --version` printed `0.0.1`, which does not say which source built the
 binary. A build-tool plugin (`Plugins/SourceRevision`) writes the
 checkout's 12-digit commit into a source file of the `swiftdc` target
