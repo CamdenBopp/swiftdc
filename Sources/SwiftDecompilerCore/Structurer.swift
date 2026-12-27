@@ -706,8 +706,12 @@ struct ControlFlowStructure {
                 break
             }
 
-            // Folded overflow guard: continue straight to the non-trap successor.
+            // Folded overflow guard: continue straight to the non-trap
+            // successor, and say the operation is checked. Folded with no
+            // word, `a + b` covered a checked add and an unchecked one, and
+            // a path that traps was nowhere in the text.
             if let overflowContinuation {
+                lines.append("\(pad)\(overflowGuardNote(current))")
                 current = overflowContinuation
                 continue
             }
@@ -2096,6 +2100,39 @@ struct ControlFlowStructure {
         default: folds = false
         }
         return folds ? succs[1 - trapPos] : nil
+    }
+
+    /// The line a folded overflow guard leaves: which overflow traps, and
+    /// of what where the operation's operands read plainly. `adds x0, x0,
+    /// x1; b.vs trap` is `// traps on overflow: (arg0 + arg1)`; a carry
+    /// guard is `unsigned overflow`. An operand with a shift or an extend,
+    /// or a carry-in form, leaves the kind alone.
+    private func overflowGuardNote(_ blockIndex: Int) -> String {
+        let block = blocks[blockIndex]
+        guard let tested = testedFlagCondition(of: block),
+              let setter = lastFlagWriter(in: block, before: tested.flagsReadAt),
+              let index = block.instructions.firstIndex(where: { $0.address == setter.address })
+        else { return "// traps on overflow" }
+        // A signed guard tests V on either edge; a carry guard tests C.
+        let kind = ["vs", "vc"].contains(tested.condition) ? "overflow" : "unsigned overflow"
+        // The tracer's own reading of the operands, where it has one: the
+        // text path below knows registers, not what they hold.
+        if let operation = block.instructions.last?.facts.overflowTestedOperation {
+            return "// traps on \(kind): \(operation)"
+        }
+        let (mnemonic, operands) = Self.decode(setter.text)
+        var consumed = Set<UInt64>()
+        func value(_ token: String) -> String { resolve(token, before: index, in: block, consumed: &consumed) }
+        let operation: String? = switch (mnemonic, operands.count) {
+        case ("adds", 3): "(\(value(operands[1])) + \(value(operands[2])))"
+        case ("subs", 3): "(\(value(operands[1])) - \(value(operands[2])))"
+        case ("cmn", 2): "(\(value(operands[0])) + \(value(operands[1])))"
+        case ("cmp", 2): "(\(value(operands[0])) - \(value(operands[1])))"
+        case ("negs", 2): "-\(value(operands[1]))"
+        default: nil
+        }
+        guard let operation else { return "// traps on \(kind)" }
+        return "// traps on \(kind): \(operation)"
     }
 
     private static let invertedCondition: [String: String] = [

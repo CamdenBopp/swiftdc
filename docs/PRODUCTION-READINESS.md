@@ -1748,6 +1748,54 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-27: a folded overflow guard leaves a line
+
+FIXED (soundness under decision 1, no silent omission; this commit).
+`imO.addTrap(Int, Int) -> Int` (comparison corpus, intmath -O) is
+`adds x0, x0, x1; b.vs trap; ret` and the structured view rendered
+`return (arg0 + arg1)`: the check and the path that traps were gone,
+and a checked add read like an unchecked one. The structurer folds the
+guard on purpose, so loop bodies are not sprayed with `if (overflow)
+trap()`. 44 Swift builds of scores/2026-12-16 are scored wrong for it,
+the largest cause.
+
+Notation, decided 2026-12-27 by the recommendation the owner left the
+choice to: only an operation that has a check is marked. Where the
+guard is folded the view prints `// traps on overflow: (arg0 + arg1)`,
+or `unsigned overflow` for a carry guard. A plain `+` stays plain
+arithmetic. Swift's `&+` for every unguarded operation was counted and
+not adopted: about 37,000 fixture lines, most of them address
+arithmetic, would change.
+
+The operands are the tracer's where it kept them in the flags
+(`overflowTestedOperations`, baked as `Facts.overflowTestedOperation`
+on the branch); otherwise the registers the instruction names (`(x8 +
+1)`), and for a shifted operand or a carry-in form the kind alone.
+
+Blast radius against 07bc48f2's build, fixtures and the swift-syntax
+dylibs: 1,488 lines added to the structured view in 180 inputs, every
+one the note (1,416 `traps on overflow`, 72 `traps on unsigned
+overflow`), none removed; the flat view, the listing and JSON
+unchanged. Cost +0.19% instructions over 5,700 renders. Audit baseline
+unchanged. No pinned expectation moved: the suite passed as it stood.
+
+OPEN: the flat view lists `trap()` at the trap block with no condition,
+as before; a guard the fold does not recognise (a multiply's `smulh`
+compare) still prints as its own `if`.
+
+Verified: GuardFoldTests. The three checked functions of libGuardFold
+each carry exactly their line and no `trap()`; the four preconditions
+carry none; hand-built bodies read `(x0 + x1)`, `(x0 - x1)`, the kind
+alone for a shifted operand, and `(x0 + ?)` after a call; `readHolder`
+(libClassParam) keeps `(x8 + 1)` where the tracer has no operands.
+Seven mutations killed by Tools/mutate.py: no line, a carry guard read
+as signed, the tracer's operands ignored, the tracer recording none,
+the text path spelling nothing, a shifted operand spelled without its
+shift, a subtract read as an add. Two guards drafted and removed as
+unreachable: baking only an operation with no `?` (no fixture differs
+without it), and declining when resolving an operand consumed a call
+(it never does here). Suite 3,285 green (SWIFTDC_REQUIRE_FIXTURES=1).
+
 ## 2026-12-27: a function whose analysis was abandoned says so
 
 FIXED (diagnostics; F5 of STABLE-1.0.md; 07bc48f2). The value

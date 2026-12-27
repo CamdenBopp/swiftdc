@@ -703,6 +703,10 @@ public struct FunctionAnalysis: Sendable {
     /// their tested register directly. Lets the structurer render source-named
     /// conditions in place of raw registers.
     public var branchConditions: [UInt64: AbstractValue] = [:]
+    /// For a conditional branch on the overflow or the carry flag: the
+    /// addition or subtraction whose flags it reads, with its operands as
+    /// they stood there. What a folded overflow guard is a check of.
+    var overflowTestedOperations: [UInt64: AbstractValue] = [:]
     /// Known call-result producers read by a conditional branch whose complete
     /// comparison declined. This is dependency evidence, not a condition claim:
     /// a saved call result still has its original evaluation point when the
@@ -2048,6 +2052,12 @@ public struct ValueTracer: Sendable {
                 // A flags-based conditional branch: reconstruct its branch-taken
                 // comparison from the tracked NZCV flags and the condition code.
                 if insn.controlFlow == .conditionalBranch {
+                    if let code = insn.detail?.conditionCode,
+                       [AArch64CC_VS, AArch64CC_VC, AArch64CC_HS, AArch64CC_LO].contains(code),
+                       let flags = registers[Self.flagsKey], case .binary(let operation, _, _) = flags,
+                       operation == .add || operation == .subtract {
+                        result.overflowTestedOperations[insn.address] = flags
+                    }
                     if let condition = branchTakenCondition(insn, in: registers), condition != .unknown {
                         // `branchTakenCondition` reconstructs cbz/cbnz/tbz (which carry
                         // no condition code) from the tested register's tracked value,

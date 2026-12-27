@@ -321,6 +321,10 @@ public struct Instruction: Sendable {
         /// tracer gave up on the function (`FunctionAnalysis.abandoned`).
         /// Its text says so, since nothing below was analysed.
         var analysisAbandoned: String? = nil
+        /// For a conditional branch on the overflow or the carry flag: the
+        /// addition or subtraction it tests, rendered (`(arg0 + arg1)`).
+        /// The structured view names it where it folds the guard away.
+        var overflowTestedOperation: String? = nil
         /// For a call or branch to a closure that is not the caller's own:
         /// the closure's owner, which its rendered name keeps
         /// (`DisassembledFunction.foreignClosureOwner`).
@@ -20851,6 +20855,12 @@ public struct Disassembler: Sendable {
             // Only clean comparisons are baked: a call-result operand is left to
             // the structurer's text path, which inlines the send (`[x isKind…]`)
             // more readably than `([x isKind…] != 0)`.
+            // The operation an overflow or carry test checks, for the line a
+            // folded guard leaves. Where the tracer kept no operands in the
+            // flags there is none, and the structurer reads the registers.
+            if insn.controlFlow == .conditionalBranch, let raw = analysis.overflowTestedOperations[insn.address] {
+                facts.overflowTestedOperation = renderValue(sanitizeValue(raw), depth: 0)
+            }
             if insn.controlFlow == .conditionalBranch, let raw = analysis.branchConditions[insn.address],
                let thrown = Self.callOutcomeTest(raw) {
                 // A test of x21 that a call alone wrote: its error check.

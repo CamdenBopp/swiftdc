@@ -68,7 +68,8 @@ is hidden by named rules; `swiftdc audit` counts each rule.
 | `<ᵁ`, `>ᵁ`, `>=ᵁ`, `<=ᵁ` | Unsigned comparison |
 | `>>ˢ`, `>>ᵁ` | Arithmetic and logical right shift |
 | `bit N of x set`, `bit N of x clear` | A single-bit test |
-| `+`, `-`, `*` | Two's-complement arithmetic. Whether the operation is overflow-checked is not shown yet (below) |
+| `+`, `-`, `*` | Two's-complement arithmetic. By itself it says nothing about overflow checking |
+| `// traps on overflow: (a + b)`, `// traps on unsigned overflow: (a - b)` | In the structured view: the operation named is overflow-checked and traps when it overflows. The check's own `if … trap()` is folded into this line (2026-12-27). With no operation after the colon the operands were not spelled |
 
 ## Structure
 
@@ -84,10 +85,9 @@ branch structure, except a conditional branch out of the function. Read
 
 ## Not written down yet
 
-- Overflow checks. The structured view folds a checked operation's trap
-  away, so `a + b` covers both a checked and an unchecked add
-  (`overflow-guard-folded-silently`, issues.md). The owner chose Swift's
-  spelling on 2026-12-26; how it applies to unguarded arithmetic is open.
+- Overflow checks in the flat view, which lists `trap()` at the trap
+  block with no condition, and a multiply's check, which prints as its
+  own `if`.
 - Async notation (`await`, executor hops, continuations), coroutine
   notation beyond `yield`, and block and closure-context notation
   (`block(invoke: …)`, `context[0x10]`).
