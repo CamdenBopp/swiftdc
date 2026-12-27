@@ -25,14 +25,40 @@ public extension DisassembledFunction {
     /// signature, as the structured view does (`exitAfterTailCall`): a
     /// caller that reads the result proves one (`return ?`); otherwise x0
     /// may be a result when nothing declares the callee returns none.
-    /// Nil where a signature says what the function returns, and for
-    /// anything that is not a branch to a named callee.
+    /// A function with a signature that returns a value says `return ?`
+    /// where the call is not proven its return. Nil for anything that is
+    /// not a branch to a named callee.
     private func exitAfterTailCall(_ insn: Instruction) -> String? {
-        guard insn.controlFlow == .branch, let callee = Self.calleeName(of: insn),
-              !Self.signatureKnown(displayName: analysisDisplayName, objcSignature: objcMethod?.signature)
-        else { return nil }
-        if callerProvenResult { return "return ?" }
-        return ControlFlowStructure.resultMayBeAValue(callee) ? ControlFlowStructure.tailCallReturn : nil
+        guard insn.controlFlow == .branch, let callee = Self.calleeName(of: insn) else { return nil }
+        guard Self.signatureKnown(displayName: analysisDisplayName, objcSignature: objcMethod?.signature) else {
+            if callerProvenResult { return "return ?" }
+            return ControlFlowStructure.resultMayBeAValue(callee) ? ControlFlowStructure.tailCallReturn : nil
+        }
+        return signatureReturnsThroughUnprovenTailCall(insn) ? "return ?" : nil
+    }
+
+    /// A tail call nothing proved to be the function's return, in a function
+    /// whose signature returns a value: `init() -> Store` ending in `b
+    /// initializer` printed the call alone, which reads as a call whose
+    /// result is dropped and a function that returns nothing. The structured
+    /// view says `return ?` after one in a body of several blocks
+    /// (`valuelessReturn`); this is the same answer for the flat view and a
+    /// body of one block. It declines where that rule does: a throwing or
+    /// error-catching function, an async one, and a branch whose exit
+    /// enrichment already recovered.
+    private func signatureReturnsThroughUnprovenTailCall(_ insn: Instruction) -> Bool {
+        guard insn.exit == nil,
+              Self.signatureReturnsValue(displayName: analysisDisplayName, objcSignature: objcMethod?.signature)
+        else { return false }
+        let signature = Self.splitSignature(analysisDisplayName)
+        // An async function's branch out is a suspension, a hop or its
+        // return to the continuation, each rendered as what it is.
+        if asyncFunclet != nil || signature?.isAsync == true { return false }
+        if signatureThrows || signature?.isThrowing == true { return false }
+        // A function that clears and tests x21 catches a callee's error:
+        // whether this exit carries a value is not proven here.
+        let blocks = Probe.muted { basicBlocks(consumer: "pseudo-tail-exit") }
+        return !(ControlFlowStructure.clearsSwiftErrorRegister(blocks) && ControlFlowStructure.testsSwiftErrorRegister(blocks))
     }
 
     private func renderPseudoBody(hideRuntime: Bool) -> String {

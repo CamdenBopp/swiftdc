@@ -14,21 +14,22 @@ import Testing
     let functions = try await withStableDependencies { try await Disassembler(preset: .default).disassemble(path: path) }
     let expected = [
         // An Int64 from an Int callee.
-        "TailWhole.widen(Swift.Int) -> Swift.Int64": "return TailWhole.scale(arg0, 3)",
-        // A C symbol declares nothing, and may never return.
-        "TailWhole.viaC(Swift.Int) -> Swift.Int": "ext_value(…)",
-        // A UInt from an Int callee: reinterpreted, so the call alone.
-        "TailWhole.asUnsigned(Swift.Int) -> Swift.UInt": "TailWhole.scale(arg0, 5)",
+        "TailWhole.widen(Swift.Int) -> Swift.Int64": ["return TailWhole.scale(arg0, 3)"],
+        // A C symbol declares nothing: the call, then an exit whose value
+        // is not claimed.
+        "TailWhole.viaC(Swift.Int) -> Swift.Int": ["ext_value(…)", "return ?"],
+        // A UInt from an Int callee: reinterpreted, so the value is declined.
+        "TailWhole.asUnsigned(Swift.Int) -> Swift.UInt": ["TailWhole.scale(arg0, 5)", "return ?"],
         // A Bool is one bit of the register.
-        "TailWhole.flag(Swift.Int) -> Swift.Bool": "ext_flag(…)",
-        "TailWhole.relay(Swift.Int) -> ()": "ext_note(…)",
+        "TailWhole.flag(Swift.Int) -> Swift.Bool": ["ext_flag(…)", "return ?"],
+        "TailWhole.relay(Swift.Int) -> ()": ["ext_note(…)"],
     ]
     for (name, statement) in expected.sorted(by: { $0.key < $1.key }) {
         let function = try #require(functions.first { $0.demangledName == name }, "\(name)")
         for text in [function.renderPseudo(), function.renderStructured()] {
             let body = text.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
                 .filter { !$0.hasPrefix("//") && !$0.hasSuffix("{") && !$0.hasSuffix(":") && $0 != "}" }
-            #expect(body == [statement], "\(name): \(text)")
+            #expect(body == statement, "\(name): \(text)")
         }
     }
 }

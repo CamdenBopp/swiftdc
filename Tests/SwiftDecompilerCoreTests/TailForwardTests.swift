@@ -51,10 +51,11 @@ import Testing
     }
     // Imported, `long random(void)`: the one eligible case.
     #expect(try structured("viaRandom").contains("return random()"))
-    // In-image twin, void result, float result: each a call, never a return.
+    // In-image twin, void result, float result: each a call and an exit
+    // whose value is declined, never a return of the call.
     for (name, callee) in [("viaTwin", "strlen("), ("viaVoid", "srandom("), ("viaDouble", "drand48(")] {
         let text = try structured(name)
-        #expect(text.contains(callee) && !text.contains("return"), Comment(rawValue: "\(name): \(text)"))
+        #expect(text.contains("    \(callee)") && text.contains("    return ?\n") && !text.contains("return \(callee)"), Comment(rawValue: "\(name): \(text)"))
     }
 }
 

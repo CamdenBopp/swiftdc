@@ -30,7 +30,7 @@ func aClassInitializerStoresThroughItsObjectIfPresent(image: String) async throw
         #expect(outer == "self.first = 1\nself.second = 2\nreturn self")
     } else {
         // At -Osize the epilogue, with its `mov x0, x20`, is outlined.
-        let exit = image.contains("size") ? "OUTLINED_FUNCTION_4()" : "return self"
+        let exit = image.contains("size") ? "OUTLINED_FUNCTION_4()\nreturn ?" : "return self"
         #expect(plain == "(self.n, self.m) = (arg0, (arg0 + (arg0 << 1)))\n\(exit)")
         #expect(pair == "self.sum = (arg1 + arg0)\n\(exit)")
         #expect(outer == "(self.first, self.second) = (1, 2)\nreturn self")

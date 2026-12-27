@@ -1748,6 +1748,49 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-27: a signature's result exits after an unproven tail call
+
+FIXED (completeness; this commit). `G.Store.init() -> G.Store` (packs
+g, -O and -Osize) ends in a branch to the property's initializer and
+read as that call alone, and `labelOrNone(Int) -> String?`
+(libTailValue.O) read `TailValue.label((arg0 + 1))` and nothing else,
+in the flat view and in a structured body of one block. The signature
+says a value leaves, the render said nothing left. The flat rule
+(`exitAfterTailCall`, Pseudo.swift) now prints `return ?` after a tail
+call with no recovered exit when the signature returns a value
+(`signatureReturnsThroughUnprovenTailCall`). The value is declined, not
+guessed: the call is not printed as the returned expression.
+
+It stays silent in an async function (the branch is the await or the
+completion), a throwing function, and a function that clears and tests
+the error register (the branch may be the throw path). Each guard has a
+fixture witness. Guards for a coroutine ramp, an await note, an
+executor hop, an indirect jump, an Objective-C shortcut and `then
+throw` were drafted, survived their mutations, changed no fixture
+render when removed, and are not in the rule. Removing the async guard
+changes 312 file-views, the throwing one 18, the catching one 20.
+
+Blast radius against c74153a1's build: structured 1,464 lines in 246
+images, pseudo 1,592 in 257, every one an added `return ?`, nothing
+removed, listing and JSON unchanged. Cost -0.08% instructions over
+5,688 renders. Audit baseline unchanged (4,498 findings, 1,271 images).
+The three scored rows it came from now end `return ?` on the rebuilt
+corpus (`Store.init` at g -O and -Osize, `makeShape` at g evo).
+
+OPEN: an entry whose tail call is a hidden runtime call (`bl
+specialization; b swift_unknownObjectRetain`, `identityClassOnly` in
+libClassArchetype.opt) still prints the first call alone
+(hidden-runtime-tail-call-no-exit, issues.md).
+
+Verified: `aTailCallOfAnUnprovenResultIsNotReturnedIfPresent`,
+`anUnprovenTailCallIsNoPlainReturnInAnAsyncOrThrowingFunctionIfPresent`,
+`aTailCallReturnsATupleOfRegistersIfPresent`. Six mutations killed by
+Tools/mutate.py: no exit, exit already recovered, a function that
+returns nothing, the async guard, the throwing guard, the catching
+guard. Eight more pinned expectations took the new line
+(SameKindTail, ClassArchetype, TailForward, ClosureContext x3,
+MergedClosure, ClassInit). Suite 3,252 green (SWIFTDC_REQUIRE_FIXTURES=1).
+
 ## 2026-12-16: a super send does not print its pair
 
 FIXED (completeness; db22d059). `-[CSScaleChild fromSuper]` in
@@ -1808,10 +1851,8 @@ Blast radius against 50381a52's build: pseudo 702 lines in 236 images
 and 157, the bodies of one block), nothing removed, listing and JSON
 unchanged. Cost +0.01% instructions. Audit baseline unchanged, 4,553.
 
-OPEN: a function with a signature whose tail call is not proven its
-return still prints the call alone in the flat view where the
-structured view prints `return ?` (tail-call-exit-in-pseudo-signature,
-issues.md).
+A function with a signature whose tail call is not proven its return
+still printed the call alone here; fixed 2026-12-27, above.
 
 ## 2026-12-16: a runtime call keeps its type operands
 

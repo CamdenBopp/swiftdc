@@ -490,3 +490,12 @@ Six more read-only agents, same rules, on the Objective-C backlog. All six repor
 - #98: both parts landed 2026-12-06, see fixed.md.
 - #99, reported by its agent, not yet checked by the integrator: reproduces at all three levels (`sink(?)` in resume #2 of `useTaskValue`, `libAwaitResults`; a decline). The card's lowering is wrong for `Task<Int, Never>`: the caller awaits the stdlib's `value.getter` with a by-address result in its own context slot and then hops, which is #87 plus a slot carried over a hop. Only `Task<Int, Error>.value` at -O and -Osize inlines to `swift_task_future_wait_throwing`; an uncompiled diff for that narrow shape is under `agents/sprint99/`. Decision pending: land the narrow shape, or leave #99 open behind #87.
 - #97: landed 2026-12-06, see fixed.md.
+
+## stable-1.0 M1: measure before fixing, started 2026-12-26
+
+- Source: docs/STABLE-1.0.md, whose eight decisions the owner accepted on 2026-12-26. Base: dev at c74153a1, equal to origin/dev. Local work only: no pushes in this slice.
+- Done and committed (55c250df): `Tools/ghidra-compare/by-level.py` (split by language and level; exits 0 and reconciles with tally.py on scores/2026-12-13 and 2026-12-16; lists the 8 phantom rows) and `Tools/ghidra-compare/wrong-causes.py` (cause per wrong row from its note; 162 builds, none unclassified). scores/2026-12-16 gained WRONG-CAUSES.tsv, a corrected `Wrap.double` row and a correction section in SUMMARY.md. docs/STABLE-1.0.md records the decisions and the measured baselines.
+- Evidence used: the corpus rebuilt with corpus/build.sh into the session scratchpad (check.sh: 173 dylibs, 0 not matching), and a release build of c74153a1.
+- Findings filed in issues.md: `overflow-guard-folded-silently` (44 Swift builds, reproduced, needs a notation decision), `swift-callee-tail-call-from-signatureless`, `stale-score-rows`.
+- First fix landed 2026-12-27: tail-call-exit-in-pseudo-signature (fixed.md). Next: `overflow-guard-folded-silently`, owner-approved notation (`+` checked, `&+` wrapping); first step is a count of fold sites and unguarded arithmetic on the fixtures.
+- Left in M1: re-render every row scored wrong and confirm or correct its cause; held-out corpus; fuzz in the gate; absolute time and footprint baselines.

@@ -66,5 +66,5 @@ import Testing
     #expect(try body("MergedTail.anyVia(") == ["return MergedTail.anyMake((arg0 + 7))"])
     // A Box from a callee that returns (Int, Int): the same two registers,
     // and another type. Not claimed.
-    #expect(try body("MergedTail.otherVia(") == ["MergedTail.pairMake((arg0 + 8))"])
+    #expect(try body("MergedTail.otherVia(") == ["MergedTail.pairMake((arg0 + 8))", "return ?"])
 }

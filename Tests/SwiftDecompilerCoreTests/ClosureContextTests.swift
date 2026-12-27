@@ -27,7 +27,7 @@ private func forwarder(_ name: String, in image: String) async throws -> String?
 func aForwarderReadsItsCapturesFromItsContextIfPresent(image: String) async throws {
     guard let scaled = try await forwarder("makeScaled(", in: image) else { return }
     #expect(scaled == (image == unoptimized
-        ? "closure #1 (arg0, context[0x10], context[0x18])"
+        ? "closure #1 (arg0, context[0x10], context[0x18])\nreturn ?"
         : "return (-context[0x18] + (context[0x10] * arg0))"))
     let bounded = try #require(try await forwarder("makeBounded(", in: image))
     #expect(image == unoptimized
@@ -43,7 +43,7 @@ func aForwarderReadsItsCapturesFromItsContextIfPresent(image: String) async thro
 func aMethodValuesContextIsNotGivenATypeIfPresent(image: String) async throws {
     guard let method = try await forwarder("makeMethod(", in: image) else { return }
     #expect(method == (image == unoptimized
-        ? "implicit closure #2 (arg0, context)" : "ClosureContext.Meter.add(self: context, arg0)"))
+        ? "implicit closure #2 (arg0, context)\nreturn ?" : "ClosureContext.Meter.add(self: context, arg0)\nreturn ?"))
     #expect(!method.contains("self.n") && !method.contains(".n"))
 }
 
@@ -113,7 +113,7 @@ func theAsyncForwardersEntryHasNoSeededContextIfPresent(image: String) async thr
 func aForwarderWithNoFormalsStillHasItsContextIfPresent(image: String) async throws {
     guard let constant = try await forwarder("makeConstant(", in: image) else { return }
     #expect(image == unoptimized
-        ? constant == "closure #1 (context[0x10])"
+        ? constant == "closure #1 (context[0x10])\nreturn ?"
         : constant == "return (context[0x10] + 1)", "\(constant)")
 }
 

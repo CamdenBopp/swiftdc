@@ -105,16 +105,17 @@ private func tailValueBody(_ name: String, view: String) async throws -> [String
 
 /// A generic `T` prints the same in both signatures without proving the
 /// same registers; `UInt` from an `Int` callee, or `String?` from a `String`
-/// one, is not the same type; and
-/// `()` is no result.
+/// one, is not the same type. The call is not returned, and the function
+/// still returns a value: `return ?` says so, where the call alone read as
+/// a dropped result in a function that returns nothing. `()` is no result.
 @Test func aTailCallOfAnUnprovenResultIsNotReturnedIfPresent() async throws {
     for view in ["structured", "pseudo"] {
         guard let pass = try await tailValueBody("pass<", view: view) else { return }
-        #expect(pass == ["TailValue.hold<A>(arg0)"], "\(view) \(pass)")
+        #expect(pass == ["TailValue.hold<A>(arg0)", "return ?"], "\(view) \(pass)")
         let unsigned = try #require(try await tailValueBody("asUnsigned(", view: view))
-        #expect(unsigned == ["TailValue.scale(arg0, 5)"], "\(view) \(unsigned)")
+        #expect(unsigned == ["TailValue.scale(arg0, 5)", "return ?"], "\(view) \(unsigned)")
         let optional = try #require(try await tailValueBody("labelOrNone(", view: view))
-        #expect(optional == ["TailValue.label((arg0 + 1))"], "\(view) \(optional)")
+        #expect(optional == ["TailValue.label((arg0 + 1))", "return ?"], "\(view) \(optional)")
         let nothing = try #require(try await tailValueBody("relayNothing(", view: view))
         #expect(nothing == ["TailValue.note((arg0 + 4))"], "\(view) \(nothing)")
     }
@@ -167,3 +168,32 @@ private func tailValueBody(_ name: String, view: String) async throws -> [String
     #expect(relay.renderPseudo().contains("tr_void(…)"))
     #expect(!relay.renderPseudo().contains(ControlFlowStructure.tailCallReturn), Comment(rawValue: relay.renderPseudo()))
 }
+
+/// Where the exit after a tail call is not a plain return, the flat view
+/// adds no `return ?`: an async function's branch out is its suspension,
+/// a throwing function's exit may be the throw, and a function that
+/// catches a callee's error has not proven which exit carries a value.
+@Test func anUnprovenTailCallIsNoPlainReturnInAnAsyncOrThrowingFunctionIfPresent() async throws {
+    func flat(_ path: String, _ name: String) async throws -> [String]? {
+        guard FileManager.default.fileExists(atPath: path) else {
+            #expect(ProcessInfo.processInfo.environment["SWIFTDC_REQUIRE_FIXTURES"] == nil, "missing \(path)")
+            return nil
+        }
+        let functions = try await withStableDependencies { try await Disassembler().disassemble(path: path, functionFilter: name) }
+        let function = try #require(functions.first { $0.displayName.hasPrefix(name) }, "\(name)")
+        return function.renderPseudo().components(separatedBy: "\n").dropFirst().dropLast()
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+    }
+    if let awaited = try await flat("Fixtures/Sample/libAsyncCalls.dylib", "AsyncCalls.callBump()") {
+        #expect(awaited.last == "let awaited1 = await AsyncCalls.bumpG()", "\(awaited)")
+    }
+    if let thrower = try await flat("Fixtures/Sample/libF3Errors.Osize.dylib", "F3Errors.tWideFive(") {
+        let call = try #require(thrower.firstIndex(of: "OUTLINED_FUNCTION_51(?, ?)"), "\(thrower)")
+        #expect(thrower[call + 1] != "return ?", "\(thrower)")
+        #expect(thrower.last == "throw ?", "\(thrower)")
+    }
+    if let catcher = try await flat("Fixtures/Sample/libF3Errors.Osize.dylib", "F3Errors.catchTHugeInt(") {
+        #expect(catcher == ["F3Errors.tHugeInt(arg0)", "OUTLINED_FUNCTION_10()"], "\(catcher)")
+    }
+}
+

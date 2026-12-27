@@ -48,14 +48,16 @@ private func lastStatements(in image: String) async throws -> [String: String]? 
     // A native class is retained with swift_retain.
     #expect(optimized["identityNode"]?.hasPrefix("return swift_retain(function signature specialization <") == true,
             "identityNode: \(optimized["identityNode"] ?? "")")
-    for name in ["identityAny", "secondOfTwo", "identityClassOnly"] {
-        #expect(optimized[name]?.hasPrefix("return") == false, "\(name): \(optimized[name] ?? "")")
+    // An indirect result is copied by a tail call: an exit, no value.
+    for name in ["identityAny", "secondOfTwo"] {
+        #expect(optimized[name] == "return ?", "\(name): \(optimized[name] ?? "")")
     }
+    #expect(optimized["identityClassOnly"]?.hasPrefix("return") == false, "\(optimized["identityClassOnly"] ?? "")")
     guard let size = try await lastStatements(in: "libClassArchetype.size.dylib") else { return }
     #expect(size["pick"] == "return swift_unknownObjectRetain((arg2 ? arg0 : arg1))")
     #expect(size["identityNode"] == "return swift_retain(arg0)")
     for name in ["identityAny", "secondOfTwo"] {
-        #expect(size[name]?.hasPrefix("return") == false, "\(name): \(size[name] ?? "")")
+        #expect(size[name] == "return ?", "\(name): \(size[name] ?? "")")
     }
 }
 

@@ -38,7 +38,7 @@ private func merged(_ signature: String, in functions: [DisassembledFunction]) t
     let thunk = try #require(functions.first { $0.displayName.hasPrefix("closure #1 (Swift.Int, Swift.Int) -> Swift.Int in MergedClosure.second()") })
     // second()'s closure branches to the body merged under first()'s name;
     // the owner keeps it from reading as a call to itself.
-    #expect(body(thunk) == "merged closure #1 in MergedClosure.first()(arg0, arg1, 2002)")
+    #expect(body(thunk) == "merged closure #1 in MergedClosure.first()(arg0, arg1, 2002)\nreturn ?")
 }
 
 /// With no formals the constant is the only input. A float formal takes no
