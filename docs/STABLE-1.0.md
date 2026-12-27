@@ -84,7 +84,7 @@ Each is a gate unless marked target.
 | F2 | An unfiltered run renders every function in `LC_FUNCTION_STARTS`, or prints the coverage warning | Existing; boundaries about 100% in the 2026-12-09 readiness report |
 | F3 | An empty result is checked against an independent oracle before it is returned, on every entry point | Existing rule; an audit of every entry point: no evidence |
 | F4 | One diagnostic message never covers two causes | Existing rule; known violations listed in section 6 |
-| F5 | A function that lost analysis to a cap or budget says so in its text | Proposed; today it says nothing (GAPS.md) |
+| F5 | A function that lost analysis to a cap or budget says so in its text | Done 2026-12-27 for the tracer's iteration cap and state budget (fixed.md) |
 | F6 | `--json` carries the callee and the typed facts the text views use | Partly done 2026-12-27 (fixed.md): `callee`, `receiver`, `receiverUnplaced`, `condition`, `storeUnexplained` and a function's `unexplainedStores` are fields. Exits, bindings, loop notes and field reads are still text |
 | F7 | `swiftdc --version` prints the version and the source revision | Done 2026-12-27 (fixed.md): `0.0.1 (fdaf31f45d8a)`. The version number itself is still 0.0.1 |
 
@@ -156,7 +156,7 @@ Statuses are per record unless a commit is given. Items marked "not re-rendered"
 
    | Cause | Builds | Where |
    |---|---|---|
-   | Overflow or precondition trap omitted | 44 | Swift only. Reproduced: `addTrap` at -O renders `return (arg0 + arg1)` for `adds; b.vs; ret; brk`. The structured view folds the guard on purpose (`overflow-guard-folded-silently`, issues.md). Notation decided by the owner on 2026-12-26: Swift's spelling, `+` for a checked operation and `&+` for a wrapping one |
+   | Overflow or precondition trap omitted | 44 | Swift only. Reproduced: `addTrap` at -O renders `return (arg0 + arg1)` for `adds; b.vs; ret; brk`. The structured view folds the guard on purpose (`overflow-guard-folded-silently`, issues.md). Notation: the owner chose Swift's spelling on 2026-12-26; a count then showed that marking every unguarded operation `&+` would rewrite about 37,000 fixture lines, and on 2026-12-27 the owner left the choice to the recommendation: mark only the operation that has a check, with one line where the guard is folded |
    | Receiver or argument of a call omitted | 31 | Swift only, 25 at -Onone. Soundness by decision 6. An unplaced receiver is printed `self: ?` since 2026-12-27 (`unplaced-receiver-printed-absent`, fixed.md); to be re-scored. Left: `unplaced-receiver-closure-formal` and the dropped non-receiver arguments |
    | Result omitted (no return, bare return) | 29 | C 22 (sanitizer builds), Swift 7. Three Swift builds are fixed by db22dc4b, to be re-scored (`tail-call-exit-in-pseudo-signature`) |
    | Store omitted (initial value, buffer, zeroing) | 26 | Swift 17 (string buffers), C 9 |
@@ -257,7 +257,7 @@ crashes, 0 timeouts; total cost against `c74153a1` +0.59% instructions). Each li
 | Q12 levels | Split exists | Recompute after the re-score |
 | Q13 cost budget | Holds on every commit | |
 | Q14 memory budget | Met for the listing, `--cfg`, `--json`, `analyze` | `xrefs`, `dump`, `layout`, `interface`, `objc` not measured |
-| F5 marker for a lost analysis | Not started | |
+| F5 marker for a lost analysis | Met for the tracer's two cliffs (fixed.md, 2026-12-27) | The other limit probes (depth caps, summary caps) decline in place; a count on a large app |
 | F6 JSON facts | Partly | Exits, bindings, loop notes, field reads |
 | F7 version and revision | Met | The number is still 0.0.1 |
 | M4 interface freeze | Partly | Notation still unwritten for async and coroutines; forks listed with their deltas; a changelog |

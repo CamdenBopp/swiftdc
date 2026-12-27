@@ -39,6 +39,7 @@ null, when it does not apply, unless the table says null.
 | `async` (optional) | Its place in an async function's funclet chain |
 | `replaces` (optional) | The declaration this function dynamically replaces |
 | `unexplainedStores` (optional) | How many of its stores the pseudocode views do not show and no rule explains hiding: the count their note gives. Absent for none |
+| `analysisStoppedAt` (optional) | The bound at which the value tracer gave up on the function (`fixpoint cap`, `state budget`): nothing in it was analysed |
 | `instructions` | Each `address`, `text`, and where they apply `annotation`, `controlFlow`, `branchTarget`, `arguments`, `statement`, and the facts below |
 | `blocks` | The control-flow graph: each block's `address` and `successors` |
 

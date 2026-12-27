@@ -90,6 +90,9 @@ private struct FunctionDTO: Encodable {
     /// How many of its stores the pseudocode views do not show and no
     /// rule explains hiding: the count their note gives. Absent for none.
     let unexplainedStores: Int?
+    /// The bound at which the value tracer gave up on this function
+    /// (`fixpoint cap`, `state budget`): nothing in it was analysed.
+    let analysisStoppedAt: String?
     let instructions: [InstructionDTO]
     /// Basic blocks (control-flow graph) recovered via Capstone.
     let blocks: [BlockDTO]
@@ -163,6 +166,7 @@ private extension DisassembledFunction {
             },
             replaces: replacedDeclaration,
             unexplainedStores: { $0 == 0 ? nil : $0 }(instructions.count { $0.facts.storeUnexplained }),
+            analysisStoppedAt: instructions.first?.facts.analysisAbandoned,
             instructions: instructions.map {
                 InstructionDTO(
                     address: hex($0.address),

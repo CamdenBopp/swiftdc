@@ -668,6 +668,11 @@ struct AsyncBranchWitness: Equatable, Sendable {
 
 /// Everything one pass over a function recovers.
 public struct FunctionAnalysis: Sendable {
+    /// Set when the tracer gave up at one of its bounds and claims nothing
+    /// for the function: the bound's name (`fixpoint cap`, `state budget`).
+    /// An analysis that merely found nothing leaves it nil, so the two
+    /// never read the same.
+    var abandoned: String? = nil
     public var callSites: [UInt64: CallSite] = [:]
     /// Dataflow witnesses used only when recovering Objective-C self adoption.
     var objcSelfReads: Set<UInt64> = []
@@ -1817,7 +1822,9 @@ public struct ValueTracer: Sendable {
                 // were not all revisited holds an optimistic meet, and the
                 // snapshot pass would replay it as proof. Claim nothing.
                 Probe.record(.tracerFixpointCap, ["blocks": .int(blocks.count), "cap": .int(cap)])
-                return FunctionAnalysis()
+                var nothing = FunctionAnalysis()
+                nothing.abandoned = "fixpoint cap"
+                return nothing
             }
             guard let block = blockByStart[addr] else { continue }
             let preds = predecessors[addr] ?? []
@@ -1875,7 +1882,9 @@ public struct ValueTracer: Sendable {
                     // An unfinished fixpoint proves nothing, as at the
                     // iteration cap.
                     Probe.record(.tracerStateBudget, ["blocks": .int(blocks.count), "budget": .int(stateFactBudget)])
-                    return FunctionAnalysis()
+                    var nothing = FunctionAnalysis()
+                    nothing.abandoned = "state budget"
+                    return nothing
                 }
                 outState[addr] = registers
                 for successor in block.successors

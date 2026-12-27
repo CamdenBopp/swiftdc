@@ -317,6 +317,10 @@ public struct Instruction: Sendable {
         /// function's text counts these in a note, so the omission is
         /// not silent.
         var storeUnexplained: Bool = false
+        /// On a function's first instruction: the bound at which the value
+        /// tracer gave up on the function (`FunctionAnalysis.abandoned`).
+        /// Its text says so, since nothing below was analysed.
+        var analysisAbandoned: String? = nil
         /// For a call or branch to a closure that is not the caller's own:
         /// the closure's owner, which its rendered name keeps
         /// (`DisassembledFunction.foreignClosureOwner`).
@@ -840,6 +844,14 @@ public struct DisassembledFunction: Sendable {
         return lines.isEmpty ? [specializedLayoutLine()].compactMap { $0 } : lines
     }
 
+    /// For a function the value tracer gave up on at one of its bounds:
+    /// a note that nothing in the body was analysed, with the bound.
+    func analysisAbandonedLine() -> String? {
+        instructions.first?.facts.analysisAbandoned.map {
+            "// value analysis stopped at its \($0): values, arguments and conditions here are not recovered"
+        }
+    }
+
     /// The stores of this function that the pseudocode views show nothing
     /// for and no rule explains hiding, counted: an omission the text
     /// owns up to. `swiftdc audit` lists each one by address.
@@ -942,6 +954,9 @@ public struct Disassembler: Sendable {
     let goFunctionCache = GoFunctionTable.Cache()
     /// Memoizes each image's LC_FUNCTION_STARTS as a set, for one run.
     let boundaryCache = BoundaryCache()
+    /// The value tracer's two bounds, for a test to reach them on a small
+    /// function. Nil is the tracer's own.
+    var tracerBounds: (iterationsPerBlock: Int, stateFactBudget: Int)? = nil
 
     public init(preset: DemanglePreset = .default) {
         self.preset = preset
@@ -10974,6 +10989,21 @@ public struct Disassembler: Sendable {
         return formals.map { max($0, mayRead) }
     }
 
+    /// `function` with the bound its analysis was abandoned at noted on its
+    /// first instruction, or unchanged when it was not abandoned.
+    static func marking(_ function: DisassembledFunction, abandonedAt reason: String?) -> DisassembledFunction {
+        guard let reason, let first = function.instructions.first else { return function }
+        var facts = first.facts
+        facts.analysisAbandoned = reason
+        let marked = Instruction(
+            address: first.address, text: first.text, annotation: first.annotation,
+            controlFlow: first.controlFlow, branchTarget: first.branchTarget,
+            callArguments: first.callArguments, callSelf: first.callSelf,
+            resultConsumed: first.resultConsumed, sourceType: first.sourceType, detail: first.detail,
+            calleeDisplayName: first.calleeDisplayName, callee: .kept(first.callee), facts: facts)
+        return function.replacingInstructions([marked] + function.instructions.dropFirst())
+    }
+
     /// Whether a call that shows no receiver has one all the same: the
     /// callee's own mangled tree says it is an instance member, so its
     /// receiver is unknown, not absent. `Swift.Array.subscript.getter(arg1)`
@@ -14158,6 +14188,10 @@ public struct Disassembler: Sendable {
                 tracer.contextRegisterUsers.insert(target)
             }
         }
+        if let tracerBounds {
+            tracer.iterationsPerBlock = tracerBounds.iterationsPerBlock
+            tracer.stateFactBudget = tracerBounds.stateFactBudget
+        }
         var analysis = tracer.analyze(function, entry: entry, cfg: cfg)
         /// The widths of the loads from each offset of `self`, and of the
         /// stores that leave their source register named as the field
@@ -14234,7 +14268,10 @@ public struct Disassembler: Sendable {
                 Self.isMergedBody(function) ? nil : Self.printedParameterType(of: function, at: argument)
             }
         )
-        let function = resolvedControlFlow.function
+        // A tracer that gave up claims nothing, and so does everything
+        // below. The function carries the reason to its text: an empty
+        // analysis and an abandoned one must not read the same.
+        let function = Self.marking(resolvedControlFlow.function, abandonedAt: analysis.abandoned)
         // Resolving an external BR adds its successor address. BLR naming
         // changes no edge; notes and facts keep the existing graph valid.
         let cfg = resolvedControlFlow.changesCFG ? FunctionCFG(function) : cfg

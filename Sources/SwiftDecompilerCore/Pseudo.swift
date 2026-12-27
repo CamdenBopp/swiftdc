@@ -82,6 +82,7 @@ public extension DisassembledFunction {
         lines += headerNoteLines().map { "    \($0)" }
         // First under the header, in both views.
         if let line = unexplainedStoreLine() { lines.insert("    \(line)", at: 1) }
+        if let line = analysisAbandonedLine() { lines.insert("    \(line)", at: 1) }
         var statements: [String] = []
         var declarations: [Int: String] = [:]   // statement index -> declared name
         var hiddenCalls = 0

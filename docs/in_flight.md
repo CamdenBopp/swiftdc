@@ -505,3 +505,10 @@ Six more read-only agents, same rules, on the Objective-C backlog. All six repor
 - Q10, 2026-12-27: the gate has a bounded fuzz step (189cd604), first run inside the gate at 2fc5e4fa (116 s, 1,480 runs, clean). The first campaign (4 x 25,000 container mutants, release build of 6ea51071) found a trap in the listing path, 19 crashes in the two runs that finished, all one defect: objdump-listing-repeats-trap, fixed (fixed.md). Its count does not stand. The campaign restarts from zero on the fixed build; metadata mutants follow.
 - Q14 landed 2026-12-27 (fixed.md).
 - Left in M1: re-render every row scored wrong and confirm or correct its cause; held-out corpus; fuzz in the gate; absolute time and footprint baselines.
+
+## overflow-guard-folded-silently: started 2026-12-27
+
+- Source: issues.md; 44 Swift builds of scores/2026-12-16 scored wrong for a dropped trap. Reproduced 2026-12-26 at c74153a1: `imO.addTrap` renders `return (arg0 + arg1)` for `adds; b.vs; ret; brk`.
+- Decision (2026-12-27, the owner's by delegation): mark only the operation that has a check. Where the structured view folds an overflow guard it prints `// traps on overflow: (a + b)`, or `unsigned overflow` for a carry guard. Unguarded arithmetic is unchanged.
+- Counted 2026-12-27 on the fixtures: at most 527 signed guards and some of 1,205 carry tests.
+- Left: implement in `overflowGuardContinuation`'s caller, a fixture witness at each level, mutations, suite, blast radius, docs. The flat view already prints `trap()` with no condition; whether it needs the line too is to be read from the blast radius.

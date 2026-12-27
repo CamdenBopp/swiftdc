@@ -1748,6 +1748,40 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-27: a function whose analysis was abandoned says so
+
+FIXED (diagnostics; F5 of STABLE-1.0.md; this commit). The value
+tracer has two cliffs: its iteration cap (`blocks × 64 + 16`) and its
+state budget (8,000,000 facts). At either it claims nothing for the
+function, which is the rule, and returned an empty analysis. The text
+then read like any function the analysis found little in: an abandoned
+analysis and an empty one looked the same (GAPS.md, gap 10).
+
+The tracer now names the bound it stopped at
+(`FunctionAnalysis.abandoned`), the enrichment notes it on the
+function's first instruction (`Facts.analysisAbandoned`), and both
+pseudocode views open with `// value analysis stopped at its fixpoint
+cap: values, arguments and conditions here are not recovered` (or
+`state budget`). JSON carries `analysisStoppedAt` on the function.
+
+Blast radius against 6bfa9bd2's build: no line moved in any view. No
+function of the fixtures or the swift-syntax dylibs reaches either
+bound, so the note is exercised by the test alone. Cost +0.18%
+instructions over 5,700 renders. Audit baseline unchanged. Not
+measured: how many functions of a large app carry the note.
+
+Verified: AbandonedAnalysisNoteTests, through `Disassembler
+.tracerBounds`, an internal setting that lets a test reach the bounds
+on a small function: with no state budget `_ct_pick` opens with the
+note in both views and shows no `arg0`; with no iterations a block
+some functions of libSample stop at the cap and say so and the rest do
+not; with the tracer's own bounds nothing in libCondTail carries the
+note or the JSON field; and the tracer names the bound on a hand-built
+loop. Seven mutations killed by Tools/mutate.py: each bound leaving no
+reason, the budget named as the cap, the function unmarked, each view
+without the note, JSON without the field. Suite 3,284 green
+(SWIFTDC_REQUIRE_FIXTURES=1).
+
 ## 2026-12-27: an executor hop names the call that returns its executor
 
 FIXED (completeness, omission; from the Q7 call accounting;
