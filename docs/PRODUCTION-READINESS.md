@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-27: a signature's result exits after an unproven tail call
 
-FIXED (completeness; this commit). `G.Store.init() -> G.Store` (packs
+FIXED (completeness; db22dc4b). `G.Store.init() -> G.Store` (packs
 g, -O and -Osize) ends in a branch to the property's initializer and
 read as that call alone, and `labelOrNone(Int) -> String?`
 (libTailValue.O) read `TailValue.label((arg0 + 1))` and nothing else,
