@@ -1750,8 +1750,8 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-27: the typed facts are JSON fields
 
-FIXED (completeness of the interface; F6 of STABLE-1.0.md; this
-commit). `disasm --json` carried the facts the text views read only as
+FIXED (completeness of the interface; F6 of STABLE-1.0.md;
+bae82088). `disasm --json` carried the facts the text views read only as
 text, inside `annotation` and `statement`: a reader had to parse `→
 name`, `self=…` and `cond: …` out of a string that can hold a rendered
 literal. Each instruction now has `callee`, `receiver`,
