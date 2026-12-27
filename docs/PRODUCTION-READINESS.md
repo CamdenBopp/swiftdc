@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-27: a function whose analysis was abandoned says so
 
-FIXED (diagnostics; F5 of STABLE-1.0.md; this commit). The value
+FIXED (diagnostics; F5 of STABLE-1.0.md; 07bc48f2). The value
 tracer has two cliffs: its iteration cap (`blocks × 64 + 16`) and its
 state budget (8,000,000 facts). At either it claims nothing for the
 function, which is the rule, and returned an empty analysis. The text
