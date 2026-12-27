@@ -251,6 +251,7 @@ libCompareBranchWidth.Os.dylib	-	0
 libCompareBranchWidth.Os.stripped.dylib	-	0
 libCompares.dylib	-	0
 libCondConsume.dylib	-	0
+libCondTail.dylib	-	0
 libCondWitness.O.dylib	store frame above-passed-address	2
 libCondWitness.Onone.dylib	store frame above-passed-address	6
 libConditionalFlags.dylib	-	0

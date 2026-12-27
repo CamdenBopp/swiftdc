@@ -1748,6 +1748,66 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-27: output is identical across five processes on every fixture
+
+MEASURED (determinism; Q9 of STABLE-1.0.md, at df0b7b52).
+`Tools/determinism-matrix.py <release swiftdc>` ran every fixture
+Mach-O (1,414 inputs) through the listing, `--cfg`, `--pseudo`,
+`--structured` and `--json` in five separate processes each, plus one
+`SWIFTDC_SERIAL=1` process for the two streamed views: 7,070 cells,
+38,178 processes, 0 cells differ in bytes or exit code. The tool was
+seen red on two stand-in binaries first (d1475d09). Not covered: the
+other commands (`dump`, `layout`, `interface`, `objc`, `xrefs`,
+`analyze`), the toolchain's swift-syntax dylibs and the corpus apps.
+
+## 2026-12-27: a conditional branch out of the function is printed
+
+FIXED (soundness; this commit). `_tail_noreturn_cmp` (comparison
+corpus, linker shapes2) is `cmp x0, #0xa; b.gt shared_b; b shared_a`
+and rendered `shared_a(?, …)` then `return // x0 = ?` in both views: a
+call that runs unconditionally. The listing and `--cfg` show the branch
+and `cond: (arg0 > 10)`. The taken target is outside the function, so
+the structurer saw one successor and no `if`, and the flat view prints
+no statement for a conditional branch.
+
+Both views now print the taken path at the branch
+(`DisassembledFunction.conditionalExit`): to a named function,
+`if (arg0 > 10) { shared_b(…) }` with the exit a tail call gets after
+it; to an address with no name, `if (…) { goto 0x294 }`. The condition
+is the baked fact or `?` (a `cbz` carries none). The callee's
+arguments are not laid out at a conditional branch and print `…`.
+
+Found on the way: `calleeName(of:)` parses the annotation for anything
+but a call or branch, so an unnamed target's `cond:` note came back as
+a callee and a first draft printed `cond: (…)` as a call. The rule
+reads the typed `callee` fact.
+
+Blast radius against df0b7b52's build, fixtures and the swift-syntax
+dylibs: structured 35 lines and pseudo 39 in three images, listing and
+JSON unchanged. libCondTail is the new fixture. In
+libConditionalTailEffects four two-instruction dispatchers (`cbz`/
+`cbnz` to a leaf, then `ret`) read `// no statement recovered from 2
+instructions` in the flat view and an empty body in the structured
+one, and now show the conditional call; libReturnPaths gains one
+(`returnpath_sink(…)`). No line of the swift-syntax dylibs moved: the
+compiler does not make this shape. Cost -0.02% instructions over 5,696
+renders. Audit baseline: one new image with no findings. The scored
+row (`_tail_noreturn_cmp`) now reads `if (arg0 > 10) { shared_b(…) …`.
+
+OPEN (issues.md): a `cbz`/`tbz` branch out prints `if (?)`
+(conditional-branch-zero-test-has-no-condition).
+
+Verified: ConditionalTailCallTests (three tests; fixture condtail.s:
+`b.gt` and `cbz` to a function, the same under a Swift signature, a
+branch into the middle of another function, a branch to the function's
+own entry and a local branch as controls). Eleven mutations killed by
+Tools/mutate.py: each view's rule off, each view taking a target
+inside the function, the bare return after the call, the flat exit
+rule ignoring a conditional branch, the condition unread and with its
+parentheses, the callee parsed from the annotation, and an unnamed
+target dropped or printed as a call. Suite 3,262 green
+(SWIFTDC_REQUIRE_FIXTURES=1).
+
 ## 2026-12-27: a receiver no layout placed is printed unknown
 
 FIXED (soundness by decision 6 of STABLE-1.0.md; df0b7b52). `at(_ a:

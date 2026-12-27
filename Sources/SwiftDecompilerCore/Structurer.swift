@@ -679,6 +679,20 @@ struct ControlFlowStructure {
                     emittedReturn = emittedReturn || insn.exit != nil || insn.thenThrows || insn.yields
                 }
             }
+            // A conditional branch to another function is a tail call on
+            // the path it is taken on. With its target outside the function
+            // this block has one successor here and no `if`, and the call
+            // vanished: `cmp x0, #10; b.gt high; b low` read as `low(…)`
+            // alone, a call that runs unconditionally.
+            // To an address with no name it is a jump out, and was dropped
+            // the same way.
+            if let last = block.instructions.last, index(of: last.branchTarget) == nil,
+               let out = DisassembledFunction.conditionalExit(of: last) {
+                let taken = out.call.map { [$0, exitAfterTailCall(block)] } ?? [out.jump]
+                lines.append("\(pad)if (\(out.condition)) {")
+                lines += taken.map { "\(pad)    \($0)" }
+                lines.append("\(pad)}")
+            }
             if isReturn(block) {
                 // Same rule as the tail site. MEASURED: on every fixture this
                 // site currently emits nothing but throwing-function error exits,
@@ -1889,7 +1903,7 @@ struct ControlFlowStructure {
     /// Strip a single balanced outer parenthesis pair, but only when the leading
     /// `(` matches the trailing `)` — so `(a >= b)` unwraps while `(a) + (b)` does
     /// not.
-    private static func unwrapOuterParentheses(_ text: String) -> String {
+    static func unwrapOuterParentheses(_ text: String) -> String {
         guard text.hasPrefix("("), text.hasSuffix(")") else { return text }
         var depth = 0
         var literal = LiteralScan()
@@ -2154,6 +2168,7 @@ struct ControlFlowStructure {
               let callee = DisassembledFunction.calleeName(of: last), Self.resultMayBeAValue(callee),
               // A call the view hides has no line for the exit to follow.
               DisassembledFunction.pseudoStatement(of: last, hideRuntime: true) != nil
+                || DisassembledFunction.conditionalExit(of: last)?.call != nil
         else { return exit }
         return Self.tailCallReturn
     }

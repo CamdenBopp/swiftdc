@@ -21,6 +21,20 @@ public extension DisassembledFunction {
         }
     }
 
+    /// A conditional branch out of the function, which the caller checks:
+    /// the condition it is taken on (`?` when the tracer baked none) and
+    /// what the taken path does. To a named function that is a tail call,
+    /// whose arguments are not laid out at a conditional branch and so are
+    /// unknown, not none. To an address with no name it is a jump there.
+    /// The name is the typed fact, never the annotation: an unnamed target
+    /// has only a `cond:` note, which is no name.
+    static func conditionalExit(of insn: Instruction) -> (condition: String, call: String?, jump: String)? {
+        guard insn.controlFlow == .conditionalBranch, let target = insn.branchTarget else { return nil }
+        let condition = insn.condition.map(ControlFlowStructure.unwrapOuterParentheses) ?? "?"
+        let call = insn.callee.map { "\(strippedCallee(insn.calleeDisplayName ?? $0))(…)" }
+        return (condition, call, "goto 0x\(String(target, radix: 16))")
+    }
+
     /// What the flat view says after a tail call in a function with no
     /// signature, as the structured view does (`exitAfterTailCall`): a
     /// caller that reads the result proves one (`return ?`); otherwise x0
@@ -29,7 +43,8 @@ public extension DisassembledFunction {
     /// where the call is not proven its return. Nil for anything that is
     /// not a branch to a named callee.
     private func exitAfterTailCall(_ insn: Instruction) -> String? {
-        guard insn.controlFlow == .branch, let callee = Self.calleeName(of: insn) else { return nil }
+        guard insn.controlFlow == .branch || insn.controlFlow == .conditionalBranch, let callee = insn.callee
+        else { return nil }
         guard Self.signatureKnown(displayName: analysisDisplayName, objcSignature: objcMethod?.signature) else {
             if callerProvenResult { return "return ?" }
             return ControlFlowStructure.resultMayBeAValue(callee) ? ControlFlowStructure.tailCallReturn : nil
@@ -74,6 +89,14 @@ public extension DisassembledFunction {
             // here in both views, and `ext(…)` alone read as a call whose
             // result is dropped.
             if let statement = recovered, let exit = exitAfterTailCall(insn) { recovered = statement + "\n" + exit }
+            // A conditional branch out of the function: the call its taken
+            // path makes, which the flat view otherwise has no line for.
+            if let target = insn.branchTarget,
+               !(startAddress ... (instructions.last?.address ?? startAddress)).contains(target),
+               let out = Self.conditionalExit(of: insn) {
+                let taken = out.call.map { [$0, exitAfterTailCall(insn) ?? "return"] } ?? [out.jump]
+                recovered = (["if (\(out.condition)) {"] + taken.map { "    " + $0 } + ["}"]).joined(separator: "\n")
+            }
             if hideRuntime, recovered == nil, Self.isHiddenCall(insn) { hiddenCalls += 1 }
             // For the audit only: nothing below reads it.
             if Probe.isActive, let disposition = Self.callDisposition(of: insn, hideRuntime: hideRuntime) {

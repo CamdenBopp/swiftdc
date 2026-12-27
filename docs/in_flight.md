@@ -498,6 +498,7 @@ Six more read-only agents, same rules, on the Objective-C backlog. All six repor
 - Evidence used: the corpus rebuilt with corpus/build.sh into the session scratchpad (check.sh: 173 dylibs, 0 not matching), and a release build of c74153a1.
 - Findings filed in issues.md: `overflow-guard-folded-silently` (44 Swift builds, reproduced, needs a notation decision), `swift-callee-tail-call-from-signatureless`, `stale-score-rows`.
 - First fix landed 2026-12-27: tail-call-exit-in-pseudo-signature (fixed.md). Next: `overflow-guard-folded-silently`, owner-approved notation (`+` checked, `&+` wrapping); first step is a count of fold sites and unguarded arithmetic on the fixtures.
-- Written 2026-12-27, uncommitted: `Tools/determinism-matrix.py` for Q9 (five processes per fixture and output, plus `SWIFTDC_SERIAL=1` for the two streamed views). Smoke run on two fixtures: 54 processes, 0 cells differ. Seen red on two fake binaries (one that prints differently under SWIFTDC_SERIAL, one that prints its pid). The full run waits for an idle host.
+- Q9 measured 2026-12-27 with `Tools/determinism-matrix.py` (d1475d09) at df0b7b52: 1,414 inputs, 38,178 processes, 0 cells differ. Not yet covered: the other commands, the swift-syntax dylibs, the corpus apps.
 - Second fix landed 2026-12-27: unplaced-receiver-printed-absent (fixed.md).
+- Third fix landed 2026-12-27: conditional-tail-call-dropped (fixed.md). Next: the bare `return` of a signatureless function whose result is unknown (22 C builds), then the overflow notation once the owner chooses.
 - Left in M1: re-render every row scored wrong and confirm or correct its cause; held-out corpus; fuzz in the gate; absolute time and footprint baselines.
