@@ -78,7 +78,9 @@ private func documentedSurface() throws -> [String: Set<String>] {
         // 2: audit and lab could not run on their input.
         (["audit", "/no/such/file"], 2), (["lab", "/no/such/file", "-f", "x"], 2),
         // 64: the command line is wrong.
-        (["disasm", sample, "--no-such-option"], 64), (["lab", sample], 64), (["disasm", sample, "--memory-budget", "x"], 64),
+        (["disasm", sample, "--no-such-option"], 64),
+        // A lookup answers in text: asking it for JSON is refused, not ignored.
+        (["layout", sample, "--at", "0x10"], 0), (["layout", sample, "--at", "0x10", "--json"], 64), (["lab", sample], 64), (["disasm", sample, "--memory-budget", "x"], 64),
     ]
     for (arguments, status) in cases where arguments.allSatisfy({ !$0.hasPrefix("Fixtures/") || FileManager.default.fileExists(atPath: $0) }) {
         let result = try cli(arguments)

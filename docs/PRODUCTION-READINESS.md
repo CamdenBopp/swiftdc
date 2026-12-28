@@ -1748,6 +1748,20 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-28: `layout --at --json` is refused
+
+FIXED (diagnostics; layout-at-ignores-json; this commit). `swiftdc
+layout <binary> --at 0x10 --json` accepted `--json`, ignored it and
+printed the text answer with exit 0, so a caller parsing JSON got text
+and no error. The lookup has no JSON document, and adding one before
+1.0 would freeze a schema nobody has asked for, so the combination is
+now a usage error: exit 64 and "--at prints text: --json is not
+supported with it" (`LayoutCommand.validate`). `--at` alone is
+unchanged. No render changes.
+
+Verified: `exitCodesMeanWhatTheDocumentSaysIfPresent` (both cases
+added), red with the check disabled (Tools/mutate.py, 1 killed).
+
 ## 2026-12-28: a span that ends in a call says nothing follows
 
 FIXED (completeness, no silent omission; gate Q8; 8e126fd5). Found

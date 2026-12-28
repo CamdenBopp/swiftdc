@@ -62,5 +62,5 @@ absent where it does not apply:
 - The other typed facts (an exit and its value, a binding, the loop
   notes, a field read): only `annotation` and `statement` carry them, as
   text.
-- `layout --at` prints text whether or not `--json` is given.
+- `layout --at` prints text only. With `--json` it is refused as a usage error (exit 64).
 - `devices`, `apps` and `research` are experimental and unversioned.

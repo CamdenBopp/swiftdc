@@ -60,6 +60,12 @@ struct LayoutCommand: AsyncParsableCommand {
     @Flag(name: .long, help: "Emit structured JSON.")
     var json = false
 
+    /// `--at` answers in text only. `--json` with it was accepted and
+    /// ignored, so a caller parsing the output got text with exit 0.
+    func validate() throws {
+        if at != nil, json { throw ValidationError("--at prints text: --json is not supported with it") }
+    }
+
     func run() throws {
         if listImages {
             try emit(BinaryLoader.dyldCacheImagePaths(cachePath: cache).joined(separator: "\n"), to: output)
