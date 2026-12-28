@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-28: a merged member's call says its receiver is unplaced
 
-FIXED (soundness by decision 6; this commit). `pushText`
+FIXED (soundness by decision 6; 748acb2f). `pushText`
 (libNoFormalsForward.size) is `a.append(v)` on an `inout [String]`. It
 moves the array's address into x20, calls `swift_bridgeObjectRetain`,
 then calls `merged generic specialization <Swift.Int> of
