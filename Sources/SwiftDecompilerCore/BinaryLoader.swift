@@ -185,6 +185,17 @@ public enum BinaryLoader {
                 + "`dump` and `swift-version` can still read this image."
             )
         }
+        // A section's too: MachOKit narrows `Section64.address` the same
+        // way, and a `__stubs` section moved above 2^63 inside a segment
+        // that was not trapped the listing, both pseudocode views and
+        // xrefs (found by fuzzing, 2026-12-27). Its range must also end
+        // below 2^63, since readers add the size to the address.
+        if let wide = wideSection(of: machO) {
+            throw BinaryLoadError(
+                "Section \(wide.name) is at 0x\(String(wide.address, radix: 16)) for 0x\(String(wide.size, radix: 16)) "
+                + "bytes, at or above 2^63: past the signed 64-bit addresses swiftdc computes with."
+            )
+        }
     }
 
     /// `dump` reads such an image's load commands, but not its Swift metadata:
@@ -206,6 +217,21 @@ public enum BinaryLoader {
             for (field, value) in [("address", segment.layout.vmaddr), ("size", segment.layout.vmsize)]
             where value >= 1 << 63 {
                 return (segment.segmentName, field, value)
+            }
+        }
+        return nil
+    }
+
+    /// The first 64-bit section whose address range does not end below
+    /// 2^63.
+    private static func wideSection(of machO: MachOFile) -> (name: String, address: UInt64, size: UInt64)? {
+        let highest = UInt64(Int.max)
+        for segment in machO.loadCommands.infos(of: LoadCommand.segment64) {
+            for section in segment.sections(in: machO) {
+                let address = section.layout.addr, size = section.layout.size
+                if address > highest || size > highest - address {
+                    return ("\(segment.segmentName),\(section.sectionName)", address, size)
+                }
             }
         }
         return nil

@@ -1398,6 +1398,9 @@ xcrun swiftc -O -parse-as-library -emit-library localtypes.swift -module-name Lo
 cp libLocalTypesNamed.dylib libLocalTypesNamed.stripped.dylib
 strip -x libLocalTypesNamed.stripped.dylib
 
+echo "==> a section at an address with its top bit set: MachOKit reads the address as an Int (libReconstruction.dylib, moved by highsectionaddress.py)"
+python3 -I highsectionaddress.py libReconstruction.dylib inputshape_highsection.shape
+
 echo "==> a __text section without S_ATTR_PURE_INSTRUCTIONS: llvm-objdump prints it once more for each other code section (libObjCAggregateArgs.dylib, flag cleared by clearpureinstructions.py)"
 python3 -I clearpureinstructions.py libObjCAggregateArgs.dylib libTextNotPure.dylib
 

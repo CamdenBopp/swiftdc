@@ -1748,6 +1748,58 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-27: a section or segment past the address space is refused
+
+FIXED (robustness; found by the Q10 fuzz campaign; this commit). The
+campaign restarted on the build with the repeated-listing fix
+(`c2b8f007`): four runs of 25,000 container mutants, 900,000 runs.
+Three ended clean. The fourth (libReconstruction, seed 2002) ended
+with one mutant, m24174, trapping in `disasm`, `--pseudo`,
+`--structured` and `xrefs`: load-command bytes 223 and 251 changed,
+the top byte of `__TEXT,__stubs`'s address and of its flags.
+
+MachOKit reads a section's address as an `Int` (`Section64.address`,
+`numericCast`), so an address at or above 2^63 trapped the first
+reader of it: "Not enough bits to represent the passed value". The
+flags byte is part of the trigger: with the section's own attributes
+the preflight already refused the image for a section outside its
+segment, and that check does not apply with every attribute set.
+
+A segment that wide was already refused at load
+(`BinaryLoader.requireSignedAddresses`, WideSegmentAddressTests); a
+section inside an ordinary segment was not. The same rule now covers
+every 64-bit section whose address range does not end below 2^63:
+"Section __TEXT,__stubs is at 0x8000000000008e84 for 0x1bc bytes, at or
+above 2^63: past the signed 64-bit addresses swiftdc computes with."
+`dump` and `swift-version`, which do no address arithmetic, still open
+the image, as they do a wide segment.
+
+A first draft put a separate check in the preflight that also covered
+segments. It pre-empted the existing segment rule with another message
+and took away the opt-out of `dump` and `swift-version`; six
+expectations of WideSegmentAddressTests failed in the suite and it was
+moved.
+
+The reduction is a fixture: `highsectionaddress.py` on
+libReconstruction (`inputshape_highsection.shape`, two bytes changed).
+The release build of fa78cdf7 exits 133 on it.
+
+Blast radius against fa78cdf7's build: one input moved, the new
+fixture, in all four views: `rc=133` and "command terminated
+abnormally" became the error and `rc=1`. Nothing else changed. Cost
+-0.02% instructions over 5,704 renders. Audit baseline unchanged (the
+fixture is no `.dylib` and is not audited).
+
+Verified: AddressRangePreflightTests. The fixture fails to load with
+the message, loads with wide addresses allowed, and differs from the
+original in two bytes; a section just below 2^63 whose range ends past
+it is refused; fourteen commands on the fixture exit 1 (2 for `audit`
+and `lab`) with the message and no signal, and `dump` and
+`swift-version` exit 0. Three mutations killed by Tools/mutate.py:
+sections unchecked, a range's end unchecked, its start unchecked.
+Suite 3,287 green (SWIFTDC_REQUIRE_FIXTURES=1). The campaign's count
+does not stand again; it restarts on this build.
+
 ## 2026-12-27: a folded overflow guard leaves a line
 
 FIXED (soundness under decision 1, no silent omission; d85a9a08).
