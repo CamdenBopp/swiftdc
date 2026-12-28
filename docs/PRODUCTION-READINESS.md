@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-28: `bl callee; ret` says what a tail call to the callee says
 
-FIXED (completeness, no silent omission; gate Q8; this commit).
+FIXED (completeness, no silent omission; gate Q8; fd9be0dc).
 `alloca_after` (comparison corpus, frames f2 at -O2 and nine
 variants) is `return use(k)`, compiled to `bl use; …stack check…;
 ret`, and printed `use(arg0)` then a bare `return`. At -O0 the same
