@@ -51,6 +51,8 @@ proven prints `?` or stays raw. Nothing here is a guess.
 | `[receiver selector:arg]`, `[super selector]` | An Objective-C send |
 | `OUTLINED_FUNCTION_N(…)` | A call to a fragment the compiler outlined; its effect is the fragment's body |
 | `sub_<address>` | A function with no name in the image |
+| `/* unresolved call @ 0x… */ indirect_call(?, recovered_args: [a, b])` | A call through a register whose target is not proven. The list is what the argument registers held, not a proven argument list |
+| `/* unresolved indirect branch @ 0x… */ indirect_jump(?)` | A jump through a register to a place not proven: a tail call through a pointer, a dispatch thunk's jump to the method, or a jump table that was not recovered |
 
 Runtime bookkeeping (retain and release, metadata accessors, stack probes)
 is hidden by named rules; `swiftdc audit` counts each rule.
@@ -72,6 +74,59 @@ is hidden by named rules; `swiftdc audit` counts each rule.
 | `+`, `-`, `*` | Two's-complement arithmetic. By itself it says nothing about overflow checking |
 | `// traps on overflow: (a + b)`, `// traps on unsigned overflow: (a - b)` | In the structured view: the operation named is overflow-checked and traps when it overflows. The check's own `if … trap()` is folded into this line (2026-12-27). With no operation after the colon the operands were not spelled |
 
+## Async functions
+
+An async function is compiled as an entry and one piece per place it can
+resume ("resume funclet"). Each piece is printed as its own function, and
+a header line says where it sits. Checked against `asyncHeaderLine` and
+fixture renders on 2026-12-28.
+
+| Mark | Says | Does not say |
+|---|---|---|
+| `// async function: N resume funclet(s): resume #1 @0x…, …` | This is the entry, and these are all of its resume pieces, in order | |
+| `// async function: N resume funclet(s) recovered, more may exist: …` | The pieces listed were found; the image has resume pieces with no recovered parent, so the list may be short | That the function has only N |
+| `// async function: no suspension point` | The entry never suspends | |
+| `// async function: suspension points, if any, were not recovered` | No resume piece was linked to this entry | That it never suspends |
+| `// resume #K of the async function @0x…: entered when the await in 0x… returns` | This piece runs after that await finishes. `entered after the executor hop in 0x…` is the piece that runs once a hop lands; `entered when X in 0x… resumes it` names what resumes a continuation | |
+| `// async resume funclet (kind); its parent async function was not recovered` | A resume piece whose entry was not found | That it belongs to no function |
+| `// async resume funclet (kind) shared by N async functions (@0x…, …); it has no single parent` | Identical pieces of several functions were merged into one by the linker or compiler | Which function a given run came from |
+| `let awaited1 = await callee(a)` | An awaited call whose result is read below by that name. `await callee(a)` alone is one whose result has no proven name | That the code after it is in this piece: it continues in the next resume piece |
+| `await indirect_call(?)` | An awaited call through a pointer (a closure or a witness) whose target is not proven | |
+| `await hop_to_executor(generic)` | A switch to the generic (non-actor) executor. `MainActor` is the main actor's | |
+| `await hop_to_executor(call(…))` | A switch to the executor that call returned | |
+| `await hop_to_executor(?)` | A switch to an executor that is not proven | That there is no switch |
+| `await [x method:block(invoke: thunk)]` then `swift_continuation_await()` | An Objective-C method imported as async: the send passes a completion block whose code is `thunk`, and the function suspends until the block resumes it | The result's name: it is read from the continuation's buffer |
+
+## Coroutines (`_read`, `_modify`, `yield`)
+
+| Mark | Says | Does not say |
+|---|---|---|
+| `yield &self.field` | An accessor's first half hands its caller the address of this field and suspends | That the function ends there: the caller resumes it |
+| `yield ?` | The same, with the yielded value not proven | |
+| `resume Type.property.modify(abort: false)` | A call to the second half of that accessor: it finishes the access. `abort: true` unwinds it without finishing | |
+| `resume Type.property.yielding_mutate()` | The same for a `yielding` accessor, which takes no abort flag | |
+| `… with unmangled suffix ".resume.0"` in a name | The second half itself, printed as its own function | |
+
+## Blocks and closures
+
+| Mark | Says | Does not say |
+|---|---|---|
+| `block(invoke: f)` | A block object whose code is `f` | What it captures |
+| `b(recovered_args: [a, …])` | A call of the block `b`. The list is what the argument registers held after the block itself | That the block takes exactly those |
+| `context[0x10]` | In a closure, the captured value at that offset of its context | The capture's name or type: neither is recorded in the image |
+| `closure #1 (a, b, context[0x10])` | A call to a closure with these arguments | |
+| `block_copy_helper(…)`, `block_destroy_helper(…)` | Calls to the helpers the compiler emits to copy and destroy a block's captures | |
+
+## Header notes
+
+Lines under a function's name, before its statements.
+
+| Mark | Says |
+|---|---|
+| `// - (void)fetch:(long long)arg0 completion:(id /* block */)arg1;` | The Objective-C signature of this method, from its type encoding. `id /* block */` is an object the encoding marks as a block |
+| `// replaces X  [dynamic replacement record]` | The image registers this function as the dynamic replacement for `X` |
+| `// N symbols folded onto 0x… by identical code folding; none can be attributed`, then the symbols | Several functions with identical code share this address. The body is true of each; which one a caller meant is not known |
+
 ## Structure
 
 | Mark | Says |
@@ -89,10 +144,7 @@ branch structure, except a conditional branch out of the function. Read
 - Overflow checks in the flat view, which lists `trap()` at the trap
   block with no condition, and a multiply's check, which prints as its
   own `if`.
-- Async notation (`await`, executor hops, continuations), coroutine
-  notation beyond `yield`, and block and closure-context notation
-  (`block(invoke: …)`, `context[0x10]`).
-- The header notes other than the store count (the Objective-C signature
-  line, the async chain line, dynamic replacement, folded symbols).
+- A typed `throws(E)` function's exits beyond `throw` and
+  `machine_return()`.
 - The listing's annotation notes (`→ name`, `args(…)`, `self=…`, `cond: …`)
   and the JSON fields that carry them.

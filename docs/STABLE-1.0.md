@@ -260,7 +260,7 @@ step ran both times: 1,480 runs each, 0 crashes, 0 timeouts. Each line's evidenc
 | F5 marker for a lost analysis | Met for the tracer's two cliffs (fixed.md, 2026-12-27) | The other limit probes (depth caps, summary caps) decline in place; a count on a large app |
 | F6 JSON facts | Partly | Exits, bindings, loop notes, field reads |
 | F7 version and revision | Met | The number is still 0.0.1 |
-| M4 interface freeze | Partly | Notation still unwritten for async and coroutines; forks listed with their deltas; a changelog |
+| M4 interface freeze | Partly | Notation now covers async, coroutines, blocks and header notes (2026-12-28). Left: the listing's notes, the flat view's overflow checks; forks listed with their deltas; a changelog |
 | arm64e (decision 4) | Not started | An independent oracle fixture set |
 | Held-out corpus, soak, released toolchain | Not started | |
 
