@@ -69,11 +69,9 @@ public extension DisassembledFunction {
         // An async function's branch out is a suspension, a hop or its
         // return to the continuation, each rendered as what it is.
         if asyncFunclet != nil || signature?.isAsync == true { return false }
-        if signatureThrows || signature?.isThrowing == true { return false }
-        // A function that clears and tests x21 catches a callee's error:
-        // whether this exit carries a value is not proven here.
-        let blocks = Probe.muted { basicBlocks(consumer: "pseudo-tail-exit") }
-        return !(ControlFlowStructure.clearsSwiftErrorRegister(blocks) && ControlFlowStructure.testsSwiftErrorRegister(blocks))
+        // A function that only catches a callee's error still returns its
+        // value on every path: only its own `throws` makes an exit valueless.
+        return !(signatureThrows || signature?.isThrowing == true)
     }
 
     private func renderPseudoBody(hideRuntime: Bool) -> String {

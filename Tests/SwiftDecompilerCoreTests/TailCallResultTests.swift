@@ -193,7 +193,8 @@ private func tailValueBody(_ name: String, view: String) async throws -> [String
         #expect(thrower.last == "throw ?", "\(thrower)")
     }
     if let catcher = try await flat("Fixtures/Sample/libF3Errors.Osize.dylib", "F3Errors.catchTHugeInt(") {
-        #expect(catcher == ["F3Errors.tHugeInt(arg0)", "OUTLINED_FUNCTION_10()"], "\(catcher)")
+        // It catches and does not throw: every exit returns its Int.
+        #expect(catcher == ["F3Errors.tHugeInt(arg0)", "OUTLINED_FUNCTION_10()", "return ?"], "\(catcher)")
     }
 }
 
@@ -231,4 +232,39 @@ private func tailValueBody(_ name: String, view: String) async throws -> [String
     // no signature that returns a value: its hidden tail call stays a note.
     let resume = try #require(functions.first { $0.displayName.hasPrefix("Cow.Storage.values.modify") && $0.displayName.hasSuffix("\".resume.0\"") })
     #expect(resume.renderPseudo().contains("1 runtime call hidden") && !resume.renderPseudo().contains("return"), "\(resume.renderPseudo())")
+}
+
+/// A function that catches a callee's error and does not throw returns
+/// its value on every path. `catchPlainProbe(Int) -> Int` at -Osize ends
+/// both arms in `b OUTLINED_FUNCTION_0` (the epilogue): the exit read
+/// `return`, as if the function returned nothing.
+@Test func aFunctionThatOnlyCatchesAnErrorStillReturnsItsValueIfPresent() async throws {
+    let path = "Fixtures/Sample/libPlainErrorABI.Osize.dylib"
+    guard FileManager.default.fileExists(atPath: path) else { return }
+    let functions = try await withStableDependencies { try await Disassembler().disassemble(path: path) }
+    let catcher = try #require(functions.first { $0.displayName.hasPrefix("PlainErrorABI.catchPlainProbe(") })
+    for text in [catcher.renderStructured(), catcher.renderPseudo()] {
+        let body = text.components(separatedBy: "\n").dropFirst().dropLast().map { $0.trimmingCharacters(in: .whitespaces) }
+        #expect(body.last == "return ?" && !body.contains("return"), "\(body)")
+    }
+}
+
+/// The same body with no signature: whether the function also throws is
+/// not known, and an error exit would carry no value. Callers reading x0
+/// prove a value on some exit, not on this one.
+@Test func aCatchingFunctionWithNoSignatureClaimsNoValueAtItsExit() {
+    let blocks = [
+        BasicBlock(startAddress: 0x100, instructions: [
+            Instruction(address: 0x100, text: "mov x21, #0x0"),
+            Instruction(address: 0x104, text: "cbnz x21, 0x200", controlFlow: .conditionalBranch, branchTarget: 0x200),
+        ], successors: [0x108, 0x200]),
+        BasicBlock(startAddress: 0x108, instructions: [Instruction(address: 0x108, text: "ret", controlFlow: .return)], successors: []),
+        BasicBlock(startAddress: 0x200, instructions: [Instruction(address: 0x200, text: "ret", controlFlow: .return)], successors: []),
+    ]
+    func exits(signatureKnown: Bool) -> [String] {
+        ControlFlowStructure(blocks: blocks, returnsValue: true, signatureKnown: signatureKnown)
+            .renderLines(header: "f {", objcLine: nil).map { $0.trimmingCharacters(in: .whitespaces) }.filter { $0.hasPrefix("return") }
+    }
+    #expect(Set(exits(signatureKnown: true)) == ["return ?"], "\(exits(signatureKnown: true))")
+    #expect(Set(exits(signatureKnown: false)) == ["return"], "\(exits(signatureKnown: false))")
 }

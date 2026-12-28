@@ -2247,7 +2247,12 @@ struct ControlFlowStructure {
         // A ramp's exit is a yield of what it did not prove, never the end.
         if isCoroutineRamp { return "yield ?" }
         if isThrowing { return DisassembledFunction.unresolvedSwiftExitStatement }
-        return returnsValue && !usesSwiftError ? "return ?" : "return"
+        // A function that only catches a callee's error (it clears and
+        // tests x21; a signature that throws is answered above) returns
+        // its value on every path. With no signature, whether it also throws
+        // is not known, and its error exit would carry no value.
+        let mayExitWithAnError = usesSwiftError && !signatureKnown
+        return returnsValue && !mayExitWithAnError ? "return ?" : "return"
     }
 
     private static func decode(_ text: String) -> (String, [String]) {

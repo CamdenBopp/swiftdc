@@ -250,7 +250,7 @@ step ran both times: 1,480 runs each, 0 crashes, 0 timeouts. Each line's evidenc
 | Q5 emulator oracle | Not re-run | |
 | Q6 stripped naming | Not re-run | One wrong name on record (2026-12-11) |
 | Q7 no silent store or call | Stores: met by the note. Calls: 29 leave no trace | 27 executor casts, 2 outlined calls, about 12 not triaged |
-| Q8 no bare return | Open | The C function that returns its last call's result and the hidden runtime tail call are fixed (2026-12-28). Left: a whole-corpus check |
+| Q8 no bare return | Open | The C function that returns its last call's result, the hidden runtime tail call and the error-catching function are fixed (2026-12-28). A scan of every fixture's structured render finds no bare `return` in the 20,722 functions whose signature returns a value. Left: the same scan on the comparison corpus and the apps, and the bodies that print no exit line at all (`value-function-no-exit-line`) |
 | Q9 determinism | Passed at `df0b7b52` | Rerun at the release revision; the other commands and the corpus apps |
 | Q10 fuzzing | Container mutants: passed. Metadata: running | Two traps found and fixed (`c2b8f007`, `d555b839`). On the build with both fixes, 100,000 container mutants over four seed files: 900,000 runs, 0 crashes, 0 timeouts (2026-12-28). Metadata mutants (4 x 25,000) started 2026-12-28 |
 | Q11 suite, no flaky test | Green, 3,298 tests; one flaky test | `exitFactsMatchTheirAnnotationsOnTheFixturesIfPresent` failed with EBADF twice in about 40 runs (2026-12-13, 2026-12-28) and passes alone. The cause is not found; the test now names its input |

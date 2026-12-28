@@ -1748,6 +1748,40 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-28: a function that only catches an error returns its value
+
+FIXED (completeness, no silent omission; gate Q8; this commit). Found
+by scanning every fixture's structured render for a bare `return` in a
+function whose signature returns a value (20,722 such functions).
+`PlainErrorABI.catchPlainProbe(Int) -> Int` (libPlainErrorABI.Osize)
+clears x21, calls a throwing callee, tests x21, and ends both arms in
+the shared epilogue: it printed `return`. `valuelessReturn`
+(Structurer.swift) declined a value for any function that uses the
+error register, a rule written for throwing functions, whose error
+exit carries none. A function whose signature does not throw has no
+error exit. It now says `return ?`; the flat view's tail exit
+(Pseudo.swift) drops the same exclusion. A function with no signature
+keeps the bare `return`: whether it also throws is not known.
+
+Blast radius (`Tools/blast-radius.sh --real --perf`): structured 72
+lines in 8 files (38 `return ?` added, 34 bare `return` removed), flat
+38 added in 8 files, listing and JSON unchanged. Every changed function
+is non-throwing and returns a value (the `NamedABIClient.foreign…`,
+`FNErrors.catch…`, `CallError` and `PlainErrorABI` families). Cost
+-0.05% instructions over 5,704 renders. Audit baseline unchanged. The
+scan repeated on the fix finds no bare `return` in a value-returning
+function on the fixtures.
+
+Verified: `aFunctionThatOnlyCatchesAnErrorStillReturnsItsValueIfPresent`,
+`aCatchingFunctionWithNoSignatureClaimsNoValueAtItsExit` (hand-built
+blocks), `anUnprovenTailCallIsNoPlainReturnInAnAsyncOrThrowingFunctionIfPresent`
+(its `catchTHugeInt` expectation gains the exit). Three mutations
+killed by Tools/mutate.py: the old rule restored, the no-signature
+guard removed, the flat view's throwing guard removed. A guard for a
+never-throwing specialization was written, had no witness on any
+fixture, and was removed: such a function returns its value on every
+path. Suite 3,304 green (SWIFTDC_REQUIRE_FIXTURES=1).
+
 ## 2026-12-28: a hidden runtime tail call ends in `return ?`
 
 FIXED (completeness, no silent omission; gate Q8; 9c7ef25c).
