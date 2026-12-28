@@ -1751,7 +1751,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 ## 2026-12-28: a loop with a named counter names the other registers it carries
 
 FIXED (completeness, no silent omission; loop-carried-partly-shown;
-this commit). `CFA.s155_loop_down(Int, Int) -> Int` (libCFA.O) is
+e56acda2). `CFA.s155_loop_down(Int, Int) -> Int` (libCFA.O) is
 `add x8, x1, x1, lsl #2; eor x1, x8, x0; subs x0, x0, #1; b.hi` per
 pass. The structured view printed `var i = arg0`, `i -= 1` and nothing
 about x1, which the function returns. The loop note was made only for
