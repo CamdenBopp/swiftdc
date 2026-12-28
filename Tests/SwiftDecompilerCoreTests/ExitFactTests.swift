@@ -162,7 +162,15 @@ private func textStatement(of insn: Instruction) -> String? {
     var mismatches: [String] = []
     var counts: [String: Int] = [:]
     for name in names.sorted() where name.hasSuffix(".dylib") || name == "sample.debug" || name == "sample.release" {
-        let functions = try await withStableDependencies { try await Disassembler().disassemble(path: "\(directory)/\(name)") }
+        // Which fixture threw: an EBADF seen twice in full suite runs
+        // named no input (issues.md, exit-fact-test-bad-file-descriptor).
+        let functions: [DisassembledFunction]
+        do {
+            functions = try await withStableDependencies { try await Disassembler().disassemble(path: "\(directory)/\(name)") }
+        } catch {
+            Issue.record("\(name): \(error)")
+            throw error
+        }
         for function in functions {
             for insn in function.instructions {
                 let at = "\(name) \(function.displayName) @\(String(insn.address, radix: 16))"
