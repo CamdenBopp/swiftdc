@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-28: `layout --at --json` is refused
 
-FIXED (diagnostics; layout-at-ignores-json; this commit). `swiftdc
+FIXED (diagnostics; layout-at-ignores-json; 3c8d1c18). `swiftdc
 layout <binary> --at 0x10 --json` accepted `--json`, ignored it and
 printed the text answer with exit 0, so a caller parsing JSON got text
 and no error. The lookup has no JSON document, and adding one before
