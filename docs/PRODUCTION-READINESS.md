@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-28: a closure or String formal no longer hides an absent receiver
 
-FIXED (soundness by decision 6; this commit). `tailTagged`
+FIXED (soundness by decision 6; c265cd43). `tailTagged`
 (libFloatSelf, all three levels) calls `Double.tagged(_: String, _:
 Int)` and printed `tagged(?, ?, arg2)`: two formals in three registers
 and no receiver. The marker for an unplaced receiver was withheld when
