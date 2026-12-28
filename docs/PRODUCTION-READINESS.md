@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-28: a hidden runtime tail call ends in `return ?`
 
-FIXED (completeness, no silent omission; gate Q8; this commit).
+FIXED (completeness, no silent omission; gate Q8; 9c7ef25c).
 `identityClassOnly<A where A: ClassOnly>(A) -> A` (libClassArchetype.opt)
 is `bl <specialization>; b swift_unknownObjectRetain`. The retain is
 hidden as runtime bookkeeping, so the flat body, which also renders a
