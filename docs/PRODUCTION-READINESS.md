@@ -1748,6 +1748,53 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-28: a merged member's call says its receiver is unplaced
+
+FIXED (soundness by decision 6; this commit). `pushText`
+(libNoFormalsForward.size) is `a.append(v)` on an `inout [String]`. It
+moves the array's address into x20, calls `swift_bridgeObjectRetain`,
+then calls `merged generic specialization <Swift.Int> of
+Swift.Array._makeUniqueAndReserveCapacityIfNotUnique()`, whose body
+reads `[x20]` first thing. The call printed its one argument, the
+constant the merged functions differ in, and no receiver. The x20 is
+no longer fresh at the call, so no layout places it, which is right;
+and the unplaced-receiver marker did not apply, since a merged
+function is no instance member by its tree.
+
+`receiverIsUnplaced` now marks a merged callee when the functions it
+merges are instance members (`declaresInstanceMember`, the entity with
+its wrappers set aside, and no wrapper but merged and specialization)
+and the callee's own body is proven to read the x20 it was entered
+with (`provenEntryRegisterReads`, bit 20). Its printed arguments
+decide nothing. The statement and exit-expression paths pass the body's
+reads; the nested-argument path does not, as no fixture has a merged
+member's call nested in another call (issues.md,
+merged-receiver-nested-call).
+
+Blast radius (c265cd43 against this change, fixtures and the
+swift-syntax dylibs, four views): 124 lines in 15 files in each
+pseudocode view, 62 calls, every one a merged callee gaining `self:
+?`: merged accessors, `deinit` and `__deallocating_deinit`, `visit`,
+the two Array helpers, and swift-syntax's merged `encode` and
+specializations. The listing gains `self=?` on them and JSON
+`receiverUnplaced`. No other callee changes. Cost +0.01% instructions.
+Audit baseline unchanged.
+
+OPEN (issues.md, merged-tail-call-own-self): `Engine.start()`
+(libFieldVTable) ends `b <merged start>` with its own x20 untouched
+and reads `return merged ….start(self: ?, 1)`. The receiver there is
+the function's `self` and could be proven.
+
+Verified: NoFormalsTests (pushText in both views and its facts; the
+unit cases for a merged member, a body that does not read x20, the
+unmerged specialization, a merged thunk and forwarder, a merged free
+function; `Engine.start()`). Tools/mutate.py killed 7: marked whatever
+the body reads, the wrong register's read, a merged free function
+marked, any wrapper beside merged allowed, never marked, the statement
+site and the exit-expression site passing no reads. The nested site's
+change survived and was removed. Suite 3,298
+(SWIFTDC_REQUIRE_FIXTURES=1).
+
 ## 2026-12-28: a closure or String formal no longer hides an absent receiver
 
 FIXED (soundness by decision 6; c265cd43). `tailTagged`

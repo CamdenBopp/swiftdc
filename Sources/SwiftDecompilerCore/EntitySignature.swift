@@ -125,13 +125,20 @@ struct SwiftEntitySignature: Sendable, Equatable {
     /// explode `self`, a thunk or witness binds it its own way, and an
     /// initializer's x20 depends on its kind, so none of them is one.
     var isInstanceMember: Bool {
-        guard !isStatic, contextComponents != nil else { return false }
         // A merged function is one body for several functions, perhaps of
         // several types: its x20 is an instance of whichever called it.
         guard wrappers.isDisjoint(with: [
             .specialization, .merged, .partialApplyForwarder, .dispatchThunk, .protocolWitness, .objCThunk,
             .asyncFunctionPointer, .resumePartialFunction, .suffix, .otherAttribute,
         ]) else { return false }
+        return declaresInstanceMember
+    }
+
+    /// Whether the entity is a non-static method, accessor or destructor
+    /// of a nominal type, whatever wraps it. This says what the source
+    /// declares, not what the symbol's code takes.
+    var declaresInstanceMember: Bool {
+        guard !isStatic, contextComponents != nil else { return false }
         switch kind {
         case .function, .getter, .setter, .modify, .read, .subscriptGetter, .subscriptSetter,
              .subscriptModify, .subscriptRead, .initAccessor, .destructor, .deallocator:

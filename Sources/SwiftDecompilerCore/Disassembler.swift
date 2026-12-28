@@ -11023,8 +11023,22 @@ public struct Disassembler: Sendable {
     /// registers it takes where the ABI fixes them: a closure prints as
     /// its function and its context and a String as its two words, so
     /// `Double.tagged(?, ?, arg2)` shows its two formals and no receiver.
-    static func receiverIsUnplaced(callee: String, printed arguments: [String]) -> Bool {
-        guard let signature = SwiftEntitySignature.of(printed: callee), signature.isInstanceMember else { return false }
+    ///
+    /// A merged function is no instance member by its tree: it is one body
+    /// for several functions and takes a constant for each word they differ
+    /// in, so its printed arguments say nothing about a receiver. Its
+    /// receiver is unplaced when the functions it merges are instance
+    /// members and its own body reads the x20 it was entered with
+    /// (`provenEntryReads`, bit 20): `pushText` showed `merged …
+    /// _makeUniqueAndReserveCapacityIfNotUnique(<the constant>)` for
+    /// `a.append(v)`, where the body's first read is `[x20]`.
+    static func receiverIsUnplaced(callee: String, printed arguments: [String], provenEntryReads: UInt32 = 0) -> Bool {
+        guard let signature = SwiftEntitySignature.of(printed: callee) else { return false }
+        if signature.wrappers.contains(.merged) {
+            return signature.declaresInstanceMember && signature.wrappers.isSubset(of: [.merged, .specialization])
+                && provenEntryReads & (1 << 20) != 0
+        }
+        guard signature.isInstanceMember else { return false }
         let words = (signature.formals ?? []).reduce(0) { $0 + max(1, integerRegisterFootprint(ofParameterType: $1) ?? 1) }
         return DisassembledFunction.strippingGenericPlumbing(arguments, callee: callee).count <= words
     }
@@ -18061,6 +18075,12 @@ public struct Disassembler: Sendable {
             renderArguments(values, depth: depth).joined(separator: ", ")
         }
 
+        /// The entry registers the body called at `site` is proven to
+        /// read, or none where the callee has no body in this image.
+        func provenEntryReads(at site: UInt64) -> UInt32 {
+            callTargets[site].flatMap { registerSummaries[$0]?.provenEntryRegisterReads } ?? 0
+        }
+
         func callExpression(
             callee: String, values: [AbstractValue], depth: Int = 0, site: UInt64? = nil, selfText: String? = nil
         ) -> String {
@@ -18084,7 +18104,8 @@ public struct Disassembler: Sendable {
             // records for a site stays on the paths that already showed it.
             let selfText = selfText ?? site.flatMap { site in valueSelfBySite[site].map { renderValue($0, depth: depth + 1) } }
                 ?? ((site.map { selfDispatchSites[$0] == nil } ?? true)
-                    && Self.receiverIsUnplaced(callee: callee, printed: arguments) ? "?" : nil)
+                    && Self.receiverIsUnplaced(
+                        callee: callee, printed: arguments, provenEntryReads: site.map(provenEntryReads(at:)) ?? 0) ? "?" : nil)
             let parts = (selfText.map { ["self: \($0)"] } ?? []) + arguments
             return "\(site.map { displayCallee(callee, at: $0) } ?? DisassembledFunction.strippedCallee(callee))(\(parts.joined(separator: ", ")))"
         }
@@ -21232,7 +21253,9 @@ public struct Disassembler: Sendable {
             // `callSelf` stays the receiver a layout placed. One that none
             // placed is its own fact: the call is printed with `self: ?`.
             let unplacedReceiver = selfText == nil
-                && (callee.map { Self.receiverIsUnplaced(callee: $0, printed: rendered) } ?? false)
+                && (callee.map {
+                    Self.receiverIsUnplaced(callee: $0, printed: rendered, provenEntryReads: provenEntryReads(at: insn.address))
+                } ?? false)
             guard !rendered.isEmpty || selfText != nil || unplacedReceiver || !sourceNotes.isEmpty
                     || consumedCallResults.contains(insn.address)
             else { return untouched }

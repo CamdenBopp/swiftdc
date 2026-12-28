@@ -244,8 +244,8 @@ step ran both times: 1,480 runs each, 0 crashes, 0 timeouts. Each line's evidenc
 
 | Gate | State | What is left |
 |---|---|---|
-| Q1 soundness entries | Open | The overflow guard and the merged call's false argument are fixed; 2 entries still reproduce (the closure-formal receiver, the merged call's missing receiver) |
-| Q2 no false value | Open | The dropped conditional tail call and the merged call's false argument are fixed. An absent receiver is marked. Open: a closure or String formal withholds the marker; the overflow notation; a re-score to confirm |
+| Q1 soundness entries | No entry reproduces (2026-12-28) | The closure-formal receiver and the merged call's missing receiver are fixed. One remainder is on record as not seen (`merged-receiver-nested-call`). The re-score has to confirm |
+| Q2 no false value | Open | Every known absent receiver is marked (closure and String formals, merged members). Open: a re-score to confirm |
 | Q3, Q4 wrong ceilings | Not measured since the fixes | A re-score of the rows these commits moved |
 | Q5 emulator oracle | Not re-run | |
 | Q6 stripped naming | Not re-run | One wrong name on record (2026-12-11) |
@@ -253,7 +253,7 @@ step ran both times: 1,480 runs each, 0 crashes, 0 timeouts. Each line's evidenc
 | Q8 no bare return | Open | A C function that returns its last call's result (`leftover-call-result-bare-return`); a hidden runtime tail call |
 | Q9 determinism | Passed at `df0b7b52` | Rerun at the release revision; the other commands and the corpus apps |
 | Q10 fuzzing | In progress | The first campaign found a trap, fixed in `c2b8f007`. On the fixed build three of four container runs are done: 675,000 runs, 0 crashes, 0 timeouts. Metadata mutants not started |
-| Q11 suite, no flaky test | Green, 3,281 tests | Two load-sensitive tests on record were not seen to fail in the 15 complete runs of 2026-12-27, most under load; not proven gone |
+| Q11 suite, no flaky test | Green, 3,298 tests; one flaky test | `exitFactsMatchTheirAnnotationsOnTheFixturesIfPresent` failed with EBADF twice in about 40 runs (2026-12-13, 2026-12-28) and passes alone. The cause is not found; the test now names its input |
 | Q12 levels | Split exists | Recompute after the re-score |
 | Q13 cost budget | Holds on every commit | |
 | Q14 memory budget | Met for the listing, `--cfg`, `--json`, `analyze` | `xrefs`, `dump`, `layout`, `interface`, `objc` not measured |
