@@ -250,9 +250,9 @@ step ran both times: 1,480 runs each, 0 crashes, 0 timeouts. Each line's evidenc
 | Q5 emulator oracle | Not re-run | |
 | Q6 stripped naming | Not re-run | One wrong name on record (2026-12-11) |
 | Q7 no silent store or call | Stores: met by the note. Calls: 29 leave no trace | 27 executor casts, 2 outlined calls, about 12 not triaged |
-| Q8 no bare return | Open | A C function that returns its last call's result (`leftover-call-result-bare-return`); a hidden runtime tail call |
+| Q8 no bare return | Open | The C function that returns its last call's result is fixed (2026-12-28). Left: a hidden runtime tail call (`hidden-runtime-tail-call-no-exit`); a whole-corpus check |
 | Q9 determinism | Passed at `df0b7b52` | Rerun at the release revision; the other commands and the corpus apps |
-| Q10 fuzzing | In progress | The first campaign found a trap, fixed in `c2b8f007`. On the fixed build three of four container runs are done: 675,000 runs, 0 crashes, 0 timeouts. Metadata mutants not started |
+| Q10 fuzzing | Container mutants: passed. Metadata: running | Two traps found and fixed (`c2b8f007`, `d555b839`). On the build with both fixes, 100,000 container mutants over four seed files: 900,000 runs, 0 crashes, 0 timeouts (2026-12-28). Metadata mutants (4 x 25,000) started 2026-12-28 |
 | Q11 suite, no flaky test | Green, 3,298 tests; one flaky test | `exitFactsMatchTheirAnnotationsOnTheFixturesIfPresent` failed with EBADF twice in about 40 runs (2026-12-13, 2026-12-28) and passes alone. The cause is not found; the test now names its input |
 | Q12 levels | Split exists | Recompute after the re-score |
 | Q13 cost budget | Holds on every commit | |

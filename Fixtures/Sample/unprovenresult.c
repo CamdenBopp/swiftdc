@@ -5,8 +5,8 @@
 //   scaled:  a * 3 + b                     x0 = ((arg0 * 3) + arg1)
 //   twoArgs: use(a) + b                    let r0 = use(…); x0 = (r0 + arg1):
 //            the call bound, so it is spelled once
-//   lastCall: use(a); use(b);              no comment: x0 is only the last
-//            call's result, which every function ending in a call leaves
+//   lastCall: use(a); use(b);              x0 = ?: x0 is the last call's
+//            result, which may be a value and is not known to be returned
 //   quiet:   void, x0 untouched            no comment: x0 is still arg0,
 //            which every function that leaves x0 alone would show
 // -O2, external `use` so the call stays.

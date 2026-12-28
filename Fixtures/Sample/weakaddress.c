@@ -7,7 +7,7 @@
 //   strong_zero  reads a variable of this image and tests its value:
 //                true `strongValue == 0`.
 //   call_store   `bl weakFunction; str; ret`: void, and no return writes x0,
-//                so the call's leftover x0 is no evidence of a result.
+//                so x0 is the call's leftover: `x0 = ?`, never a value.
 //   pointer_zero tests a pointer variable that starts as &weakValue and
 //                that the program can rewrite: true `valuePointer == 0`,
 //                not a test of the symbol's address.

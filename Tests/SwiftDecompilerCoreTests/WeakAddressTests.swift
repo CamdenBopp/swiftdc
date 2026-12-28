@@ -68,9 +68,10 @@ import Testing
     let after = try #require(call.firstIndex { $0.hasPrefix("weakFunction(") }, "\(call)")
     #expect(call[after + 1] == "return // x0 = ?", "\(call)")
     #expect(call.contains("return // x0 = 0xffffffff"), "\(call)")
-    // No return of `call_store` writes x0: the leftover says nothing.
+    // No return of `call_store` writes x0: the leftover is whatever
+    // weakFunction left, named as unknown and never as a value.
     let store = try lines("_call_store")
-    #expect(!store.contains { $0.contains("x0 =") }, "\(store)")
+    #expect(store.last { $0 != "}" } == "return // x0 = ?" && !store.contains { $0.hasPrefix("let r") }, "\(store)")
 }
 
 @Test func aLeftoverIsAResultOnlyBesideAWrittenOne() {

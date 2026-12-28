@@ -29,9 +29,9 @@ proven prints `?` or stays raw. Nothing here is a guess.
 |---|---|---|
 | `return <value>` | The function returns this value, proven | |
 | `return ?` | The function returns a value its signature declares, and the value is not proven | |
-| `return` | The function returns with nothing claimed about a result. In a function whose signature returns `()` it returns nothing. In a function with no signature it is a bare machine return | That a function with no signature returns nothing (`leftover-call-result-bare-return`, issues.md) |
+| `return` | The function returns with nothing claimed about a result. In a function whose signature returns `()` it returns nothing. In a function with no signature it is a bare machine return whose x0 is the function's first argument untouched, or what a callee declared to return nothing or hidden by a rule left | That a function with no signature returns nothing |
 | `return // x0 = <value>` | No signature says the function returns a value. x0 holds this at the `ret`, which is what a caller would read | That the source function returns it |
-| `return // x0 = ?` | The same, with x0 unknown: after a tail call, whatever the callee leaves there | |
+| `return // x0 = ?` | The same, with x0 unknown: after a call or a tail call to a callee that may return a value, whatever it leaves there (2026-12-28 for `bl callee; ret`) | That the function returns a value: a `void` function ending in such a call reads the same |
 | `throw <value>`, `throw ?` | The path throws; the error is the value or not proven | |
 | `machine_return() /* unresolved Swift success/error exit */` | A throwing function leaves here and the view did not prove whether this is its success or its error exit | Either one |
 | `yield <value>`, `yield ?` | A coroutine ramp yields here | That the function ends |

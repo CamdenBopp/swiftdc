@@ -32,11 +32,13 @@ import Testing
     let hidden = try structured("_hidden")
     // x0 was written after it, which is noted without the call.
     #expect(hidden.contains("return // x0 = ?") && !hidden.contains("// x0 = swift"), Comment(rawValue: hidden))
-    // The last call's result alone is no evidence of a result.
+    // The last call's result alone is no evidence of a result, and none
+    // is claimed: x0 is whatever `use` or `other` left, which may be a
+    // value, so the return says it is not known. The call is not bound.
     let either = try structured("_eitherCall")
-    #expect(!either.contains("// x0"), Comment(rawValue: either))
+    #expect(either.contains("return // x0 = ?") && !either.contains("let r"), Comment(rawValue: either))
     let last = try structured("_lastCall")
-    #expect(!last.contains("// x0") && !last.contains("let r"), Comment(rawValue: last))
+    #expect(last.contains("return // x0 = ?") && !last.contains("let r"), Comment(rawValue: last))
     let quiet = try structured("_quiet")
     #expect(!quiet.contains("// x0"), Comment(rawValue: quiet))
 

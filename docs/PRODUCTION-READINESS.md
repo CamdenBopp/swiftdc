@@ -1748,6 +1748,53 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-28: `bl callee; ret` says what a tail call to the callee says
+
+FIXED (completeness, no silent omission; gate Q8; this commit).
+`alloca_after` (comparison corpus, frames f2 at -O2 and nine
+variants) is `return use(k)`, compiled to `bl use; …stack check…;
+ret`, and printed `use(arg0)` then a bare `return`. At -O0 the same
+function said `return // x0 = ?`, and the tail-call form of the same
+source has said it at every level since facc1c96. `cr_void`
+(libCReturn) printed differently at -O0 and -O2 for the same reason.
+22 C builds were scored "result omitted".
+
+A call's result left in x0 at a return of a signatureless function is
+now judged as a tail call to that callee is (`resultMayBeAValue`): an
+SDK prototype that returns a value, or a C callee declared nowhere.
+Then the return reads `return // x0 = ?`. A callee declared `void`
+(`free`), a Swift function, a runtime entry point and a helper the
+views hide get none. Nothing is claimed about the function's type: a
+`void` function ending in such a call reads the same, as it already
+did where the compiler made the call a tail call.
+
+This reverses a choice three fixtures pinned (unprovenresult.c
+`lastCall` and `eitherCall`, weakaddress.c `call_store`, libCReturn
+`cr_void` at -O0): "the last call's leftover is no evidence of a
+result, so nothing is said". The machine code cannot tell `return
+use(k)` from `use(k);`, and Q8 forbids the bare `return` for the first.
+
+Blast radius (748acb2f against this change, fixtures and the
+swift-syntax dylibs, four views): structured 785 lines in 80 files
+(562 `return // x0 = ?` added, 223 bare `return` removed; the other
+339 are functions that printed no return line); flat view 562 added;
+the listing 565 `ret` notes and JSON the same statements. No other
+line. Cost -0.06% instructions. Audit baseline unchanged.
+
+OPEN (issues.md, float-result-callee-says-x0): after `sqrt(…)` the
+note says `x0 = ?` where the callee's result is in d0, in this form and
+the tail-call form.
+
+Verified: LeftoverResultTests (`getpid`, `malloc`, `free`, a hidden
+block helper; the unit cases for an SDK value, an SDK void, an
+undeclared callee, a Swift function, a runtime entry, a plumbing
+helper, no name, and a select), CReturnTests, UnprovenResultTests,
+WeakAddressTests. Tools/mutate.py killed 7: never noted, noted and not
+applied, any callee, a plumbing helper noted, a nameless call, one arm
+of a select, the true arm alone. An exclusion of runtime noise
+survived as redundant and was removed. Suite 3,300
+(SWIFTDC_REQUIRE_FIXTURES=1).
+
 ## 2026-12-28: a merged member's call says its receiver is unplaced
 
 FIXED (soundness by decision 6; 748acb2f). `pushText`

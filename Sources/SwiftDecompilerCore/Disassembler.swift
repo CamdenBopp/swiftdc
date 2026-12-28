@@ -12553,6 +12553,24 @@ public struct Disassembler: Sendable {
         return swiftReturnRegister(forDemangledName: name) == .integer
     }
 
+    /// Whether a call's result left in x0 may be the function's result:
+    /// every call it can be is to a callee that may return a value, by
+    /// the rule a tail call to it is judged by (`resultMayBeAValue`).
+    static func leftoverMayBeAValue(_ value: AbstractValue, calleeName: (UInt64) -> String?) -> Bool {
+        switch value {
+        // A helper the views hide leaves no line for the note to follow.
+        // (A runtime entry point is no undeclared C symbol, so the rule
+        // already leaves the retains and releases out.)
+        case .callResult(let site):
+            calleeName(site).map {
+                ControlFlowStructure.resultMayBeAValue($0) && !DisassembledFunction.isGenericPlumbingCallee($0)
+            } ?? false
+        case .select(_, let whenTrue, let whenFalse):
+            leftoverMayBeAValue(whenTrue, calleeName: calleeName) && leftoverMayBeAValue(whenFalse, calleeName: calleeName)
+        default: false
+        }
+    }
+
     static func isLeftoverResult(_ value: AbstractValue) -> Bool {
         switch value {
         case .callResult: true
@@ -19773,6 +19791,7 @@ public struct Disassembler: Sendable {
         // its last call on every path there.
         let resultsWritten = unprovenResultEligible && returnsDirectly
             ? Self.resultRegistersWritten(in: cfg.basicBlocks(of: function, consumer: "written-result")) : [:]
+        var leftoverValueExits = Set<UInt64>()
         if unprovenResultEligible, returnsDirectly {
             for insn in function.instructions where isReturn(insn) {
                 // Where the function wrote d0 after its last call and left
@@ -19801,6 +19820,14 @@ public struct Disassembler: Sendable {
                 // function's type says it returns it.
                 if Self.isLeftoverResult(exit), !Self.signaturelessSwiftHelperReturnsAValue(function.analysisDisplayName),
                    !Self.isProvenWordResult(exit, calleeName: { calleeByAddress[$0] }) {
+                    // The tail-call form of the same source says `return
+                    // // x0 = ?` where the callee may return a value
+                    // (`b use`), and `bl use; ret` is that function with
+                    // a frame: `alloca_after` read `use(arg0)` then a
+                    // bare `return` for `return use(k)`.
+                    if Self.leftoverMayBeAValue(exit, calleeName: { calleeByAddress[$0] }) {
+                        leftoverValueExits.insert(insn.address)
+                    }
                     continue
                 }
                 var calls = Set<UInt64>()
@@ -19826,6 +19853,9 @@ public struct Disassembler: Sendable {
             for address in Self.leftoverResultExits(
                 written: resultsWritten.mapValues(\.general),
                 exits: analysis.exitValues.mapValues(sanitizeValue)) {
+                unprovenRegisters[address] = "x0 = ?"
+            }
+            for address in leftoverValueExits where unprovenRegisters[address] == nil {
                 unprovenRegisters[address] = "x0 = ?"
             }
         }
