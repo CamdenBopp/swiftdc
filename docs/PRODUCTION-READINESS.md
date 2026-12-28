@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-28: a span that ends in a call says nothing follows
 
-FIXED (completeness, no silent omission; gate Q8; this commit). Found
+FIXED (completeness, no silent omission; gate Q8; 8e126fd5). Found
 by scanning the fixtures for synchronous functions whose signature
 returns a value and whose body prints no exit line (36 of 16,858; most
 were setters of function-typed properties the scan misread).
