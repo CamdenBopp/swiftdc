@@ -11,6 +11,46 @@ Each entry says: the id and where it came from, when it started, what was
 reproduced and on which binary, the change so far and the files it
 touches, what has been verified, and what is left.
 
+## upstream-stack-0.29.0 (robustness, completeness; M4), started 2026-12-28
+
+Source: the owner, 2026-12-28: move the forks to MachOSwiftSection
+0.29.0. Decided to do it before 1.0: 0.28 changes `dump` and
+`interface` output (C types print under Swift names), which must not
+land after the output freeze, and 0.29 fixes crashes and hangs on
+malformed binaries.
+
+0.29.0 requires MachOKitExtensions 3.8.0, MachOObjCSection 0.10.105,
+swift-semantic-string 0.7.0, swift-demangling 0.7.6; MachOKit 0.55.102
+is what our fork is on.
+
+Done so far, all in the local clones under ~/src-deps, nothing pushed:
+
+- MachOKitExtensions: branch `swiftdc-interim/3.8.0-vm-relative`, our
+  five commits on 3.8.0. Two conflicts resolved by hand: `address(forOffset:)`
+  keeps upstream's wrapping arithmetic and our segment-map and
+  no-file-bytes branches; the symbol converter keeps upstream's raw
+  UInt64 fields with our zero-fill rule.
+- MachOObjCSection: branch `swiftdc-interim/0.10.105-vm-relative`, three
+  commits left of eight (relative method lists through memory, one
+  unaligned load, the list-of-lists overflow). Upstream now carries the
+  three p-x9 fixes, the public registration entry point and bounded
+  reads (`MappedFileBytes`).
+- MachOSwiftSection: branch `swiftdc-interim/0.29.0-interface`, nine
+  commits left of thirteen, all applied without conflict. Upstream now
+  carries the registration entry point and the optional kinds (field
+  descriptor, pack shape, generic requirement and value).
+  `MachOContext.advanceAddress` is still `offset + delta` upstream, so
+  the slid-segment commits are still needed.
+- 0.30.0 (2026-12-27) was tried and set aside: two of the nine conflict
+  in the printing code. It is the next hop.
+
+None of the three branches has been built. Left: `swift package edit`
+the three into swiftdc, fix swiftdc's call sites (optional kinds, the
+0.7 semantic string), build, suite, blast radius of `dump`, `interface`,
+`objc` and `layout` as well as the four disasm views, ThreadSanitizer,
+the fuzz campaigns again; then ask the owner before pushing the fork
+branches, pin, and update FORKS.md.
+
 ## architecture-plan phase 1 (validation), started 2026-12-13
 
 Source: docs/ARCHITECTURE-PLAN.md, owner go-ahead 2026-12-13 for the
