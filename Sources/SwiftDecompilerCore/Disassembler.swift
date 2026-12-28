@@ -11019,10 +11019,14 @@ public struct Disassembler: Sendable {
     /// prints more arguments than the callee declares: the extra ones are
     /// the receiver's words by position (`String.count.getter(?, ?)`). The
     /// metadata and witness tables a generic callee is passed after them are
-    /// not counted, as they are not printed.
+    /// not counted, as they are not printed. A formal counts for the
+    /// registers it takes where the ABI fixes them: a closure prints as
+    /// its function and its context and a String as its two words, so
+    /// `Double.tagged(?, ?, arg2)` shows its two formals and no receiver.
     static func receiverIsUnplaced(callee: String, printed arguments: [String]) -> Bool {
         guard let signature = SwiftEntitySignature.of(printed: callee), signature.isInstanceMember else { return false }
-        return DisassembledFunction.strippingGenericPlumbing(arguments, callee: callee).count <= signature.formals?.count ?? 0
+        let words = (signature.formals ?? []).reduce(0) { $0 + max(1, integerRegisterFootprint(ofParameterType: $1) ?? 1) }
+        return DisassembledFunction.strippingGenericPlumbing(arguments, callee: callee).count <= words
     }
 
     /// The type a method of `callee` belongs to: `M.W.take(…)` -> `M.W`.

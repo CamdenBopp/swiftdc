@@ -95,3 +95,24 @@ private func calls(of name: String) async throws -> [String]? {
     #expect(DisassembledFunction.firstFormalArgument(of: "B.appendLiteral(\"a\")") == "\"a\"")
     #expect(DisassembledFunction.firstFormalArgument(of: "B.appendLiteral(self: ?)") == nil)
 }
+
+/// A formal counts for the registers it takes. A closure prints as its
+/// function and its context and a String as its two words: as many printed
+/// arguments as that leaves none over for the receiver.
+@Test func aFormalOfTwoWordsLeavesNoArgumentForTheReceiver() throws {
+    // A printed name is read through the names this process demangled.
+    let disassembler = Disassembler()
+    let tagged = try #require(disassembler.demangle("_$sSd9FloatSelfE6taggedySiSS_SitF"))
+    #expect(tagged == "(extension in FloatSelf):Swift.Double.tagged(Swift.String, Swift.Int) -> Swift.Int")
+    #expect(Disassembler.receiverIsUnplaced(callee: tagged, printed: ["?", "?", "arg2"]))
+    // One more than the formals' words: the receiver may be among them.
+    #expect(!Disassembler.receiverIsUnplaced(callee: tagged, printed: ["?", "?", "arg2", "x3"]))
+    let apply = try #require(disassembler.demangle("_$s4main3BoxV5applyyS3iXEF"))
+    #expect(apply == "main.Box.apply((Swift.Int) -> Swift.Int) -> Swift.Int")
+    #expect(Disassembler.receiverIsUnplaced(callee: apply, printed: ["closure", "0"]))
+    #expect(!Disassembler.receiverIsUnplaced(callee: apply, printed: ["closure", "0", "arg0"]))
+    // A one-word formal still counts once.
+    let take = try #require(disassembler.demangle("_$s4main3BoxV4takeyS2iF"))
+    #expect(Disassembler.receiverIsUnplaced(callee: take, printed: ["1"]))
+    #expect(!Disassembler.receiverIsUnplaced(callee: take, printed: ["1", "arg0"]))
+}

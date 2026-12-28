@@ -41,9 +41,10 @@ func aFloatsExtensionMemberTakesItsFormalsOnlyIfPresent(path: String) async thro
         #expect(text.contains("Swift.Double.bump(self: local_"), Comment(rawValue: text))
         #expect(text.contains(", arg2)\n"), Comment(rawValue: text))
     }
-    // A String formal is no one-register scalar: left as found.
+    // A String formal is no one-register scalar: left as found. Its two
+    // words and the Int are the formals, so the receiver is not among them.
     for text in try views("tailTagged") {
-        #expect(text.contains("Swift.Double.tagged(?, ?, arg2)\n"), Comment(rawValue: text))
+        #expect(text.contains("Swift.Double.tagged(self: ?, ?, ?, arg2)\n"), Comment(rawValue: text))
     }
 }
 

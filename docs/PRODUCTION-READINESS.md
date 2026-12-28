@@ -1748,6 +1748,38 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-28: a closure or String formal no longer hides an absent receiver
+
+FIXED (soundness by decision 6; this commit). `tailTagged`
+(libFloatSelf, all three levels) calls `Double.tagged(_: String, _:
+Int)` and printed `tagged(?, ?, arg2)`: two formals in three registers
+and no receiver. The marker for an unplaced receiver was withheld when
+a call printed more arguments than its callee declares, on the
+reasoning that the extra ones may be the receiver's words. A String
+prints as two words and a closure as its function and its context, so
+such a call always printed "more" and never got the marker.
+
+`receiverIsUnplaced` now compares the printed arguments with the
+registers the formals take, using `integerRegisterFootprint` where the
+ABI fixes one (String 2, a thick function 2, StaticString 3) and one
+register otherwise.
+
+Blast radius (5085b200 against this change, fixtures and the
+swift-syntax dylibs, four views): 30 lines in 8 files in each
+pseudocode view, 15 calls, each the same call gaining `self: ?`:
+`Double.tagged` (3), `Collection.map` (3), `_ArrayProtocol.filter`,
+`Sequence.reduce`, a `subscript.setter` with a String value, and six
+swift-syntax calls with closure formals (`presentTokens(satisfying:)`,
+`twoPresentTokens`, `allMacroLexicalContexts`). The listing gains
+`self=?` on the same calls and JSON gains 15 `receiverUnplaced`. Cost
+-0.02% instructions. Audit baseline unchanged.
+
+Verified: UnplacedSelfTests.aFormalOfTwoWordsLeavesNoArgumentForTheReceiver
+and FloatReceiverTests. Three mutations killed by Tools/mutate.py:
+every formal counted once, every formal counted twice, a formal with
+no fixed footprint counted for none. Suite 3,296
+(SWIFTDC_REQUIRE_FIXTURES=1).
+
 ## 2026-12-27: a loop that shows no update says what it carries
 
 FIXED (completeness, no silent omission; 5085b200). `inloop`
