@@ -96,17 +96,25 @@ private func runCLI(_ arguments: [String], timed: Bool = false) throws -> (stdou
 }
 
 /// Peak footprint against the accessor count: 1,400 accessors, then 11,200.
-/// Measured per added accessor, debug build: one at a time, 2.8 KB;
-/// holding every analysed body as well, 5.3 KB; the array decode this
-/// replaced, 9.2 KB. The bound sits between the first two. In release,
-/// 1.2 KB of what is left is metadata and header text (`--metadata-only`
-/// grows that much) and the rest is cross-function state.
+/// Measured per added accessor, debug build, 2026-12-28 (five runs each):
+/// one at a time, 3.5 to 4.0 KB; holding every analysed body as well, 6.4
+/// to 7.0 KB. The bound sits between the two. When the test was written
+/// (2026-11-03) the first was 2.8 KB and the second 5.3: the difference is
+/// state kept per function across the image (the name stubs, the register
+/// summaries, the method bindings), which heap snapshots of a run show and
+/// which grew as those gained fields. No body is held. 1.2 KB of it is
+/// metadata and header text (`--metadata-only` grows that much).
+///
+/// Each size is run three times and the lowest peak kept: the peak of one
+/// run moves by 3 MB with how the allocator and the analysis threads
+/// interleave, always upward, and a single run under a loaded host crossed
+/// the old 4,096 B bound about once in forty suite runs.
 @Test func accessorClassificationMemoryStaysFlatAsAccessorsGrowIfPresent() throws {
     let small = "Fixtures/Sample/libManyAccessors100.dylib", large = "Fixtures/Sample/libManyAccessors800.dylib"
     guard FileManager.default.fileExists(atPath: small), FileManager.default.fileExists(atPath: large),
           FileManager.default.fileExists(atPath: "/usr/bin/time"),
-          let few = try runCLI(["objc", small], timed: true)?.footprint,
-          let many = try runCLI(["objc", large], timed: true)?.footprint
+          let few = try lowestFootprint(["objc", small]),
+          let many = try lowestFootprint(["objc", large])
     else { return }
     let accessors = (800 - 100) * accessorsPerClass
     let perAccessor = (many - few) / accessors
@@ -122,7 +130,17 @@ private func runCLI(_ arguments: [String], timed: Bool = false) throws -> (stdou
 }
 
 /// Bytes of peak footprint per added accessor, debug build.
-private let accessorGrowthCeiling = 4_096
+private let accessorGrowthCeiling = 5_120
+
+/// The lowest peak footprint of three runs, or nil when one cannot be read.
+private func lowestFootprint(_ arguments: [String]) throws -> Int? {
+    var lowest: Int?
+    for _ in 0 ..< 3 {
+        guard let footprint = try runCLI(arguments, timed: true)?.footprint else { return nil }
+        lowest = min(lowest ?? footprint, footprint)
+    }
+    return lowest
+}
 
 /// `--metadata-only` reads no body, so it cannot know which accessors are
 /// synthesized. All 14 of each class stay, typed from the property and

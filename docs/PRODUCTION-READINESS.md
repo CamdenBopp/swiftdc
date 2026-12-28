@@ -1748,6 +1748,33 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-28: the accessor memory test measures what it guards
+
+FIXED (tests; gate Q11; accessor-memory-test-under-load; this commit).
+`accessorClassificationMemoryStaysFlatAsAccessorsGrowIfPresent` holds
+`objc`'s footprint growth per accessor under a bound, to catch an
+image-wide collection of accessor bodies being held again. Its bound
+was 4,096 B, set on 2026-11-03 between 2.8 KB (one body at a time) and
+5.3 KB (every body held). It failed about once in forty suite runs at
+4.1 to 4.2 KB and passed alone.
+
+Measured 2026-12-28 on the debug build, five runs each on
+libManyAccessors100 and 800: 3.5 to 4.0 KB per accessor as the code
+is, and 6.4 to 7.0 KB with every analysed body kept in an array. Heap
+snapshots of a release run (`heap -s` twelve times over the run) show
+what the 3.5 KB is: the name stubs of pass 1, the register summary and
+the method binding of every function, and strings, 20 MB live at most
+against a 49 MB footprint; `--metadata-only` still grows 1.2 KB per
+accessor. No body is held. The growth since November is that per-function
+state gaining fields, which is linear in functions by design.
+
+The bound is now 5,120 B, between the two measurements, and each size
+keeps the lowest peak of three runs, since one run's peak moves 3 MB
+upward with thread and allocator interleaving.
+
+Verified: red with every analysed body held (Tools/mutate.py, 1
+killed, 6.4 KB against the bound).
+
 ## 2026-12-28: a loop with a named counter names the other registers it carries
 
 FIXED (completeness, no silent omission; loop-carried-partly-shown;
