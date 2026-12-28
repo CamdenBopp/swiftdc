@@ -1748,6 +1748,36 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-28: a hop names the isolation cast that computes its executor
+
+FIXED (completeness, no silent omission; gate Q7; this commit).
+`(1) await resume partial function for AsyncIsolation.inner`
+(libAsyncIsolation.O.nonsending) is `bl
+_swift_implicitisolationactor_to_executor_cast; … b swift_task_switch`.
+The render counted the cast as consumed by the hop, and the hop printed
+`await hop_to_executor(?)`, so the call was in no line. A hop names the
+call that produced its executor only when its two executor words are
+that call's two result words (`executorProducer`), and the cast has no
+signature, so only its x0 was tracked. The compiler emits the helper
+with the result type Optional<Builtin.Executor>
+(swift/lib/SILOptimizer/Mandatory/LowerHopToActor.cpp), which is two
+words; `callResultBank` now says so for that symbol.
+
+Blast radius (`Tools/blast-radius.sh --real --perf`): 28 hops in 14
+files, in all four views (the listing and JSON carry the statement):
+26 read `hop_to_executor(_swift_implicitisolationactor_to_executor_cast(?, ?))`
+and 2 `…cast(0, 0)`, checked against `mov x0, #0; mov x1, #0; bl`.
+Nothing else changed. Cost 0.00% instructions over 5,704 renders.
+Audit baseline unchanged. `Tools/call-accounting.py`: calls consumed
+and not found by name 387 to 360.
+
+OPEN: the stripped image has no name for the helper, so its hop still
+prints `?` with the call nowhere (issues.md).
+
+Verified: `anExecutorHopNamesTheIsolationCastIfPresent`, red with the
+line removed (Tools/mutate.py, 1 killed). Suite 3,306 green
+(SWIFTDC_REQUIRE_FIXTURES=1).
+
 ## 2026-12-28: `layout --at --json` is refused
 
 FIXED (diagnostics; layout-at-ignores-json; 3c8d1c18). `swiftdc

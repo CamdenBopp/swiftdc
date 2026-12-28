@@ -9368,11 +9368,18 @@ public struct Disassembler: Sendable {
         return false
     }
 
+    static let implicitIsolationExecutorCast = "_swift_implicitisolationactor_to_executor_cast"
+
     static func callResultBank(
         of callee: String, enumCaseIndex: EnumCaseIndex, classTypeIndex: ClassTypeIndex,
         fieldMaps: [String: FieldMap] = [:]
     ) -> ValueTracer.CallResultBank {
         guard !callee.hasPrefix("objc_msgSend") else { return .unknown }
+        // The helper the compiler emits to turn an implicit isolation actor
+        // into the executor a hop takes (LowerHopToActor.cpp): it returns
+        // an Optional<Builtin.Executor>, two words in x0 and x1, and its
+        // symbol has no signature to say so.
+        if callee == implicitIsolationExecutorCast { return .notOneRegister }
         if let signature = DisassembledFunction.splitSignature(callee) {
             guard !signature.isAsync else { return .unknown }
         } else if !callee.contains(".getter : ") {

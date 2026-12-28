@@ -370,6 +370,28 @@ private func structured(_ path: String, _ filter: String) async throws -> String
     #expect(other.contains("await hop_to_executor(generic)"))
 }
 
+/// A nonisolated(nonsending) function hops back to its caller's
+/// isolation with what `_swift_implicitisolationactor_to_executor_cast`
+/// returns, a helper the compiler emits with no signature. Its result is
+/// an Optional<Builtin.Executor>, two words (LowerHopToActor.cpp): with
+/// only x0 tracked the hop read `?` and the helper's call was nowhere.
+@Test func anExecutorHopNamesTheIsolationCastIfPresent() async throws {
+    let path = "Fixtures/Sample/libAsyncIsolation.O.nonsending.dylib"
+    guard FileManager.default.fileExists(atPath: path) else {
+        #expect(ProcessInfo.processInfo.environment["SWIFTDC_REQUIRE_FIXTURES"] == nil, "missing \(path)")
+        return
+    }
+    let functions = try await withStableDependencies { try await Disassembler().disassemble(path: path) }
+    let resume = try #require(functions.first {
+        $0.displayName == "(1) await resume partial function for AsyncIsolation.inner(Swift.Int, Swift.Int) async -> Swift.Int"
+    })
+    let hop = "await hop_to_executor(_swift_implicitisolationactor_to_executor_cast(?, ?))"
+    for text in [resume.renderPseudo(), resume.renderStructured()] {
+        #expect(text.components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.contains(hop),
+                Comment(rawValue: text))
+    }
+}
+
 @Test func anExecutorIsOneCallsTwoWords() {
     let resume = AbstractValue.address(0x1000)
     #expect(Disassembler.executorProducer(of: [resume, .callResult(0x40), .callResultHigh(0x40)]) == 0x40)
