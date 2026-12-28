@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-27: a loop that shows no update says what it carries
 
-FIXED (completeness, no silent omission; this commit). `inloop`
+FIXED (completeness, no silent omission; 5085b200). `inloop`
 (comparison corpus, switch csw2 at -O2) keeps `acc` in x19 and adds 1
 to it in the arms of a `switch` inside a loop. The structured view
 printed the loop and its arms and no update of x19: the loop read as if
