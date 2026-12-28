@@ -1748,6 +1748,35 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-28: a loop with a named counter names the other registers it carries
+
+FIXED (completeness, no silent omission; loop-carried-partly-shown;
+this commit). `CFA.s155_loop_down(Int, Int) -> Int` (libCFA.O) is
+`add x8, x1, x1, lsl #2; eor x1, x8, x0; subs x0, x0, #1; b.hi` per
+pass. The structured view printed `var i = arg0`, `i -= 1` and nothing
+about x1, which the function returns. The loop note was made only for
+a loop that shows no update at all. The tracer now records which
+register holds the named counter (`loopCounterRegisters`), and the note
+names every register the loop carries except that one. A loop with lap
+register updates is still skipped: those cover every register the lap
+writes, or are not made.
+
+Blast radius (`Tools/blast-radius.sh --real --perf`): structured +184
+lines in 13 files, each the note before a loop that shows a counter;
+flat, listing and JSON unchanged. 14 of them are on the fixtures (7
+images), the rest in the swift-syntax dylibs. Cost 0.00% instructions
+over 5,704 renders. Audit baseline unchanged.
+
+Verified: `aLoopWithANamedCounterNamesTheOtherRegistersItCarriesIfPresent`
+and `aLoopThatShowsNoUpdateSaysWhatItCarriesIfPresent`. Three mutations
+killed by Tools/mutate.py: counter loops skipped as before, the
+counter's register listed, the counter's register not recorded. Two
+guards (an empty list, a counter whose update does not render) were
+equivalent and removed. Suite 3,307 run (SWIFTDC_REQUIRE_FIXTURES=1):
+only `accessorClassificationMemoryStaysFlatAsAccessorsGrowIfPresent`
+failed (4,179 B against 4,096), the known load-sensitive test
+(accessor-memory-test-under-load), which passed alone three times.
+
 ## 2026-12-28: a hop names the isolation cast that computes its executor
 
 FIXED (completeness, no silent omission; gate Q7; 27200472).

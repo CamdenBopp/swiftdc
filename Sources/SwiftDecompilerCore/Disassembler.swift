@@ -14326,24 +14326,25 @@ public struct Disassembler: Sendable {
         // Resolving an external BR adds its successor address. BLR naming
         // changes no edge; notes and facts keep the existing graph valid.
         let cfg = resolvedControlFlow.changesCFG ? FunctionCFG(function) : cfg
-        // The registers each loop carries from pass to pass, for a loop
-        // that shows no update at all: neither a named counter on its
-        // header nor a lap's register updates on a branch of its body.
-        // `acc += 1` in a `switch` inside a loop left an empty arm, and the
-        // loop read as if it computed nothing. Noted on the header block's
-        // last instruction, for the structured view's loop.
+        // The registers each loop carries from pass to pass whose update
+        // its text does not show. A lap's register updates on a branch of
+        // the body cover every register the lap writes, or are not made;
+        // a named counter covers its own register and no other, so `i +=
+        // 1` beside an accumulator in x21 still names x21 here. `acc += 1`
+        // in a `switch` inside a loop left an empty arm, and the loop read
+        // as if it computed nothing. Noted on the header block's last
+        // instruction, for the structured view's loop.
         var carriedUnshown: [UInt64: [String]] = [:]
         do {
             let blocks = cfg.basicBlocks(of: function, consumer: "loop-carried")
             let byStart = Dictionary(blocks.map { ($0.startAddress, $0) }, uniquingKeysWith: { first, _ in first })
             for loop in LoopCarriedRegisters.loops(blocks: blocks) {
                 guard let last = byStart[loop.header]?.instructions.last?.address,
-                      (analysis.loopUpdates[last] ?? []).isEmpty,
                       !loop.body.contains(where: { start in
                           byStart[start]?.instructions.contains { analysis.loopRegisterUpdates[$0.address]?.isEmpty == false } == true
                       })
                 else { continue }
-                carriedUnshown[last] = loop.registers.map { "x\($0)" }
+                carriedUnshown[last] = loop.registers.filter { $0 != analysis.loopCounterRegisters[last] }.map { "x\($0)" }
             }
         }
         for insn in function.instructions {

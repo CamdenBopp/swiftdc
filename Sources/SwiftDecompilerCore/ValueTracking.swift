@@ -718,6 +718,10 @@ public struct FunctionAnalysis: Sendable {
     /// linear/accumulator recurrences
     /// (see `resolveLoopInductions`).
     public var loopUpdates: [UInt64: [String]] = [:]
+    /// The register that holds a loop's named counter, by the header's
+    /// branch, when the counter is a register and its update is in
+    /// `loopUpdates`. The other named updates are stack slots.
+    public var loopCounterRegisters: [UInt64: Int] = [:]
     /// For the branch that closes a straight-line loop: what each register
     /// the loop carries becomes on every lap, in terms of the registers'
     /// values when the lap began (`x0 = (x0 + mem64[x8])`), in an order
@@ -1942,6 +1946,7 @@ public struct ValueTracer: Sendable {
         result.asyncBranchWitnesses = asyncBranchWitnesses
         result.asyncUnboundedMemoryWrites = false
         result.loopUpdates = loopBindings.updates
+        result.loopCounterRegisters = loopBindings.counterRegisters
         result.loopRegisterUpdates = registerUpdates
         result.loopInitializations = loopBindings.initializations
         result.loopEntryDeclarations = loopBindings.entries
@@ -4312,7 +4317,8 @@ public struct ValueTracer: Sendable {
         outState: [UInt64: State],
         facts: FunctionFacts
     ) -> (updates: [UInt64: [String]], initializations: [UInt64: [LoopInitialization]],
-          entries: [UInt64: [LoopInitialization]]) {
+          entries: [UInt64: [LoopInitialization]], counterRegisters: [UInt64: Int]) {
+        var counterRegisters: [UInt64: Int] = [:]
         var updates: [UInt64: [String]] = [:]
         var initializations: [UInt64: [LoopInitialization]] = [:]
         var entries: [UInt64: [LoopInitialization]] = [:]
@@ -4453,6 +4459,11 @@ public struct ValueTracer: Sendable {
                 bodyUpdates.append(primary)
             }
             if let branchAddr = blockByStart[header]?.instructions.last?.address, !bodyUpdates.isEmpty {
+                // The register whose update the loop's text shows, for the
+                // note on the ones it does not (`loopCarriedUnshown`). The
+                // primary's update always renders: `isInductionRecurrence`
+                // above accepts exactly what `inductionUpdate` prints.
+                if case .x(let number) = comparedKey { counterRegisters[branchAddr] = number }
                 updates[branchAddr] = bodyUpdates
                 initializations[branchAddr] = names.keys.sorted().compactMap { pid in
                     guard let key = placeholderId[pid], let name = names[pid] else { return nil }
@@ -4479,7 +4490,7 @@ public struct ValueTracer: Sendable {
                 }
             }
         }
-        return (updates, initializations, entries)
+        return (updates, initializations, entries, counterRegisters)
     }
 
     /// The first placeholder id the register pass uses, above any the

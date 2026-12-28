@@ -107,3 +107,20 @@ private func carried(_ words: [UInt32]) throws -> [UInt64: [Int]] {
     #expect(labelled.count == 2 && labelled.allSatisfy { $0 > 0 && rsum[$0 - 1].hasPrefix("// carried between passes, updates not shown: x0, x8, ") },
             "\(rsum)")
 }
+
+/// A named counter shows its own update and no other. `s155_loop_down` at
+/// -O is `x1 = (x1 * 5) ^ x0; x0 -= 1` per pass: the loop printed `i -= 1`
+/// and nothing about x1, the value the function returns. The note names
+/// x1 and not x0, whose update is the `i -= 1` in the text.
+@Test func aLoopWithANamedCounterNamesTheOtherRegistersItCarriesIfPresent() async throws {
+    let path = "Fixtures/Sample/libCFA.O.dylib"
+    guard FileManager.default.fileExists(atPath: path) else { return }
+    let functions = try await withStableDependencies {
+        try await Disassembler().disassemble(path: path, functionFilter: "CFA.s155_loop_down")
+    }
+    let function = try #require(functions.first { $0.displayName.hasPrefix("CFA.s155_loop_down(") })
+    let lines = function.renderStructured().components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+    #expect(lines.filter { $0.hasPrefix("// carried between passes") } == ["// carried between passes, updates not shown: x1"],
+            "\(lines)")
+    #expect(lines.contains("i -= 1"), "\(lines)")
+}
