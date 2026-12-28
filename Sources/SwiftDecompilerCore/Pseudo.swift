@@ -167,8 +167,18 @@ public extension DisassembledFunction {
             for statement in statements { lines.append("    \(statement)") }
         }
         if let fallThroughNote { lines.append("    \(fallThroughNote)") }
+        if endsInACall { lines.append("    \(ControlFlowStructure.noFallThrough)") }
         lines.append("}")
         return lines.joined(separator: "\n")
+    }
+
+    /// The span's last instruction is a call (`bl fail`, an initializer
+    /// that only calls one that traps): the callee did not return here, or
+    /// control would run into the next function. Nothing proves a return,
+    /// and without a line the body read as one that ends by returning. The
+    /// structured view says the same at such a block (`sinkTerminator`).
+    var endsInACall: Bool {
+        instructions.last?.controlFlow == .call
     }
 
     /// What the views do with a call or a jump out of the function.

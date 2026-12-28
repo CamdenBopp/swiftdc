@@ -36,7 +36,7 @@ proven prints `?` or stays raw. Nothing here is a guess.
 | `machine_return() /* unresolved Swift success/error exit */` | A throwing function leaves here and the view did not prove whether this is its success or its error exit | Either one |
 | `yield <value>`, `yield ?` | A coroutine ramp yields here | That the function ends |
 | `trap()` | The path traps (`brk`, a failed precondition) | Which check failed |
-| `// no fall-through` | The call above never returns, so nothing after it runs on this path | |
+| `// no fall-through` | Nothing in this function runs after the line above on this path: the call is declared never to return, or it is the last instruction of the function's code (2026-12-28 for a one-block body) | That the function returns, or that a callee nothing declares can never return |
 
 ## Calls
 

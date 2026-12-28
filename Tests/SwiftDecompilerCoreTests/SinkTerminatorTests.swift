@@ -169,3 +169,23 @@ private func tailCall(_ facts: Instruction.Facts = .init()) -> Instruction {
     #expect(sync.filter { $0 == "return" }.count == 1, "\(sync)")
     #expect(sync.contains(ControlFlowStructure.noFallThrough), "\(sync)")
 }
+
+/// A body of one block is rendered by the flat view in both views, and a
+/// span that ends in a call printed the call and stopped: `made(Int) ->
+/// Node` is `bl fail` with nothing after it, and read as a function that
+/// calls `fail` and returns. Nothing proves a return, so it says what the
+/// structured view says at such a block.
+@Test func aSpanThatEndsInACallSaysNothingFollowsIfPresent() async throws {
+    let path = "Fixtures/Sample/libTailWhole.dylib"
+    guard FileManager.default.fileExists(atPath: path) else { return }
+    let functions = try await withStableDependencies { try await Disassembler().disassemble(path: path) }
+    let made = try #require(functions.first { $0.displayName.hasPrefix("TailWhole.made(") })
+    for text in [made.renderPseudo(), made.renderStructured()] {
+        let body = text.components(separatedBy: "\n").dropFirst().dropLast().map { $0.trimmingCharacters(in: .whitespaces) }
+        #expect(body == ["TailWhole.fail((arg0 + 6))", ControlFlowStructure.noFallThrough], "\(body)")
+    }
+    // A body that ends in a return or a branch gains nothing.
+    for function in functions where function.instructions.last?.controlFlow != .call {
+        #expect(!function.renderPseudo().hasSuffix("\(ControlFlowStructure.noFallThrough)\n}"), "\(function.displayName)")
+    }
+}

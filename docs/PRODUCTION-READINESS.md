@@ -1748,6 +1748,33 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-28: a span that ends in a call says nothing follows
+
+FIXED (completeness, no silent omission; gate Q8; this commit). Found
+by scanning the fixtures for synchronous functions whose signature
+returns a value and whose body prints no exit line (36 of 16,858; most
+were setters of function-typed properties the scan misread).
+`TailWhole.made(Int) -> Node` is `bl fail` with nothing after it, and
+`Sample.Dog.init(name:) -> Dog` is a call to an initializer that never
+comes back. Each printed the call alone, which reads as a function that
+calls and returns. The structured view says `// no fall-through` at
+such a block (`sinkTerminator`), but a one-block body is rendered by
+the flat view, which had no such line. `renderPseudoBody` now appends
+it when the span's last instruction is a call (`endsInACall`).
+
+Blast radius (`Tools/blast-radius.sh --real --perf`): structured +203
+lines in 45 files, flat +299 in 87, every one the added note, none
+after a line that already says it; listing and JSON unchanged. The
+calls before it are `__assert_rtn`, `__stack_chk_fail`, `exit`,
+`abort`, cold-path fragments and Swift functions that return Never.
+Cost +0.03% instructions over 5,704 renders. Audit baseline unchanged.
+
+Verified: `aSpanThatEndsInACallSaysNothingFollowsIfPresent`. Two
+mutations killed by Tools/mutate.py: the note removed, the note on
+every body. Skipping trailing `nop` padding and suppressing a repeated
+note were written, changed no fixture render, and were removed. Suite
+3,305 green (SWIFTDC_REQUIRE_FIXTURES=1).
+
 ## 2026-12-28: a function that only catches an error returns its value
 
 FIXED (completeness, no silent omission; gate Q8; 6c91d3b8). Found
