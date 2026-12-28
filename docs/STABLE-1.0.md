@@ -236,15 +236,15 @@ Ordered by dependency. I give no dates: this project lands about ten code commit
 
 ## Status of the gates, 2026-12-27
 
-Measured at `dev` `2fc5e4fa`, pushed through the gate on 2026-12-27 (28
-commits; the gate's own fuzz step ran for the first time: 1,480 runs, 0
-crashes, 0 timeouts; total cost against `c74153a1` +0.59% instructions). Each line's evidence is in
+Measured at `dev` `fa78cdf7`, pushed through the gate on 2026-12-27 in
+two batches (`2fc5e4fa`, 28 commits, then 5 more). The gate's own fuzz
+step ran both times: 1,480 runs each, 0 crashes, 0 timeouts. Each line's evidence is in
 [PRODUCTION-READINESS.md](PRODUCTION-READINESS.md) and
 [fixed.md](fixed.md).
 
 | Gate | State | What is left |
 |---|---|---|
-| Q1 soundness entries | Open | 16 entries in issues.md are tagged soundness; 3 of them reproduce today (the overflow guard, the closure-formal receiver, the merged call's missing receiver) |
+| Q1 soundness entries | Open | The overflow guard and the merged call's false argument are fixed; 2 entries still reproduce (the closure-formal receiver, the merged call's missing receiver) |
 | Q2 no false value | Open | The dropped conditional tail call and the merged call's false argument are fixed. An absent receiver is marked. Open: a closure or String formal withholds the marker; the overflow notation; a re-score to confirm |
 | Q3, Q4 wrong ceilings | Not measured since the fixes | A re-score of the rows these commits moved |
 | Q5 emulator oracle | Not re-run | |
@@ -252,7 +252,7 @@ crashes, 0 timeouts; total cost against `c74153a1` +0.59% instructions). Each li
 | Q7 no silent store or call | Stores: met by the note. Calls: 29 leave no trace | 27 executor casts, 2 outlined calls, about 12 not triaged |
 | Q8 no bare return | Open | A C function that returns its last call's result (`leftover-call-result-bare-return`); a hidden runtime tail call |
 | Q9 determinism | Passed at `df0b7b52` | Rerun at the release revision; the other commands and the corpus apps |
-| Q10 fuzzing | In progress | The first campaign found a trap, fixed in `c2b8f007`. On the fixed build two of four runs are done: 450,000 runs, 0 crashes, 0 timeouts. Metadata mutants not started |
+| Q10 fuzzing | In progress | The first campaign found a trap, fixed in `c2b8f007`. On the fixed build three of four container runs are done: 675,000 runs, 0 crashes, 0 timeouts. Metadata mutants not started |
 | Q11 suite, no flaky test | Green, 3,281 tests | Two load-sensitive tests on record were not seen to fail in the 15 complete runs of 2026-12-27, most under load; not proven gone |
 | Q12 levels | Split exists | Recompute after the re-score |
 | Q13 cost budget | Holds on every commit | |
