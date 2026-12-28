@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-28: a hop names the isolation cast that computes its executor
 
-FIXED (completeness, no silent omission; gate Q7; this commit).
+FIXED (completeness, no silent omission; gate Q7; 27200472).
 `(1) await resume partial function for AsyncIsolation.inner`
 (libAsyncIsolation.O.nonsending) is `bl
 _swift_implicitisolationactor_to_executor_cast; … b swift_task_switch`.
