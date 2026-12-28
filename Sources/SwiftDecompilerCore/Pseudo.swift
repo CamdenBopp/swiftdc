@@ -92,6 +92,13 @@ public extension DisassembledFunction {
             // here in both views, and `ext(…)` alone read as a call whose
             // result is dropped.
             if let statement = recovered, let exit = exitAfterTailCall(insn) { recovered = statement + "\n" + exit }
+            // The same tail call where a rule hides the callee (`b
+            // swift_unknownObjectRetain`): the call has no line, and the
+            // function still returns a value there.
+            let hidden = hideRuntime && recovered == nil && Self.isHiddenCall(insn)
+            if hidden, insn.controlFlow == .branch, signatureReturnsThroughUnprovenTailCall(insn) {
+                recovered = "return ?"
+            }
             // A conditional branch out of the function: the call its taken
             // path makes, which the flat view otherwise has no line for.
             if let target = insn.branchTarget,
@@ -100,7 +107,7 @@ public extension DisassembledFunction {
                 let taken = out.call.map { [$0, exitAfterTailCall(insn) ?? "return"] } ?? [out.jump]
                 recovered = (["if (\(out.condition)) {"] + taken.map { "    " + $0 } + ["}"]).joined(separator: "\n")
             }
-            if hideRuntime, recovered == nil, Self.isHiddenCall(insn) { hiddenCalls += 1 }
+            if hidden { hiddenCalls += 1 }
             // For the audit only: nothing below reads it.
             if Probe.isActive, let disposition = Self.callDisposition(of: insn, hideRuntime: hideRuntime) {
                 if let rule = disposition.rule {

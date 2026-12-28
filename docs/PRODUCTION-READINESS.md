@@ -1748,6 +1748,34 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-28: a hidden runtime tail call ends in `return ?`
+
+FIXED (completeness, no silent omission; gate Q8; this commit).
+`identityClassOnly<A where A: ClassOnly>(A) -> A` (libClassArchetype.opt)
+is `bl <specialization>; b swift_unknownObjectRetain`. The retain is
+hidden as runtime bookkeeping, so the flat body, which also renders a
+one-block structured body, had no statement to hang the exit on and
+printed the specialization call alone. A getter that is only `b
+swift_retain` printed "no statement recovered … 1 runtime call hidden".
+`renderPseudoBody` (Pseudo.swift) now says `return ?` at a branch to a
+hidden callee where the signature returns a value and the function is
+not async, throwing or error-catching (the rule db22dc4b applies to a
+visible tail call). The value stays unclaimed.
+
+Blast radius (`Tools/blast-radius.sh --real --perf`): structured 167
+lines in 46 files (+105 `return ?`, 62 notes replaced), flat 195 lines
+in 48 files (+131, 64 notes replaced), listing and JSON unchanged.
+Cost +0.04% instructions over 5,704 renders.
+
+Verified: `aHiddenTailCallInAFunctionThatReturnsAValueSaysSoIfPresent`,
+`aHiddenCallThatIsNoTailCallIsNoExitIfPresent`. Three mutations killed
+by Tools/mutate.py: the exit removed, the branch test removed (a hidden
+`bl` mid-body became an exit), the signature test removed (a coroutine
+resume funclet gained a return). Suite 3,302 run
+(SWIFTDC_REQUIRE_FIXTURES=1): only the `identityClassOnly` expectation
+in ClassArchetypeTests failed, which pinned the missing exit; updated
+and its file rerun green.
+
 ## 2026-12-28: `bl callee; ret` says what a tail call to the callee says
 
 FIXED (completeness, no silent omission; gate Q8; fd9be0dc).
@@ -2515,10 +2543,9 @@ removed, listing and JSON unchanged. Cost -0.08% instructions over
 The three scored rows it came from now end `return ?` on the rebuilt
 corpus (`Store.init` at g -O and -Osize, `makeShape` at g evo).
 
-OPEN: an entry whose tail call is a hidden runtime call (`bl
-specialization; b swift_unknownObjectRetain`, `identityClassOnly` in
-libClassArchetype.opt) still prints the first call alone
-(hidden-runtime-tail-call-no-exit, issues.md).
+Left then, fixed 2026-12-28 (see above): an entry whose tail call is a
+hidden runtime call (`identityClassOnly` in libClassArchetype.opt)
+printed the first call alone.
 
 Verified: `aTailCallOfAnUnprovenResultIsNotReturnedIfPresent`,
 `anUnprovenTailCallIsNoPlainReturnInAnAsyncOrThrowingFunctionIfPresent`,

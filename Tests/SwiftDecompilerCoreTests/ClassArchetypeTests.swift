@@ -52,7 +52,9 @@ private func lastStatements(in image: String) async throws -> [String: String]? 
     for name in ["identityAny", "secondOfTwo"] {
         #expect(optimized[name] == "return ?", "\(name): \(optimized[name] ?? "")")
     }
-    #expect(optimized["identityClassOnly"]?.hasPrefix("return") == false, "\(optimized["identityClassOnly"] ?? "")")
+    // A class-only protocol is no bound, so the retained value is not
+    // claimed: the exit says a value is returned and not which.
+    #expect(optimized["identityClassOnly"] == "return ?", "\(optimized["identityClassOnly"] ?? "")")
     guard let size = try await lastStatements(in: "libClassArchetype.size.dylib") else { return }
     #expect(size["pick"] == "return swift_unknownObjectRetain((arg2 ? arg0 : arg1))")
     #expect(size["identityNode"] == "return swift_retain(arg0)")

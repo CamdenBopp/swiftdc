@@ -197,3 +197,38 @@ private func tailValueBody(_ name: String, view: String) async throws -> [String
     }
 }
 
+
+/// `identityClassOnly<A: ClassOnly>(A) -> A` at -O is `bl <specialization>;
+/// b swift_unknownObjectRetain`: the retain is hidden, so the body printed
+/// the specialization call alone and read as returning nothing. Both views
+/// render a body of one block the same way.
+@Test func aHiddenTailCallInAFunctionThatReturnsAValueSaysSoIfPresent() async throws {
+    let path = "Fixtures/Sample/libClassArchetype.opt.dylib"
+    guard FileManager.default.fileExists(atPath: path) else { return }
+    let functions = try await withStableDependencies { try await Disassembler().disassemble(path: path) }
+    let function = try #require(functions.first { $0.displayName.hasPrefix("ClassArchetype.identityClassOnly<") })
+    for text in [function.renderPseudo(), function.renderStructured()] {
+        let body = text.components(separatedBy: "\n").dropFirst().dropLast().map { $0.trimmingCharacters(in: .whitespaces) }
+        #expect(body.count == 2 && body.last == "return ?", "\(body)")
+        #expect(body.first?.hasPrefix("function signature specialization") == true, "\(body)")
+    }
+    // With the runtime shown, the retain has its own line and no second exit.
+    let shown = function.renderPseudo(hideRuntime: false)
+    #expect(shown.components(separatedBy: "return").count == 2, "\(shown)")
+}
+
+/// Only a branch ends the function. `Cow.Storage.values.getter` hides two
+/// runtime calls made with `bl` before its `ret`: each is in the middle
+/// of the body and is no exit.
+@Test func aHiddenCallThatIsNoTailCallIsNoExitIfPresent() async throws {
+    let path = "Fixtures/Sample/libCow.dylib"
+    guard FileManager.default.fileExists(atPath: path) else { return }
+    let functions = try await withStableDependencies { try await Disassembler().disassemble(path: path) }
+    let getter = try #require(functions.first { $0.displayName.hasPrefix("Cow.Storage.values.getter") })
+    let body = getter.renderPseudo().components(separatedBy: "\n").dropFirst().dropLast().map { $0.trimmingCharacters(in: .whitespaces) }
+    #expect(body == ["return self.values"], "\(body)")
+    // A coroutine's resume funclet is `b swift_endAccess`-shaped and has
+    // no signature that returns a value: its hidden tail call stays a note.
+    let resume = try #require(functions.first { $0.displayName.hasPrefix("Cow.Storage.values.modify") && $0.displayName.hasSuffix("\".resume.0\"") })
+    #expect(resume.renderPseudo().contains("1 runtime call hidden") && !resume.renderPseudo().contains("return"), "\(resume.renderPseudo())")
+}
