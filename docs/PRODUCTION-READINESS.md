@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-28: a function that only catches an error returns its value
 
-FIXED (completeness, no silent omission; gate Q8; this commit). Found
+FIXED (completeness, no silent omission; gate Q8; 6c91d3b8). Found
 by scanning every fixture's structured render for a bare `return` in a
 function whose signature returns a value (20,722 such functions).
 `PlainErrorABI.catchPlainProbe(Int) -> Int` (libPlainErrorABI.Osize)
