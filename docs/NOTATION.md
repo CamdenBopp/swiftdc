@@ -18,6 +18,7 @@ proven prints `?` or stays raw. Nothing here is a guess.
 | `self: ?` | The callee is an instance member, so the call has a receiver, and it is not proven (2026-12-27, `receiverIsUnplaced`) | Where the receiver is passed |
 | `// N stores not shown and not explained (see swiftdc audit)` | The function has N stores to memory that the view prints nothing for and no rule explains hiding. `swiftdc audit` lists each by address (2026-12-27) | That the stores are dead, or that the count covers stores hidden by a named rule |
 | `// value analysis stopped at its fixpoint cap: …` (or `state budget`) | The value tracer gave up on this function at one of its bounds and claims nothing: no value, argument or condition below is recovered (2026-12-27) | That the function is malformed. It is large |
+| `// carried between passes, updates not shown: x19, x21` | In the structured view, before a loop: these registers hold a value from one pass to the next and are written in the loop, and the loop's text shows no update of any register (2026-12-27) | What the updates are, or that a loop without the line shows every update |
 | `// no statement recovered from N instructions` | The view printed nothing for this body. With `: K runtime calls hidden` it says how many calls a rule hid | That the function does nothing |
 | `// nothing but a return` | The body is a `ret` | |
 | `// continues into 0x…` | The function's span ends at a boundary, not a return: control runs on into the next address | |

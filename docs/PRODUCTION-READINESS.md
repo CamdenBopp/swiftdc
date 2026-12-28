@@ -1748,6 +1748,59 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-27: a loop that shows no update says what it carries
+
+FIXED (completeness, no silent omission; this commit). `inloop`
+(comparison corpus, switch csw2 at -O2) keeps `acc` in x19 and adds 1
+to it in the arms of a `switch` inside a loop. The structured view
+printed the loop and its arms and no update of x19: the loop read as if
+it computed nothing. 21 scored builds are wrong for a statement dropped
+in a loop or a switch arm. The lap recovery that prints `x0 = (x0 +
+mem64[x8])` covers only a loop whose body is one straight line.
+
+A loop now says which registers it carries when it shows no update of
+any: `// carried between passes, updates not shown: x19, x20, x21`, on
+the line before the loop, or before its label where the structurer
+leaves one. Carried means live into the loop's header and written in
+its body (`LoopCarriedRegisters`, liveness over x0 to x28). A call is
+taken to define x0 to x18 and read nothing, and a return to read x0
+and x19 to x28: read more generously, every loop with a call listed
+the argument registers. A loop with a named counter on its header, or
+with lap updates on a branch of its body, is left alone.
+
+Measured on the fixtures before the note: 225 loops carry a register;
+105 of them showed no update.
+
+Blast radius (d555b839 against this change, fixtures and the
+swift-syntax dylibs, four views): 7,731 structured lines in 125
+files, every one an added note; the flat view, the listing and JSON do
+not change. The note's fact rebuilds the branch that ends a loop's
+header, and where that branch is an overflow guard the rebuild carried
+an operation the tracer had lost: 47 lines read `// traps on overflow:
+?` in place of `(x9 - x8)`. An operation that renders with `?` is no
+longer recorded, so the line names the registers as before. Cost
++0.80% instructions and +0.65% footprint in total, within budget.
+Audit baseline unchanged.
+
+OPEN (issues.md, loop-carried-partly-shown): a loop that shows one
+update and not another (a named counter beside an accumulator in a
+register) carries no note; the flat view has no loop to put it on.
+
+Verified: LoopCarriedRegistersTests. Seven hand-built loops for the
+analysis (a counter and an accumulator, a scratch register, a call's
+result, a call's clobbered registers, a pass that skips the call, a
+result set on some passes, no loop), and in the structured view
+`ct_again`, `untilLimit`, the named `countUp` and `_atoi`, which
+carry none, and `rsum`'s two labelled loops on the short enrichment
+path. Fourteen mutations killed by Tools/mutate.py: a call reading its
+argument registers and a call defining nothing; a return reading every
+argument register and a return reading nothing; a register read after
+its write; live-in alone and written alone; a named loop and a loop
+with lap updates noted too; each enrichment path dropping the note;
+each structurer site without it; an unspelled overflow operation kept. An early exit for a function with no
+backward branch survived as an equivalent and was removed. Suite
+3,295 (SWIFTDC_REQUIRE_FIXTURES=1).
+
 ## 2026-12-27: a section past 2^63 is refused
 
 FIXED (robustness; found by the Q10 fuzz campaign; d555b839). The

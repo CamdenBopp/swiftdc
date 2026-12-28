@@ -595,6 +595,7 @@ struct ControlFlowStructure {
                 for declaration in Self.bakedLoopInitialization(blocks[current].instructions.last) {
                     lines.append("\(pad)\(declaration)")
                 }
+                if let note = Self.carriedUnshownNote(blocks[current]) { lines.append("\(pad)\(note)") }
                 var context = LoopContext(
                     header: current,
                     exitNode: info.exit ?? (info.exits.count <= 1 ? exit : nil),
@@ -653,6 +654,7 @@ struct ControlFlowStructure {
             // Label a block that is a loop header, or a `goto` target the depth
             // guard deferred — so every emitted `goto loc_<addr>` resolves.
             if loops[current] == nil, isLoopHeader(current) {
+                if let note = Self.carriedUnshownNote(block) { lines.append("\(pad)\(note)") }
                 lines.append("\(pad)loc_\(hex(block.startAddress)):  // loop header")
             } else if gotoTargets.contains(current), loop?.header != current {
                 // Not when this IS the header of the loop currently being emitted:
@@ -2133,6 +2135,14 @@ struct ControlFlowStructure {
         }
         guard let operation else { return "// traps on \(kind)" }
         return "// traps on \(kind): \(operation)"
+    }
+
+    /// The line a loop opens with when it carries registers from pass to
+    /// pass and shows no update of any: without it, an accumulator kept in
+    /// a register left no trace and the loop read as computing nothing.
+    private static func carriedUnshownNote(_ header: BasicBlock) -> String? {
+        guard let registers = header.instructions.last?.facts.loopCarriedUnshown, !registers.isEmpty else { return nil }
+        return "// carried between passes, updates not shown: \(registers.joined(separator: ", "))"
     }
 
     private static let invertedCondition: [String: String] = [

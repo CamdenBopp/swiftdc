@@ -50,7 +50,8 @@ private func views(_ name: String) async throws -> [[String]]? {
 /// function's own entry is its loop, and a local branch an ordinary `if`.
 @Test func aConditionalBranchInsideTheFunctionIsNoCallIfPresent() async throws {
     guard let again = try await views("_ct_again") else { return }
-    #expect(again[0] == ["do {", "} while (x0 != 0)", "return // x0 = ?"], "\(again[0])")
+    #expect(again[0] == ["// carried between passes, updates not shown: x0", "do {", "} while (x0 != 0)",
+                         "return // x0 = ?"], "\(again[0])")
     #expect(again[1] == ["return // x0 = ?"], "\(again[1])")
     let local = try #require(try await views("_ct_local"))
     #expect(local[0] == ["if (arg0 > 10) {", "return // x0 = 9", "} else {", "return // x0 = 7", "}"], "\(local[0])")

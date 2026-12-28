@@ -321,6 +321,10 @@ public struct Instruction: Sendable {
         /// tracer gave up on the function (`FunctionAnalysis.abandoned`).
         /// Its text says so, since nothing below was analysed.
         var analysisAbandoned: String? = nil
+        /// On the last instruction of a loop's header: the registers the
+        /// loop carries from pass to pass, where the loop shows no update
+        /// of any. The structured view says so at the loop.
+        var loopCarriedUnshown: [String] = []
         /// For a conditional branch on the overflow or the carry flag: the
         /// addition or subtraction it tests, rendered (`(arg0 + arg1)`).
         /// The structured view names it where it folds the guard away.
@@ -14279,6 +14283,26 @@ public struct Disassembler: Sendable {
         // Resolving an external BR adds its successor address. BLR naming
         // changes no edge; notes and facts keep the existing graph valid.
         let cfg = resolvedControlFlow.changesCFG ? FunctionCFG(function) : cfg
+        // The registers each loop carries from pass to pass, for a loop
+        // that shows no update at all: neither a named counter on its
+        // header nor a lap's register updates on a branch of its body.
+        // `acc += 1` in a `switch` inside a loop left an empty arm, and the
+        // loop read as if it computed nothing. Noted on the header block's
+        // last instruction, for the structured view's loop.
+        var carriedUnshown: [UInt64: [String]] = [:]
+        do {
+            let blocks = cfg.basicBlocks(of: function, consumer: "loop-carried")
+            let byStart = Dictionary(blocks.map { ($0.startAddress, $0) }, uniquingKeysWith: { first, _ in first })
+            for loop in LoopCarriedRegisters.loops(blocks: blocks) {
+                guard let last = byStart[loop.header]?.instructions.last?.address,
+                      (analysis.loopUpdates[last] ?? []).isEmpty,
+                      !loop.body.contains(where: { start in
+                          byStart[start]?.instructions.contains { analysis.loopRegisterUpdates[$0.address]?.isEmpty == false } == true
+                      })
+                else { continue }
+                carriedUnshown[last] = loop.registers.map { "x\($0)" }
+            }
+        }
         for insn in function.instructions {
             if let requirement = insn.facts.witnessRequirement {
                 witnessLayoutNames[insn.address] = Self.dispatchThunkPrefix + requirement
@@ -14703,12 +14727,25 @@ public struct Disassembler: Sendable {
             let leaf = Self.leafStores(function, analysis: analysis, blocks: cfg.basicBlocks(of: function, consumer: "writeback"),
                                        dataSymbol: resolver.dataSymbolName)
             let stores = leaf.statements
-            guard function.hasProvenMachineValueReturn || !stores.isEmpty || !leaf.unexplained.isEmpty else {
+            guard function.hasProvenMachineValueReturn || !stores.isEmpty || !leaf.unexplained.isEmpty
+                    || !carriedUnshown.isEmpty else {
                 return function.retainingCFG(cfg)
             }
             let type = DisassembledFunction.splitSignature(function.analysisDisplayName)?.result
                 ?? function.objcMethod?.signature ?? "unknown"
-            let instructions = function.instructions.map { insn in
+            let instructions = function.instructions.map { original in
+                // A loop's carried registers are noted whatever else the
+                // instruction is.
+                let insn = carriedUnshown[original.address].map { registers -> Instruction in
+                    var facts = original.facts
+                    facts.loopCarriedUnshown = registers
+                    return Instruction(
+                        address: original.address, text: original.text, annotation: original.annotation,
+                        controlFlow: original.controlFlow, branchTarget: original.branchTarget,
+                        callArguments: original.callArguments, callSelf: original.callSelf,
+                        resultConsumed: original.resultConsumed, sourceType: original.sourceType, detail: original.detail,
+                        calleeDisplayName: original.calleeDisplayName, callee: .kept(original.callee), facts: facts)
+                } ?? original
                 if let statement = stores[insn.address] {
                     var facts = insn.facts
                     facts.statement = .assignment(statement)
@@ -20402,6 +20439,7 @@ public struct Disassembler: Sendable {
             // Every other fact is set beside its note. A fact the passes
             // before this one proved (a self dispatch) is kept.
             var facts = insn.facts
+            if let registers = carriedUnshown[insn.address] { facts.loopCarriedUnshown = registers }
             facts.callBeforeReturn = nil
 
             // A `self` field access: the differentiator. `ldp x19, x20, [x20,
@@ -20857,9 +20895,13 @@ public struct Disassembler: Sendable {
             // more readably than `([x isKind…] != 0)`.
             // The operation an overflow or carry test checks, for the line a
             // folded guard leaves. Where the tracer kept no operands in the
-            // flags there is none, and the structurer reads the registers.
+            // flags there is none, and where what it kept does not spell
+            // (`?`, a loop-carried register it lost) the structurer reads
+            // the registers the instruction names: `(x9 - x8)` says more
+            // than `?`.
             if insn.controlFlow == .conditionalBranch, let raw = analysis.overflowTestedOperations[insn.address] {
-                facts.overflowTestedOperation = renderValue(sanitizeValue(raw), depth: 0)
+                let rendered = renderValue(sanitizeValue(raw), depth: 0)
+                if !rendered.contains("?") { facts.overflowTestedOperation = rendered }
             }
             if insn.controlFlow == .conditionalBranch, let raw = analysis.branchConditions[insn.address],
                let thrown = Self.callOutcomeTest(raw) {
@@ -21128,7 +21170,7 @@ public struct Disassembler: Sendable {
             guard let site = sites[insn.address] else {
                 // A fact with no note of its own still has to be carried.
                 if sourceNotes.isEmpty, !consumedCallResults.contains(insn.address),
-                   facts.zeroTestOperand != nil || facts.storeUnexplained {
+                   facts.zeroTestOperand != nil || facts.storeUnexplained || !facts.loopCarriedUnshown.isEmpty {
                     return Instruction(
                         address: insn.address, text: insn.text, annotation: insn.annotation,
                         controlFlow: flow, branchTarget: insn.branchTarget,

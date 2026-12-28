@@ -1,0 +1,109 @@
+import Foundation
+import Testing
+@testable import SwiftDecompilerCore
+
+/// The registers a loop carries: live into its header and written in its
+/// body. A counter and an accumulator are; a scratch register the body
+/// sets before it reads is not; nor is one a call defines every pass.
+
+private func carried(_ words: [UInt32]) throws -> [UInt64: [Int]] {
+    let engine = try #require(CapstoneEngine())
+    let bytes = words.flatMap { word in (0..<4).map { UInt8(truncatingIfNeeded: word >> ($0 * 8)) } }
+    let decoded = engine.disassemble(Data(bytes), address: 0x1000)
+    try #require(decoded.count == words.count)
+    let function = DisassembledFunction(
+        symbol: "_loop", demangledName: nil, startAddress: 0x1000,
+        instructions: decoded.map {
+            Instruction(address: $0.address, text: $0.text, controlFlow: $0.controlFlow,
+                        branchTarget: $0.branchTarget, detail: $0.detail)
+        },
+        source: .address)
+    return LoopCarriedRegisters.byHeader(blocks: function.basicBlocks())
+}
+
+@Test func aLoopCarriesItsCounterAndItsAccumulator() throws {
+    //   1: add x19, x19, #1 ; subs x0, x0, #1 ; b.ne 1b ; mov x0, x19 ; ret
+    #expect(try carried([0x91000673, 0xf1000400, 0x54ffffc1, 0xaa1303e0, 0xd65f03c0]) == [0x1000: [0, 19]])
+}
+
+@Test func aRegisterSetBeforeItIsReadIsNotCarried() throws {
+    //   1: mov x8, #5 ; add x19, x19, x8 ; subs x0, x0, #1 ; b.ne 1b ; mov x0, x19 ; ret
+    #expect(try carried([0xd28000a8, 0x8b080273, 0xf1000400, 0x54ffffa1, 0xaa1303e0, 0xd65f03c0]) == [0x1000: [0, 19]])
+}
+
+@Test func aCallDefinesItsResultEveryPass() throws {
+    //   1: bl +0x40 ; add x19, x19, x0 ; subs x20, x20, #1 ; b.ne 1b ; mov x0, x19 ; ret
+    // x0 is the call's each pass; x19 and x20 are the loop's.
+    #expect(try carried([0x94000010, 0x8b000273, 0xf1000694, 0x54ffffa1, 0xaa1303e0, 0xd65f03c0]) == [0x1000: [19, 20]])
+}
+
+@Test func aFunctionWithNoLoopCarriesNothing() throws {
+    //   add x0, x0, #1 ; ret
+    #expect(try carried([0x91000400, 0xd65f03c0]).isEmpty)
+}
+
+@Test func anAccumulatorNeverReadAgainIsNotCarried() throws {
+    //   1: add x9, x9, #1 ; subs x0, x0, #1 ; b.ne 1b ; mov x0, #0 ; ret
+    // x9 is read by its own update, so it is carried; the loop's last x0
+    // is overwritten after it, and x0 is still read by the test.
+    #expect(try carried([0x91000529, 0xf1000400, 0x54ffffc1, 0xd2800000, 0xd65f03c0]) == [0x1000: [0, 9]])
+}
+
+@Test func aCallsClobberedArgumentRegistersAreNotCarried() throws {
+    //   1: bl +0x40 ; subs x20, x20, #1 ; b.ne 1b ; mov x0, #0 ; ret
+    // The call leaves x0 to x18 defined each pass and the return reads
+    // only x0, which is set after the loop: x20 alone is the loop's.
+    #expect(try carried([0x94000010, 0xf1000694, 0x54ffffc1, 0xd2800000, 0xd65f03c0]) == [0x1000: [20]])
+}
+
+@Test func aReturnReadsItsResultAndNoArgumentRegister() throws {
+    //   1: cbz x21, 2f ; bl +0x40 ; 2: subs x20, x20, #1 ; b.ne 1b ; mov x0, #0 ; ret
+    // A pass that skips the call leaves x1 to x8 as they were, but nothing
+    // after the loop reads them: the return reads its result alone.
+    #expect(try carried([0xb4000055, 0x94000010, 0xf1000694, 0x54ffffa1, 0xd2800000, 0xd65f03c0]) == [0x1000: [20]])
+    //   1: cbz x21, 2f ; mov x0, x20 ; 2: subs x20, x20, #1 ; b.ne 1b ; ret
+    // The result is whatever the last pass that set x0 left: carried.
+    #expect(try carried([0xb4000055, 0xaa1403e0, 0xf1000694, 0x54ffffa1, 0xd65f03c0]) == [0x1000: [0, 20]])
+}
+
+/// In the structured view a loop that carries registers and shows no
+/// update of any says so where it opens. `ct_again` decrements x0 each
+/// pass and printed an empty `do { } while (x0 != 0)`; `untilLimit` keeps
+/// its counter in x21. A loop whose counter is named and updated in its
+/// text (`countUp`'s `i += 3`) carries no such line.
+@Test func aLoopThatShowsNoUpdateSaysWhatItCarriesIfPresent() async throws {
+    func structured(_ image: String, _ name: String) async throws -> [String]? {
+        let path = "Fixtures/Sample/\(image)"
+        guard FileManager.default.fileExists(atPath: path) else {
+            #expect(ProcessInfo.processInfo.environment["SWIFTDC_REQUIRE_FIXTURES"] == nil, "missing \(path)")
+            return nil
+        }
+        let functions = try await withStableDependencies { try await Disassembler().disassemble(path: path) }
+        let function = try #require(functions.first { $0.displayName == name || $0.displayName.hasPrefix(name + "(") }, "\(name)")
+        return function.renderStructured().components(separatedBy: "\n").dropFirst().dropLast()
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+    }
+    guard let again = try await structured("libCondTail.dylib", "_ct_again") else { return }
+    #expect(again == ["// carried between passes, updates not shown: x0", "do {", "} while (x0 != 0)", "return // x0 = ?"])
+    guard let limit = try await structured("libRegisterLoop.dylib", "RegisterLoop.untilLimit") else { return }
+    let note = try #require(limit.firstIndex(of: "// carried between passes, updates not shown: x21"), "\(limit)")
+    #expect(limit[note + 1] == "while (true) {", "\(limit)")
+    let counted = try #require(try await structured("libRegisterLoop.dylib", "RegisterLoop.countUp"))
+    #expect(counted.contains("i += 3") && !counted.contains { $0.contains("carried between passes") }, "\(counted)")
+    // The loop's header ends in the branch of an overflow guard, and the
+    // note's fact rebuilds that instruction: the operation the tracer
+    // lost to `?` must not replace the registers the guard names.
+    let small = try #require(try await structured("libRegisterLoop.Osize.dylib", "RegisterLoop.untilLimit"))
+    #expect(small.contains("// traps on overflow: (x21 + 1)") && !small.contains { $0.hasSuffix("overflow: ?") }, "\(small)")
+    // A loop that prints its lap's register updates has said it.
+    let atoi = try #require(try await structured("libCResultWidthKit.dylib", "_atoi"))
+    #expect(atoi.contains { $0.hasPrefix("x9 = ((x9 * 10) + ") } && !atoi.contains { $0.contains("carried between passes") },
+            "\(atoi)")
+    // A loop the structurer leaves as a label says it before the label,
+    // and so does a function with no call, which takes the short path
+    // through the enrichment.
+    let rsum = try #require(try await structured("libSideEntry.opt.dylib", "SideEntry.rsum"))
+    let labelled = rsum.indices.filter { rsum[$0].hasSuffix("// loop header") }
+    #expect(labelled.count == 2 && labelled.allSatisfy { $0 > 0 && rsum[$0 - 1].hasPrefix("// carried between passes, updates not shown: x0, x8, ") },
+            "\(rsum)")
+}
