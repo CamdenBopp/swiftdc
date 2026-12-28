@@ -253,14 +253,14 @@ step ran both times: 1,480 runs each, 0 crashes, 0 timeouts. Each line's evidenc
 | Q8 no bare return | Open | The C function that returns its last call's result, the hidden runtime tail call and the error-catching function are fixed (2026-12-28). A scan of every fixture's structured render finds no bare `return` in the 20,722 functions whose signature returns a value. A second scan for value-returning synchronous functions with no exit line at all found the span that ends in a call, also fixed. The same scans on the 175 comparison-corpus builds in the scratch tree find nothing, and on the toolchain's ten swift-syntax libraries one function in 9,863 (`merged-local-getter-bare-return`). Left: the apps, of which no build is on this host |
 | Q9 determinism | Passed at `df0b7b52` | Rerun at the release revision; the other commands and the corpus apps |
 | Q10 fuzzing | Container mutants: passed. Metadata: running | Two traps found and fixed (`c2b8f007`, `d555b839`). On the build with both fixes, 100,000 container mutants over four seed files: 900,000 runs, 0 crashes, 0 timeouts (2026-12-28). Metadata mutants (4 x 25,000) started 2026-12-28 |
-| Q11 suite, no flaky test | Green, 3,298 tests; one flaky test | `exitFactsMatchTheirAnnotationsOnTheFixturesIfPresent` failed with EBADF twice in about 40 runs (2026-12-13, 2026-12-28) and passes alone. The cause is not found; the test now names its input |
+| Q11 suite, no flaky test | Green, 3,308 tests; one flaky test | The accessor memory test's bound was rebased on measurements (2026-12-28, fixed.md). `exitFactsMatchTheirAnnotationsOnTheFixturesIfPresent` failed with EBADF twice in about 40 runs (2026-12-13, 2026-12-28) and passes alone. The cause is not found; the test now names its input |
 | Q12 levels | Split exists | Recompute after the re-score |
 | Q13 cost budget | Holds on every commit | |
 | Q14 memory budget | Met for the listing, `--cfg`, `--json`, `analyze` | `xrefs`, `dump`, `layout`, `interface`, `objc` not measured |
 | F5 marker for a lost analysis | Met for the tracer's two cliffs (fixed.md, 2026-12-27) | The other limit probes (depth caps, summary caps) decline in place; a count on a large app |
 | F6 JSON facts | Partly | Exits, bindings, loop notes, field reads |
 | F7 version and revision | Met | The number is still 0.0.1 |
-| M4 interface freeze | Partly | Notation now covers async, coroutines, blocks and header notes (2026-12-28). Left: the listing's notes, the flat view's overflow checks; forks listed with their deltas; a changelog |
+| M4 interface freeze | Partly | Notation now covers async, coroutines, blocks and header notes (2026-12-28). Forks listed with their deltas and licences ([FORKS.md](FORKS.md), 2026-12-28). Left: the listing's notes, the flat view's overflow checks; a changelog |
 | arm64e (decision 4) | Not started | An independent oracle fixture set |
 | Held-out corpus, soak, released toolchain | Not started | |
 
@@ -275,7 +275,7 @@ No-go if any line is unchecked.
 - [ ] Every remaining issues.md soundness entry is in the release notes as latent, with its trigger.
 - [ ] F1 to F7 hold.
 - [ ] The README states supported hosts, toolchains, inputs and every known limit from section 2.
-- [ ] Forks are pinned by revision and their licences are listed.
+- [x] Forks are pinned by revision and their licences are listed ([FORKS.md](FORKS.md), held to Package.swift by `ForkListTests`).
 - [ ] The privacy sweep is clean.
 - [ ] The gate passed on the exact commit to be tagged.
 - [ ] The supported toolchain and arm64e status meet section 3. All candidate checks in section 8 have recorded results.

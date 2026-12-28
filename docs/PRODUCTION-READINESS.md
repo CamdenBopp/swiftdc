@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-28: the accessor memory test measures what it guards
 
-FIXED (tests; gate Q11; accessor-memory-test-under-load; this commit).
+FIXED (tests; gate Q11; accessor-memory-test-under-load; 4e62349b).
 `accessorClassificationMemoryStaysFlatAsAccessorsGrowIfPresent` holds
 `objc`'s footprint growth per accessor under a bound, to catch an
 image-wide collection of accessor bodies being held again. Its bound
