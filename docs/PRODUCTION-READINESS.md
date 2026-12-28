@@ -1748,9 +1748,9 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
-## 2026-12-27: a section or segment past the address space is refused
+## 2026-12-27: a section past 2^63 is refused
 
-FIXED (robustness; found by the Q10 fuzz campaign; this commit). The
+FIXED (robustness; found by the Q10 fuzz campaign; d555b839). The
 campaign restarted on the build with the repeated-listing fix
 (`c2b8f007`): four runs of 25,000 container mutants, 900,000 runs.
 Three ended clean. The fourth (libReconstruction, seed 2002) ended
