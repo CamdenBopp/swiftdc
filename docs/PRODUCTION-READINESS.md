@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-28: Capstone 6.0.102 decodes the thread-context instructions
 
-FIXED (completeness; capstone-6.0.102; this commit). Requested by the
+FIXED (completeness; capstone-6.0.102; 26d6cfa3). Requested by the
 owner on 2026-12-28 as the first of four dependency steps, each to earn
 its place alone. 6.0.102 is one commit over 6.0.101 in the
 MxIris-Reverse-Engineering fork: it adds `tchangef`, `tchangeb`,
@@ -1790,8 +1790,7 @@ Verified: `theDecoderKnowsTheThreadContextInstructions` (six encodings,
 each followed by a `nop`, both decoded in order) and
 `aThreadContextChangeLeavesItsDestinationUnknown` (`mov x0, #7;
 tchangef x0, x1; ret` returns unknown, and 7 with a `nop` in its
-place). Both fail on 6.0.101, where the word is skipped: that pin is
-the mutation. Suite 3,311.
+place). Both were seen red with the pin put back to 6.0.101. Suite 3,311.
 
 OPEN (soundness; tenter-texit-fall-through). `tenter #imm` sits in the
 exception-generating encoding class beside `svc`, and `texit` in the
@@ -1812,7 +1811,7 @@ write anything). The next unknown instruction would repeat what
 
 ## 2026-12-28: the memory guard outlives a `footprint` that never answers
 
-FIXED (validation; guard-hangs-on-footprint; this commit).
+FIXED (validation; guard-hangs-on-footprint; 8c8090b1).
 `Tools/audit/guard.sh` samples the guarded process with `footprint -p`
 once a second. `footprint` asks the system for the other process's
 task, and on this host on 2026-12-28 that request blocked for good: an
