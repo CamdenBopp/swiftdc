@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-29: a word the decoder cannot read keeps its slot
 
-FIXED in part (soundness; undecoded-word-carries-values; this commit).
+FIXED in part (soundness; undecoded-word-carries-values; 76590762).
 `CapstoneEngine.disassemble` skipped a word Capstone could not decode
 and went on (probe event `decode.skipped-slot`). The instruction array
 then had no element for it. `mov x0, #7; .long 0xffffffff; ret` was
