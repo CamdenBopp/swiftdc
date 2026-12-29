@@ -97,12 +97,44 @@ final class CapstoneEngine {
                     // A failed decode may leave the C cache partially changed.
                     // Never publish it; resume at the next fixed-width slot.
                     Probe.record(.decodeSkippedSlot, at: address &+ UInt64(offset))
+                    // A word the code before it runs into still occupies
+                    // its slot. Dropping it left the listing with no line
+                    // there and let the tracer carry every register across
+                    // an instruction nobody read (`tchangef` until Capstone
+                    // 6.0.102). It goes out as a word with no decode, which
+                    // every consumer already treats as able to write
+                    // anything. A word nothing falls into (after a return
+                    // or a jump, or before any instruction) is what
+                    // `__text` is full of: literal pools, padding, jump
+                    // tables. Those stay out, so bytes of which nothing
+                    // decodes are still an empty result.
+                    let fallenInto = results.last.map {
+                        $0.controlFlow != .branch && $0.controlFlow != .return && !Self.traps.contains($0.detail?.id ?? AARCH64_INS_INVALID)
+                    } ?? false
+                    if fallenInto, offset + Self.instructionSize <= code.count {
+                        let word = (0..<Self.instructionSize).reduce(UInt32(0)) {
+                            $0 | UInt32(base[offset + $1]) << UInt32($1 * 8)
+                        }
+                        results.append(DecodedInstruction(
+                            address: address &+ UInt64(offset), size: Self.instructionSize,
+                            mnemonic: includeText ? Self.undecodedMnemonic : "",
+                            operands: includeText ? "0x" + String(word, radix: 16) : "",
+                            controlFlow: .sequential, branchTarget: nil, detail: nil))
+                    }
                     offset += Self.instructionSize
                 }
             }
         }
         return results
     }
+
+    /// Instructions that end a path without being a return or a jump. A
+    /// small word in a table decodes as `udf`, so a table's next word is
+    /// not something code runs into.
+    private static let traps: [aarch64_insn] = [AARCH64_INS_UDF, AARCH64_INS_BRK, AARCH64_INS_HLT]
+
+    /// What a word Capstone cannot decode prints as, as llvm-objdump does.
+    static let undecodedMnemonic = ".long"
 
     /// ARM64's fixed instruction width — the resynchronisation stride.
     private static let instructionSize = 4

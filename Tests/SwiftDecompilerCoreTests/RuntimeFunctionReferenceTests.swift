@@ -144,11 +144,12 @@ private func resultAfterResolvedARC(_ name: String, provider: String?, cache: Va
     ]
     #expect(RuntimeFunctionReference.pointerSlot(in: authenticated, startingAt: 0x1000) == 0x5020)
 
-    // The actual decoder resynchronizes past an undecodable word. That hole
-    // must not disappear from a proof of a complete import island.
+    // The actual decoder resynchronizes past an undecodable word and keeps
+    // its slot with no decode. That word must not disappear from a proof of
+    // a complete import island.
     let skipped = instructions([0x90000030, 0xf9401210, 0xffff_ffff, 0xd61f0200])
-    let skippedAddresses = skipped.map(\.address)
-    try #require(skippedAddresses == [0x1000, 0x1004, 0x100c])
+    try #require(skipped.map(\.address) == [0x1000, 0x1004, 0x1008, 0x100c])
+    try #require(skipped[2].detail == nil)
     #expect(RuntimeFunctionReference.pointerSlot(in: skipped, startingAt: 0x1000) == nil)
 
     let skippedEntry = instructions([0xffff_ffff, 0x90000030, 0xf9401210, 0xd61f0200])

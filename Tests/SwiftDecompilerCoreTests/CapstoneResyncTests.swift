@@ -104,7 +104,9 @@ private func code(_ words: [UInt32]) -> Data {
     words[batch] = undecodable[0]          // the first word of the second batch
     let decoded = engine.disassemble(code(words), address: base)
 
-    let expected = words.indices.filter { $0 != batch }.map { base + UInt64($0 * 4) }
+    // The garbage word follows a `nop`, so it keeps its slot with no decode.
+    let expected = words.indices.map { base + UInt64($0 * 4) }
     #expect(decoded.count == expected.count)
     #expect(decoded.map(\.address) == expected)
+    #expect(decoded.indices.filter { decoded[$0].detail == nil } == [batch])
 }

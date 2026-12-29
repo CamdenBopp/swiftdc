@@ -53,3 +53,43 @@ func theDecoderKnowsTheThreadContextInstructions(bytes: [UInt8], text: String) t
     // The control: with a nop in its place the 7 is returned.
     #expect(try returned(0xd503201f) == .immediate(7))
 }
+
+/// A word the decoder cannot read still occupies its slot. It used to be
+/// dropped: the listing had no line there and the tracer carried every
+/// register across an instruction nobody had read, which is what happened to
+/// each `tchangef` before Capstone knew it. `mov x0, #7; <word>; ret`
+/// returned 7.
+@Test func aWordTheDecoderCannotReadKeepsItsSlotAndCarriesNoValue() throws {
+    let words: [UInt32] = [0xd28000e0, 0xffffffff, 0xd65f03c0]
+    let bytes = Data(words.flatMap { word in (0..<4).map { UInt8(truncatingIfNeeded: word >> ($0 * 8)) } })
+    let engine = try #require(CapstoneEngine())
+    let decoded = engine.disassemble(bytes, address: 0x1000)
+    #expect(decoded.map(\.address) == [0x1000, 0x1004, 0x1008])
+    #expect(decoded.map(\.text) == ["mov\tx0, #7", ".long\t0xffffffff", "ret"])
+    #expect(decoded[1].detail == nil)
+    #expect(decoded[1].controlFlow == .sequential)
+    let instructions = decoded.map {
+        Instruction(address: $0.address, text: $0.text, controlFlow: $0.controlFlow, branchTarget: $0.branchTarget, detail: $0.detail)
+    }
+    let function = DisassembledFunction(symbol: "f", demangledName: nil, startAddress: 0x1000, instructions: instructions, source: .address)
+    #expect((ValueTracer().analyze(function, entry: nil).exitValues[0x1008] ?? .unknown) == .unknown)
+    // The caller that takes its text elsewhere gets the slot with no text.
+    #expect(engine.disassemble(bytes, address: 0x1000, includeText: false).map(\.text) == ["", "", ""])
+    // Bytes short of a word at the end are no instruction.
+    #expect(engine.disassemble(Data(bytes.prefix(8)) + Data([0xff, 0xff]), address: 0x1000).count == 2)
+    // A word nothing falls into is data, as before: after a return, after a
+    // jump, and before any instruction.
+    func texts(_ words: [UInt32]) -> [String] {
+        engine.disassemble(Data(words.flatMap { word in (0..<4).map { UInt8(truncatingIfNeeded: word >> ($0 * 8)) } }), address: 0x1000).map(\.text)
+    }
+    #expect(texts([0xd65f03c0, 0xffffffff, 0xffffffff, 0xd503201f]) == ["ret", "nop"])
+    #expect(texts([0x14000002, 0xffffffff, 0xd65f03c0]) == ["b\t0x1008", "ret"])
+    #expect(texts([0xffffffff, 0xd65f03c0]) == ["ret"])
+    #expect(texts([0xffffffff, 0xffffffff]).isEmpty)
+    // A small word of a table decodes as `udf`, which nothing runs past.
+    #expect(texts([0x0000000c, 0xffffffff, 0xd65f03c0]) == ["udf\t#0xc", "ret"])
+    #expect(texts([0xd4200020, 0xffffffff, 0xd65f03c0]).map { $0.prefix(3) } == ["brk", "ret"])
+    #expect(texts([0xd4400000, 0xffffffff, 0xd65f03c0]).map { $0.prefix(3) } == ["hlt", "ret"])
+    // A run the code falls into is kept whole.
+    #expect(texts([0xd503201f, 0xffffffff, 0xfffffffe, 0xd65f03c0]) == ["nop", ".long\t0xffffffff", ".long\t0xfffffffe", "ret"])
+}

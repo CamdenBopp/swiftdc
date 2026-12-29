@@ -1748,6 +1748,69 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-29: a word the decoder cannot read keeps its slot
+
+FIXED in part (soundness; undecoded-word-carries-values; this commit).
+`CapstoneEngine.disassemble` skipped a word Capstone could not decode
+and went on (probe event `decode.skipped-slot`). The instruction array
+then had no element for it. `mov x0, #7; .long 0xffffffff; ret` was
+two instructions, `ValueTracer` returned `immediate(7)` at the `ret`,
+and the listing of a filtered run or a dyld-cache image had no line at
+the address. Every `tchangef` and `tchangeb` was such a word until
+Capstone 6.0.102; the next instruction Capstone does not know would be
+again.
+
+The decoder now emits the word as an instruction with no decode
+(`.long 0x…`, sequential, `detail` nil) when the instruction before it
+can run into it. Consumers already treat an instruction with no decode
+as able to write anything: the objdump-backed listing has always
+produced them. The same three words now return unknown.
+
+A word is not emitted after a return, an unconditional jump or a trap
+(`udf`, `brk`, `hlt`), or before any instruction. That is where
+`__text` keeps what is not code: literal pools, padding, jump tables,
+and a table's small words decode as `udf`. Emitting those was tried
+first and was wrong three ways: a function whose bytes are all data
+(`table` in libDataStarts, `_emu_cpu_unallocated` in libEmuCPU) lost
+`// no instruction decodes here` for `// no statement recovered from 3
+instructions`; a function with data after its last jump lost its
+register summary, which wants every instruction decoded; and every
+caller that reads an empty decode as "not code" would have needed
+changing.
+
+Blast radius against the Capstone 6.0.102 build (`--real --perf`): 0
+files, 0 lines in all four views of every fixture and the swift-syntax
+libraries. Cost: instructions -0.04%, footprint -0.88% in total (the
+four `--perf` footprints moved +10% to +29% in that run; three
+alternating runs of each binary on libSwiftParser gave 80, 83, 83 MB
+before and 81, 81, 82 MB after). Audit baseline unchanged. On this
+host's `/usr/lib/dyld`, `--structured` changes in five spans, all
+constant tables in which one word happens to decode and the next does
+not: `no statement recovered from 1 instruction` becomes 2, and
+`continues into` names the address after the kept word. libobjc is
+unchanged.
+
+Three tests pinned the dropped slot and now pin the kept one:
+`arcImportIslandsOnlyPrepareScratchRegistersAndTakeTheirJump` (the
+island proof still declines), `decodesAcrossBatchBoundariesExactly`
+and the batch reference of
+`capstoneIteratorPreservesBatchSemanticsAndOwnedResultsAcrossCalls`.
+
+Verified: `aWordTheDecoderCannotReadKeepsItsSlotAndCarriesNoValue`.
+Ten mutations, each seen red: the word dropped, text emitted when none
+was asked for, a two-byte tail emitted, a leading word emitted, a word
+emitted after a return, after a jump, after any trap, and after each
+of `udf`, `brk` and `hlt` alone (`hlt` survived until its case was
+added). `aMarkedStartOverDataIsItsOwnFunctionIfPresent` also goes red
+for the leading word and for `udf`. Suite 3,312.
+
+OPEN (completeness; undecoded-word-not-said-in-views). The pseudocode
+views print nothing for a kept word.
+
+OPEN (soundness, latent; undecoded-word-at-jump-target). A word that
+is dropped (after a return, jump or trap) and is the target of a
+branch still vanishes from the path that lands on it.
+
 ## 2026-12-28: Capstone 6.0.102 decodes the thread-context instructions
 
 FIXED (completeness; capstone-6.0.102; 26d6cfa3). Requested by the
@@ -1800,8 +1863,8 @@ is probably false: code after it would be read as reachable from it.
 Neither occurs in this host's dyld or libobjc, and no fixture has one.
 Their semantics are not modelled anywhere in the tracer.
 
-OPEN (soundness and completeness; undecoded-word-carries-values). The
-general case behind this upgrade is still there: a word Capstone
+SUPERSEDED by the entry above (was OPEN; soundness and completeness;
+undecoded-word-carries-values). The general case behind this upgrade is still there: a word Capstone
 cannot decode is skipped by the in-process decoder. `mov x0, #7;
 .long 0xffffffff; ret` decodes as two instructions and the tracer
 returns 7 across the gap; the listing has no line for the word. The

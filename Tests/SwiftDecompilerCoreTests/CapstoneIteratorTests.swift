@@ -53,6 +53,14 @@ private func batchReference(_ code: Data, address: UInt64, text: Bool) throws ->
                 cs_free(records, count)
             } else {
                 if let records { cs_free(records, 0) }
+                // A word the instruction before it falls into keeps its slot.
+                if let last = result.last, last.controlFlow != .branch, last.controlFlow != .return,
+                   ![AARCH64_INS_UDF, AARCH64_INS_BRK, AARCH64_INS_HLT].contains(last.detail?.id ?? AARCH64_INS_INVALID), offset + 4 <= code.count {
+                    let word = (0..<4).reduce(UInt32(0)) { $0 | UInt32(bytes[offset + $1]) << UInt32($1 * 8) }
+                    result.append(DecodedInstruction(address: address &+ UInt64(offset), size: 4,
+                        mnemonic: text ? ".long" : "", operands: text ? "0x" + String(word, radix: 16) : "",
+                        controlFlow: .sequential, branchTarget: nil, detail: nil))
+                }
                 offset += 4
             }
         }
