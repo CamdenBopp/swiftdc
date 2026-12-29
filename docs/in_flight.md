@@ -11,45 +11,64 @@ Each entry says: the id and where it came from, when it started, what was
 reproduced and on which binary, the change so far and the files it
 touches, what has been verified, and what is left.
 
-## upstream-stack-0.29.0 (robustness, completeness; M4), started 2026-12-28
+## dependency-upgrades (robustness, completeness, speed; M4), started 2026-12-28
 
-Source: the owner, 2026-12-28: move the forks to MachOSwiftSection
-0.29.0. Decided to do it before 1.0: 0.28 changes `dump` and
-`interface` output (C types print under Swift names), which must not
-land after the output freeze, and 0.29 fixes crashes and hangs on
-malformed binaries.
+Source: the owner, 2026-12-28. Four steps in this order, each tested
+alone and landed only if it earns its place, with the 1.0 baseline
+frozen until then:
 
-0.29.0 requires MachOKitExtensions 3.8.0, MachOObjCSection 0.10.105,
-swift-semantic-string 0.7.0, swift-demangling 0.7.6; MachOKit 0.55.102
-is what our fork is on.
+1. **Capstone 6.0.102.** Landed (see [fixed.md](fixed.md)).
+2. **swift-demangling 0.7.6** (from 0.7.4). Not started. Compare symbol
+   and metadata names on the fixtures and on SwiftUI and Foundation
+   before adopting; upstream has a thread-pool stall under
+   investigation; check whether it alone removes typeref-byte-bus-error.
+3. **BitSet post-dominators** in `Structurer.swift`, with
+   swift-collections 1.7.5 already in the graph. Not started. Identical
+   output and the same tie-breaking are required; measure instructions
+   and footprint; a result that does not beat baseline is reverted and
+   recorded as a dead end.
+4. **The Mach-O stack to MachOSwiftSection 0.30.0** (MachOKit 0.57.100,
+   MachOKitExtensions 3.13.0, MachOObjCSection 0.10.109), on a local
+   branch, keeping what our forks change. Not started at 0.30.0. Known
+   before starting: chained fixup offsets change from file offsets to
+   memory offsets, which is what our MachOKit fork exists to handle;
+   three uses of `machO.url.path` in `Disassembler.swift` are said to
+   need adapting (not yet checked); two of our nine MachOSwiftSection
+   commits conflict at 0.30.0 in the printing code. LIEF is to be an
+   independent checker of bindings, segment mappings and symbols for
+   this step. Then ThreadSanitizer and the fuzz campaigns again, and
+   the owner's yes before any fork branch is pushed.
 
-Done so far, all in the local clones under ~/src-deps, nothing pushed:
+A trial of the 0.29.0 stack was finished on 2026-12-28 and is parked in
+the local clones under ~/src-deps, nothing pushed (branches
+`swiftdc-interim/3.8.0-vm-relative`, `swiftdc-interim/0.10.105-vm-relative`,
+`swiftdc-interim/0.29.0-interface`). What it showed, for step 4:
 
-- MachOKitExtensions: branch `swiftdc-interim/3.8.0-vm-relative`, our
-  five commits on 3.8.0. Two conflicts resolved by hand: `address(forOffset:)`
-  keeps upstream's wrapping arithmetic and our segment-map and
-  no-file-bytes branches; the symbol converter keeps upstream's raw
-  UInt64 fields with our zero-fill rule.
-- MachOObjCSection: branch `swiftdc-interim/0.10.105-vm-relative`, three
-  commits left of eight (relative method lists through memory, one
-  unaligned load, the list-of-lists overflow). Upstream now carries the
-  three p-x9 fixes, the public registration entry point and bounded
-  reads (`MappedFileBytes`).
-- MachOSwiftSection: branch `swiftdc-interim/0.29.0-interface`, nine
-  commits left of thirteen, all applied without conflict. Upstream now
-  carries the registration entry point and the optional kinds (field
-  descriptor, pack shape, generic requirement and value).
-  `MachOContext.advanceAddress` is still `offset + delta` upstream, so
-  the slid-segment commits are still needed.
-- 0.30.0 (2026-12-27) was tried and set aside: two of the nine conflict
-  in the printing code. It is the next hop.
+- swiftdc builds against it with no call-site change, and the suite is
+  green (3,308) with the generic-record hardening expectations
+  updated for upstream's behaviour.
+- `MachOContext.advanceAddress` is still `offset + delta` upstream, so
+  the slid-segment commits are still needed. Upstream now carries the
+  p-x9 fixes, the registration entry points, bounded reads and the
+  optional kinds.
+- Upstream regressed one thing we guard: one corrupt protocol
+  requirement lost every protocol of the image. Fixed with one local
+  commit in the MachOSwiftSection clone.
+- A conflict resolution of mine dropped the list-of-lists overflow
+  check in MachOObjCSection and the suite trapped; restored in four
+  readers. The rebase at 0.30.0 has to carry it.
+- Output against the build of e56acda2 on the 1,274 fixture images:
+  all four `disasm` views identical, `objc` and `layout` identical,
+  `dump` differs in 16 files (`class func static` loses its stray
+  `static`, an upstream fix), `interface` in 1 (not read yet). Cost
+  +0.10% instructions, -0.22% footprint. Audit baseline unchanged.
+- `swift package edit` applies to one scratch path: a release build in
+  `.build-release` needs its own, or it links the old packages against
+  new transitive ones and `interface` drops every enum.
 
-None of the three branches has been built. Left: `swift package edit`
-the three into swiftdc, fix swiftdc's call sites (optional kinds, the
-0.7 semantic string), build, suite, blast radius of `dump`, `interface`,
-`objc` and `layout` as well as the four disasm views, ThreadSanitizer,
-the fuzz campaigns again; then ask the owner before pushing the fork
-branches, pin, and update FORKS.md.
+Also planned from the same message, after step 4: Isla (Arm's
+machine-readable model) as a test-side cross-check of instruction
+semantics, beside the Z3 checks and the Unicorn tests.
 
 ## architecture-plan phase 1 (validation), started 2026-12-13
 

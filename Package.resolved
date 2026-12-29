@@ -1,5 +1,5 @@
 {
-  "originHash" : "9b773c0d0693cb5720b52ac4ac0ad4355f685d54f9c339930a10883704a972bb",
+  "originHash" : "e8590063b753511b2f2a61357172663bfa0e007adcf4fb59efaaccc0a3e41cfd",
   "pins" : [
     {
       "identity" : "associatedobject",
@@ -15,8 +15,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/MxIris-Reverse-Engineering/capstone",
       "state" : {
-        "revision" : "87df94a0f31c0bb07b7513d6c923927b5d81d790",
-        "version" : "6.0.101"
+        "revision" : "014bd26c754afcbfec4663730b243777814594f5",
+        "version" : "6.0.102"
       }
     },
     {

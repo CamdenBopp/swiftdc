@@ -202,7 +202,10 @@ let package = Package(
         // Only the AARCH64 backend is enabled, matching MachOSwiftSection's trait.
         .package(
             url: "https://github.com/MxIris-Reverse-Engineering/capstone",
-            from: "6.0.101",
+            // 6.0.102 is the first to decode `tchangef`, `tchangeb`, `tenter`
+            // and `texit` (macOS 27's dyld and libobjc). An older one skips
+            // the word, and the decoder carries on with no instruction there.
+            from: "6.0.102",
             traits: [.trait(name: "AARCH64")]
         ),
         .package(

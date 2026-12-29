@@ -1748,6 +1748,68 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-28: Capstone 6.0.102 decodes the thread-context instructions
+
+FIXED (completeness; capstone-6.0.102; this commit). Requested by the
+owner on 2026-12-28 as the first of four dependency steps, each to earn
+its place alone. 6.0.102 is one commit over 6.0.101 in the
+MxIris-Reverse-Engineering fork: it adds `tchangef`, `tchangeb`,
+`tenter` and `texit` to the AArch64 tables. Only the capstone pin moves
+in `Package.resolved`.
+
+Before, on 6.0.101: `CapstoneEngine.disassemble` got no decode for any
+of the nine encodings tried, skipped the slot and went on, so the word
+had no instruction at all (probe event `decode.skipped-slot` only).
+Two symptoms on this host's macOS 27 system code:
+
+- `swiftdc disasm --image-path /usr/lib/libobjc.A.dylib` (in-process
+  decode): 65,939 lines, with no line at ten addresses, 5 `tchangef`
+  and 5 `tchangeb`. 6.0.102: 65,949 lines.
+- `swiftdc disasm /usr/lib/dyld -a arm64e` (objdump text, Capstone
+  detail): the 206 words (106 `tchangef`, 100 `tchangeb`) printed, since
+  llvm-objdump knows them, but with no decode behind them, and a
+  function holding one lost its frame model: 70 lines differ between
+  the builds, nearly all in `start`, each an argument that was `?` and
+  is now the address of a frame slot (`args(?, ?)` to
+  `args(local_5a0, local_478)`), or a store into such a slot that is no
+  longer printed raw. `--structured` of dyld is byte-identical between
+  the builds.
+
+After: all four decode. `tchangef` and `tchangeb` report the register
+they write, and the tracer holds nothing for it afterwards. `tenter`
+and `texit` decode with no control-flow group, so they read as falling
+through; that is recorded open below, not guessed.
+
+Blast radius against the build of e56acda2 (`Tools/blast-radius.sh
+--real --perf`): 0 files, 0 lines in all four views of every fixture
+and the swift-syntax libraries. Cost: instructions 11,101.2G to
+11,101.4G (+0.00%), footprint -0.02%. Audit baseline unchanged (1,274
+images, 4,512 findings).
+
+Verified: `theDecoderKnowsTheThreadContextInstructions` (six encodings,
+each followed by a `nop`, both decoded in order) and
+`aThreadContextChangeLeavesItsDestinationUnknown` (`mov x0, #7;
+tchangef x0, x1; ret` returns unknown, and 7 with a `nop` in its
+place). Both fail on 6.0.101, where the word is skipped: that pin is
+the mutation. Suite 3,311.
+
+OPEN (soundness; tenter-texit-fall-through). `tenter #imm` sits in the
+exception-generating encoding class beside `svc`, and `texit` in the
+branch-register class beside `eret`. Capstone marks neither as a call,
+jump or return, so swiftdc treats both as sequential. For `texit` that
+is probably false: code after it would be read as reachable from it.
+Neither occurs in this host's dyld or libobjc, and no fixture has one.
+Their semantics are not modelled anywhere in the tracer.
+
+OPEN (soundness and completeness; undecoded-word-carries-values). The
+general case behind this upgrade is still there: a word Capstone
+cannot decode is skipped by the in-process decoder. `mov x0, #7;
+.long 0xffffffff; ret` decodes as two instructions and the tracer
+returns 7 across the gap; the listing has no line for the word. The
+objdump-backed path is conservative here (a line with no decode may
+write anything). The next unknown instruction would repeat what
+`tchangef` did.
+
 ## 2026-12-28: the memory guard outlives a `footprint` that never answers
 
 FIXED (validation; guard-hangs-on-footprint; this commit).
