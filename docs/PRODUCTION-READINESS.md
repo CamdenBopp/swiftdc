@@ -1750,7 +1750,7 @@ added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 
 ## 2026-12-29: post-dominator sets are bit sets
 
-FIXED (memory; bitset-post-dominators; this commit). The third of the
+FIXED (memory; bitset-post-dominators; bbfa08a0). The third of the
 owner's four dependency steps. `ControlFlowStructure.postDominators`
 built a `Set<Int>` of every block for every block and intersected them
 to a fixpoint: n sets of up to n hashed integers. The sets are dense
