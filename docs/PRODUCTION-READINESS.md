@@ -1748,6 +1748,35 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-28: the memory guard outlives a `footprint` that never answers
+
+FIXED (validation; guard-hangs-on-footprint; this commit).
+`Tools/audit/guard.sh` samples the guarded process with `footprint -p`
+once a second. `footprint` asks the system for the other process's
+task, and on this host on 2026-12-28 that request blocked for good: an
+authorization dialog was on screen (two `SecurityAgent` windows, left
+by an `lldb` attach nobody answered) and `footprint`, `sample` and
+`heap` all waited behind it. The four `--perf` guards of one
+blast-radius run sat for two hours and those of a second for 47
+minutes, each after its command had exited with its output and
+`time.txt` written; `mem.log` was empty. The integration gate runs the
+same guards, so a push would have hung too.
+
+The guard now runs `footprint` in the background and gives it three
+seconds. If it has not answered, the guard kills it, writes one line
+to `mem.log`, and from then on reads RSS from `ps`, which needs no
+task port. RSS misses compressed pages, so the fallback guards later
+than the footprint would; the line says so. The peak the cost budget
+reads comes from `/usr/bin/time -l` and is not affected.
+
+Command: `Tools/audit/guard.sh <dir> 50 -- /usr/bin/python3 -c
+"x = bytearray(b'x') * (200 << 20); import time; time.sleep(25)"` with
+`footprint` blocked: killed at 211 MB after 4 s, exit 143.
+Verified: `auditMemoryGuardOutlivesAFootprintThatNeverAnswers` puts a
+`footprint` that sleeps on the path; red with the wait made unbounded
+(the guard outlasts the test's 30 s) and red with the RSS fallback
+removed (no kill).
+
 ## 2026-12-28: the accessor memory test measures what it guards
 
 FIXED (tests; gate Q11; accessor-memory-test-under-load; 4e62349b).

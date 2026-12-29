@@ -11,9 +11,31 @@ start=$(date +%s)
 "$@" > "$out/stdout" 2> "$out/stderr" &
 P=$!
 snapped=0
+blind=0
 while kill -0 $P 2>/dev/null; do
   C=$(pgrep -P $P | head -1); W=${C:-$P}
-  fp=$(footprint -p $W 2>/dev/null | awk '{for(i=1;i<NF;i++) if($i=="Footprint:"){v=$(i+1);u=$(i+2); if(u=="GB")v*=1024; else if(u=="KB")v/=1024; else if(u=="B")v=0; print int(v); exit}}')
+  fp=
+  if [[ $blind == 0 ]]; then
+    # `footprint` asks the system for the other process's task, and that
+    # request can block for good (2026-12-28: behind an authorization
+    # dialog nobody answered, every guard hung for two hours after its
+    # command had exited). Give it three seconds, once.
+    footprint -p $W > "$out/.footprint" 2>/dev/null &
+    F=$!
+    for tick in 1 2 3 4 5 6; do kill -0 $F 2>/dev/null || break; sleep 0.5; done
+    if kill -0 $F 2>/dev/null; then
+      kill $F 2>/dev/null
+      blind=1
+      echo "footprint does not answer on this host: guarding on RSS from here, which misses compressed pages" >> "$out/mem.log"
+    else
+      fp=$(awk '{for(i=1;i<NF;i++) if($i=="Footprint:"){v=$(i+1);u=$(i+2); if(u=="GB")v*=1024; else if(u=="KB")v/=1024; else if(u=="B")v=0; print int(v); exit}}' "$out/.footprint")
+    fi
+    wait $F 2>/dev/null
+  fi
+  if [[ $blind == 1 ]]; then
+    rss=$(ps -o rss= -p $W 2>/dev/null)
+    [[ -n $rss ]] && fp=$(( rss / 1024 ))
+  fi
   t=$(( $(date +%s) - start ))
   echo "$t ${fp:-?}" >> "$out/mem.log"
   if [[ -n $fp && $fp -gt $snap && $snapped == 0 ]]; then
