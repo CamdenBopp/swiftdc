@@ -18,10 +18,24 @@ alone and landed only if it earns its place, with the 1.0 baseline
 frozen until then:
 
 1. **Capstone 6.0.102.** Landed (see [fixed.md](fixed.md)).
-2. **swift-demangling 0.7.6** (from 0.7.4). Not started. Compare symbol
-   and metadata names on the fixtures and on SwiftUI and Foundation
-   before adopting; upstream has a thread-pool stall under
-   investigation; check whether it alone removes typeref-byte-bus-error.
+2. **swift-demangling 0.7.6** (from 0.7.4). Tried alone on 2026-12-29
+   and set aside: it goes with step 4. Only its pin moves, and it
+   builds. Against the build of 76590762 on the 1,274 fixture images,
+   `dump`, `objc` and `layout` are identical and nothing is written to
+   stderr, but `interface` differs in 136 files and loses 4,039 lines:
+   generic enums (`enum E1<A>`, libAccessorKeys) are no longer printed
+   and are listed under "Recorded in this image's __swift5_types but
+   not declared above". 0.7.5 does the same. The cause is in 0.7.5's
+   f90df07, which ports upstream's rejection guards ("a type mangling
+   must leave exactly one node"): our MachOSwiftSection fork, based on
+   0.26.0, hands the demangler a name the stricter parser refuses.
+   Upstream's own MachOSwiftSection prints these enums with 0.7.6 (the
+   0.29.0 trial), so the fix is on the path to 0.30.0. Both 0.7.5 and
+   0.7.6 remove typeref-byte-bus-error on the one crashing input tried
+   (`layout`, `objc`, `dump`, `interface` exit 0; the pinned build
+   exits 138). 0.7.5 also carries a fix for a lost wakeup in the
+   demangler's thread pool (e595b59). Not done: the name comparison on
+   SwiftUI and Foundation, which belongs with the version that lands.
 3. **BitSet post-dominators** in `Structurer.swift`, with
    swift-collections 1.7.5 already in the graph. Not started. Identical
    output and the same tie-breaking are required; measure instructions
