@@ -36,11 +36,7 @@ frozen until then:
    exits 138). 0.7.5 also carries a fix for a lost wakeup in the
    demangler's thread pool (e595b59). Not done: the name comparison on
    SwiftUI and Foundation, which belongs with the version that lands.
-3. **BitSet post-dominators** in `Structurer.swift`, with
-   swift-collections 1.7.5 already in the graph. Not started. Identical
-   output and the same tie-breaking are required; measure instructions
-   and footprint; a result that does not beat baseline is reverted and
-   recorded as a dead end.
+3. **BitSet post-dominators.** Landed (see [fixed.md](fixed.md)).
 4. **The Mach-O stack to MachOSwiftSection 0.30.0** (MachOKit 0.57.100,
    MachOKitExtensions 3.13.0, MachOObjCSection 0.10.109), on a local
    branch, keeping what our forks change. Not started at 0.30.0. Known

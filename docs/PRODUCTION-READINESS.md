@@ -1748,6 +1748,50 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-29: post-dominator sets are bit sets
+
+FIXED (memory; bitset-post-dominators; this commit). The third of the
+owner's four dependency steps. `ControlFlowStructure.postDominators`
+built a `Set<Int>` of every block for every block and intersected them
+to a fixpoint: n sets of up to n hashed integers. The sets are dense
+in 0...exit, so each is now a `BitCollections.BitSet`. swift-collections
+1.7.5 was already resolved through MachOSwiftSection; it becomes a
+direct dependency of the core and no pin moves.
+
+The tie-break is unchanged: the closest post-dominator is the member
+with the largest set, and among equals the lowest block index. The
+bits iterate in ascending order and a later candidate replaces the
+best only when its set is strictly larger.
+
+Measured, release builds of 76590762 and this change, alternated:
+
+| Input | Before | After |
+|---|---|---|
+| a chain of 2,000 `cbz` diamonds (6,001 blocks), `--structured` | 7.11G instructions, 102 MB | 3.46G, 20 MB |
+| a chain of 8,000 (24,001 blocks) | 75.67G, 1,259 MB, 8.5 s | 17.37G, 101 MB, 1.5 s |
+| `/usr/lib/dyld --structured`, two runs | 162.35G, 162.27G | 162.00G, 161.87G |
+| libSwiftSyntax `--structured` | 765.9G | 761.5G (-0.6%) |
+| libSwiftParser `--structured` | 318.1G | 317.0G (-0.4%) |
+| all 5,704 fixture and swift-syntax renders | 11,098.3G, 50,438 MB | 11,092.5G (-0.05%), 50,491 MB (+0.10%) |
+
+Output is byte-identical in every row, and in all four views of every
+fixture (`Tools/blast-radius.sh --real --perf`: 0 files, 0 lines). On
+ordinary images the gain is at the noise floor; the case it is for is
+the very large function, where the old sets grew with the square of
+the block count in hashed words. The bits grow with the square too,
+64 times smaller.
+
+The chain is `cbz x1, L; add x0, x0, #1; L: add x1, x1, #3` repeated,
+assembled with clang into a dylib. It is not a fixture: the build
+script would carry a 24,000-line generated source for one number.
+
+Verified: `postDominatorsMatchTheSetAlgorithmOnRandomGraphs` compares
+the function with the `Set<Int>` algorithm as it was, on 400 random
+graphs with backward edges (where ties arise). Six mutations, each seen
+red: a tie going to the higher index, the smallest set winning, a node
+left out of its own set, an exit block meeting the universe, only the
+first successor intersected, and a node counted as its own candidate.
+
 ## 2026-12-29: a word the decoder cannot read keeps its slot
 
 FIXED in part (soundness; undecoded-word-carries-values; 76590762).

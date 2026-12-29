@@ -1,5 +1,6 @@
 import Foundation
 import Ccapstone
+import BitCollections
 
 /// Folds the recovered call statements into structured `if`/`else`/`while` using
 /// the control-flow graph. Forward structure (the reducible DAG) is recovered via
@@ -2266,17 +2267,27 @@ struct ControlFlowStructure {
 
     /// Post-dominators on the forward DAG: PD[n] = {n} ∪ ⋂ PD[successors];
     /// ipdom(n) = the closest member (largest post-dominator set).
-    private static func postDominators(count: Int, exit: Int, forward: [[Int]]) -> [Int] {
+    ///
+    /// The sets are dense in 0...exit, so each is a `BitSet`: one bit per
+    /// block where `Set<Int>` held a hashed word-sized element. A chain of
+    /// 8,000 `cbz` diamonds (24,001 blocks) peaked at 1,259 MB with
+    /// `Set<Int>` and 101 MB with bits, for the same text.
+    static func postDominators(count: Int, exit: Int, forward: [[Int]]) -> [Int] {
         guard count > 0 else { return [] }
-        let universe = Set(0...exit)
-        var pd = [Set<Int>](repeating: universe, count: count + 1)
+        let universe = BitSet(0...exit)
+        var pd = [BitSet](repeating: universe, count: count + 1)
         pd[exit] = [exit]
         var changed = true
         while changed {
             changed = false
             for node in (0..<count).reversed() {
-                let succ = forward[node].isEmpty ? [exit] : forward[node]
-                var meet = succ.map { pd[$0] }.reduce(universe) { $0.intersection($1) }
+                var meet: BitSet
+                if forward[node].isEmpty {
+                    meet = pd[exit]
+                } else {
+                    meet = pd[forward[node][0]]
+                    for successor in forward[node].dropFirst() { meet.formIntersection(pd[successor]) }
+                }
                 meet.insert(node)
                 if meet != pd[node] { pd[node] = meet; changed = true }
             }
@@ -2288,10 +2299,14 @@ struct ControlFlowStructure {
         // whichever the per-process hash seed iterated first, so the same
         // binary rendered differently run to run. Ties now go to the lowest
         // block index: address order.
+        let sizes = pd.map(\.count)
         return (0..<count).map { node in
-            pd[node].subtracting([node]).max(by: {
-                (pd[$0].count, -$0) < (pd[$1].count, -$1)
-            }) ?? exit
+            var best: Int?
+            for candidate in pd[node] where candidate != node {
+                if let current = best, sizes[candidate] <= sizes[current] { continue }
+                best = candidate
+            }
+            return best ?? exit
         }
     }
 }

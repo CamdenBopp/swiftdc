@@ -212,6 +212,12 @@ let package = Package(
             url: "https://github.com/apple/swift-argument-parser",
             from: "1.5.0"
         ),
+        // BitCollections.BitSet for the structurer's post-dominator sets.
+        // Already in the graph through MachOSwiftSection.
+        .package(
+            url: "https://github.com/apple/swift-collections",
+            from: "1.3.0"
+        ),
         // Test-only. Lets the test target import `Dependencies` and pre-seed
         // `\.symbolIndexStore` into DependencyValues storage, which makes
         // swift-dependencies return it without building the per-test cache key
@@ -276,6 +282,7 @@ let package = Package(
                 .product(name: "SwiftInspection", package: "MachOSwiftSection"),
                 .product(name: "Semantic", package: "swift-semantic-string"),
                 .product(name: "Demangling", package: "swift-demangling"),
+                .product(name: "BitCollections", package: "swift-collections"),
                 .product(name: "MachOObjCSection", package: "MachOObjCSection"),
                 .product(name: "ObjCDump", package: "swift-objc-dump"),
             ]
