@@ -1748,6 +1748,38 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-30: the comparison re-scored at ab6dbc69, and what it found
+
+MEASURED (6fffa84c, Tools/ghidra-compare/scores/2026-12-30). 963 of 5,993
+rendered functions changed text in 29 code commits; 494 scored rows were
+examined against the listing and 144 changed score, 123 up and 21 down.
+On the 2,593 scored builds the body is wrong in 61 (2%), down from 158
+(6%); interface wrong 24, down from 34. The gain is the lines that say
+something is there and not shown. Three rows became wrong, all in
+collections; eighteen lost a correct and stay true; seven actors bodies
+stay wrong for a store into the async frame that is neither printed nor
+counted. Each is in [issues.md](issues.md).
+
+FIXED (soundness; carried-list-names-loop-invariant; 462c08d0). The carried
+line listed registers written only before a loop entered at two blocks
+(`rsum`, coll-O: x8 and x9). A loop's body is now also limited to the
+blocks its header leads to. Blast radius: 274 structured lines in 12
+fixture files, all carried lines; 133 lists became strict subsets, 8
+lines gone (Go programs). `Tools/blast-radius.sh <ab6dbc69> <462c08d0> <out>
+--real`. Suite 3,315.
+
+OPEN (soundness, decision 6; receiver-absent-without-marker). A call
+that takes a receiver in x20 prints neither it nor `self: ?` when the
+callee is a specialization (`__RawDictionaryStorage.find`, coll2-Osize
+`dput`) or a `modify` accessor, whose frame buffer in x0 is counted as
+the receiver's word (`Array.subscript.modify(local_58, arg1)`, coll-Onone
+`setAt`). Reproduced 2026-12-30 at ab6dbc69.
+
+OPEN (completeness, guarantee 2; async-frame-store-hidden-uncounted).
+`str x8, [x22, #0x90]` after an announced add is absent from the view and
+`swiftdc audit` reports 0 unexplained (actors act1_O, `closure #1 in
+groupSum`). Reproduced 2026-12-30 at ab6dbc69.
+
 ## 2026-12-29: the Mach-O stack moves to MachOSwiftSection 0.30.0
 
 CHANGED (correctness; mach-o-stack-0.30.0; 44845d77). The last of the
