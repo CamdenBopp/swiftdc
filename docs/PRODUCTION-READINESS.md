@@ -1748,6 +1748,47 @@ Tools/mutate.py: each new type dropped, SIMD8<Float> or SIMD3<Double>
 added. Suite 2,943 run (SWIFTDC_REQUIRE_FIXTURES=1): only the
 `callSIMD` expectation failed, then updated and its file rerun green.
 
+## 2026-12-29: the Mach-O stack moves to MachOSwiftSection 0.30.0
+
+CHANGED (correctness; mach-o-stack-0.30.0; 44845d77). The last of the
+owner's four dependency steps, with swift-demangling 0.7.6 (step 2),
+which could not land alone. MachOSwiftSection 0.26.0 fork to 0.30.0 plus
+seven commits, MachOKitExtensions 3.3.0 fork to 3.13.0 plus one,
+MachOKit and MachOObjCSection back to upstream 0.57.100 and 0.10.109.
+Seven forks become five; [FORKS.md](FORKS.md) says where each dropped
+change went.
+
+- A chained fixup's offset is a memory offset upstream.
+  `ChainedFixupSlots.swift` converts it, and `MachOSegmentMap` moved
+  from the fork into swiftdc.
+- `interface` and `dump` gain text: Foundation `dump` 44,647 to 45,714
+  lines, SwiftUI `interface` 117,109 to 117,471, SwiftUICore 106,407 to
+  106,865 (system dyld cache, both stacks exit 0). An imported C type
+  prints by the Swift name its own descriptor carries. No disassembly
+  view changes on the fixtures; the audit baseline is unchanged.
+- Cost: -0.65% instructions in total.
+- ThreadSanitizer, optimized build, six commands on eight inputs: 48
+  runs, exit 0, no race, no misaligned load, output identical to the
+  release build's.
+
+FIXED (robustness, before it landed). The fork commit that declines a
+target in zero fill trapped on a segment address past `Int.max`. The
+fork's own suite caught it; 1f719a0 reads the unsigned fields.
+
+CHECKED (validation; 292a15d2). LIEF reads the same segments, symbols,
+binds and rebases as swiftdc on 1,274 fixture dylibs and seven
+executables: `Tools/lief-check.py`, exit 0. Keying a slot by its memory
+offset passes on the dylibs and fails on the slid executables, so they
+must be among the inputs.
+
+OPEN (robustness). typeref-byte-bus-error: the crash input exits 0 on
+this stack, and the campaign that closes it is running. Upstream
+MachOKit's aligned loads are in issues.md.
+
+FIXED (tests; d3dfd661). The guard test's command was compressed out of
+RSS on a host short of memory and never crossed its limit. It keeps its
+pages written now.
+
 ## 2026-12-29: post-dominator sets are bit sets
 
 FIXED (memory; bitset-post-dominators; bbfa08a0). The third of the

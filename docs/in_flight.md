@@ -18,63 +18,18 @@ alone and landed only if it earns its place, with the 1.0 baseline
 frozen until then:
 
 1. **Capstone 6.0.102.** Landed (see [fixed.md](fixed.md)).
-2. **swift-demangling 0.7.6** (from 0.7.4). Tried alone on 2026-12-29
-   and set aside: it goes with step 4. Only its pin moves, and it
-   builds. Against the build of 76590762 on the 1,274 fixture images,
-   `dump`, `objc` and `layout` are identical and nothing is written to
-   stderr, but `interface` differs in 136 files and loses 4,039 lines:
-   generic enums (`enum E1<A>`, libAccessorKeys) are no longer printed
-   and are listed under "Recorded in this image's __swift5_types but
-   not declared above". 0.7.5 does the same. The cause is in 0.7.5's
-   f90df07, which ports upstream's rejection guards ("a type mangling
-   must leave exactly one node"): our MachOSwiftSection fork, based on
-   0.26.0, hands the demangler a name the stricter parser refuses.
-   Upstream's own MachOSwiftSection prints these enums with 0.7.6 (the
-   0.29.0 trial), so the fix is on the path to 0.30.0. Both 0.7.5 and
-   0.7.6 remove typeref-byte-bus-error on the one crashing input tried
-   (`layout`, `objc`, `dump`, `interface` exit 0; the pinned build
-   exits 138). 0.7.5 also carries a fix for a lost wakeup in the
-   demangler's thread pool (e595b59). Not done: the name comparison on
-   SwiftUI and Foundation, which belongs with the version that lands.
+2. **swift-demangling 0.7.6.** Landed with step 4, which resolves it
+   (see [fixed.md](fixed.md)). Alone on the old stack it dropped generic
+   enums from `interface`.
 3. **BitSet post-dominators.** Landed (see [fixed.md](fixed.md)).
-4. **The Mach-O stack to MachOSwiftSection 0.30.0** (MachOKit 0.57.100,
-   MachOKitExtensions 3.13.0, MachOObjCSection 0.10.109), on a local
-   branch, keeping what our forks change. Not started at 0.30.0. Known
-   before starting: chained fixup offsets change from file offsets to
-   memory offsets, which is what our MachOKit fork exists to handle;
-   three uses of `machO.url.path` in `Disassembler.swift` are said to
-   need adapting (not yet checked); two of our nine MachOSwiftSection
-   commits conflict at 0.30.0 in the printing code. LIEF is to be an
-   independent checker of bindings, segment mappings and symbols for
-   this step. Then ThreadSanitizer and the fuzz campaigns again, and
-   the owner's yes before any fork branch is pushed.
+4. **The Mach-O stack to MachOSwiftSection 0.30.0.** Landed (44845d77,
+   see [fixed.md](fixed.md)), with the LIEF cross-check (292a15d2).
 
-A trial of the 0.29.0 stack was finished on 2026-12-28 and is parked in
-the local clones under ~/src-deps, nothing pushed (branches
-`swiftdc-interim/3.8.0-vm-relative`, `swiftdc-interim/0.10.105-vm-relative`,
-`swiftdc-interim/0.29.0-interface`). What it showed, for step 4:
-
-- swiftdc builds against it with no call-site change, and the suite is
-  green (3,308) with the generic-record hardening expectations
-  updated for upstream's behaviour.
-- `MachOContext.advanceAddress` is still `offset + delta` upstream, so
-  the slid-segment commits are still needed. Upstream now carries the
-  p-x9 fixes, the registration entry points, bounded reads and the
-  optional kinds.
-- Upstream regressed one thing we guard: one corrupt protocol
-  requirement lost every protocol of the image. Fixed with one local
-  commit in the MachOSwiftSection clone.
-- A conflict resolution of mine dropped the list-of-lists overflow
-  check in MachOObjCSection and the suite trapped; restored in four
-  readers. The rebase at 0.30.0 has to carry it.
-- Output against the build of e56acda2 on the 1,274 fixture images:
-  all four `disasm` views identical, `objc` and `layout` identical,
-  `dump` differs in 16 files (`class func static` loses its stray
-  `static`, an upstream fix), `interface` in 1 (not read yet). Cost
-  +0.10% instructions, -0.22% footprint. Audit baseline unchanged.
-- `swift package edit` applies to one scratch path: a release build in
-  `.build-release` needs its own, or it links the old packages against
-  new transitive ones and `interface` drops every enum.
+Left of step 4: the metadata fuzz campaign on the landed build, which
+closes or keeps typeref-byte-bus-error. It started 2026-12-29 22:36 on
+libSample.dylib, 25,000 mutants in five seeds (4001 to 4005), release
+build of the pinned tree. Two earlier attempts were lost to a full disk
+and prove nothing. The other three seed files are not rerun yet.
 
 Also planned from the same message, after step 4: Isla (Arm's
 machine-readable model) as a test-side cross-check of instruction
