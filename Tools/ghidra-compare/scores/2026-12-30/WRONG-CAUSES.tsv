@@ -1,0 +1,66 @@
+area	line	function	build	language	level	kind	interface	body	cause
+actors	75	closure #1 in groupSum (act1-O)	O	swift	speed	standard	declined	wrong	omitted: overflow or precondition trap
+actors	109	closure #1 in groupSum (act1-Onone)	Onone	swift	none	standard	declined	wrong	omitted: overflow or precondition trap
+actors	120	sumStream (act1-Onone)	Onone	swift	none	standard	correct	wrong	omitted: overflow or precondition trap
+actors	146	closure #1 in groupSum (act1-Osize)	Osize	swift	size	standard	declined	wrong	omitted: overflow or precondition trap
+actors	154	sumStream (act1-Osize)	Osize	swift	size	standard	declined	wrong	omitted: overflow or precondition trap
+actors	181	closure #1 in throwingGroup (act2-O)	O	swift	speed	standard	declined	wrong	omitted: overflow or precondition trap
+actors	201	closure #1 in onMain (act2-Onone)	Onone	swift	none	standard	wrong	declined	omitted: overflow or precondition trap
+actors	203	closure #1 in assume (act2-Onone)	Onone	swift	none	standard	wrong	partial	omitted: overflow or precondition trap
+actors	205	closure #1 in withHandler (act2-Onone)	Onone	swift	none	standard	wrong	declined	omitted: captured parameter in a closure header
+actors	209	closure #1 in throwingGroup (act2-Onone)	Onone	swift	none	standard	wrong	wrong	omitted: overflow or precondition trap
+actors	210	closure #1 in closure #1 in throwingGroup (act2-Onone)	Onone	swift	none	standard	wrong	partial	omitted: captured parameter in a closure header
+collections	97	coll.rsum	O	swift	speed	standard	correct	wrong	omitted: overflow or precondition trap
+collections	141	coll.setAt	Onone	swift	none	standard	correct	wrong	omitted: receiver or argument of a call
+collections	182	coll2.dput	Osize	swift	size	standard	correct	wrong	omitted: overflow or precondition trap
+collections	235	mut.push2	Osize	swift	size	standard	correct	wrong	omitted: receiver or argument of a call
+frames	120	big_frame	frames_asan	c	speed	variant	wrong	wrong	omitted: result (no return, bare return)
+frames	121	mid_frame	frames_asan	c	speed	variant	wrong	wrong	omitted: result (no return, bare return)
+frames	122	vla	frames_asan	c	speed	variant	wrong	wrong	omitted: result (no return, bare return)
+frames	123	aligned64	frames_asan	c	speed	variant	wrong	wrong	false: a value or structure shown is not the code
+frames	124	protected	frames_asan	c	speed	variant	wrong	wrong	omitted: result (no return, bare return)
+frames	179	big_args	f2_omit	c	speed	variant	wrong	wrong	omitted: result (no return, bare return)
+frames	314	big_frame	f2_asan	c	speed	variant	wrong	wrong	omitted: result (no return, bare return)
+frames	315	mid_frame	f2_asan	c	speed	variant	wrong	wrong	omitted: result (no return, bare return)
+frames	316	vla	f2_asan	c	speed	variant	wrong	wrong	omitted: result (no return, bare return)
+frames	317	alloca_after	f2_asan	c	speed	variant	wrong	wrong	omitted: result (no return, bare return)
+frames	318	aligned64	f2_asan	c	speed	variant	wrong	wrong	false: a value or structure shown is not the code
+frames	319	big_args	f2_asan	c	speed	variant	wrong	wrong	omitted: result (no return, bare return)
+frames	321	big_fp	f2_asan	c	speed	variant	wrong	wrong	omitted: result (no return, bare return)
+frames	324	konst	f2_asan	c	speed	variant	wrong	wrong	omitted: result (no return, bare return)
+globals	161	modeName()	sglob_Osize	swift	size	standard	declined	wrong	omitted: result (no return, bare return)
+globals	166	_c_entry	sglob_Osize	swift	size	standard	wrong	wrong	omitted: result (no return, bare return)
+noncopyable	137	readView(_:)	nc -Onone	swift	none	standard	declined	wrong	omitted: receiver or argument of a call
+objcrt	114	-[Kid setAname:] (synth)	rt1-O2	objc	speed	standard	correct	wrong	false: a value or structure shown is not the code
+objcrt	150	-[Kid setAname:] (synth)	rt1-Os	objc	size	standard	correct	wrong	false: a value or structure shown is not the code
+objcrt	186	-[Kid setAname:] (synth)	rt1c-O2	objc	speed	standard	correct	wrong	false: a value or structure shown is not the code
+objcrt	222	-[Kid setAname:] (synth)	rt1c-Os	objc	size	standard	correct	wrong	false: a value or structure shown is not the code
+packs	169	Store.subscript getter	g O	swift	speed	standard	correct	wrong	omitted: store (initial value, buffer, zeroing)
+packs	223	Store.subscript getter	g Osize	swift	size	standard	correct	wrong	omitted: store (initial value, buffer, zeroing)
+packs	250	Store.subscript getter	g evo	swift	speed	variant	correct	wrong	omitted: store (initial value, buffer, zeroing)
+strings	127	sink (s2-O)	O	swift	speed	standard	declined	wrong	omitted: receiver or argument of a call
+strings	128	sinkC (s2-O)	O	swift	speed	standard	declined	wrong	omitted: receiver or argument of a call
+strings	136	interp (s2-O)	O	swift	speed	standard	correct	wrong	omitted: store (initial value, buffer, zeroing)
+strings	137	interpName (s2-O)	O	swift	speed	standard	declined	wrong	omitted: store (initial value, buffer, zeroing)
+strings	153	concat (s2-O)	O	swift	speed	standard	correct	wrong	omitted: store (initial value, buffer, zeroing)
+strings	190	interp (s2-Osize)	Osize	swift	size	standard	correct	wrong	omitted: store (initial value, buffer, zeroing)
+strings	191	interpName (s2-Osize)	Osize	swift	size	standard	correct	wrong	omitted: store (initial value, buffer, zeroing)
+strings	207	concat (s2-Osize)	Osize	swift	size	standard	correct	wrong	omitted: store (initial value, buffer, zeroing)
+strings	316	two (s5)	O	swift	speed	standard	correct	wrong	omitted: store (initial value, buffer, zeroing)
+strings	320	merged escaped (s5)	O	swift	speed	standard	wrong	wrong	omitted: store (initial value, buffer, zeroing)
+strings	321	longLead (s5)	O	swift	speed	standard	correct	wrong	omitted: store (initial value, buffer, zeroing)
+strings	322	bracket (s5)	O	swift	speed	standard	correct	wrong	omitted: store (initial value, buffer, zeroing)
+strings	324	two (s5)	Osize	swift	size	standard	correct	wrong	omitted: store (initial value, buffer, zeroing)
+strings	328	merged escaped (s5)	Osize	swift	size	standard	wrong	wrong	omitted: store (initial value, buffer, zeroing)
+strings	329	longLead (s5)	Osize	swift	size	standard	correct	wrong	omitted: store (initial value, buffer, zeroing)
+strings	330	bracket (s5)	Osize	swift	size	standard	correct	wrong	omitted: store (initial value, buffer, zeroing)
+switch	40	loopsw	csw_O0	c	none	standard	declined	wrong	omitted: loop or switch-arm statement
+switch	41	interp	csw_O0	c	none	standard	declined	wrong	omitted: loop or switch-arm statement
+switch	49	interp	csw_O2	c	speed	standard	declined	wrong	omitted: loop or switch-arm statement
+switch	57	interp	csw_Os	c	size	standard	declined	wrong	omitted: loop or switch-arm statement
+switch	62	inloop	csw2_O0	c	none	standard	declined	wrong	false: a value or structure shown is not the code
+switch	87	inloop	csw3_O2	c	speed	standard	wrong	wrong	omitted: loop or switch-arm statement
+switch	94	inloop	csw3_Os	c	size	standard	wrong	wrong	omitted: loop or switch-arm statement
+wrappers	106	Store.first.modify	pw -O	swift	speed	standard	declined	wrong	omitted: receiver or argument of a call
+wrappers	135	Store.first.modify	pw -Osize	swift	size	standard	declined	wrong	omitted: receiver or argument of a call
+wrappers	167	Store.first.modify	pw -Onone	swift	none	standard	declined	wrong	omitted: receiver or argument of a call
