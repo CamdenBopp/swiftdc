@@ -1774,6 +1774,17 @@ re-scored against the listing, 26 up, none down, none newly wrong. On
 2,593 builds: interface wrong 24 -> 8 (ceiling 13), body wrong 61 -> 35
 (ceiling 52). Tools/ghidra-compare/scores/2026-12-30/SUMMARY.md.
 
+FIXED (soundness; stranded-return-not-shown; 0207e88f). A computed goto's
+exit is reached only through `br x8`; corpus switch csw -O0 `interp`
+printed no return. A return no edge enters now prints under its label
+when the function has an `indirect_jump(?)`, and a `ret` in a block no
+path from the entry reaches prints `return // x0 = ?` where there is no
+signature (a void value witness keeps `return`). Blast radius against
+7ed563c9: 1,076 structured lines in 15 fixture files, 89 returns newly
+printed, 449 bare returns now naming x0. Audit 4,512 -> 4,519, all in
+the new fixture. Eleven mutations killed, suite 3,333. Command:
+`swiftdc disasm Fixtures/Sample/libComputedGoto.O0.dylib --structured`.
+
 FIXED (soundness; default-argument-dropped; 7ed563c9). The pseudocode
 views dropped a defaulted parameter's value from a call's list:
 `scale(_:by:)(arg0)` with the default in x1 (libDefaultArgument `use`),
