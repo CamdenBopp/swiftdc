@@ -1768,6 +1768,12 @@ fixture files, all carried lines; 133 lists became strict subsets, 8
 lines gone (Go programs). `Tools/blast-radius.sh <ab6dbc69> <462c08d0> <out>
 --real`. Suite 3,315.
 
+MEASURED (2026-12-30, second scoring pass at f62df494). 54 corpus
+functions changed since the re-score at ab6dbc69; 33 scored rows were
+re-scored against the listing, 26 up, none down, none newly wrong. On
+2,593 builds: interface wrong 24 -> 8 (ceiling 13), body wrong 61 -> 35
+(ceiling 52). Tools/ghidra-compare/scores/2026-12-30/SUMMARY.md.
+
 FIXED (completeness; sanitizer-bare-return; f62df494). An
 AddressSanitizer build's `mov w0, #0x2a; ...; ret` read as a bare
 `return` (corpus f2_asan `konst`, `big_frame`, `big_args`, `big_fp`:

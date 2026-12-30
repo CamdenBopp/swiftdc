@@ -1,4 +1,4 @@
-# Re-score of swiftdc's columns at ab6dbc69, totalled by Tools/ghidra-compare/tally.py
+# Re-score of swiftdc's columns at ab6dbc69, with a second pass at f62df494, totalled by Tools/ghidra-compare/tally.py
 
 | | swiftdc 233e9c48 | swiftdc facc1c96 | swiftdc ab6dbc69 | Ghidra 12.2 |
 |---|---|---|---|---|
@@ -13,6 +13,20 @@ swiftdc counts on the 2,593 scored builds (`by-level.py`, which leaves out the e
 Rows whose swiftdc render changed were re-scored; the other rows and both Ghidra columns are copied. 963 of the 5,993 rendered functions changed text across 29 code commits (facc1c96 to ab6dbc69). 494 scored rows changed text and were examined; 144 changed score, 123 up and 21 down. Each area file's `Re-score 2026-12-30` paragraph lists its rows. The per-area "Totals" tables and prose examples inside the area files are as written on their own dates; tally.py is the source for current counts.
 
 What moved the scores is the set of lines that say something is there and not shown (RUBRIC.md, 2026-12-30 addendum). A row that was wrong because code was silently missing is partial when the render now says so and the line covers the missing piece, which each scorer checked against `swiftdc audit` and the listing.
+
+## Second pass at f62df494
+
+Seven code commits after ab6dbc69 changed 54 corpus functions (462c08d0, 793f05da, beaa9b78, 8c7a6e7a, e3fd1ecd, f62df494; RUN.tsv names f62df494 and the binary that rendered them). 33 are scored rows; 26 went up, none went down and none is newly wrong. Each area file's `Re-score 2026-12-30, second pass` paragraph lists its rows. The counts and tables above this section describe the first pass.
+
+swiftdc on the 2,593 scored builds after the second pass: interface 1724 / 8 / 861 (correct / wrong / declined), body 1052 / 1277 / 35 / 229 (correct / partial / wrong / declined). Interface wrong 24 to 8, body wrong 61 to 35. tally.py over 2,601 lines: interface 1724 / 15 / 862, body 1052 / 1277 / 35 / 237.
+
+- **Bare `return` became `return // x0 = ?` or `// d0 = ?`**, 16 rows on both axes: frames f2_asan (`big_frame`, `mid_frame`, `vla`, `alloca_after`, `aligned64`, `big_args`, `big_fp`, `konst`), frames_asan (`big_frame`, `mid_frame`, `vla`, `aligned64`, `protected`), f2_omit `big_args`; switch `inloop` at csw3 -O2 and -Os.
+- **Receiver marked**, 5 rows, body wrong to partial: collections `setAt` (-Onone), `dput` (coll2 -Osize), `push2` (mut -Osize); wrappers `Store.first.modify` at pw -O and -Onone.
+- **Async-frame store of the running sum printed**, 2 rows, body wrong to partial: actors `closure #1 in groupSum` at act1 -O, `closure #1 in throwingGroup` at act2 -O.
+- **Carried list names only registers the loop writes**, 1 row, body wrong to partial: collections `rsum` at coll-O (`x0, x10, x11` and `x0, x11, x12`).
+- **A first-pass note was stale**, 2 rows, body wrong to partial: packs `Store.subscript` getter at g -O and -Osize. The note said the nil fill on the not-found path was dropped; the render shows `mem128[local_50] = (0, 0); mem128[local_50 + 0x10] = (0, 0)` beside `1be8 movi.2d v0, #0; 1bec stp q0, q0, [sp]`, checked by the integrator. The same row at g evo has the same lines and was not re-scored, since its render did not change.
+
+The three rows that became wrong in the first pass (`rsum`, `setAt`, `dput`) are partial. wrappers `Store.first.modify` at pw -Osize stays wrong: the receiver is marked, and the ramp ends `OUTLINED_FUNCTION_12()` with no `yield` shown.
 
 ## Up, 123
 
