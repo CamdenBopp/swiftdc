@@ -25,11 +25,13 @@ frozen until then:
 4. **The Mach-O stack to MachOSwiftSection 0.30.0.** Landed (44845d77,
    see [fixed.md](fixed.md)), with the LIEF cross-check (292a15d2).
 
-Left of step 4: the metadata fuzz campaign on the landed build, which
-closes or keeps typeref-byte-bus-error. It started 2026-12-29 22:36 on
-libSample.dylib, 25,000 mutants in five seeds (4001 to 4005), release
-build of the pinned tree. Two earlier attempts were lost to a full disk
-and prove nothing. The other three seed files are not rerun yet.
+Step 4's fuzz: seed 4001 ran on the landed release build, 5,000 mutants
+of libSample through ten commands: 50,000 runs, 0 crashes, 0 timeouts
+(2026-12-30). typeref-byte-bus-error is closed on that and the crash
+input (fixed.md). Seeds 4002 to 4005 stopped before they started: the
+runner refuses under 3 GB of free disk and the host had 2.6. They and
+the other three seed files (libAsyncFns, libObjCAggregateArgs,
+libReconstruction) are owed to gate Q10 on this stack.
 
 Also planned from the same message, after step 4: Isla (Arm's
 machine-readable model) as a test-side cross-check of instruction

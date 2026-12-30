@@ -1768,12 +1768,15 @@ fixture files, all carried lines; 133 lists became strict subsets, 8
 lines gone (Go programs). `Tools/blast-radius.sh <ab6dbc69> <462c08d0> <out>
 --real`. Suite 3,315.
 
-OPEN (soundness, decision 6; receiver-absent-without-marker). A call
-that takes a receiver in x20 prints neither it nor `self: ?` when the
-callee is a specialization (`__RawDictionaryStorage.find`, coll2-Osize
-`dput`) or a `modify` accessor, whose frame buffer in x0 is counted as
-the receiver's word (`Array.subscript.modify(local_58, arg1)`, coll-Onone
-`setAt`). Reproduced 2026-12-30 at ab6dbc69.
+FIXED (soundness, decision 6; receiver-absent-without-marker, two of
+its cases; 793f05da, beaa9b78). A `modify` accessor call and a call to a
+pure generic specialization of an instance member print `self: ?` when
+no receiver is placed: `Array.subscript.modify(self: ?, local_58, arg1)`
+(coll-Onone `setAt`), `__RawDictionaryStorage.find<A>(self: ?, arg1)`
+(coll2-Osize `dput`). 17 and 36 fixture call lines, nothing else. A
+function signature specialization and an open list are left alone; two
+drafts that marked them failed existing tests. Suite 3,317. OPEN: the
+witness-table call, the dropped offset argument and the `read` ramp.
 
 OPEN (completeness, guarantee 2; async-frame-store-hidden-uncounted).
 `str x8, [x22, #0x90]` after an announced add is absent from the view and
@@ -1813,9 +1816,13 @@ executables: `Tools/lief-check.py`, exit 0. Keying a slot by its memory
 offset passes on the dylibs and fails on the slid executables, so they
 must be among the inputs.
 
-OPEN (robustness). typeref-byte-bus-error: the crash input exits 0 on
-this stack, and the campaign that closes it is running. Upstream
-MachOKit's aligned loads are in issues.md.
+FIXED (robustness; typeref-byte-bus-error; 44845d77, held by 2427879d). The
+crash input exits 0 on this stack, and 50,000 metadata fuzz runs on its
+release build (libSample, 5,000 mutants, seed 4001) ended with 0 crashes
+and 0 timeouts. `everyValueOfATyperefTerminatorIsSurvivedIfPresent`
+disassembles all 255 values of the byte in process. The other four
+seeds and three seed files did not run (disk) and are owed to Q10.
+Upstream MachOKit's aligned loads are in issues.md.
 
 FIXED (tests; d3dfd661). The guard test's command was compressed out of
 RSS on a host short of memory and never crossed its limit. It keeps its
