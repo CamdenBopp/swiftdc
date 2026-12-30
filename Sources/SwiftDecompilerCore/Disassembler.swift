@@ -8114,6 +8114,14 @@ public struct Disassembler: Sendable {
             return rebases[fileOffset]
         }
 
+        /// Every bind, slot file offset to imported symbol name.
+        func allBinds(in machO: MachOFile) -> [UInt64: String] {
+            lock.lock()
+            defer { lock.unlock() }
+            build(machO)
+            return binds
+        }
+
         /// Every rebase, slot file offset to target runtime offset.
         func allRebases(in machO: MachOFile) -> [UInt64: UInt64] {
             lock.lock()

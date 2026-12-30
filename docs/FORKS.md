@@ -49,7 +49,8 @@ both by version. What their forks carried, and where it went:
 - Fixup chains and relative pointers through segments, and relative
   method lists through memory: upstream reads them in memory now. A
   chained fixup's offset is a memory offset there, and
-  `ChainedFixupSlots.swift` converts it.
+  `ChainedFixupSlots.swift` converts it. `Tools/lief-check.py` compares
+  the segments, symbols, binds and rebases swiftdc reads with LIEF's.
 - The memo of a standalone file having no dyld cache: upstream does not
   open a standalone file as a cache.
 - The bounded LEB128, trie and opcode reads, the negative import addend,
