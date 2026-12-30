@@ -20890,6 +20890,11 @@ public struct Disassembler: Sendable {
                         // was counted as consumed here and appeared nowhere
                         // (`dispatch thunk of Actor.unownedExecutor.getter`).
                         if let site = Self.executorProducer(of: values), let producer = calleeByAddress[site] {
+                            // A call already bound to a name is that name:
+                            // spelled again here, `let r1 = getter(self:
+                            // r0)` then `hop_to_executor(getter(self: r0))`
+                            // read as two calls for one `bl`.
+                            if let name = boundResultSites[site] { return name }
                             return callExpression(
                                 callee: producer, values: argumentsByAddress[site] ?? [], depth: 1, site: site,
                                 selfText: selfValueBySite[site].map { renderSelf($0, at: site, depth: 1) })
