@@ -12294,6 +12294,32 @@ public struct Disassembler: Sendable {
             .values.contains { $0.general || $0.floating }
     }
 
+    /// Whether the body stores x21 to memory in its prologue: before it
+    /// sets up x29, before any write to x21, and with no call or branch
+    /// before the store. The prologue saves the registers the function
+    /// must restore, so x21 is one it borrowed. A function that can throw
+    /// does not own the caller's x21 and its prologue never saves it; an
+    /// unoptimized one spills the incoming x21 to a local after the frame
+    /// is set up (`add x29, sp, #0x40; …; str x21, [sp, #0x20]`), which
+    /// is no save.
+    static func savesErrorRegisterOnEntry(_ instructions: [Instruction]) -> Bool {
+        for insn in instructions {
+            if let flow = insn.controlFlow, flow != .sequential { return false }
+            let operands = insn.detail?.operands ?? []
+            let errorRegister = operands.filter {
+                guard case .register(let register) = $0.operand else { return false }
+                return register.kind == .gpr && register.number == 21
+            }
+            if errorRegister.contains(where: \.isWritten) { return false }
+            if operands.contains(where: {
+                guard case .register(let register) = $0.operand else { return false }
+                return register.kind == .gpr && register.number == 29 && $0.isWritten
+            }) { return false }
+            if !errorRegister.isEmpty, operands.contains(where: { $0.operand.isMemory && $0.isWritten }) { return true }
+        }
+        return false
+    }
+
     /// What last defined a result register on the way to an instruction.
     enum ResultDefiner: Equatable { case entry, call, instruction, mixed }
 
@@ -19930,6 +19956,25 @@ public struct Disassembler: Sendable {
             }
             for address in leftoverValueExits where unprovenRegisters[address] == nil {
                 unprovenRegisters[address] = "x0 = ?"
+            }
+        }
+        // A body not shown to restore x21 may have thrown, so x0 is not
+        // offered as a result. Where the body saves x21 before it writes
+        // it, x21 is a register it borrowed, not an error it set: an
+        // AddressSanitizer build realigns its stack, the restore is not
+        // proven, and `mov w0, #0x2a; …; ret` read as a bare `return`,
+        // the same as the function beside it that returns nothing. The
+        // register the function wrote after its last call is named and
+        // its value is not.
+        if !unprovenResultEligible, returnsDirectly, function.objcMethod == nil, functionReturnRegister == nil,
+           function.asyncFunclet == nil, !Self.isSwiftMangled(function.symbol),
+           !DisassembledFunction.signatureKnown(displayName: function.analysisDisplayName, objcSignature: nil),
+           registerSummaries[function.startAddress]?.resultDoubtIsOwnErrorRegister == true,
+           Self.savesErrorRegisterOnEntry(function.instructions) {
+            for (address, written) in Self.resultRegistersWritten(
+                in: cfg.basicBlocks(of: function, consumer: "written-result")) {
+                let registers = (written.general ? ["x0 = ?"] : []) + (written.floating ? ["d0 = ?"] : [])
+                if !registers.isEmpty { unprovenRegisters[address] = registers.joined(separator: ", ") }
             }
         }
         // A call with no name (an unresolved `blr`) renders its arguments and

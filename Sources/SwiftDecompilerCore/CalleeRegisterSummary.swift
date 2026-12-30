@@ -1375,6 +1375,21 @@ struct CalleeRegisterSummary: Sendable, Equatable {
         })
     }
 
+    /// The functions whose only doubt about a one-register result is their
+    /// own body: it is not shown to restore x21, and no caller reads a
+    /// second result word (x1 or v1) after calling it. Whether that x21 is
+    /// a thrown error or a saved register the proof lost is the body's to
+    /// answer (`Disassembler.savesErrorRegisterOnEntry`).
+    static func ownErrorRegisterDoubts(_ summaries: [UInt64: CalleeRegisterSummary]) -> Set<UInt64> {
+        var seen: [UInt64: ResultRead] = [:]
+        for caller in summaries.keys.sorted() {
+            for (callee, read) in summaries[caller]?.resultReads ?? [:] { seen[callee, default: []].formUnion(read) }
+        }
+        return Set(summaries.compactMap { start, summary in
+            summary.clobberedCalleeSaved.contains("x21") && (seen[start] ?? []).isDisjoint(with: [.x1, .v1]) ? start : nil
+        })
+    }
+
     /// The functions the image says anything about the result of: a caller
     /// reads a register after calling it, or the body leaves x21 changed.
     static func resultEvidence(_ summaries: [UInt64: CalleeRegisterSummary]) -> Set<UInt64> {

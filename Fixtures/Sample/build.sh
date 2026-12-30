@@ -2620,3 +2620,6 @@ xcrun swiftc -O -parse-as-library -emit-library -module-name MergedTail mergedta
 
 echo "==> an imported symbol's address returned, stored and passed, beside its value (boundaddress.c, -O2)"
 xcrun clang -arch arm64 -O2 -dynamiclib -Wl,-undefined,dynamic_lookup boundaddress.c -o libBoundAddress.dylib
+
+echo "==> a result written after the last call in a function whose preserved registers nothing proves (asanresult.c, -O1, AddressSanitizer)"
+xcrun clang -arch arm64 -O1 -fsanitize=address -dynamiclib asanresult.c -o libAsanResult.O1.dylib

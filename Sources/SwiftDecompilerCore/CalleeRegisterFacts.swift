@@ -79,6 +79,11 @@ struct CalleeRegisterFacts: Sendable {
     /// (`CalleeRegisterSummary.undecidedLoneResults`).
     var resultEvidenceLeavesX0Open = false
 
+    /// Whether the only doubt about a one-register result is the body's
+    /// own x21, which it is not shown to restore
+    /// (`CalleeRegisterSummary.ownErrorRegisterDoubts`).
+    var resultDoubtIsOwnErrorRegister = false
+
     /// The body asks the runtime for the implementation installed for it
     /// (`swift_getFunctionReplacement`): it is a `dynamic` member's entry,
     /// which branches to that implementation with the caller's registers.
@@ -131,10 +136,11 @@ struct CalleeRegisterFacts: Sendable {
           callerProvenResults: [UInt64: Disassembler.SwiftReturnRegister]) {
         // Bodies decoded only to qualify Swift's error register do not
         // introduce argument/result contracts at an indirect call boundary.
-        let (callerProven, evidence, secondWords, undecided) = {
+        let (callerProven, evidence, secondWords, undecided, ownDoubts) = {
             let inputs = registerSummaryStarts.map { starts in summaries.filter { starts.contains($0.key) } } ?? summaries
             return (CalleeRegisterSummary.callerProvenResults(inputs), CalleeRegisterSummary.resultEvidence(inputs),
-                    CalleeRegisterSummary.secondWordResults(inputs), CalleeRegisterSummary.undecidedLoneResults(inputs))
+                    CalleeRegisterSummary.secondWordResults(inputs), CalleeRegisterSummary.undecidedLoneResults(inputs),
+                    CalleeRegisterSummary.ownErrorRegisterDoubts(inputs))
         }()
         // A closed cycle with no error-register write preserves x21 on any
         // path that returns. Remove every candidate that reaches an unproved
@@ -284,6 +290,7 @@ struct CalleeRegisterFacts: Sendable {
         for start in evidence { facts[start]?.resultEvidence = true }
         for start in secondWords { facts[start]?.callersReadSecondWord = true }
         for start in undecided { facts[start]?.resultEvidenceLeavesX0Open = true }
+        for start in ownDoubts { facts[start]?.resultDoubtIsOwnErrorRegister = true }
         for (start, summary) in summaries where summary.callees.contains(where: asksForReplacement) {
             facts[start]?.asksForReplacement = true
         }
