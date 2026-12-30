@@ -63,6 +63,12 @@ public extension DisassembledFunction {
         return result
     }
 
+    /// A merged function's name without the word that says several
+    /// functions share its body: `merged destroy value witness for T`.
+    static func withoutMergedPrefix(_ name: String) -> String {
+        name.hasPrefix("merged ") ? String(name.dropFirst("merged ".count)) : name
+    }
+
     private func renderStructuredBody(maxStructuringDepth: Int) -> String {
         let blocks = Self.splittingErrorEdges(basicBlocks(consumer: "structured-renderer"))
         guard blocks.count > 1 else { return Probe.muted { renderPseudo() } }
@@ -84,7 +90,8 @@ public extension DisassembledFunction {
             ) || Disassembler.keyPathOperatorReturnsAValue(analysisDisplayName),
             signatureKnown: Self.signatureKnown(displayName: analysisDisplayName, objcSignature: objcMethod?.signature),
             isAsync: asyncFunclet != nil || Self.splitSignature(analysisDisplayName)?.isAsync == true,
-            isCoroutineRamp: Disassembler.isCoroutineRamp(self)
+            isCoroutineRamp: Disassembler.isCoroutineRamp(self),
+            returnsNothing: Self.isVoidValueWitness(Self.withoutMergedPrefix(analysisDisplayName))
         )
         let header = "\(displayName) {"
         // The ObjC signature and the async-chain line share one header slot: at
@@ -221,6 +228,9 @@ struct ControlFlowStructure {
     /// Whether the function has a signature at all. Without one, nothing
     /// says it returns no value. Default true: the bare `return` stands.
     let signatureKnown: Bool
+    /// The function's kind returns nothing though no signature says so: a
+    /// value witness whose slot is declared `void`.
+    let returnsNothing: Bool
     /// The function is async (its signature, or a recovered funclet): a tail
     /// call there passes a continuation, so it is not proven a return.
     let isAsync: Bool
@@ -233,6 +243,7 @@ struct ControlFlowStructure {
     private let indexByAddress: [UInt64: Int]
     private let forwardSuccessors: [[Int]]   // intra-function, back-edges removed
     private let backSuccessors: [[Int]]       // back-edges (to loop headers)
+    private let unreached: Set<Int>           // blocks no path of edges from the entry enters
     private let ipdom: [Int]                   // immediate post-dominator per block
     private let loops: [Int: LoopInfo]         // foldable natural loops, by header
     private let objectiveCArguments: Bool
@@ -243,8 +254,9 @@ struct ControlFlowStructure {
     /// have written before the block starts. Empty unless ObjC arguments.
     private let argumentsWrittenBefore: [Set<String>]
 
-    init(blocks: [BasicBlock], objectiveCArguments: Bool = false, maxDepth: Int = ControlFlowStructure.defaultMaxDepth, isThrowing: Bool = false, threadsSwiftError: Bool? = nil, returnsValue: Bool = false, signatureKnown: Bool = true, isAsync: Bool = false, isCoroutineRamp: Bool = false) {
+    init(blocks: [BasicBlock], objectiveCArguments: Bool = false, maxDepth: Int = ControlFlowStructure.defaultMaxDepth, isThrowing: Bool = false, threadsSwiftError: Bool? = nil, returnsValue: Bool = false, signatureKnown: Bool = true, isAsync: Bool = false, isCoroutineRamp: Bool = false, returnsNothing: Bool = false) {
         self.returnsValue = returnsValue
+        self.returnsNothing = returnsNothing
         self.signatureKnown = signatureKnown
         self.isAsync = isAsync
         self.isCoroutineRamp = isCoroutineRamp
@@ -309,6 +321,11 @@ struct ControlFlowStructure {
         let backward = successors.enumerated().map { u, succ in succ.filter { back.contains([u, $0]) } }
         self.forwardSuccessors = forward
         self.backSuccessors = backward
+        var reached: Set<Int> = [0], frontier = [0]
+        while let node = frontier.popLast() {
+            for next in forward[node] + backward[node] where reached.insert(next).inserted { frontier.append(next) }
+        }
+        self.unreached = Set(forward.indices).subtracting(reached)
         let postDominators = Self.postDominators(count: blocks.count, exit: exit, forward: forward)
         self.ipdom = postDominators
 
@@ -468,6 +485,10 @@ struct ControlFlowStructure {
         // labeled blocks. Trivial tails are duplicated into branches, not emitted
         // standalone. Loop so a block the guard defers *while* draining the
         // worklist still gets emitted (its index may already be behind us).
+        // A return no edge reaches is not duplicated into any branch. Where
+        // the function has an indirect jump to a place not proven, that
+        // jump may be what reaches it: a computed `goto *table[op]` whose
+        // one exit is `ldr w0, [sp, #0x14]; ret` printed no return at all.
         var progressed = true
         while progressed {
             progressed = false
@@ -480,7 +501,33 @@ struct ControlFlowStructure {
                 progressed = true
             }
         }
+        // A return no edge reaches is not duplicated into any branch. Where
+        // the function has an indirect jump to a place not proven, that
+        // jump may be what reaches it: a computed `goto *table[op]` whose
+        // one exit is `ldr w0, [sp, #0x14]; ret` printed no return at all.
+        for index in strandedReturns().sorted() where !visited.contains(index) {
+            visited.insert(index)
+            lines.append("    loc_\(hex(blocks[index].startAddress)):")
+            lines.append("    \(tailStatement(blocks[index]))")
+        }
         return lines
+    }
+
+    /// The return blocks no edge enters, in a function with an indirect
+    /// jump whose target is not proven. Empty without such a jump: a return
+    /// nothing reaches is then dead code, as after a call that does not
+    /// return.
+    private func strandedReturns() -> Set<Int> {
+        let jumpsUnproven = blocks.indices.contains { index in
+            guard let last = blocks[index].instructions.last else { return false }
+            return last.controlFlow == .branch && last.branchTarget == nil && last.indirectJumpTarget == "?"
+                && forwardSuccessors[index].isEmpty && backSuccessors[index].isEmpty
+        }
+        guard jumpsUnproven else { return [] }
+        let entered = Set(forwardSuccessors.joined()).union(backSuccessors.joined())
+        return Set(blocks.indices.filter { index in
+            !entered.contains(index) && isReturn(blocks[index])
+        })
     }
 
     /// If a loop header is purely a single loop-exit test — no side-effecting
@@ -705,7 +752,7 @@ struct ControlFlowStructure {
                 // so routing it through `valuelessReturn` changes no output today.
                 // It is here so the two emission sites cannot drift apart, not
                 // because it fixes an observed case.
-                if !emittedReturn { lines.append("\(pad)\(valuelessReturn)") }
+                if !emittedReturn { lines.append("\(pad)\(valuelessReturn(of: block))") }
                 break
             }
 
@@ -2191,7 +2238,20 @@ struct ControlFlowStructure {
         if DisassembledFunction.isErrorEdgeSink(block), let exit = block.instructions.first?.exit { return exit.statement }
         if let last = block.instructions.last, Self.namesWrittenRegisters(last), let exit = last.exit { return exit.statement }
         if let last = block.instructions.last, Self.isTrap(last) { return "trap()" }
-        return valuelessReturn
+        return valuelessReturn(of: block)
+    }
+
+    /// `valuelessReturn` for the `ret` that ends `block`. No path of edges
+    /// from the entry enters some blocks: a computed goto's handlers and
+    /// its exit, reached through a `br` to a place not proven. Nothing
+    /// traced them, so nothing is known of x0 at their `ret`, and a bare
+    /// `return` would say the function leaves x0 as it found it.
+    private func valuelessReturn(of block: BasicBlock) -> String {
+        let exit = valuelessReturn
+        guard exit == "return", !signatureKnown, !returnsNothing,
+              let index = indexByAddress[block.startAddress], unreached.contains(index)
+        else { return exit }
+        return Self.tailCallReturn
     }
 
     /// The exit after a tail call in a function with no signature. The

@@ -1117,6 +1117,10 @@ $CLANG -O1 -fobjc-arc -dynamiclib -framework Foundation objcdirect.m -o libObjCD
 echo "==> optional protocol properties, decided by the getter's list (objcoptionalprop.m, -O1)"
 $CLANG -O1 -fobjc-arc -dynamiclib -framework Foundation objcoptionalprop.m -o libObjCOptionalProp.dylib
 
+echo "==> a computed goto's exit is reached only through an unproven indirect jump (computedgoto.c, -O0 and -O1)"
+$CLANG -O0 -dynamiclib computedgoto.c -o libComputedGoto.O0.dylib
+$CLANG -O1 -dynamiclib computedgoto.c -o libComputedGoto.O1.dylib
+
 echo "==> a default argument's generator takes no parameters (defaultargument.swift, -Onone)"
 xcrun swiftc -Onone -parse-as-library -emit-library defaultargument.swift -module-name DefaultArgument -o libDefaultArgument.dylib
 
