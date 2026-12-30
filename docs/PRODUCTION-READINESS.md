@@ -1778,10 +1778,14 @@ function signature specialization and an open list are left alone; two
 drafts that marked them failed existing tests. Suite 3,317. OPEN: the
 witness-table call, the dropped offset argument and the `read` ramp.
 
-OPEN (completeness, guarantee 2; async-frame-store-hidden-uncounted).
-`str x8, [x22, #0x90]` after an announced add is absent from the view and
-`swiftdc audit` reports 0 unexplained (actors act1_O, `closure #1 in
-groupSum`). Reproduced 2026-12-30 at ab6dbc69.
+FIXED for the optimized builds (completeness, guarantee 2;
+async-frame-store-hidden-uncounted; 8c7a6e7a). `str x8, [x22, #0x90]` after an
+announced add was absent from the view and `swiftdc audit` reported 0
+unexplained (actors act1_O, `closure #1 in groupSum`). A computed value
+stored to any frame slot now prints: `mem64[x22 + 0x90] = (x21 +
+mem64[x22 + 0x48])`. Blast radius: three added statements in three
+fixtures, each read against the listing. Suite 3,320. OPEN: -Onone,
+where the store goes through a copy of the context.
 
 ## 2026-12-29: the Mach-O stack moves to MachOSwiftSection 0.30.0
 
