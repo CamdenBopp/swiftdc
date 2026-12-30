@@ -1774,6 +1774,18 @@ re-scored against the listing, 26 up, none down, none newly wrong. On
 2,593 builds: interface wrong 24 -> 8 (ceiling 13), body wrong 61 -> 35
 (ceiling 52). Tools/ghidra-compare/scores/2026-12-30/SUMMARY.md.
 
+FIXED (soundness; receiver-absent-without-marker (3); 98ad25c7). A
+call through a protocol witness table printed an empty argument list
+where the receiver is in x20 (corpus packs `describe` at g -O:
+`G.Named requirement 0 (getter) witness for arg0()`, `2e34 mov x20, x0`,
+`blr x8`). A witness call on an instance method, getter or setter now
+prints `self: ?` unless its list is open; a static requirement or an
+initializer does not. Blast radius against f62df494: 96 structured
+lines in 13 fixture files, each a witness call gaining the marker.
+Audit 4,512 unchanged, cost +0.17% instructions. Seven mutations
+killed, suite 3,325. Command: `swiftdc disasm <packs g dylib>
+--structured -f describe`.
+
 FIXED (completeness; sanitizer-bare-return; f62df494). An
 AddressSanitizer build's `mov w0, #0x2a; ...; ret` read as a bare
 `return` (corpus f2_asan `konst`, `big_frame`, `big_args`, `big_fp`:
