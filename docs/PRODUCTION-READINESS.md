@@ -1768,6 +1768,24 @@ fixture files, all carried lines; 133 lists became strict subsets, 8
 lines gone (Go programs). `Tools/blast-radius.sh <ab6dbc69> <462c08d0> <out>
 --real`. Suite 3,315.
 
+FIXED (completeness; sanitizer-bare-return; f62df494). An
+AddressSanitizer build's `mov w0, #0x2a; ...; ret` read as a bare
+`return` (corpus f2_asan `konst`, `big_frame`, `big_args`, `big_fp`:
+about 13 rows wrong on each axis). The body is not proven to restore
+x21, which counted as a possible throw. Where that is the only doubt
+and the prologue saves x21, the return names the register written
+after the last call: `return // x0 = ?`. Command: `swiftdc disasm
+Fixtures/Sample/libAsanResult.O1.dylib --structured`. Eight fixture
+lines in six files; cost +0.35%; suite 3,324. The rows are not
+re-scored yet.
+
+DEAD END (same commit). Offering the note to every function whose
+result evidence is inconclusive changed 1,300 return lines in 50 files
+and failed three tests. "x21 stored before it is written" alone marked
+an unoptimized throwing Swift function, which spills the incoming x21
+after frame setup (libNamedABIProvider.Onone `_getpid`). The save must
+be in the prologue, before x29 is set up.
+
 FIXED (soundness; executor-call-printed-twice; e3fd1ecd). A hop spelled its
 executor's call again under the `let` that already bound it (actors
 act1_O `tcont`: two lines for one `bl`). It prints the binding. Eight
