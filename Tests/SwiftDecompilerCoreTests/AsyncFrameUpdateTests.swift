@@ -41,6 +41,30 @@ private func update(_ words: [UInt32], entered: Set<UInt64> = []) throws -> Stri
     #expect(try update([loadTotal, 0x8b010108, storeTotal]) == "\(total) = (\(total) + x1)")
 }
 
+/// The slot written need not be one of the operands. `closure #1 in
+/// groupSum` of the comparison corpus (actors, act1_O) keeps its total in
+/// x21 and stores each sum to the frame: `ldur x8, [x22, #0x48]; adds x8,
+/// x21, x8; b.vs …; str x8, [x22, #0x90]`. Its view announced the add
+/// (`// traps on overflow: (x21 + x8)`) and showed no store.
+@Test func aComputedValueStoredToAnotherSlotIsAnAssignment() throws {
+    #expect(try update([0xf84482c8, 0xab0802a8, 0x540002c6, 0xf9004ac8])
+        == "mem64[x22 + 0x90] = (x21 + mem64[x22 + 0x48])")
+    // ldr x8, [x22, #0x10]; ldr x9, [x22, #0x18]; adds x8, x8, x9; str x8, [x22, #0x40].
+    #expect(try update([0xf9400ac8, 0xf9400ec9, addBoth, storeTotal])
+        == "mem64[x22 + 0x40] = (mem64[x22 + 0x10] + mem64[x22 + 0x18])")
+}
+
+/// A register operand is named as the operation read it, so it must hold
+/// that value where the statement is printed.
+@Test func aRegisterOperandRewrittenBeforeTheStoreIsNotNamed() throws {
+    // ldur x8, [x22, #0x48]; adds x8, x21, x8; mov x21, x0; str x8, [x22, #0x90].
+    #expect(try update([0xf84482c8, 0xab0802a8, 0xaa0003f5, 0xf9004ac8]) == nil)
+    // add x8, x8, #1; str x8, [x22, #0x40]: x8 at the store is the sum.
+    #expect(try update([0x91000508, storeTotal]) == nil)
+    // add x8, x1, x8 with x8 an argument: the same.
+    #expect(try update([0x8b080028, storeTotal]) == nil)
+}
+
 @Test func aSpillOrAnUnprovenStoreToTheFrameStaysHidden() throws {
     // mov x8, x0; str x8, [x22, #0x40]: a spill.
     #expect(try update([0xaa0003e8, storeTotal]) == nil)
@@ -54,8 +78,8 @@ private func update(_ words: [UInt32], entered: Set<UInt64> = []) throws -> Stri
     #expect(try update([loadTotal, loadValue, addBoth, storeTotal], entered: [0x1008]) == nil)
     // Another branch enters at the store.
     #expect(try update([loadTotal, loadValue, addBoth, storeTotal], entered: [0x100c]) == nil)
-    // Neither operand is the slot written: ldr x8, [x22, #0x10]; ldr x9, [x22, #0x18].
-    #expect(try update([0xf9400ac8, 0xf9400ec9, addBoth, storeTotal]) == nil)
+    // The address of a slot kept in another: add x8, x22, #0x90; str x8, [x22, #0x38].
+    #expect(try update([0x910242c8, 0xf9001ec8]) == nil)
     // The same code through x21: ldr x8, [x21, #0x40]; …; str x8, [x21, #0x40].
     #expect(try update([0xf94022a8, loadValue, addBoth, 0xf90022a8]) == nil)
     // An unconditional branch between the loads: b +4.

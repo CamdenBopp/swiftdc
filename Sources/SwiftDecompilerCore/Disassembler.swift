@@ -12136,15 +12136,21 @@ public struct Disassembler: Sendable {
     /// that returns one of them: the code is the same). A float-returning
     /// C function under UBSan read `x0 = (… ? r1 : r0)`, its handler's or
     /// its last call's leftover, while its result was in d0.
-    /// For a store to the async frame that updates the slot it writes:
-    /// the statement, in raw slot form (`mem64[x22 + 0x40] = (mem64[x22 +
-    /// 0x40] + mem64[x22 + 0x10])`). Any other store to the frame is a
+    /// For a store to the async frame of a value the code above it
+    /// computed: the statement, in raw slot form (`mem64[x22 + 0x40] =
+    /// (mem64[x22 + 0x40] + mem64[x22 + 0x10])`, `mem64[x22 + 0x90] = (x21
+    /// + mem64[x22 + 0x48])`). It is the source's assignment to a variable
+    /// that lives across an await. Any other store to the frame is a
     /// spill, which no view prints.
     ///
     /// The proof is in the straight-line code above the store. The stored
     /// register was last written by an add, subtract, multiply or bitwise
-    /// operation of two operands, and one of them was last written by a
-    /// 64-bit load of the same slot. Between that load and the store there
+    /// operation of two operands. An operand last written by a 64-bit load
+    /// of a frame slot prints as the slot; any other prints as its
+    /// register, which must hold the same value at the store. A running
+    /// total kept in a register across the loop and stored to its slot
+    /// (`adds x8, x21, x8; str x8, [x22, #0x90]`) was hidden while its
+    /// overflow check was announced. Between a slot's load and the store there
     /// is no call, no other store, no unconditional branch and no
     /// instruction another branch enters at; a conditional branch out (the
     /// overflow trap) is allowed. `index` is the store's, which the caller
@@ -12154,8 +12160,9 @@ public struct Disassembler: Sendable {
     ) -> String? {
         /// The frame slot an instruction reads or writes with one 64-bit
         /// register: `ldr x8, [x22, #0x40]`, `str x8, [x22, #0x40]`.
-        func slot(_ insn: Instruction, id: aarch64_insn) -> (register: String, displacement: Int64)? {
-            guard let detail = insn.detail, detail.id == id, !detail.writeback, detail.operands.count == 2,
+        func slot(_ insn: Instruction, id: aarch64_insn, unscaled: aarch64_insn) -> (register: String, displacement: Int64)? {
+            guard let detail = insn.detail, detail.id == id || detail.id == unscaled, !detail.writeback,
+                  detail.operands.count == 2,
                   case .register(let register) = detail.operands[0].operand, register.kind == .gpr, register.widthBits == 64,
                   case .memory(let base?, nil, let displacement) = detail.operands[1].operand, base.key == "x22"
             else { return nil }
@@ -12185,7 +12192,7 @@ public struct Disassembler: Sendable {
                 : displacement > 0 ? "mem64[x22 + 0x\(String(displacement, radix: 16))]"
                 : "mem64[x22 - 0x\(String(-displacement, radix: 16))]"
         }
-        guard instructions.indices.contains(index), let stored = slot(instructions[index], id: AARCH64_INS_STR),
+        guard instructions.indices.contains(index), let stored = slot(instructions[index], id: AARCH64_INS_STR, unscaled: AARCH64_INS_STUR),
               let computed = definition(of: stored.register, above: index),
               let detail = instructions[computed].detail, detail.operands.count == 3,
               !["lsl", "lsr", "asr", "ror", "xt"].contains(where: instructions[computed].text.contains)
@@ -12200,7 +12207,6 @@ public struct Disassembler: Sendable {
         case AARCH64_INS_EOR: symbol = "^"
         default: return nil
         }
-        var readsItsOwnSlot = false
         var operands: [String] = []
         for info in detail.operands.dropFirst() {
             switch info.operand {
@@ -12208,17 +12214,30 @@ public struct Disassembler: Sendable {
                 operands.append(String(value))
             case .register(let register) where register.kind == .gpr && register.widthBits == 64:
                 if let loaded = definition(of: register.key, above: computed),
-                   let source = slot(instructions[loaded], id: AARCH64_INS_LDR), source.register == register.key {
-                    if source.displacement == stored.displacement { readsItsOwnSlot = true }
+                   let source = slot(instructions[loaded], id: AARCH64_INS_LDR, unscaled: AARCH64_INS_LDUR),
+                   source.register == register.key {
                     operands.append(text(source.displacement))
                 } else {
+                    // The statement is printed at the store and names the
+                    // register as the operation read it, so the register
+                    // must still hold that value there: the operation does
+                    // not write it (`add x8, x8, #1` leaves the sum in x8,
+                    // not the addend) and nothing after it does (`adds x8,
+                    // x21, x8; mov x21, x0; str x8, …`).
+                    // x22 itself is the frame: `add x8, x22, #0x90; str x8,
+                    // [x22, #0x38]` keeps the address of one slot in
+                    // another, the frame's own bookkeeping.
+                    guard register.key != "x22", register.key != stored.register,
+                          !instructions[(computed + 1) ..< index].contains(where: {
+                              $0.detail?.writtenRegisterKeys.contains(register.key) ?? true
+                          })
+                    else { return nil }
                     operands.append(register.key)
                 }
             default:
                 return nil
             }
         }
-        guard readsItsOwnSlot else { return nil }
         return "\(text(stored.displacement)) = (\(operands[0]) \(symbol) \(operands[1]))"
     }
 
