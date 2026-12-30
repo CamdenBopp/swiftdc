@@ -1774,6 +1774,16 @@ re-scored against the listing, 26 up, none down, none newly wrong. On
 2,593 builds: interface wrong 24 -> 8 (ceiling 13), body wrong 61 -> 35
 (ceiling 52). Tools/ghidra-compare/scores/2026-12-30/SUMMARY.md.
 
+DEAD END (2026-12-30, at 98ad25c7; receiver-absent-without-marker (5)).
+Corpus collections coll-Onone `sumAbove` prints `Sequence.reduce<A>(?,
+closure, 0, ?)` with the array in x20 and no `self:`. Tried: an argument
+printed `?` past the callee's formal words places no receiver. It marked
+`reduce`, and it also turned `Swift.String.count.getter(?, ?)` into
+`(self: ?, ?, ?)`, where the two `?` are the receiver passed by position
+(UnplacedSelfTests pins that line unmarked). A name cannot tell the two
+apart. Reverted before any commit. The real fix is knowing x3 is
+metadata reloaded from the frame, which decision 6 defers.
+
 FIXED (soundness; receiver-absent-without-marker (3); 98ad25c7). A
 call through a protocol witness table printed an empty argument list
 where the receiver is in x20 (corpus packs `describe` at g -O:
