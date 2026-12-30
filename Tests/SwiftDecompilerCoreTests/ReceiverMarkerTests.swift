@@ -25,4 +25,16 @@ struct ReceiverMarkerTests {
         #expect(setter.contains("Swift.Array.subscript.modify(self: ?, local_68, ?)\n"), Comment(rawValue: setter))
         #expect(slot.contains("DynReplAsync.Box.slot.modify(self: ?, local_40)\n"), Comment(rawValue: slot))
     }
+
+    /// `s.method(Int8.self, a)` calls a specialization that takes `a` in
+    /// x0 and `self.v` in x1 (droppedargs.swift). It printed
+    /// `Holder.method<A>(arg1)`: one argument for a method of a struct,
+    /// and nothing for the receiver.
+    @Test func aSpecializedMembersCallHasAReceiverIfPresent() async throws {
+        guard let text = try await pseudo("libDroppedArgs.dylib", "DroppedArgs.useHolder(") else { return }
+        #expect(text.contains("of DroppedArgs.Holder.method<A>(self: ?, arg1)\n"), Comment(rawValue: text))
+        // A specialized free function has none.
+        guard let free = try await pseudo("libDroppedArgs.dylib", "DroppedArgs.useChosen(") else { return }
+        #expect(free.contains("of DroppedArgs.chosen<A>(arg0, arg1)\n"), Comment(rawValue: free))
+    }
 }

@@ -115,10 +115,17 @@ import Testing
     // A body not proven to read x20 takes no receiver there.
     #expect(!Disassembler.receiverIsUnplaced(callee: merged, printed: ["constant"], provenEntryReads: 0))
     #expect(!Disassembler.receiverIsUnplaced(callee: merged, printed: ["constant"], provenEntryReads: 1 << 19 | 1 << 21))
-    // The same specialization unmerged is no instance member by its tree,
-    // and a read of x20 does not make it one.
+    // The same specialization unmerged keeps every parameter of the
+    // member, so the member's own rule applies: nothing printed for a
+    // method of no formals leaves its receiver unplaced, whatever the
+    // body reads.
     let plain = try #require(disassembler.demangle("_$sSa034_makeUniqueAndReserveCapacityIfNotB0yyFSi_Tg5"))
-    #expect(!Disassembler.receiverIsUnplaced(callee: plain, printed: [], provenEntryReads: x20))
+    #expect(Disassembler.receiverIsUnplaced(callee: plain, printed: [], provenEntryReads: x20))
+    #expect(Disassembler.receiverIsUnplaced(callee: plain, printed: [], provenEntryReads: 0))
+    // A function signature specialization may have dropped a dead `self`.
+    let dead = try #require(disassembler.demangle("_$s8DeadSelf4PairV4noneyS2iFTf4nd_n"))
+    #expect(dead.hasPrefix("function signature specialization "), "\(dead)")
+    #expect(!Disassembler.receiverIsUnplaced(callee: dead, printed: ["arg0"], provenEntryReads: 0))
     // A merged thunk or forwarder binds `self` its own way.
     for symbol in ["_$s4main1CC1fyS2iFTATm", "_$s4main1CC1fyS2iFTjTm"] {
         let wrapped = try #require(disassembler.demangle(symbol))

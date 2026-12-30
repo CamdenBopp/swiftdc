@@ -62,6 +62,11 @@ struct SwiftEntitySignature: Sendable, Equatable {
         /// A function signature specialization that rewrites the result
         /// (`Return = …`): the declared result is not what the body returns.
         static let resultSpecialized = Wrappers(rawValue: 1 << 10)
+        /// A function signature specialization: it may drop a dead
+        /// parameter, `self` among them, or explode one. A generic
+        /// specialization alone substitutes types and keeps every
+        /// parameter.
+        static let signatureSpecialized = Wrappers(rawValue: 1 << 11)
     }
 
     let kind: Kind
@@ -191,6 +196,7 @@ extension SwiftEntitySignature {
                  .genericPartialSpecializationNotReAbstracted, .genericSpecializationInResilienceDomain,
                  .inlinedGenericFunction:
                 wrappers.insert(.specialization)
+                if child.kind == .functionSignatureSpecialization { wrappers.insert(.signatureSpecialized) }
                 if child.kind == .functionSignatureSpecialization,
                    child.children.contains(where: { $0.kind == .functionSignatureSpecializationReturn }) {
                     wrappers.insert(.resultSpecialized)

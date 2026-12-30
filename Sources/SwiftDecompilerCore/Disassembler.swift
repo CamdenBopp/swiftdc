@@ -9284,7 +9284,7 @@ public struct Disassembler: Sendable {
         guard let signature = SwiftEntitySignature.of(printed: name), signature.declaresCallSignature,
               [.function, .allocator, .constructor, .subscriptGetter].contains(signature.kind),
               !signature.isAsync, !signature.isThrowing, !signature.resultIsFunctionType,
-              signature.wrappers.isSubset(of: [.dispatchThunk, .protocolWitness, .specialization])
+              signature.wrappers.isSubset(of: [.dispatchThunk, .protocolWitness, .specialization, .signatureSpecialized])
         else { return nil }
         return signature
     }
@@ -10798,7 +10798,7 @@ public struct Disassembler: Sendable {
     /// dispatch thunk.
     static func getterTakesNoArguments(_ signature: SwiftEntitySignature, classTypeIndex: ClassTypeIndex) -> Bool {
         guard signature.kind == .getter, signature.formals == [],
-              signature.wrappers.isSubset(of: [.dispatchThunk, .specialization])
+              signature.wrappers.isSubset(of: [.dispatchThunk, .specialization, .signatureSpecialized])
         else { return false }
         if signature.wrappers.contains(.dispatchThunk) || signature.isStatic || signature.contextIsModule { return true }
         return signature.contextType.map(classTypeIndex.isClass) ?? false
@@ -11067,10 +11067,25 @@ public struct Disassembler: Sendable {
     static func receiverIsUnplaced(callee: String, printed arguments: [String], provenEntryReads: UInt32 = 0) -> Bool {
         guard let signature = SwiftEntitySignature.of(printed: callee) else { return false }
         if signature.wrappers.contains(.merged) {
-            return signature.declaresInstanceMember && signature.wrappers.isSubset(of: [.merged, .specialization])
+            return signature.declaresInstanceMember
+                && signature.wrappers.isSubset(of: [.merged, .specialization, .signatureSpecialized])
                 && provenEntryReads & (1 << 20) != 0
         }
-        guard signature.isInstanceMember else { return false }
+        // A generic specialization of an instance member substitutes
+        // types and keeps every parameter, the receiver among them.
+        // Nothing printed for it is the same gap as for the member itself:
+        // `__RawDictionaryStorage.find<A>(arg1)` with the storage in x20
+        // read as a call on nothing. The count below decides, as it does
+        // for the member. A function signature specialization may have
+        // dropped a dead `self`, and proves nothing either way.
+        if signature.wrappers.contains(.specialization) {
+            guard signature.declaresInstanceMember, signature.wrappers == [.specialization] else { return false }
+            // A list left open says it is not the whole call: `f(…)` hides
+            // no receiver.
+            if arguments.last == "…" { return false }
+        } else {
+            guard signature.isInstanceMember else { return false }
+        }
         // A `modify` accessor's `self` is `inout`, so it is the address in
         // x20 and never a word among the argument registers; its ramp's
         // first argument is the caller's frame buffer. Whatever it prints,
