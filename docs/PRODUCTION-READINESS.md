@@ -1774,6 +1774,17 @@ re-scored against the listing, 26 up, none down, none newly wrong. On
 2,593 builds: interface wrong 24 -> 8 (ceiling 13), body wrong 61 -> 35
 (ceiling 52). Tools/ghidra-compare/scores/2026-12-30/SUMMARY.md.
 
+FIXED (soundness; default-argument-dropped; 7ed563c9). The pseudocode
+views dropped a defaulted parameter's value from a call's list:
+`scale(_:by:)(arg0)` with the default in x1 (libDefaultArgument `use`),
+and corpus nc -Onone `readView`'s `load<A>(fromByteOffset:as:)(self: ?,
+Swift.UInt8.self)` with the offset in x0. The argument now stays in
+place as `default argument N` (NOTATION.md). Blast radius against
+98ad25c7: 10 structured lines in 4 fixture files. Audit 4,512
+unchanged, cost -0.10% instructions. Seven mutations killed, suite
+3,327. Command: `swiftdc disasm Fixtures/Sample/libDefaultArgument.dylib
+--structured`.
+
 DEAD END (2026-12-30, at 98ad25c7; receiver-absent-without-marker (5)).
 Corpus collections coll-Onone `sumAbove` prints `Sequence.reduce<A>(?,
 closure, 0, ?)` with the array in x20 and no `self:`. Tried: an argument
