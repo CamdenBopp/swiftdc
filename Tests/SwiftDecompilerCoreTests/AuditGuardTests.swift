@@ -59,7 +59,18 @@ import Testing
     #expect(ended.status == 7)
     #expect(ended.log.contains("guarding on RSS"))
     // The command holds 200 MB against a limit of 50: the guard kills it.
-    let killed = try guarded("killed", limit: "50", ["/usr/bin/python3", "-c", "x = bytearray(b'x') * (200 << 20)\nimport time\ntime.sleep(25)"])
+    // It keeps writing to every page: an idle buffer of one repeated byte
+    // is compressed out of RSS within a second on a host short of memory
+    // (6 MB resident of 200, 2026-12-29), and RSS is all the guard has left
+    // here.
+    let holder = """
+        import os, time
+        x = bytearray(os.urandom(1 << 20)) * 200
+        end = time.time() + 25
+        while time.time() < end:
+            for i in range(0, len(x), 4096): x[i] = (x[i] + 1) & 255
+        """
+    let killed = try guarded("killed", limit: "50", ["/usr/bin/python3", "-c", holder])
     #expect(killed.status == 143)
     #expect(killed.log.contains("KILLED at"))
 }
