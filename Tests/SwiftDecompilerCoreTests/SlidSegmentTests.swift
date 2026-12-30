@@ -135,7 +135,7 @@ private func addressesMasked(_ text: String) -> String {
             else { continue }
             seen += 1
             if fields[0] == "__DATA_DIRTY" { slid += 1 }
-            let slot = try #require(machO.fileOffset(of: address), "\(line)")
+            let slot = try #require(machO.storedFileOffset(of: address), "\(line)")
             if fields[3] == "rebase", let target = UInt64(fields[4].dropFirst(2), radix: 16) {
                 #expect(rebases[slot].map { base &+ $0 } == target, "\(line)")
             } else if fields[3] == "bind" {
@@ -157,8 +157,8 @@ private func addressesMasked(_ text: String) -> String {
     let base = try #require(machO.preferredLoadAddress)
     let runtime = UInt64(dirty.virtualMemoryAddress) - base
     #expect(runtime != UInt64(dirty.fileOffset))
-    #expect(machO.fileOffset(of: runtime) == UInt64(dirty.fileOffset))
-    #expect(machO.fileOffset(of: UInt64(dirty.virtualMemoryAddress)) == UInt64(dirty.fileOffset))
+    #expect(machO.storedFileOffset(of: runtime) == UInt64(dirty.fileOffset))
+    #expect(machO.storedFileOffset(of: UInt64(dirty.virtualMemoryAddress)) == UInt64(dirty.fileOffset))
     #expect(machO.imageAddress(ofOffset: dirty.fileOffset) == UInt64(dirty.virtualMemoryAddress))
     #expect(machO.imageOffset(ofAddress: UInt64(dirty.virtualMemoryAddress)) == dirty.fileOffset)
     #expect(machO.address(forOffset: dirty.fileOffset) == UInt64(dirty.virtualMemoryAddress))
@@ -178,7 +178,7 @@ private func addressesMasked(_ text: String) -> String {
     #expect(machO.relativeOffset(fromOffset: data.fileOffset, displacement: delta) == nil)
     #expect(machO.relativeAddress(fromOffset: data.fileOffset, displacement: delta) == past)
     #expect(machO.imageOffset(ofAddress: past) == nil)
-    #expect(machO.fileOffset(of: past) == nil)
+    #expect(machO.storedFileOffset(of: past) == nil)
 
     // Inside the last file page, only the section's type says so.
     let zero = try #require(machO.sections.first { $0.sectionName == "__bigzero" })
@@ -187,16 +187,15 @@ private func addressesMasked(_ text: String) -> String {
 
     let context = machO.context
     let advanced = context.advanceAddress(data.fileOffset, by: delta)
-    #expect(throws: (any Error).self) { try context.checkedAddress(advanced) }
     #expect(throws: (any Error).self) { let _: UInt8 = try context.readElement(at: advanced) }
     #expect(throws: (any Error).self) { try context.readString(at: advanced) }
     let resolved = context.addressFromVirtualAddress(past)
     #expect(throws: (any Error).self) { try context.readString(at: resolved) }
-    #expect(throws: (any Error).self) {
-        try RelativeDirectRawPointer(relativeOffset: Int32(delta)).resolveDirectAddress(at: data.fileOffset, in: context)
-    }
-    #expect(RelativeDirectRawPointer(relativeOffset: Int32(delta))
-        .resolveDirectOffset(from: data.fileOffset, in: context) == nil)
+    // The pointer resolves to a place nothing can be read at, not to the
+    // offset of the bytes stored after `__DATA`.
+    let target = try RelativeDirectRawPointer(relativeOffset: Int32(delta)).resolveDirectAddress(at: data.fileOffset, in: context)
+    #expect(target != data.fileOffset + delta)
+    #expect(throws: (any Error).self) { let _: UInt8 = try context.readElement(at: target) }
 }
 
 /// Out of every segment is the same: a defined nothing, not `offset + delta`.

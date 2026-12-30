@@ -179,7 +179,7 @@ enum LibraryEvolutionEvidence {
             else { continue }
             let metadata = UInt64(symbol.offset)
             guard word(at: metadata, bytes: 8) == (isStruct ? structMetadataKind : enumMetadataKind),
-                  let slot = machO.fileOffset(of: metadata - 8)
+                  let slot = machO.storedFileOffset(of: metadata - 8)
             else { continue }
             if let bound = fixups.symbol(at: slot, in: machO) {
                 records.append(MetadataRecord(name: name, isStruct: isStruct, table: .borrowed))

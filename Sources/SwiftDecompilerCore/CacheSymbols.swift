@@ -6,7 +6,7 @@ import MachOKit
 ///
 /// A cache image's `__DATA_CONST` (and often its `__text`) lives in a *different*
 /// subcache file than its Mach-O header, and `MachOFile`'s own reader only
-/// reaches the header's subcache — so `machO.fileOffset(of:)` returns nil for
+/// reaches the header's subcache — so `machO.storedFileOffset(of:)` returns nil for
 /// those addresses. Every cache read has to go through the full cache instead.
 final class CacheReader {
     private let full: FullDyldCache

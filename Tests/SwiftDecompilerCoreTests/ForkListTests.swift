@@ -23,6 +23,6 @@ import Testing
     }
     let pinned = revisions(in: manifest.components(separatedBy: "\n")
         .filter { $0.contains("revision:") }.joined(separator: "\n"))
-    #expect(pinned.count == 7, "\(pinned.sorted())")
+    #expect(pinned.count == 5, "\(pinned.sorted())")
     #expect(revisions(in: list) == pinned, "listed \(revisions(in: list).sorted()), pinned \(pinned.sorted())")
 }

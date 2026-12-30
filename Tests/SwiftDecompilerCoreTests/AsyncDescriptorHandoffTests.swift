@@ -217,7 +217,7 @@ private func linkedDescriptorShape(in image: MachOFile) throws -> (
     let starts = Set(Disassembler.linkerFunctionStarts(of: image))
     let code = CodeSection.of(image, functionStarts: starts.sorted())
     let offset = try #require(image.fileOffset(of: address).map(Int.init))
-    let file = try Data(contentsOf: image.url)
+    let file = try Data(contentsOf: try #require(image.url))
     try #require(offset >= 0 && offset + 8 <= file.count)
     return (address, entry, Array(file[offset..<(offset + 8)]), starts, code)
 }
@@ -325,7 +325,7 @@ private func linkedDescriptorShape(in image: MachOFile) throws -> (
 /// Recover the pointer slot from the original linked machine encodings and
 /// check its actual parsed bind, independently of the probe admission.
 private func linkedAllocatorReference(in image: MachOFile, call: UInt64) throws -> RuntimeFunctionReference {
-    let file = try Data(contentsOf: image.url)
+    let file = try Data(contentsOf: try #require(image.url))
     func word(at address: UInt64) throws -> UInt32 {
         let offset = try #require(image.fileOffset(of: address).map(Int.init))
         try #require(offset >= 0 && offset + 4 <= file.count)

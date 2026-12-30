@@ -78,7 +78,7 @@ private func uleb(_ input: Int) -> [UInt8] {
         let image = try BinaryLoader.load(path: path)
         let extractor = Disassembler()
         let checked = try #require(extractor.checkedAsyncImage(in: image))
-        let bytes = try Data(contentsOf: image.url)
+        let bytes = try Data(contentsOf: try #require(image.url))
         let mainCommand = try #require(commands(bytes, opcode: 0x8000_0028).onlyAsyncFixtureCommand)
         let mainOffset = try #require(bytes.u64(at: mainCommand.offset + 8).flatMap { Int(exactly: $0) })
         let ranges = try #require(FileBackedRanges(standalone: image))

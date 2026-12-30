@@ -72,7 +72,7 @@ struct ResilientWitnessIndex {
                 guard case .symbol(let symbol)? = try? witness.requirement(in: machO.context),
                       let requirementSlot = machO.imageAddress(ofOffset: symbol.offset)
                 else { continue }
-                let implementation = witness.implementationOffset(in: machO.context)
+                let implementation = ((try? witness.implementationAddress(in: machO.context)) ?? nil)
                     .flatMap { machO.imageAddress(ofOffset: $0) }
                     .flatMap { implementations.code(at: $0, isData: false) }
                 witnesses.append(Witness(

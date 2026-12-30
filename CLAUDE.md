@@ -428,14 +428,14 @@ had carried.
 
 ## Gotchas
 
-- SwiftPM warns that `machokit` and its siblings have two identities:
-  MachOKit, MachOKitExtensions, MachOObjCSection and MachOSwiftSection are
-  pinned to `CamdenBopp` forks (`swiftdc-interim/*` branches) for the
-  `MachOFile.cache` memo, reading through slid segments, the
-  `interface` fixes and unaligned reads of file bytes; swift-binary-parse-support,
+- SwiftPM warns that `machokitextensions` and `machoswiftsection` have two
+  identities: both are pinned to `CamdenBopp` forks (`swiftdc-interim/*`
+  branches), MachOKitExtensions for declining a target in zero fill and
+  MachOSwiftSection for the `interface` fixes; swift-binary-parse-support,
   swift-fileio and swift-fileio-extra are pinned to `CamdenBopp` forks for
-  the unaligned reads. The warning is expected. Return each to upstream when
-  its change ships there.
+  unaligned reads. MachOKit and MachOObjCSection are upstream by version.
+  The warning is expected, and [docs/FORKS.md](docs/FORKS.md) lists each
+  fork. Return each to upstream when its change ships there.
 - `llvm-objdump` comes through `xcrun`. Capstone 6 builds from source as a
   SwiftPM dependency; there is no Homebrew capstone.
 - zsh: `status` is read-only, so use `rc`. An unquoted `$cmd` does not word-split

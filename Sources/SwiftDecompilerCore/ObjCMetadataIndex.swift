@@ -1,5 +1,6 @@
 import Foundation
 import MachOKit
+import MachOKitExtensions
 import MachOObjCSection
 import ObjCDump
 
@@ -163,10 +164,11 @@ struct ObjCMetadataSnapshot {
         }
         guard !slots.isEmpty else { return [:] }
         var targets: [Int: UInt64] = [:]
+        let slotOffsets = ChainedFixupSlotOffsets(of: machO)
         for segment in fixups.startsInSegments(of: starts) {
-            for pointer in fixups.pointers(of: segment, in: machO)
-            where slots.contains(pointer.offset) && pointer.fixupInfo.rebase != nil {
-                targets[pointer.offset] = pointer.rebaseTargetRuntimeOffset(for: machO)
+            for (offset, pointer) in fixups.slots(of: segment, in: machO, at: slotOffsets)
+            where slots.contains(offset) && pointer.fixupInfo.rebase != nil {
+                targets[offset] = pointer.rebaseTargetRuntimeOffset(for: machO)
             }
         }
         return targets

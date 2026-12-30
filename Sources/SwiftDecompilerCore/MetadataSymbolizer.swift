@@ -248,7 +248,7 @@ struct MetadataSymbolizer: Sendable {
         let table = Disassembler.ChainedFixupTable()
         let rebases = table.allRebases(in: machO)
         func fileOffset(ofRuntime runtime: UInt64) -> UInt64? {
-            machO.fileOffset(of: UInt64(base) + runtime).map { UInt64($0) }
+            machO.storedFileOffset(of: UInt64(base) + runtime).map { UInt64($0) }
         }
         guard let engine = CapstoneEngine() else { return [] }
         var claims: [Claim] = []
@@ -406,7 +406,7 @@ struct MetadataSymbolizer: Sendable {
         let relative = descriptor.layout.accessFunctionPtr
         guard relative.isValid else { return nil }
         return relative.resolveDirectOffset(
-            from: descriptor.offset + descriptor.layout.offset(of: .accessFunctionPtr), in: machO.context
+            from: descriptor.offset + descriptor.layout.offset(of: .accessFunctionPtr), in: machO
         )
     }
 
@@ -463,7 +463,7 @@ struct MetadataSymbolizer: Sendable {
                                   isInstance: method.layout.flags.isInstance))
             }
             for override in model.methodOverrideDescriptors {
-                guard let offset = override.implementationOffset(in: machO.context),
+                guard let offset = (try? override.implementationAddress(in: machO.context)) ?? nil,
                       let address = machO.imageAddress(ofOffset: offset)
                 else { continue }
                 // The overridden method's kind is known when its descriptor is

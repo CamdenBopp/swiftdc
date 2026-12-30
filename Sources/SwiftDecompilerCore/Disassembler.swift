@@ -1,5 +1,6 @@
 import Foundation
 import MachOKit
+import MachOKitExtensions
 import MachOSwiftSection
 import Demangling
 import Synchronization
@@ -3877,9 +3878,20 @@ public struct Disassembler: Sendable {
     /// computed once per image: streaming decodes each function separately.
     /// None for an image the decoder cannot read (`decodesCode`), so whatever
     /// reaches here without `requireDecodableCode` claims nothing.
+    /// What names one image in the per-run caches: its file and where its
+    /// header lies in it. An image with no file (MachOKit 0.57 can read one
+    /// from memory) has no such name, and two of them must not share an
+    /// entry, so it is computed each time.
+    static func imageKey(of machO: MachOFile) -> String? {
+        guard let url = machO.url else { return nil }
+        return "\(url.path)#\(machO.headerStartOffset)#\(machO.headerStartOffsetInCache)"
+    }
+
     func codeSections(in machO: MachOFile) -> [CodeSection] {
         guard Self.decodesCode(of: machO) else { return [] }
-        let key = "\(machO.url.path)#\(machO.headerStartOffset)#\(machO.headerStartOffsetInCache)"
+        guard let key = Self.imageKey(of: machO) else {
+            return CodeSection.of(machO, functionStarts: functionStarts(of: machO))
+        }
         return codeSectionCache.value(for: key) {
             CodeSection.of(machO, functionStarts: functionStarts(of: machO))
         }
@@ -3977,7 +3989,7 @@ public struct Disassembler: Sendable {
         let sections = codeSections(in: machO)
         guard !sections.isEmpty else { return nil }
         // One mapping of the file serves every section of a standalone image.
-        let mapped = machO.isLoadedFromDyldCache ? nil : try? Data(contentsOf: machO.url, options: .alwaysMapped)
+        let mapped = machO.isLoadedFromDyldCache ? nil : machO.url.flatMap { try? Data(contentsOf: $0, options: .alwaysMapped) }
         return TextSection(pieces: sections.map { section in
             let size = Int(section.range.upperBound - section.range.lowerBound)
             let address = section.range.lowerBound
@@ -3993,7 +4005,7 @@ public struct Disassembler: Sendable {
     /// file pages are clean, so they are not footprint. The slice keeps the
     /// file's indices. Nil when the range is not in the file.
     static func mappedSlice(of file: Data, address: UInt64, size: Int, in machO: MachOFile) -> Data? {
-        guard let offset = machO.fileOffset(of: address) else { return nil }
+        guard let offset = machO.storedFileOffset(of: address) else { return nil }
         let start = machO.headerStartOffset + Int(offset)
         guard start >= 0, size >= 0, start <= file.count, size <= file.count - start else { return nil }
         return file[start ..< start + size]
@@ -4240,7 +4252,7 @@ public struct Disassembler: Sendable {
         let fixups = ChainedFixupTable()
         let messengerStubs = Set(validatedFunctionReferences(in: machO, permits: isMessenger).keys)
         return ObjCSelectors.stubNames(in: machO, selectors: selectors, isMessengerSlot: { slot in
-            guard let offset = machO.fileOffset(of: slot) else { return false }
+            guard let offset = machO.storedFileOffset(of: slot) else { return false }
             return fixups.validatedFunctionReference(at: UInt64(offset), in: machO).map(isMessenger) == true
         }, isMessengerStub: messengerStubs.contains) { address, size in
             guard let bytes = sectionBytes(address: address, size: size, in: machO) else { return [] }
@@ -4450,7 +4462,7 @@ public struct Disassembler: Sendable {
                             branchTarget: $0.branchTarget, detail: $0.detail)
             }
             guard let slot = RuntimeFunctionReference.pointerSlot(in: instructions, startingAt: address),
-                  let offset = machO.fileOffset(of: slot),
+                  let offset = machO.storedFileOffset(of: slot),
                   bindings.validatedFunctionReference(at: UInt64(offset), in: machO) == reference,
                   bindings.islandAuthenticates(instructions, slot: slot, fileOffset: UInt64(offset), in: machO)
             else { continue }
@@ -5176,7 +5188,9 @@ public struct Disassembler: Sendable {
     /// The addresses LC_FUNCTION_STARTS lists. A Go image's table is not
     /// among them: its entries all have names, so none reaches this question.
     private func recordedStarts(of machO: MachOFile) -> Set<UInt64> {
-        let key = "\(machO.url.path)#\(machO.headerStartOffset)#\(machO.headerStartOffsetInCache)"
+        guard let key = Self.imageKey(of: machO) else {
+            return Set((machO.functionStarts.map(Array.init) ?? []).map { UInt64($0.offset) })
+        }
         return boundaryCache.value(for: key) {
             Set((machO.functionStarts.map(Array.init) ?? []).map { UInt64($0.offset) })
         }
@@ -5307,7 +5321,9 @@ public struct Disassembler: Sendable {
 
     /// The image's Go function table, read once per run.
     func goFunctions(in machO: MachOFile) -> GoFunctionTable? {
-        let key = "\(machO.url.path)#\(machO.headerStartOffset)#\(machO.headerStartOffsetInCache)"
+        guard let key = Self.imageKey(of: machO) else {
+            return GoFunctionTable.read(machO) { self.sectionBytes(address: $0, size: $1, in: machO) }
+        }
         return goFunctionCache.value(for: key) {
             GoFunctionTable.read(machO) { self.sectionBytes(address: $0, size: $1, in: machO) }
         }
@@ -6558,7 +6574,7 @@ public struct Disassembler: Sendable {
         var cacheSymbols: CacheSymbolResolver?
         /// Reads across dyld subcache files. A cache image's __AUTH_CONST — where
         /// its __cfstring lives — is usually in a *different* subcache than its
-        /// header, so `machO.fileOffset(of:)` returns nil for those addresses and
+        /// header, so `machO.storedFileOffset(of:)` returns nil for those addresses and
         /// every read has to go through the full cache instead.
         var cacheReader: CacheReader?
         /// Import/export identity for ARC calls. Display names never supply it.
@@ -6582,7 +6598,7 @@ public struct Disassembler: Sendable {
             let width = Int(DynamicReplacementRecords.wordBytes)
             guard DynamicReplacementRecords.isTextWord(address, sections: machO.sections.lazy.map {
                 (segment: $0.segmentName, address: UInt64($0.address), size: UInt64($0.size))
-            }), let offset = machO.fileOffset(of: address),
+            }), let offset = machO.storedFileOffset(of: address),
             let bytes: [UInt8] = try? machO.readElements(offset: Int(offset), numberOfElements: width),
             bytes.count == width
             else { return nil }
@@ -6805,7 +6821,7 @@ public struct Disassembler: Sendable {
         /// anything but a module.
         func protocolRequirementShape(descriptor: UInt64, word: Int) -> (protocolName: String, index: Int, kind: String)? {
             guard machO.cache == nil, word >= 1,
-                  let base = machO.fileOffset(of: descriptor).map(Int.init),
+                  let base = machO.storedFileOffset(of: descriptor).map(Int.init),
                   let flags = UnrecordedTypes.read(base, as: UInt32.self, in: machO),
                   let signatureCount = UnrecordedTypes.read(base + 12, as: UInt32.self, in: machO),
                   let requirementCount = UnrecordedTypes.read(base + 16, as: UInt32.self, in: machO),
@@ -6828,7 +6844,7 @@ public struct Disassembler: Sendable {
             guard let nameAddress = relative(8, from: descriptor, fileBase: base),
                   let name = Self.cString(at: nameAddress, in: machO, ranges: fileRanges), !name.isEmpty,
                   let parent = relative(4, from: descriptor, fileBase: base, indirectable: true),
-                  let parentBase = machO.fileOffset(of: parent).map(Int.init),
+                  let parentBase = machO.storedFileOffset(of: parent).map(Int.init),
                   let parentFlags = UnrecordedTypes.read(parentBase, as: UInt32.self, in: machO), parentFlags & 0x1F == 0,
                   let moduleNameAddress = relative(8, from: parent, fileBase: parentBase),
                   let module = Self.cString(at: moduleNameAddress, in: machO, ranges: fileRanges), !module.isEmpty
@@ -6853,7 +6869,7 @@ public struct Disassembler: Sendable {
         /// them. A protocol's requirement signature holds no pack.
         func baseProtocolDescriptor(descriptor: UInt64, word: Int) -> UInt64? {
             guard machO.cache == nil, word >= 1,
-                  let base = machO.fileOffset(of: descriptor).map(Int.init),
+                  let base = machO.storedFileOffset(of: descriptor).map(Int.init),
                   let flags = UnrecordedTypes.read(base, as: UInt32.self, in: machO),
                   let signatureCount = UnrecordedTypes.read(base + 12, as: UInt32.self, in: machO).map(Int.init),
                   let requirementCount = UnrecordedTypes.read(base + 16, as: UInt32.self, in: machO).map(Int.init),
@@ -6888,7 +6904,7 @@ public struct Disassembler: Sendable {
                 // is an associated type's (`4Item` and a symbolic reference
                 // to the protocol, which is no C string).
                 let paramAddress = UInt64(bitPattern: Int64(bitPattern: entryAddress &+ 4) &+ Int64(paramOffset))
-                guard let paramBase = machO.fileOffset(of: paramAddress).map(Int.init),
+                guard let paramBase = machO.storedFileOffset(of: paramAddress).map(Int.init),
                       let param = UnrecordedTypes.read(paramBase, as: UInt16.self, in: machO)
                 else { return nil }
                 guard param == 0x0078 else { continue }
@@ -6923,7 +6939,7 @@ public struct Disassembler: Sendable {
         /// and its existential takes no table.
         func classBoundExistentialDescriptor(named name: String) -> UInt64? {
             guard machO.cache == nil, let descriptor = protocolDescriptor(named: name),
-                  let base = machO.fileOffset(of: descriptor).map(Int.init),
+                  let base = machO.storedFileOffset(of: descriptor).map(Int.init),
                   let flags = UnrecordedTypes.read(base, as: UInt32.self, in: machO),
                   flags & 0x1F == 3, (flags >> 16) & 1 == 0, (flags >> 18) & 0x3F == 0
             else { return nil }
@@ -6951,7 +6967,7 @@ public struct Disassembler: Sendable {
 
         func opaqueExistentialDescriptor(named name: String) -> UInt64? {
             guard machO.cache == nil, let descriptor = protocolDescriptor(named: name),
-                  let base = machO.fileOffset(of: descriptor).map(Int.init),
+                  let base = machO.storedFileOffset(of: descriptor).map(Int.init),
                   let flags = UnrecordedTypes.read(base, as: UInt32.self, in: machO),
                   flags & 0x1F == 3, (flags >> 16) & 1 == 1, (flags >> 18) & 0x3F == 0
             else { return nil }
@@ -6960,7 +6976,7 @@ public struct Disassembler: Sendable {
 
         func protocolRequirement(descriptor: UInt64, word: Int) -> (signature: String, name: String)? {
             guard machO.cache == nil, word >= 1,
-                  let base = machO.fileOffset(of: descriptor).map(Int.init),
+                  let base = machO.storedFileOffset(of: descriptor).map(Int.init),
                   let flags = UnrecordedTypes.read(base, as: UInt32.self, in: machO),
                   let signatureCount = UnrecordedTypes.read(base + 12, as: UInt32.self, in: machO),
                   let requirementCount = UnrecordedTypes.read(base + 16, as: UInt32.self, in: machO),
@@ -7132,7 +7148,7 @@ public struct Disassembler: Sendable {
         /// same name from another library is that library's symbol. The
         /// caller has shown the program cannot rewrite `slot`.
         func boxedBoolean(boundAt slot: UInt64) -> String? {
-            guard let offset = machO.fileOffset(of: slot),
+            guard let offset = machO.storedFileOffset(of: slot),
                   let bind = chainedFixups.validatedFunctionReference(at: UInt64(offset), in: machO),
                   ["Foundation", "CoreFoundation"].contains(bind.libraryName.split(separator: "/").last.map(String.init) ?? "")
             else { return nil }
@@ -7297,7 +7313,7 @@ public struct Disassembler: Sendable {
 
         /// The imported symbol a slot binds to, via the chained-fixup imports.
         private func boundSymbol(at slot: UInt64) -> String? {
-            guard let fileOffset = machO.fileOffset(of: slot) else { return nil }
+            guard let fileOffset = machO.storedFileOffset(of: slot) else { return nil }
             return chainedFixups.symbol(at: UInt64(fileOffset), in: machO)
         }
 
@@ -7348,7 +7364,7 @@ public struct Disassembler: Sendable {
         /// function start all decline.
         func globalBlockInvoke(at address: UInt64) -> UInt64? {
             guard holdsFixedPointer(at: address &+ 16),
-                  let isaOffset = machO.fileOffset(of: address),
+                  let isaOffset = machO.storedFileOffset(of: address),
                   let isa = chainedFixups.validatedFunctionReference(at: UInt64(isaOffset), in: machO),
                   isa.rawSymbol == "__NSConcreteGlobalBlock", isa.libraryName == Self.blockRuntimeLibrary,
                   let flags = plainBits(at: address &+ 8, as: UInt32.self), flags & Self.blockIsGlobal != 0,
@@ -7380,7 +7396,7 @@ public struct Disassembler: Sendable {
             guard frameOffset > Int64.min, frameOffset <= -32,
                   case .loaded(let isaSlot) = header.isa,
                   holdsFixedPointer(at: isaSlot),
-                  let isaOffset = machO.fileOffset(of: isaSlot),
+                  let isaOffset = machO.storedFileOffset(of: isaSlot),
                   let isa = chainedFixups.validatedFunctionReference(at: UInt64(isaOffset), in: machO),
                   isa.rawSymbol == "__NSConcreteStackBlock", isa.libraryName == Self.blockRuntimeLibrary,
                   flags <= UInt32.max, flags & UInt64(Self.blockIsGlobal) == 0,
@@ -7401,7 +7417,7 @@ public struct Disassembler: Sendable {
         /// a fixup: a fixup's bytes on disk are its encoding, not a value.
         /// Whether the program can rewrite them is the caller's question.
         private func plainBits<Word: FixedWidthInteger>(at address: UInt64, as type: Word.Type) -> Word? {
-            guard let offset = machO.fileOffset(of: address).flatMap({ Int(exactly: $0) }),
+            guard let offset = machO.storedFileOffset(of: address).flatMap({ Int(exactly: $0) }),
                   !chainedFixups.overlapsPointer(at: UInt64(offset), bytes: MemoryLayout<Word>.size, in: machO)
             else { return nil }
             return UnrecordedTypes.read(offset, as: Word.self, in: machO)
@@ -7424,7 +7440,7 @@ public struct Disassembler: Sendable {
                   let target = pointerTarget(at: address &+ 16)
             else { return nil }
             func read<T: FixedWidthInteger>(_ at: UInt64, as type: T.Type) -> T? {
-                guard let offset = machO.fileOffset(of: at), offset <= Int.max else { return nil }
+                guard let offset = machO.storedFileOffset(of: at), offset <= Int.max else { return nil }
                 return UnrecordedTypes.read(Int(offset), as: type, in: machO)
             }
             // Without the header's own words (a dyld-cache image whose file
@@ -7474,7 +7490,7 @@ public struct Disassembler: Sendable {
                   objectSize - (address - objectStart) >= 24,
                   fileRanges.holdsBytes(at: address, count: 24),
                   holdsFixedPointer(at: address), holdsFixedPointer(at: address + 16),
-                  let isaOffset = machO.fileOffset(of: address),
+                  let isaOffset = machO.storedFileOffset(of: address),
                   let isa = chainedFixups.validatedFunctionReference(at: UInt64(isaOffset), in: machO),
                   isa.rawSymbol == "_OBJC_CLASS_$_NSConstantArray",
                   isa.libraryName == "/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation",
@@ -7514,7 +7530,7 @@ public struct Disassembler: Sendable {
                   address - start <= size, size - (address - start) >= 40,
                   fileRanges.holdsBytes(at: address, count: 40),
                   holdsFixedPointer(at: address),
-                  let isaOffset = machO.fileOffset(of: address),
+                  let isaOffset = machO.storedFileOffset(of: address),
                   let isa = chainedFixups.validatedFunctionReference(at: UInt64(isaOffset), in: machO),
                   isa.rawSymbol == "_OBJC_CLASS_$_NSConstantDictionary",
                   isa.libraryName == "/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation",
@@ -7579,7 +7595,7 @@ public struct Disassembler: Sendable {
                       $0.addr <= address && $0.size >= width && address - $0.addr <= $0.size - width
                   }),
                   section.segment == "__DATA_CONST",
-                  let offset = machO.fileOffset(of: address),
+                  let offset = machO.storedFileOffset(of: address),
                   let isa = chainedFixups.validatedFunctionReference(at: UInt64(offset), in: machO),
                   isa.rawSymbol == "_OBJC_CLASS_$_NSConstantDoubleNumber",
                   isa.libraryName == "/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation",
@@ -7731,7 +7747,7 @@ public struct Disassembler: Sendable {
             case .loaded(let slot):
                 guard holdsFixedPointer(at: slot) else { return false }
                 if let target = pointerTarget(at: slot) { return nonThrowingABIContract(at: target, named: callee) }
-                guard let offset = machO.fileOffset(of: slot) else { return false }
+                guard let offset = machO.storedFileOffset(of: slot) else { return false }
                 return chainedFixups.validatedFunctionReference(at: UInt64(offset), in: machO)?
                     .permitsNonThrowingABI(named: callee) == true
             case .loadedThrough(let slot, let offset):
@@ -7755,7 +7771,7 @@ public struct Disassembler: Sendable {
             case .loaded(let slot):
                 guard holdsFixedPointer(at: slot) else { return false }
                 if let target = pointerTarget(at: slot) { return namedABIContract(at: target, named: callee) }
-                guard let offset = machO.fileOffset(of: slot) else { return false }
+                guard let offset = machO.storedFileOffset(of: slot) else { return false }
                 return chainedFixups.validatedFunctionReference(at: UInt64(offset), in: machO)?
                     .permitsNamedABI(named: callee) == true
             case .loadedThrough(let slot, let offset):
@@ -7780,7 +7796,7 @@ public struct Disassembler: Sendable {
             case .loaded(let slot):
                 guard holdsFixedPointer(at: slot) else { return false }
                 if let target = pointerTarget(at: slot) { return arcIdentityContract(at: target, named: callee) }
-                guard let offset = machO.fileOffset(of: slot) else { return false }
+                guard let offset = machO.storedFileOffset(of: slot) else { return false }
                 return chainedFixups.arcFunction(at: UInt64(offset), in: machO)?.permitsARCIdentity(named: callee) == true
             case .loadedThrough(let slot, let offset):
                 guard offset >= 0, holdsFixedPointer(at: slot), let object = pointerTarget(at: slot) else { return false }
@@ -7861,7 +7877,7 @@ public struct Disassembler: Sendable {
             case .address(let target), .immediate(let target):
                 return importedFunction(at: target)
             case .loaded(let slot):
-                guard holdsFixedPointer(at: slot), let offset = machO.fileOffset(of: slot) else { return nil }
+                guard holdsFixedPointer(at: slot), let offset = machO.storedFileOffset(of: slot) else { return nil }
                 return chainedFixups.importedFunction(at: UInt64(offset), in: machO)
             default:
                 return nil
@@ -7915,7 +7931,7 @@ public struct Disassembler: Sendable {
                let fileOffset = full.fileOffset(of: slot) {
                 return full.resolveRebase(at: fileOffset)
             }
-            guard let fileOffset = machO.fileOffset(of: slot),
+            guard let fileOffset = machO.storedFileOffset(of: slot),
                   let runtimeOffset = machO.isLoadedFromDyldCache
                     ? machO.resolveRebase(at: UInt64(fileOffset))
                     : chainedFixups.rebaseTarget(at: UInt64(fileOffset), in: machO)
@@ -7930,7 +7946,7 @@ public struct Disassembler: Sendable {
         /// `adrp` to a `__common` global, in some runs and not others).
         static func rawCString(at target: UInt64, in machO: MachOFile, ranges: FileBackedRanges?) -> String? {
             if let ranges { return machO.fileBackedCString(at: target, ranges: ranges) }
-            guard let fileOffset = machO.fileOffset(of: target) else { return nil }
+            guard let fileOffset = machO.storedFileOffset(of: target) else { return nil }
             return try? machO.readString(offset: Int(fileOffset))
         }
 
@@ -8152,9 +8168,10 @@ public struct Disassembler: Sendable {
             recordsSignatures = true
             let imports = fixups.imports
             var seen: Set<UInt64> = []
+            let slotOffsets = ChainedFixupSlotOffsets(of: machO)
             for segment in fixups.startsInSegments(of: startsInImage) {
-                for pointer in fixups.pointers(of: segment, in: machO) {
-                    let offset = UInt64(pointer.offset)
+                for (fileOffset, pointer) in fixups.slots(of: segment, in: machO, at: slotOffsets) {
+                    let offset = UInt64(fileOffset)
                     guard seen.insert(offset).inserted else { continue }
                     if pointer.fixupInfo.rebase != nil {
                         if let target = pointer.rebaseTargetRuntimeOffset(for: machO) {
@@ -8214,8 +8231,8 @@ public struct Disassembler: Sendable {
                 let (end, endOverflow) = address.addingReportingOverflow(width - 1)
                 guard !overflow, !endOverflow, UInt64(segment.virtualMemorySize) >= width,
                       symbol.offset <= UInt64(segment.virtualMemorySize) - width,
-                      let offset = machO.fileOffset(of: address),
-                      let last = machO.fileOffset(of: end), UInt64(last) >= UInt64(offset),
+                      let offset = machO.storedFileOffset(of: address),
+                      let last = machO.storedFileOffset(of: end), UInt64(last) >= UInt64(offset),
                       UInt64(last) - UInt64(offset) == width - 1
                 else {
                     arcFunctions.removeAll(); legacyStrongFunctions.removeAll(); legacyLazyEntries.removeAll()
@@ -8265,7 +8282,7 @@ public struct Disassembler: Sendable {
             let start = UInt64(helper.address)
             guard pointer >= start + 24, (pointer - start - 24) % 12 == 0 else { return false }
             func word(at address: UInt64) -> UInt32? {
-                guard let offset = machO.fileOffset(of: address), offset <= Int.max else { return nil }
+                guard let offset = machO.storedFileOffset(of: address), offset <= Int.max else { return nil }
                 return UnrecordedTypes.read(Int(offset), as: UInt32.self, in: machO)
             }
             guard word(at: pointer) == 0x18000050, let jump = word(at: pointer + 4),
@@ -8290,7 +8307,7 @@ public struct Disassembler: Sendable {
                   code[1].detail?.operands.dropFirst().first?.operand.register?.key == "x17",
                   code[1].detail?.operands.dropFirst().first?.operand.register?.widthBits == 64,
                   let binder = RuntimeFunctionReference.pointerSlot(in: Array(code.suffix(3)), startingAt: start + 12),
-                  let binderOffset = machO.fileOffset(of: binder),
+                  let binderOffset = machO.storedFileOffset(of: binder),
                   legacyLazyEntries[UInt64(binderOffset)] == nil,
                   let reference = legacyStrongFunctions[UInt64(binderOffset)],
                   reference.rawSymbol == "dyld_stub_binder",

@@ -71,7 +71,7 @@ My position is that this contract matters more than any recovery percentage. swi
 
 ### Dependencies
 
-- **Verified.** Seven dependencies are pinned to `CamdenBopp` forks by revision in [Package.swift](../Package.swift). Capstone 6 builds from source.
+- **Verified.** Five dependencies are pinned to `CamdenBopp` forks by revision in [Package.swift](../Package.swift). Capstone 6 builds from source.
 - **Proposed gate.** 1.0 pins every fork by revision, not branch, and lists each fork's delta and upstream status. Returning to upstream is desirable and not a blocker.
 
 ## 4. Functional criteria

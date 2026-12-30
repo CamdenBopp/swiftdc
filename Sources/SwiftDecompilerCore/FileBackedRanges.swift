@@ -126,8 +126,10 @@ extension MachOFile {
     /// at, or nil when no file bytes lie there. `offset + displacement` would
     /// name unrelated bytes when the two lie in segments at different slides.
     func relativeOffset(fromOffset offset: Int, displacement: Int) -> Int? {
-        let target = advancedOffset(offset, by: displacement)
-        return Self.isReadableOffset(target) ? target : nil
+        guard isLoadedFromDyldCache else { return segmentMap.fileOffset(offset, advancedBy: displacement) }
+        // The offsets of an image read from a dyld cache count in memory.
+        let (target, overflow) = offset.addingReportingOverflow(displacement)
+        return !overflow && offset >= 0 && target >= 0 && target < 1 << 61 ? target : nil
     }
 }
 

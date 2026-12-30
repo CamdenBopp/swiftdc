@@ -23,7 +23,7 @@ enum MangledNamePair {
     static func typeName(
         atCacheVariable address: UInt64, in machO: MachOFile, fixups: Disassembler.ChainedFixupTable = .init()
     ) -> String? {
-        guard machO.cache == nil, let fileOffset = machO.fileOffset(of: address),
+        guard machO.cache == nil, let fileOffset = machO.storedFileOffset(of: address),
               let negated = UnrecordedTypes.read(Int(fileOffset) + 4, as: Int32.self, in: machO)
         else { return nil }
         // An initialized (positive) word negates to no length and declines.
@@ -44,7 +44,7 @@ enum MangledNamePair {
         if let cache = machO.cache {
             offset = Int(address) - Int(cache.mainCacheHeader.sharedRegionStart)
         } else {
-            guard let fileOffset = machO.fileOffset(of: address) else { return nil }
+            guard let fileOffset = machO.storedFileOffset(of: address) else { return nil }
             offset = Int(fileOffset)
         }
         guard let relative = UnrecordedTypes.read(offset, as: Int32.self, in: machO),
@@ -85,14 +85,14 @@ enum MangledNamePair {
         guard let typeref = machO.sections.first(where: { $0.segmentName == "__TEXT" && $0.sectionName == "__swift5_typeref" }),
               nameAddress >= UInt64(typeref.address),
               nameAddress + UInt64(length) < UInt64(typeref.address + typeref.size),
-              let sectionOffset = machO.fileOffset(of: UInt64(typeref.address))
+              let sectionOffset = machO.storedFileOffset(of: UInt64(typeref.address))
         else { return false }
         let segments: [Range<UInt64>] = machO.segments.map {
             UInt64($0.virtualMemoryAddress) ..< UInt64($0.virtualMemoryAddress + $0.virtualMemorySize)
         }
         func read(_ address: UInt64, _ count: Int) -> Data? {
             guard segments.contains(where: { $0.contains(address) && $0.contains(address + UInt64(max(count, 1)) - 1) }),
-                  let start = machO.fileOffset(of: address)
+                  let start = machO.storedFileOffset(of: address)
             else { return nil }
             var bytes = Data()
             for index in 0 ..< count {
@@ -122,7 +122,7 @@ enum MangledNamePair {
                 guard let raw = bytes.u32(at: cursor + 1) else { return false }
                 if byte == 0x02 {
                     let slot = (nameAddress &+ UInt64(cursor + 1)) &+ UInt64(bitPattern: Int64(Int32(bitPattern: raw)))
-                    guard let slotOffset = machO.fileOffset(of: slot) else { return false }
+                    guard let slotOffset = machO.storedFileOffset(of: slot) else { return false }
                     if fixups.symbol(at: UInt64(slotOffset), in: machO) == nil {
                         guard let target = fixups.rebaseTarget(at: UInt64(slotOffset), in: machO),
                               (try? MachOPreflight.validateContextDescriptor(

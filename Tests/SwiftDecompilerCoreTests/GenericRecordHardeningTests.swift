@@ -47,7 +47,7 @@ private func rendered(writing bytes: [UInt8], at offset: Int) async throws -> (i
 private func expectDeclined(_ name: String, in output: (interface: String, dump: String)) {
     #expect(!output.interface.contains("struct \(name)"), "interface declares \(name)")
     #expect(output.interface.contains("//   struct DescriptorKinds.\(name)"), "interface does not say \(name) is missing")
-    #expect(output.dump.contains("// struct DescriptorKinds.\(name): not rendered: unknownGenericRecord"),
+    #expect(output.dump.contains("// struct DescriptorKinds.\(name): not rendered: unknownGenericRequirement"),
             "dump does not say why \(name) is missing")
     #expect(!output.dump.contains("\nstruct DescriptorKinds.\(name)"), "dump declares \(name)")
     for other in ["Plain", "Bounded", "Constrained", "Sized", "Variadic", "Holder"] where other != name {
@@ -90,7 +90,17 @@ private func littleEndian<T: FixedWidthInteger>(_ value: T) -> [UInt8] {
     let value = try #require(try genericContext(of: "Sized", in: machO).currentValues.first)
     // 0 is Int, the only value type defined.
     let output = try await rendered(writing: littleEndian(UInt32(0x7)), at: value.offset)
-    expectDeclined("Sized", in: output)
+    // The type is still declared, and so are its members: only the value
+    // parameter's type is not known, and it prints as `_`, never as the
+    // `Int` it was (MachOSwiftSection 0.29.0; the 0.26.0 fork dropped the
+    // whole type).
+    #expect(output.interface.contains("struct Sized<let a: _>"), "\(output.interface)")
+    #expect(output.dump.contains("struct DescriptorKinds.Sized<let a: _>"), "\(output.dump)")
+    #expect(!output.interface.contains("Sized<let a: Int>") && !output.dump.contains("Sized<let a: Swift.Int>"))
+    for other in ["Plain", "Bounded", "Constrained", "Variadic", "Holder"] {
+        #expect(output.interface.contains("struct \(other)"), "interface lost \(other)")
+        #expect(output.dump.contains("struct DescriptorKinds.\(other)"), "dump lost \(other)")
+    }
 }
 
 @Test func aProtocolSignatureRequirementOfUnknownKindIsReadWithoutATrapIfPresent() async throws {
@@ -105,7 +115,7 @@ private func littleEndian<T: FixedWidthInteger>(_ value: T) -> [UInt8] {
     // `dump` says so with the reason. `interface` only omits it: its note
     // of what was not declared covers `__swift5_types`, not protocols
     // (OPEN in PRODUCTION-READINESS.md).
-    #expect(output.dump.contains("// protocol Refined: not rendered: unknownGenericRecord"))
+    #expect(output.dump.contains("// protocol Refined: not rendered: unknownGenericRequirement"))
     #expect(!output.dump.contains("protocol DescriptorKinds.Refined"))
     #expect(!output.interface.contains("protocol Refined"))
     for other in ["Marker", "Carrier"] {

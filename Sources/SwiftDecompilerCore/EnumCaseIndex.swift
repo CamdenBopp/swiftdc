@@ -1,5 +1,6 @@
 import Foundation
 import MachOKit
+import MachOKitExtensions
 import MachOSwiftSection
 import Demangling
 import SwiftLayout
@@ -327,20 +328,20 @@ public struct EnumCaseIndex: Sendable {
         var bits: [String: Int] = [:]
         var conflicting: Set<String> = []
         let imports = fixups.imports
+        let slotOffsets = ChainedFixupSlotOffsets(of: machO)
         for segment in fixups.startsInSegments(of: starts) {
-            for pointer in fixups.pointers(of: segment, in: machO) {
+            for (offset, pointer) in fixups.slots(of: segment, in: machO, at: slotOffsets) {
                 guard pointer.fixupInfo.bind != nil,
                       let (ordinal, _) = pointer.bindOrdinalAndAddend(for: machO),
                       imports.indices.contains(ordinal),
                       let symbol = fixups.symbolName(for: imports[ordinal].info.nameOffset),
                       let width = builtinIntegerWidth(ofWitnessTable: symbol)
                 else { continue }
-                let offset = pointer.offset
                 // Struct (0x200) or enum (0x201) metadata.
                 guard let kind = UnrecordedTypes.read(offset + 8, as: UInt64.self, in: machO),
                       kind == 0x200 || kind == 0x201,
                       let target = table.rebaseTarget(at: UInt64(offset + 16), in: machO),
-                      let fileOffset = machO.fileOffset(of: UInt64(base) + target),
+                      let fileOffset = machO.storedFileOffset(of: UInt64(base) + target),
                       let name = descriptors[Int(fileOffset)]
                 else { continue }
                 if let existing = bits[name], existing != width { conflicting.insert(name) }

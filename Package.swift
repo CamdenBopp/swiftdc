@@ -52,74 +52,51 @@ let package = Package(
         // 3.x (readers take a `ReadingContext`, `machO.context`), makes a
         // method's and a requirement's kind optional, which swiftdc declines
         // on, and takes swift-demangling 0.7.4.
-        // INTERIM FORK: 0.26.0 plus twelve commits, branch
-        // swiftdc-interim/0.26.0-interface. A relative pointer's delta counts
-        // in memory, so the file context goes file offset -> address -> file
-        // offset through each end's own segment, and a target with no file
-        // bytes reads as an error; upstream adds the delta to the file offset,
-        // which misreads any image whose segments lie at different slides.
-        // Unaligned reads of file bytes. A two-byte entry for `Swift.Float16`
-        // in the known-layout table. Five `interface` commits: inferred
-        // attributes marked and a wrapper recovered only from its backing
-        // initializer, `let`/`var` read off a global's section, a case or
-        // field count where no record names them, a constrained existential
-        // printed as itself, and a vtable offset under a resilient superclass
-        // called relative. And the symbol-language registration entry point
-        // made public, which an optimized build otherwise strips and fails to
-        // link. A field descriptor of undefined kind reads as `.unknown`
-        // where upstream force-unwraps it, and a generic requirement, layout
-        // or value parameter of undefined kind is declined where upstream
-        // traps. A function's value generic parameter prints with its
-        // `let` and type, where upstream printed `func vn<A>` for `vn<let A:
-        // Int>`. The `@objc` thunk commit the 0.24.0 fork carried is upstream
-        // in 0.26.0. Return to an upstream version pin once these ship there;
-        // see docs/PRODUCTION-READINESS.md.
+        // 0.30.0 reads relative pointers and fixups in memory itself, takes
+        // swift-demangling 0.7.6, and names an imported C type by the Swift
+        // name its own descriptor carries.
+        // INTERIM FORK: 0.30.0 plus seven commits, branch
+        // swiftdc-interim/0.30.0-interface. A two-byte entry for
+        // `Swift.Float16` in the known-layout table. Four `interface`
+        // commits: inferred attributes marked and a wrapper recovered only
+        // from its backing initializer, `let`/`var` read off a global's
+        // section, a case or field count where no record names them, and a
+        // constrained existential printed as itself. A generic requirement
+        // of undefined kind is read without throwing, and a function's value
+        // generic parameter prints with its `let` and type. The segment
+        // reads, the unaligned loads and the public registration entry point
+        // the 0.26.0 fork carried are upstream. Return to an upstream version
+        // pin once these ship there; see docs/FORKS.md.
         .package(
             url: "https://github.com/CamdenBopp/MachOSwiftSection",
-            revision: "0833d0292273a23610232b66cc63439e2ffa9d13"
+            revision: "fcd59bd0c972387e43c948d65c4d0e501f6e5695"
         ),
-        // INTERIM FORK: upstream 3.3.0 plus `MachOSegmentMap`, branch
-        // swiftdc-interim/3.3.0-vm-relative. The file-to-memory mapping everything
-        // above it resolves through, `address(forOffset:)` through the segment
-        // holding the offset, relative pointers advanced through memory in the
-        // file context (3.x owns the reading layer MachOSwiftSection used to
-        // carry), a zero-fill symbol filed by its address, and unaligned reads. Declared so this revision overrides the transitive
-        // one, and because SwiftDecompilerCore reads the map itself.
+        // INTERIM FORK: upstream 3.13.0 plus one commit, branch
+        // swiftdc-interim/3.13.0-zero-fill. A relative pointer or an address
+        // that leads into zero-filled memory, or into no stored segment,
+        // answers an offset past any file, so the read throws; upstream
+        // answers file offset plus delta, the bytes of whatever segment the
+        // file holds next. Declared so this revision overrides the transitive
+        // one, and because SwiftDecompilerCore reads the segment map itself.
         .package(
             url: "https://github.com/CamdenBopp/MachOKitExtensions.git",
-            revision: "55f591047793b353a94d539142b381232c5d57d5"
+            revision: "1f719a0365fa9bf5b3bef203b4de5043ad485c52"
         ),
         // MachOKit is the Mach-O container parser MachOSwiftSection is built on.
         // It is NOT re-exported, so we depend on the same identity directly to name
         // `MachOFile` / `loadFromFile` without a package-identity conflict.
         //
-        // INTERIM FORK: upstream 0.55.100 plus two changes. Fixup chains are read
-        // through the segment that starts at `segment_offset`, an offset in
-        // memory, so `pointer.offset` is a file offset in every image, and
-        // `fileOffset(of:)` takes a rebase target and refuses zero fill. And a
-        // memoized negative
-        // result of `MachOFile.cache` (as 4c4738f was on 0.54.101 and 07d7633 on
-        // 0.52.102; upstream MxIris-Reverse-Engineering/MachOKit#1 closed
-        // unmerged). Without it a standalone binary re-opens and maps itself as
-        // a would-be dyld cache on every `cache` access, which the class dumper
-        // makes once per relative pointer. Memoized on 0.54.101: layout 69.9s ->
-        // 4.4s, dump 168s -> 77s, interface 240s -> 74s. The 64-bit fat header
-        // fix the old fork cherry-picked (p-x9 #340) is upstream in 0.55.0,
-        // line for line, and FatArch64Tests passes on it.
-        // Branch swiftdc-interim/0.55.102-hardened: MxIris 0.55.102, whose own
-        // fix (a standalone file is given no dyld cache) replaces the memo
-        // this fork carried, with the segment-relative fixups and unaligned
-        // loads on top, and five upstream p-x9 changes MxIris has not merged:
-        // bounded LEB128, trie and opcode reads (#358), the trap on a negative
-        // chained import addend (#357), two classic binding fixes (#354,
-        // #366), the chained pointer stride (#356) and the initializers their
-        // tests need (#352).
-        // As the root package this revision overrides the transitive range;
-        // return to an upstream version pin once MxIris carries these and the
-        // segment-relative reads.
+        // Upstream by version since 0.57.100, which carries what the fork
+        // did: a standalone file is given no dyld cache (the fork memoized
+        // the miss: layout 69.9s -> 4.4s on 0.54.101), bounded LEB128, trie
+        // and opcode reads, the negative chained import addend, the classic
+        // binding fixes and the chained pointer stride. A chained fixup's
+        // offset is a memory offset in this version, not a file offset:
+        // ChainedFixupSlots.swift converts it. Its reads of file bytes are
+        // aligned `load(as:)` from the start of a fresh buffer.
         .package(
-            url: "https://github.com/CamdenBopp/MachOKit.git",
-            revision: "87e16e69ec43bb03b42a6b61481004ef4557db6f"
+            url: "https://github.com/MxIris-Reverse-Engineering/MachOKit",
+            exact: "0.57.100"
         ),
         // `Semantic` provides SemanticString, the return type of SwiftDump's
         // `.dump(...)`. Moves in lockstep with MachOSwiftSection: 0.15.0 raised its
@@ -149,21 +126,13 @@ let package = Package(
         // 0.8.201 and later require MachOKit 0.55.100, and a `from:` range
         // resolved to 0.8.200, which lacks the selector, signed-IMP and
         // relative-method-list fixes.
-        // INTERIM FORK of 0.8.208, branch swiftdc-interim/0.8.208-vm-relative
-        // (0.8.209 declares a `TypeIndexing` target that collides with
-        // MachOSwiftSection 0.26.0's):
-        // a relative method list's fields through their segments, unaligned
-        // loads, and three upstream p-x9 fixes MxIris has not merged: a null
-        // relative method implementation reads as zero, in a file and in a
-        // loaded image, and a protocol's list pointer with the list-of-lists
-        // bit set is not read as a list. A list or element outside the file
-        // reads as empty or nil where upstream is `try!`, and a relative list
-        // of lists whose offsets name nothing is declined. Its symbol-language registration
-        // entry point is public, as in the MachOSwiftSection fork. An exact pin would be the upstream
-        // one; see the note above on why it is not.
+        // Upstream by version since 0.10.109, which reads a relative method
+        // list through memory, reads a null relative implementation as zero,
+        // and checks a relative list of lists' offsets, as the 0.8.208 fork
+        // did.
         .package(
-            url: "https://github.com/CamdenBopp/MachOObjCSection.git",
-            revision: "e55c0dbc863d74d56b2bf86b6603d7aabdded3e8"
+            url: "https://github.com/MxIris-Reverse-Engineering/MachOObjCSection",
+            exact: "0.10.109"
         ),
         // INTERIM FORKS of p-x9's binary-parsing and file packages: their reads
         // of file bytes use loadUnaligned. swift-binary-parse-support is 0.3.0,
@@ -175,7 +144,7 @@ let package = Package(
         // `try!`; 0.16.1 throws on a size that does not fit Int. With aligned `load(as:)` a ThreadSanitizer
         // build trapped on its first read of any input. Declared here so these
         // identities resolve to the forks; return each to upstream when the
-        // change ships there. The three Mach-O forks above carry the same change.
+        // change ships there.
         .package(
             url: "https://github.com/CamdenBopp/swift-binary-parse-support.git",
             revision: "7334d3457d121ea9f629dee9694a36da88ca2df7"

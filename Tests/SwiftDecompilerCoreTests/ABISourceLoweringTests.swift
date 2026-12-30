@@ -1192,7 +1192,7 @@ private func namesARequirementWitness(_ text: String) -> Bool {
     let machO = try BinaryLoader.load(path: path)
     let symbol = try #require(machO.symbols.first { $0.name == "_$s18ExistentialWitness5ShapeMp" })
     let shape = UInt64(symbol.offset)
-    let base = try #require(machO.fileOffset(of: shape).map(Int.init))
+    let base = try #require(machO.storedFileOffset(of: shape).map(Int.init))
     let nameOffset = try #require(UnrecordedTypes.read(base + 8, as: Int32.self, in: machO))
     #expect(nameOffset & 1 == 1, "the fixture no longer exercises an odd name offset")
     var resolver = Disassembler.ReferenceResolver(names: [:], stringRanges: [], machO: machO, demangleSymbol: { _ in nil })

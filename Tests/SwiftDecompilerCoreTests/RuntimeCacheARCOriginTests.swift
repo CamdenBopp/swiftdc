@@ -133,6 +133,6 @@ import Testing
     }
     #expect(mutable != nil)
     try report(["status": "observed", "consumer": consumer.imagePath,
-                "cache_image_file": core.url.path, "exports": exports, "sites": sites,
+                "cache_image_file": core.url?.path ?? "", "exports": exports, "sites": sites,
                 "mutable_slot": mutable ?? [:]])
 }

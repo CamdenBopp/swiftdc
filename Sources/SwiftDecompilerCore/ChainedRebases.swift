@@ -1,4 +1,5 @@
 import MachOKit
+import MachOKitExtensions
 
 /// Rebase targets for a run of pointer slots, read with one walk of the
 /// chained-fixup chains instead of one `resolveRebase(at:)` per slot.
@@ -22,10 +23,11 @@ struct ChainedRebases {
             return
         }
         var targets: [Int: UInt64] = [:]
+        let slotOffsets = ChainedFixupSlotOffsets(of: machO)
         for segment in fixups.startsInSegments(of: starts) {
-            for pointer in fixups.pointers(of: segment, in: machO)
-            where fileOffsets.contains(pointer.offset) && pointer.fixupInfo.rebase != nil {
-                targets[pointer.offset] = pointer.rebaseTargetRuntimeOffset(for: machO)
+            for (offset, pointer) in fixups.slots(of: segment, in: machO, at: slotOffsets)
+            where fileOffsets.contains(offset) && pointer.fixupInfo.rebase != nil {
+                targets[offset] = pointer.rebaseTargetRuntimeOffset(for: machO)
             }
         }
         self.targets = targets

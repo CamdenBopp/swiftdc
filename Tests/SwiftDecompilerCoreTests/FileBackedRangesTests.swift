@@ -26,7 +26,7 @@ private func section(_ name: String, in machO: MachOFile) -> Range<UInt64>? {
     let common = try #require(section("__common", in: machO), "the fixture's field offsets are zero-fill")
 
     // The hazard: MachOKit hands back an offset for it.
-    #expect(machO.fileOffset(of: common.lowerBound) != nil)
+    #expect(machO.storedFileOffset(of: common.lowerBound) != nil)
     #expect(ranges.fileBytes(at: common.lowerBound) == nil)
     #expect(Disassembler.ReferenceResolver.rawCString(
         at: common.lowerBound, in: machO, ranges: ranges) == nil)
@@ -40,7 +40,7 @@ private func section(_ name: String, in machO: MachOFile) -> Range<UInt64>? {
     var address = cstrings.lowerBound
     var compared = 0
     while address < cstrings.upperBound {
-        let offset = try #require(machO.fileOffset(of: address))
+        let offset = try #require(machO.storedFileOffset(of: address))
         let expected = try machO.readString(offset: Int(offset))
         let actual = Disassembler.ReferenceResolver.rawCString(at: address, in: machO, ranges: ranges)
         #expect(actual == expected, "at 0x\(String(address, radix: 16))")

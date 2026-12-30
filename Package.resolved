@@ -1,5 +1,5 @@
 {
-  "originHash" : "e8590063b753511b2f2a61357172663bfa0e007adcf4fb59efaaccc0a3e41cfd",
+  "originHash" : "7dfc1c11aa55e084752e39ad97e54dd969ca25f3ff1032c9704db9989993c825",
   "pins" : [
     {
       "identity" : "associatedobject",
@@ -40,9 +40,10 @@
     {
       "identity" : "machokit",
       "kind" : "remoteSourceControl",
-      "location" : "https://github.com/CamdenBopp/MachOKit.git",
+      "location" : "https://github.com/MxIris-Reverse-Engineering/MachOKit",
       "state" : {
-        "revision" : "87e16e69ec43bb03b42a6b61481004ef4557db6f"
+        "revision" : "46464aa9e55622b285cfc58334561bdaded65f0b",
+        "version" : "0.57.100"
       }
     },
     {
@@ -50,15 +51,16 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/CamdenBopp/MachOKitExtensions.git",
       "state" : {
-        "revision" : "55f591047793b353a94d539142b381232c5d57d5"
+        "revision" : "1f719a0365fa9bf5b3bef203b4de5043ad485c52"
       }
     },
     {
       "identity" : "machoobjcsection",
       "kind" : "remoteSourceControl",
-      "location" : "https://github.com/CamdenBopp/MachOObjCSection.git",
+      "location" : "https://github.com/MxIris-Reverse-Engineering/MachOObjCSection",
       "state" : {
-        "revision" : "e55c0dbc863d74d56b2bf86b6603d7aabdded3e8"
+        "revision" : "dc742d5bcebe4e4b72599fc2939b7ca6bb90f1a4",
+        "version" : "0.10.109"
       }
     },
     {
@@ -66,7 +68,7 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/CamdenBopp/MachOSwiftSection",
       "state" : {
-        "revision" : "0833d0292273a23610232b66cc63439e2ffa9d13"
+        "revision" : "fcd59bd0c972387e43c948d65c4d0e501f6e5695"
       }
     },
     {
@@ -92,8 +94,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/onevcat/Rainbow",
       "state" : {
-        "revision" : "cdf146ae671b2624917648b61c908d1244b98ca1",
-        "version" : "4.2.1"
+        "revision" : "711ca908ca19d16e577d575c8d0a48151a16bb1b",
+        "version" : "4.2.2"
       }
     },
     {
@@ -110,8 +112,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/MxIris-DeveloperTool/swift-apinotes",
       "state" : {
-        "revision" : "e762ac739f71adf83ed2e05f40211c96cd91f6c5",
-        "version" : "0.2.0"
+        "revision" : "6f08a01bb548ca3106b8fee2ca67f6e495249263",
+        "version" : "0.3.0"
       }
     },
     {
@@ -128,8 +130,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/apple/swift-asn1.git",
       "state" : {
-        "revision" : "9f542610331815e29cc3821d3b6f488db8715517",
-        "version" : "1.6.0"
+        "revision" : "298eca20ac3bff311aea140d21ee221f1cc04460",
+        "version" : "1.8.1"
       }
     },
     {
@@ -154,8 +156,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/MxIris-Reverse-Engineering/swift-capstone",
       "state" : {
-        "revision" : "9f892f09452e92f3d5943a7a656299d24ec19c63",
-        "version" : "7.0.0"
+        "revision" : "01cca02b8194093786b2e4c98a06f327c8e4e058",
+        "version" : "7.1.1"
       }
     },
     {
@@ -190,8 +192,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/apple/swift-crypto.git",
       "state" : {
-        "revision" : "bb4ba815dab96d4edc1e0b86d7b9acf9ff973a84",
-        "version" : "4.3.1"
+        "revision" : "df01f95c89b1e93435419ed15ffd51c9d98293db",
+        "version" : "5.4.0"
       }
     },
     {
@@ -199,8 +201,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/MxIris-Reverse-Engineering/swift-demangling",
       "state" : {
-        "revision" : "2d3181d0b767244322b9633b2e49a925b2fd9ead",
-        "version" : "0.7.4"
+        "revision" : "bd643de6cb7e0023a4380d98ded15cd136361ef6",
+        "version" : "0.7.6"
       }
     },
     {
@@ -269,8 +271,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/MxIris-Reverse-Engineering/swift-semantic-string",
       "state" : {
-        "revision" : "fd7e93c5a1e5e9bf4fffe60b289de01bb3321845",
-        "version" : "0.6.0"
+        "revision" : "fa9c91253bc17dde122b6102cd67cd07ff8e08b7",
+        "version" : "0.7.0"
       }
     },
     {
@@ -280,6 +282,15 @@
       "state" : {
         "revision" : "79e4b74a295b6eb74a8b585e3a39d29e70c1dbd1",
         "version" : "603.0.2"
+      }
+    },
+    {
+      "identity" : "swift-type-indexing",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/MxIris-Reverse-Engineering/swift-type-indexing",
+      "state" : {
+        "revision" : "15828d2bbb3c2b01c0f28c094dd9edfa3ed39e2f",
+        "version" : "0.2.0"
       }
     },
     {
@@ -296,8 +307,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/jpsim/Yams",
       "state" : {
-        "revision" : "a27b21e0c81c5bf42049b897a62aaf387e80f279",
-        "version" : "6.2.2"
+        "revision" : "ec58c1dfc0eed69642d2a68458449e72edcdcabf",
+        "version" : "6.4.1"
       }
     }
   ],

@@ -33,8 +33,7 @@ enum ProviderEvidence {
     /// The imported struct types that are passed by address, by qualified
     /// name, for the image at `machO.url`.
     static func byAddressTypes(for machO: MachOFile) -> Set<String> {
-        guard !machO.isLoadedFromDyldCache else { return [] }
-        let key = machO.url.path
+        guard !machO.isLoadedFromDyldCache, let key = machO.url?.path else { return [] }
         if let known = cache.withLock({ $0[key] }) { return known }
         var types: Set<String> = []
         for path in providerPaths(of: machO).sorted() {
@@ -46,7 +45,7 @@ enum ProviderEvidence {
 
     /// The files of the non-system libraries `machO` links against.
     static func providerPaths(of machO: MachOFile) -> Set<String> {
-        let directory = machO.url.deletingLastPathComponent().path
+        guard let directory = machO.url?.deletingLastPathComponent().path else { return [] }
         func expanded(_ path: String) -> String {
             for prefix in ["@loader_path", "@executable_path"] where path.hasPrefix(prefix) {
                 return directory + path.dropFirst(prefix.count)

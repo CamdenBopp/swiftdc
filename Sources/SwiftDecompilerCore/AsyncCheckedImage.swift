@@ -98,7 +98,7 @@ struct AsyncCheckedImage {
         guard image.headerStartOffset == 0, !image.isLoadedFromDyldCache,
               image.is64Bit, !image.isSwapped, image.header.cpuType == .arm64,
               image.header.fileType == .execute, image.header.flags.contains(.twolevel),
-              let handle = try? FileHandle(forReadingFrom: image.url)
+              let url = image.url, let handle = try? FileHandle(forReadingFrom: url)
         else { return nil }
         defer { try? handle.close() }
         guard let fileSize = try? handle.seekToEnd(), fileSize <= 4 * 1024 * 1024,
@@ -132,7 +132,7 @@ struct AsyncCheckedImage {
                       || section.flags.type == .init_func_offsets
                       || (section.segmentName == "__DATA" && section.sectionName == "__s64async_hook"))
               }),
-              (try? MachOPreflight.validateImageContents(prefix: bytes, image: reader, path: image.url.path)) != nil,
+              (try? MachOPreflight.validateImageContents(prefix: bytes, image: reader, path: image.url?.path ?? "")) != nil,
               let ranges = FileBackedRanges(standalone: image),
               let main = ranges.address(ofFileOffset: rootOffset), main.isMultiple(of: 4),
               image.imageAddress(ofOffset: rootOffset) == main,

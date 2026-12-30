@@ -41,7 +41,7 @@ enum ObjCSelectors {
         let cacheReader = machO.fullCache.map { CacheReader(full: $0) }
         let fileRanges = FileBackedRanges(standalone: machO)
         let pointerSize = MemoryLayout<UInt64>.size
-        let rebases: ChainedRebases? = cacheReader != nil ? nil : machO.fileOffset(of: selrefs.address).flatMap {
+        let rebases: ChainedRebases? = cacheReader != nil ? nil : machO.storedFileOffset(of: selrefs.address).flatMap {
             ChainedRebases(fileOffsets: Int($0) ..< Int($0) + selrefs.size, in: machO)
         }
         var table = SelectorTable()
@@ -75,7 +75,7 @@ enum ObjCSelectors {
         rebases: ChainedRebases?
     ) -> UInt64? {
         if let cacheReader { return cacheReader.pointer(at: slot) }
-        guard let fileOffset = machO.fileOffset(of: slot),
+        guard let fileOffset = machO.storedFileOffset(of: slot),
               let runtimeOffset = rebases.map({ $0.targets[Int(fileOffset)] })
                 ?? machO.resolveRebase(at: UInt64(fileOffset))
         else { return nil }
