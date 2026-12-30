@@ -1909,7 +1909,6 @@ public extension DisassembledFunction {
             "associated type witness table accessor ",
             "demangling cache variable for ",
             "__swift_instantiateConcreteTypeFromMangledName",
-            "default argument ",
         ]
         if prefixes.contains(where: argument.hasPrefix) { return true }
         return genericPlumbingRuntimeNames.contains(where: argument.hasPrefix)
@@ -1959,23 +1958,60 @@ public extension DisassembledFunction {
 
     /// Drop implicit-plumbing arguments, leaving the source-level values.
     ///
-    /// Two removal rules, matched to how each kind sits in the Swift calling
-    /// convention: a default-argument generator is never a source argument, so it
-    /// is dropped wherever it appears (they interleave with unrecovered `?`
-    /// slots); metadata / witness tables are passed *after* the formal arguments,
-    /// so only a trailing run of them is removed — a metadata operand that
-    /// precedes real arguments (e.g. the type operand of `swift_allocObject`) is
-    /// preserved.
-    static func strippingGenericPlumbing(_ arguments: [String], callee: String? = nil) -> [String] {
+    /// Metadata and witness tables are passed *after* the formal arguments,
+    /// so only a trailing run of them is removed: a metadata operand that
+    /// precedes real arguments (e.g. the type operand of
+    /// `swift_allocObject`) is preserved.
+    ///
+    /// A defaulted parameter is a formal the binary passes: the result of
+    /// its generator. Dropped, `scale(_:by:)(arg0)` read as a call with one
+    /// argument where x1 holds a second, and `load(fromByteOffset:as:)(self:
+    /// ?, UInt8.self)` lost the offset from the front of its list. It stays
+    /// in its place, as `default argument N` when the generator names the
+    /// function called (`names`: the callee as demangled and as printed) and
+    /// in full when it names another.
+    static func strippingGenericPlumbing(_ arguments: [String], callee: String? = nil, calleeText: String? = nil) -> [String] {
         // A runtime entry is a C function: its type operand is an argument
         // it was written with, not a generic parameter passed after the
         // formals. Stripped, `swift_willThrowTypedImpl(r0, type metadata
         // for F3Errors.Coded, …)` read `swift_willThrowTypedImpl(r0)` and
         // `swift_arrayInitWithCopy(dest, src, n, T)` lost its element type.
         if let callee, isRuntimeEntry(callee) { return arguments }
-        var kept = arguments.filter { !$0.hasPrefix("default argument ") }
+        var kept = arguments
+        for index in kept.indices {
+            guard let generator = defaultArgumentGenerator(kept[index]) else { continue }
+            let names = [callee, calleeText].compactMap { $0 }.flatMap { [$0, strippedCallee($0)] }
+            if names.contains(where: { $0.hasSuffix(generator.function) }) {
+                kept[index] = "default argument \(generator.index)"
+            }
+        }
         while let last = kept.last, isGenericPlumbingArgument(last) { kept.removeLast() }
         return kept
+    }
+
+    /// The parts of a rendered call to a default-argument generator,
+    /// `default argument 1 of M.scale(_:by:)()`: the parameter's index and
+    /// the function it belongs to. The call's own list is whatever the
+    /// argument registers held, since a generator's name gives it no
+    /// signature (`…scale(_:by:)(arg0)`), and is not part of the name. Nil
+    /// for any other text, the short form `default argument 1` among them.
+    static func defaultArgumentGenerator(_ argument: String) -> (index: Int, function: Substring)? {
+        let prefix = "default argument "
+        guard argument.hasPrefix(prefix), argument.last == ")",
+              let of = argument.range(of: " of "),
+              let index = Int(argument[argument.index(argument.startIndex, offsetBy: prefix.count)..<of.lowerBound])
+        else { return nil }
+        var depth = 0
+        var open = argument.endIndex
+        for position in argument.indices.reversed() {
+            if argument[position] == ")" { depth += 1 }
+            if argument[position] == "(" {
+                depth -= 1
+                if depth == 0 { open = position; break }
+            }
+        }
+        guard open > of.upperBound, open < argument.endIndex else { return nil }
+        return (index, argument[of.upperBound..<open])
     }
 
     /// Whether a callee is one of the Swift runtime's C entry points, by

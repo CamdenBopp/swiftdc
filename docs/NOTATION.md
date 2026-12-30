@@ -44,6 +44,7 @@ proven prints `?` or stays raw. Nothing here is a guess.
 |---|---|
 | `callee(a, b)` | A call with these arguments, in source order as far as the callee's signature or body proves them |
 | `callee(self: x, a)` | The receiver is `x`. `self.method(a)` is a dispatch through the function's own `self` |
+| `callee(a, default argument 1)` | The source left parameter 1 out and the binary passes its default: the result of the callee's own default-argument generator, a function listed under that name. The generator's call is not printed as a statement (2026-12-30) |
 | `let r0 = callee(…)` | The result is bound once and read by name below, so the call is not spelled at every use |
 | `return callee(…)` | A tail call whose result is proven to be the function's |
 | `callee(…)` then `return ?` or `return // x0 = ?` | A tail call whose result is not proven to be the function's: the value is declined, the call is not printed as the returned expression |

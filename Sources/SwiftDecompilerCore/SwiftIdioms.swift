@@ -503,7 +503,7 @@ extension DisassembledFunction {
         // its qualification: `M.swift_like(…)` is a Swift function.
         let name = prefix.dropLast()
         let callee = name[(name.lastIndex { !($0.isLetter || $0.isNumber || $0 == "_" || $0 == ".") }.map(name.index(after:)) ?? name.startIndex)...]
-        let stripped = strippingGenericPlumbing(arguments, callee: String(callee))
+        let stripped = strippingGenericPlumbing(arguments, callee: String(callee), calleeText: String(name))
         let kept = stripped.count < arguments.count && prefix.contains("type metadata accessor for ")
             ? arguments : stripped
         return prefix + kept.joined(separator: ", ") + suffix
