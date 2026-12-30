@@ -137,8 +137,8 @@ private func agree(_ successors: [[Int]], _ label: @autoclosure () -> String) ->
     }
 }
 
-/// Every function of a tenth of the fixtures, against the definition
-/// (2026-12-14: 4,992 functions, 603 with a frontier, 43 with a loop
+/// Every function of a fifth of the fixtures, against the definition
+/// (2026-12-30: 9,286 functions, 876 with a frontier, 32 with a loop
 /// header in its own). A function over 150 blocks would be left to the
 /// fast algorithm alone, the definition being quadratic; none is.
 @Test func dominatorsAgreeWithTheDefinitionOnTheFixturesIfPresent() async throws {
@@ -152,7 +152,13 @@ private func agree(_ successors: [[Int]], _ label: @autoclosure () -> String) ->
     var compared = 0, skipped = 0, joins = 0, loops = 0
     // `SWIFTDC_DOMINATORS_ALL=1` compares every fixture (minutes).
     let step = ProcessInfo.processInfo.environment["SWIFTDC_DOMINATORS_ALL"] == nil ? 10 : 1
-    for image in stride(from: 0, to: images.count, by: step).map({ images[$0] }) {
+    // Sampled by a hash of the name, so adding a fixture adds at most
+    // itself: sampled by position, one new library moved every image
+    // after it and the sample fell to 20 loop headers.
+    func sampled(_ name: String) -> Bool {
+        step == 1 || name.utf8.reduce(UInt64(14_695_981_039_346_656_037)) { ($0 ^ UInt64($1)) &* 1_099_511_628_211 } % 5 == 0
+    }
+    for image in images where sampled(image) {
         let functions = try await withStableDependencies {
             try await Disassembler(preset: .default).disassemble(path: "\(directory)/\(image)")
         }
@@ -173,5 +179,5 @@ private func agree(_ successors: [[Int]], _ label: @autoclosure () -> String) ->
     #expect(joins > 300, "joins \(joins)")
     #expect(loops > 20, "loops \(loops)")
     #expect(skipped * 20 < compared, "skipped \(skipped) of \(compared + skipped)")
-    if step == 1 { print("dominators: compared \(compared), skipped \(skipped), joins \(joins), loops \(loops)") }
+    if step == 1 || ProcessInfo.processInfo.environment["SWIFTDC_DOMINATORS_PRINT"] != nil { print("dominators: compared \(compared), skipped \(skipped), joins \(joins), loops \(loops)") }
 }
