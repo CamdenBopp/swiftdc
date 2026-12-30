@@ -244,9 +244,9 @@ step ran both times: 1,480 runs each, 0 crashes, 0 timeouts. Each line's evidenc
 
 | Gate | State | What is left |
 |---|---|---|
-| Q1 soundness entries | No entry reproduces (2026-12-28) | The closure-formal receiver and the merged call's missing receiver are fixed. One remainder is on record as not seen (`merged-receiver-nested-call`). The re-score has to confirm |
-| Q2 no false value | Open | Every known absent receiver is marked (closure and String formals, merged members). Open: a re-score to confirm |
-| Q3, Q4 wrong ceilings | Not measured since the fixes | A re-score of the rows these commits moved |
+| Q1 soundness entries | Open again (2026-12-30) | The re-score at ab6dbc69 opened six. Fixed the same day: the carried list naming a loop-invariant register, the `modify` and generic-specialization receivers, the executor call printed twice. Still reproducing or reported: a witness-table call with an empty list, a dropped non-receiver argument (`readView`), `reduce` with no `self:` label, a carried list naming a register only a call clobbers ([issues.md](issues.md)) |
+| Q2 no false value | Open | Re-scored 2026-12-30: three rows became false and are fixed (not yet re-scored). The absent receivers above are the known remainder |
+| Q3, Q4 wrong ceilings | Not met, close (scores/2026-12-30, ab6dbc69) | Interface wrong 24 of 2,593 (0.9%) against a ceiling of 13. Body wrong 61 (2.4%) against 52, down from 158. Since that score, fixes landed for 3 collections rows and the optimized actors rows; they are not re-scored. Left by cause: stores not shown at -Onone and in asan frames, bare returns in C (`interp`, `inloop`, asan `big_*`), `Store.subscript` getter, the closure headers that omit a capture |
 | Q5 emulator oracle | Not re-run | |
 | Q6 stripped naming | Not re-run | One wrong name on record (2026-12-11) |
 | Q7 no silent store or call | Stores: met by the note. Calls: 3 leave no trace | The 27 named executor casts are fixed (2026-12-28). Left: the same cast in a stripped image (no name), 2 outlined calls, about 12 not triaged |
@@ -254,7 +254,7 @@ step ran both times: 1,480 runs each, 0 crashes, 0 timeouts. Each line's evidenc
 | Q9 determinism | Passed at `df0b7b52` | Rerun at the release revision; the other commands and the corpus apps |
 | Q10 fuzzing | Container mutants: passed on the old stack. Metadata: the one crash is closed; the campaign on the 0.30.0 stack is one fifth run | Two traps found and fixed (`c2b8f007`, `d555b839`). On the build with both fixes, 100,000 container mutants over four seed files: 900,000 runs, 0 crashes, 0 timeouts (2026-12-28). Metadata mutants (4 x 25,000, 2026-12-28): libAsyncFns and libObjCAggregateArgs clean (250,000 runs each), libSample found a bus error from one byte of a mangled name (typeref-byte-bus-error). The MachOSwiftSection 0.30.0 stack (44845d77) removes it: the crash input exits 0, and 50,000 metadata runs on libSample on its release build are clean (seed 4001, 2026-12-30). Owed on this stack before the gate passes: the other 20,000 libSample mutants, the other three seed files, and the container campaign again, since every one of those numbers was measured on the old stack. They stopped for lack of disk |
 | Q11 suite, no flaky test | Green, 3,308 tests; one flaky test | The accessor memory test's bound was rebased on measurements (2026-12-28, fixed.md). `exitFactsMatchTheirAnnotationsOnTheFixturesIfPresent` failed with EBADF twice in about 40 runs (2026-12-13, 2026-12-28) and passes alone. The cause is not found; the test now names its input |
-| Q12 levels | Split exists | Recompute after the re-score |
+| Q12 levels | Recomputed 2026-12-30 (`by-level.py scores/2026-12-30`) | Body wrong by level: Swift 1.3% none, 2.4% speed, 3.5% size; C 2.4%, 4.4%, 1.8%; ObjC 0%, 1.4%, 1.8%. Swift at -Osize and C at -O2 are over the 2% line |
 | Q13 cost budget | Holds on every commit | |
 | Q14 memory budget | Met for the listing, `--cfg`, `--json`, `analyze` | `xrefs`, `dump`, `layout`, `interface`, `objc` not measured |
 | F5 marker for a lost analysis | Met for the tracer's two cliffs (fixed.md, 2026-12-27) | The other limit probes (depth caps, summary caps) decline in place; a count on a large app |
