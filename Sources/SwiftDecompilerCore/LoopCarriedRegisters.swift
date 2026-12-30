@@ -132,6 +132,19 @@ enum LoopCarriedRegisters {
             while let node = work.popLast() {
                 for predecessor in predecessors[node] ?? [] where body.insert(predecessor).inserted { work.append(predecessor) }
             }
+            // A loop entered at a second block (the header is not its only
+            // way in) is walked back through that entry to the blocks
+            // before the loop, which run once. Only a block the header
+            // leads to is in the loop: `ldr x9, [x8, #0x10]` in the entry
+            // block of such a loop listed x8 and x9 as changing each pass.
+            var reached: Set<UInt64> = [header]
+            var forward = [header]
+            while let node = forward.popLast() {
+                for successor in blockByStart[node].map(successors) ?? [] where reached.insert(successor).inserted {
+                    forward.append(successor)
+                }
+            }
+            body.formIntersection(reached)
             let written = body.reduce(UInt32(0)) { $0 | (def[$1] ?? 0) }
             let carried = (liveIn[header] ?? 0) & written
             let numbers = (0 ... 28).filter { carried & (1 << UInt32($0)) != 0 }

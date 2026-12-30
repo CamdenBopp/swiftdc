@@ -71,6 +71,34 @@ private func carried(_ words: [UInt32]) throws -> [UInt64: [Int]] {
 /// pass and printed an empty `do { } while (x0 != 0)`; `untilLimit` keeps
 /// its counter in x21. A loop whose counter is named and updated in its
 /// text (`countUp`'s `i += 3`) carries no such line.
+@Test func aLoopEnteredAtTwoBlocksDoesNotCarryWhatOnlyTheEntryWrites() throws {
+    // `rsum` of the comparison corpus (collections, -O): the entry block
+    // sets x8 (the element base) and x9 (the count) and enters the loop at
+    // either of two blocks. Nothing in the loop writes x8 or x9; it writes
+    // x0, w10, x11 and x12. Walking back from the loop's last block
+    // through the second way in reached the entry block, and its writes
+    // were listed as the loop's.
+    //   mov x8, x0 ; mov x0, #0 ; mov w10, #0 ; ldr x9, [x8, #0x10] ; sub x11, x9, #1 ; add x8, x8, #0x20
+    //   cmp x11, #0 ; b.le 2f
+    //   1: sub x12, x11, #1 ; cmp x11, x9 ; b.lo 3f ; b trap
+    //   2: cset w12, ne ; orr w10, w12, w10 ; tbnz w10, #0, ret
+    //      mov x12, #0 ; mov w10, #1 ; cmp x11, x9 ; b.hs trap
+    //   3: ldr x13, [x8, x11, lsl #3] ; madd x0, x13, x11, x0 ; mov x11, x12 ; cmp x11, #0 ; b.gt 1b ; b 2b
+    //   ret ; brk #1
+    let loops = try carried([
+        0xaa0003e8, 0xd2800000, 0x5280000a, 0xf9400909, 0xd100052b, 0x91008108, 0xf100017f, 0x540000ad,
+        0xd100056c, 0xeb09017f, 0x54000123, 0x1400000f,
+        0x1a9f07ec, 0x2a0a018a, 0x3700016a, 0xd280000c, 0x5280002a, 0xeb09017f, 0x54000102,
+        0xf86b790d, 0x9b0b01a0, 0xaa0c03eb, 0xf100017f, 0x54fffe2c, 0x17fffff4,
+        0xd65f03c0, 0xd4200020,
+    ])
+    #expect(!loops.isEmpty)
+    for (header, registers) in loops {
+        #expect(!registers.contains(8) && !registers.contains(9), "header \(String(header, radix: 16)): \(registers)")
+        #expect(registers.contains(0) && registers.contains(11), "header \(String(header, radix: 16)): \(registers)")
+    }
+}
+
 @Test func aLoopThatShowsNoUpdateSaysWhatItCarriesIfPresent() async throws {
     func structured(_ image: String, _ name: String) async throws -> [String]? {
         let path = "Fixtures/Sample/\(image)"
@@ -104,8 +132,12 @@ private func carried(_ words: [UInt32]) throws -> [UInt64: [Int]] {
     // through the enrichment.
     let rsum = try #require(try await structured("libSideEntry.opt.dylib", "SideEntry.rsum"))
     let labelled = rsum.indices.filter { rsum[$0].hasSuffix("// loop header") }
-    #expect(labelled.count == 2 && labelled.allSatisfy { $0 > 0 && rsum[$0 - 1].hasPrefix("// carried between passes, updates not shown: x0, x8, ") },
-            "\(rsum)")
+    // x8 (the element base) and x9 (the count) are set before the loop,
+    // which is entered at two blocks; neither is the loop's.
+    #expect(labelled.count == 2 && labelled.map { rsum[$0 - 1] } == [
+        "// carried between passes, updates not shown: x0, x10, x11",
+        "// carried between passes, updates not shown: x0, x11, x12",
+    ], "\(rsum)")
 }
 
 /// A named counter shows its own update and no other. `s155_loop_down` at
