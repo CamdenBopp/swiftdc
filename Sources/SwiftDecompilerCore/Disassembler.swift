@@ -11071,6 +11071,12 @@ public struct Disassembler: Sendable {
                 && provenEntryReads & (1 << 20) != 0
         }
         guard signature.isInstanceMember else { return false }
+        // A `modify` accessor's `self` is `inout`, so it is the address in
+        // x20 and never a word among the argument registers; its ramp's
+        // first argument is the caller's frame buffer. Whatever it prints,
+        // none of it is the receiver: `Array.subscript.modify(local_58,
+        // arg1)` showed the buffer and the index and read as complete.
+        if signature.kind == .modify || signature.kind == .subscriptModify { return true }
         let words = (signature.formals ?? []).reduce(0) { $0 + max(1, integerRegisterFootprint(ofParameterType: $1) ?? 1) }
         return DisassembledFunction.strippingGenericPlumbing(arguments, callee: callee).count <= words
     }
