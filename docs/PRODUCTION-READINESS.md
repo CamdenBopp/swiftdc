@@ -1768,6 +1768,11 @@ fixture files, all carried lines; 133 lists became strict subsets, 8
 lines gone (Go programs). `Tools/blast-radius.sh <ab6dbc69> <462c08d0> <out>
 --real`. Suite 3,315.
 
+FIXED (soundness; executor-call-printed-twice; e3fd1ecd). A hop spelled its
+executor's call again under the `let` that already bound it (actors
+act1_O `tcont`: two lines for one `bl`). It prints the binding. Eight
+fixture lines. Suite 3,321.
+
 FIXED (soundness, decision 6; receiver-absent-without-marker, two of
 its cases; 793f05da, beaa9b78). A `modify` accessor call and a call to a
 pure generic specialization of an instance member print `self: ?` when
