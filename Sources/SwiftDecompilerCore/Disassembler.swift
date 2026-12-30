@@ -11044,6 +11044,21 @@ public struct Disassembler: Sendable {
         return function.replacingInstructions([marked] + function.instructions.dropFirst())
     }
 
+    /// Whether a callee is a witness-table call on an instance
+    /// requirement, in either form the witness-call recognizers print:
+    /// by the requirement's name (`M.P.scaled(by:) witness for arg0`,
+    /// `M.P.label.getter witness for A`) or, where the image has no
+    /// symbol for it, by its shape (`M.P requirement 0 (getter) witness
+    /// for arg0`). A static requirement and an initializer are neither.
+    static func isInstanceRequirementWitnessCall(_ callee: String) -> Bool {
+        guard let marker = callee.range(of: " witness for ") else { return false }
+        let head = callee[..<marker.lowerBound]
+        if head.contains(" requirement ") {
+            return ["(method)", "(getter)", "(setter)"].contains { head.hasSuffix($0) }
+        }
+        return head.contains(".") && !head.contains(" ") && !head.contains(".init(")
+    }
+
     /// Whether a call that shows no receiver has one all the same: the
     /// callee's own mangled tree says it is an instance member, so its
     /// receiver is unknown, not absent. `Swift.Array.subscript.getter(arg1)`
@@ -11065,6 +11080,13 @@ public struct Disassembler: Sendable {
     /// _makeUniqueAndReserveCapacityIfNotUnique(<the constant>)` for
     /// `a.append(v)`, where the body's first read is `[x20]`.
     static func receiverIsUnplaced(callee: String, printed arguments: [String], provenEntryReads: UInt32 = 0) -> Bool {
+        // A witness-table call (`P requirement 0 (getter) witness for
+        // arg0`, `P.area() witness for arg0`) has no signature to count
+        // against. An instance requirement's witness takes the conforming
+        // value in x20 all the same, and `…witness for arg0()` read as a
+        // call on nothing. A static requirement, or an initializer, takes
+        // none, and a list left open (`f(…)`) hides no receiver.
+        if isInstanceRequirementWitnessCall(callee) { return arguments.last != "…" }
         guard let signature = SwiftEntitySignature.of(printed: callee) else { return false }
         if signature.wrappers.contains(.merged) {
             return signature.declaresInstanceMember

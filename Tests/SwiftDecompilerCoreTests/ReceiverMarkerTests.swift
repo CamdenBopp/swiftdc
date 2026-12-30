@@ -38,3 +38,29 @@ struct ReceiverMarkerTests {
         #expect(free.contains("of DroppedArgs.chosen<A>(arg0, arg1)\n"), Comment(rawValue: free))
     }
 }
+
+/// A witness-table call on an instance requirement takes the conforming
+/// value in x20, whichever way the call is named. `describe(any Shape &
+/// Named)` (comparison corpus, packs g) printed `G.Named requirement 0
+/// (getter) witness for arg0()` with the payload in x20 (`mov x20, x0;
+/// blr x8`): a call on nothing.
+@Test func aWitnessCallOnAnInstanceRequirementMarksItsReceiver() {
+    func unplaced(_ callee: String, _ arguments: [String] = []) -> Bool {
+        Disassembler.receiverIsUnplaced(callee: callee, printed: arguments)
+    }
+    #expect(unplaced("M.Named requirement 0 (getter) witness for arg0"))
+    #expect(unplaced("M.Shape requirement 1 (method) witness for arg0", ["arg1"]))
+    #expect(unplaced("M.Box requirement 2 (setter) witness for A", ["arg0"]))
+    #expect(unplaced("M.Shape.area() witness for arg0"))
+    #expect(unplaced("M.Named.name.getter witness for A"))
+    // A static requirement and an initializer take no receiver register.
+    #expect(!unplaced("M.Maker requirement 0 (method, static) witness for A"))
+    #expect(!unplaced("M.Maker requirement 1 (init) witness for A"))
+    #expect(!unplaced("static M.Maker.make() witness for A"))
+    #expect(!unplaced("M.Maker.init(seed:) witness for A", ["arg0"]))
+    // A list left open hides no receiver.
+    #expect(!unplaced("M.Named requirement 0 (method) witness for arg0", ["…"]))
+    // Other names that hold the words.
+    #expect(!unplaced("destroy value witness for arg1.Element", ["arg0"]))
+    #expect(!Disassembler.isInstanceRequirementWitnessCall("protocol witness for M.P.f() -> () in conformance M.S : M.P in M"))
+}

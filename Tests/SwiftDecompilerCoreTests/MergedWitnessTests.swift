@@ -16,7 +16,7 @@ import Testing
     #expect(merged.contains("unresolved call"), Comment(rawValue: merged))
     let useQ = try #require(functions.first { $0.displayName == "MergedWitness.useQ(MergedWitness.Q) -> Swift.Int" })
         .renderStructured()
-    #expect(useQ.contains("MergedWitness.Q requirement 0 (method) witness for arg0()"), Comment(rawValue: useQ))
+    #expect(useQ.contains("MergedWitness.Q requirement 0 (method) witness for arg0(self: ?)"), Comment(rawValue: useQ))
 }
 
 @Test func onlyAMergedSymbolIsAMergedBody() {

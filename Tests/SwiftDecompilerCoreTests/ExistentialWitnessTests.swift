@@ -42,10 +42,10 @@ private let existentialFixtures = [
             return [function.renderPseudo(), function.renderStructured()]
         }
         let resilient = path.hasSuffix(".resilient.dylib")
-        let area = resilient ? "ExistentialWitness.Shape.area() witness for arg0()"
-            : "ExistentialWitness.Shape requirement 0 (method) witness for arg0()"
-        let scale = resilient ? "ExistentialWitness.Shape.scale(_:) witness for arg0(arg1)"
-            : "ExistentialWitness.Shape requirement 1 (method) witness for arg0(arg1)"
+        let area = resilient ? "ExistentialWitness.Shape.area() witness for arg0(self: ?)"
+            : "ExistentialWitness.Shape requirement 0 (method) witness for arg0(self: ?)"
+        let scale = resilient ? "ExistentialWitness.Shape.scale(_:) witness for arg0(self: ?, arg1)"
+            : "ExistentialWitness.Shape requirement 1 (method) witness for arg0(self: ?, arg1)"
         for text in try views("measure") { #expect(text.contains("return \(area)"), "\(path): \(text)") }
         for text in try views("grow") { #expect(text.contains("return \(scale)"), "\(path): \(text)") }
         // A table word called without the metadata and table a witness
@@ -60,7 +60,7 @@ private let existentialFixtures = [
         // passes swift_getObjectType(object) and the table, and `k` is x2.
         // Neither is a source argument: `name()` takes none, and a
         // requirement named by index may take floating-point formals.
-        let name = resilient ? "ExistentialWitness.Named.name() witness for arg0()"
+        let name = resilient ? "ExistentialWitness.Named.name() witness for arg0(self: ?)"
             : "ExistentialWitness.Named requirement 0 (method) witness for arg0(…)"
         for text in try views("callName") {
             #expect(text.contains("return \(name)") && !text.contains("(swift_getObjectType("), "\(path): \(text)")
