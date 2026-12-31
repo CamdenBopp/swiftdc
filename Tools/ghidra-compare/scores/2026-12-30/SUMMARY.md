@@ -105,3 +105,9 @@ The one row the third pass took down, objcrt rt5-O0 `___14-[U weakBlock]_block_i
 Two rows the third pass left wrong only for a hidden `= 0` store are fixed at the cause: actors act1 -Osize `sumStream` and `closure #1 in groupSum` print the constant stored to the async frame (`mem64[x22 + 0x40] = 0`, `mem64[x22 + 0x90] = 0`), and move from wrong to partial. Eight corpus functions change text between 6b883577 and 763092f6, all in actors and all by added constant stores: those two, and at -Onone `callBump`, `highTask`, `sumStream` (entry and funclet 1), `closure #1 in groupSum` and `closure #1 in throwingGroup`. The three -Onone rows stay wrong: the sum is stored through a copy of the frame register (`str x8, [x9, #0x70]`) and no line covers it.
 
 swiftdc on the 2,593 scored builds: body 1056 / 1297 / 11 / 229 (correct / partial / wrong / declined), body wrong 13 to 11. The interface counts stand.
+
+## Follow-up at c1de8495
+
+The three actors -Onone rows left wrong for a hidden sum are fixed at the cause: `sumStream`, `closure #1 in groupSum` (act1) and `closure #1 in throwingGroup` (act2) print the update the loop makes (`mem64[x22 + 0x70] = (mem64[x22 + 0x70] + mem64[x22 + 0x10])`), followed from the store through the stack word that holds the sum to the add and its two frame slots. Body wrong to partial, three rows. Four corpus functions change text between 763092f6 and c1de8495, all by added updates: those three loop funclets and `asyncLetMul` at act1 -Onone, which now shows its product and stays partial. `closure #1 in throwingGroup` keeps its wrong interface: the header omits the captured `n`.
+
+swiftdc on the 2,593 scored builds: body 1056 / 1300 / 8 / 229 (correct / partial / wrong / declined), body wrong 11 to 8. The interface counts stand. The eight: switch 4 (`loopsw`, `inloop`, `interp` at two builds), strings 2 (`sink`, `sinkC`), globals 2 (`modeName`, `_c_entry`).
