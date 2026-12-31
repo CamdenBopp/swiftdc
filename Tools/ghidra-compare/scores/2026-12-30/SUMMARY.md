@@ -99,3 +99,9 @@ The corpus is the pinned one: corpus/check.sh matched all 173 dylibs' code to MA
 ## Follow-up at 6b883577
 
 The one row the third pass took down, objcrt rt5-O0 `___14-[U weakBlock]_block_invoke`, was fixed at the cause: the store's value prints `?` where it printed `x0` above the statement that spells the call. Three corpus functions change text between 47708f49 and 6b883577 (that row, strings s2-Onone `switchOn`, switch ssw_Onone `strSwitch`), each only by `= x0` becoming `= ?`. A `?` and a raw register are both unresolved pieces, so no score moves and the totals above stand; the weakBlock invoke stays PARTIAL, where it was CORRECT with the store hidden.
+
+## Follow-up at 763092f6
+
+Two rows the third pass left wrong only for a hidden `= 0` store are fixed at the cause: actors act1 -Osize `sumStream` and `closure #1 in groupSum` print the constant stored to the async frame (`mem64[x22 + 0x40] = 0`, `mem64[x22 + 0x90] = 0`), and move from wrong to partial. Eight corpus functions change text between 6b883577 and 763092f6, all in actors and all by added constant stores: those two, and at -Onone `callBump`, `highTask`, `sumStream` (entry and funclet 1), `closure #1 in groupSum` and `closure #1 in throwingGroup`. The three -Onone rows stay wrong: the sum is stored through a copy of the frame register (`str x8, [x9, #0x70]`) and no line covers it.
+
+swiftdc on the 2,593 scored builds: body 1056 / 1297 / 11 / 229 (correct / partial / wrong / declined), body wrong 13 to 11. The interface counts stand.
