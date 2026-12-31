@@ -69,8 +69,9 @@ enum LoopCarriedRegisters {
         Dictionary(uniqueKeysWithValues: loops(blocks: blocks).map { ($0.header, $0.registers) })
     }
 
-    /// The loops that carry a register, in header order.
-    static func loops(blocks: [BasicBlock]) -> [Loop] {
+    /// The loops that carry a register, in header order; with
+    /// `includingEmpty`, every loop.
+    static func loops(blocks: [BasicBlock], includingEmpty: Bool = false) -> [Loop] {
         guard let entry = blocks.first?.startAddress else { return [] }
         var blockByStart: [UInt64: BasicBlock] = [:]
         for block in blocks where blockByStart[block.startAddress] == nil { blockByStart[block.startAddress] = block }
@@ -148,7 +149,95 @@ enum LoopCarriedRegisters {
             let written = body.reduce(UInt32(0)) { $0 | (def[$1] ?? 0) }
             let carried = (liveIn[header] ?? 0) & written
             let numbers = (0 ... 28).filter { carried & (1 << UInt32($0)) != 0 }
-            if !numbers.isEmpty { result.append(Loop(header: header, registers: numbers, body: body)) }
+            if !numbers.isEmpty || includingEmpty { result.append(Loop(header: header, registers: numbers, body: body)) }
+        }
+        return result
+    }
+
+    /// The frame words each loop carries from one pass to the next: live
+    /// into its header and stored in its body, by header. Unoptimized code
+    /// keeps every variable in the frame, so a loop's counter and
+    /// accumulator are `ldr w8, [sp, #0x10]; add w8, w8, #1; str w8, [sp,
+    /// #0x10]` and no register is carried at all.
+    ///
+    /// `accesses` is where each plain load and store reaches. A word is a
+    /// start and a width; one that another access overlaps at a different
+    /// start or width is left out everywhere, since a store of part of it
+    /// neither defines nor keeps it. Liveness is the same backward problem
+    /// as for the registers: a load reads its word unless the block stored
+    /// it first, a store defines it, and nothing of the frame is read
+    /// after the function leaves. A word a call reads through a pointer is
+    /// missed, never invented. Offsets come back in ascending order, and a
+    /// loop that carries none is absent.
+    ///
+    /// Only the words some loop's body stores are followed, as bits of a
+    /// mask, and the problem is solved once for all the loops: solved for
+    /// each loop over sets of words, an unoptimized image paid 3% of its
+    /// whole analysis.
+    static func carriedFrameWords(
+        blocks: [BasicBlock], loops: [Loop], accesses: [UInt64: FrameAccess]
+    ) -> [UInt64: [Int64]] {
+        struct Word: Hashable { let offset: Int64; let bytes: Int }
+        guard !loops.isEmpty, !accesses.isEmpty else { return [:] }
+        let inLoops = loops.reduce(into: Set<UInt64>()) { $0.formUnion($1.body) }
+        var candidates = Set<Word>()
+        for block in blocks where inLoops.contains(block.startAddress) {
+            for insn in block.instructions {
+                if let access = accesses[insn.address], access.isStore {
+                    candidates.insert(Word(offset: access.offset, bytes: access.bytes))
+                }
+            }
+        }
+        guard !candidates.isEmpty else { return [:] }
+        for access in accesses.values {
+            let other = Word(offset: access.offset, bytes: access.bytes)
+            for word in candidates where other != word
+                && other.offset < word.offset + Int64(word.bytes) && word.offset < other.offset + Int64(other.bytes) {
+                candidates.remove(word)
+            }
+        }
+        let ordered = candidates.sorted { ($0.offset, $0.bytes) < ($1.offset, $1.bytes) }
+        guard !ordered.isEmpty else { return [:] }
+        let index = Dictionary(uniqueKeysWithValues: ordered.enumerated().map { ($1, $0) })
+        let width = (ordered.count + 63) / 64
+        typealias Mask = [UInt64]
+        func empty() -> Mask { Mask(repeating: 0, count: width) }
+
+        var position: [UInt64: Int] = [:]
+        for (number, block) in blocks.enumerated() where position[block.startAddress] == nil { position[block.startAddress] = number }
+        var use = [Mask](repeating: empty(), count: blocks.count), def = use
+        for (number, block) in blocks.enumerated() where position[block.startAddress] == number {
+            for insn in block.instructions {
+                guard let access = accesses[insn.address],
+                      let bit = index[Word(offset: access.offset, bytes: access.bytes)] else { continue }
+                let (slot, flag) = (bit / 64, UInt64(1) << UInt64(bit % 64))
+                if access.isStore { def[number][slot] |= flag } else if def[number][slot] & flag == 0 { use[number][slot] |= flag }
+            }
+        }
+        var liveIn = [Mask](repeating: empty(), count: blocks.count)
+        var changed = true
+        while changed {
+            changed = false
+            for (number, block) in blocks.enumerated().reversed() where position[block.startAddress] == number {
+                var live = empty()
+                for successor in block.successors {
+                    guard let next = position[successor] else { continue }
+                    for slot in 0 ..< width { live[slot] |= liveIn[next][slot] }
+                }
+                for slot in 0 ..< width { live[slot] = (live[slot] & ~def[number][slot]) | use[number][slot] }
+                if live != liveIn[number] { liveIn[number] = live; changed = true }
+            }
+        }
+        var result: [UInt64: [Int64]] = [:]
+        for loop in loops {
+            guard let header = position[loop.header] else { continue }
+            var stored = empty()
+            for start in loop.body {
+                guard let number = position[start] else { continue }
+                for slot in 0 ..< width { stored[slot] |= def[number][slot] }
+            }
+            let carried = ordered.indices.filter { liveIn[header][$0 / 64] & stored[$0 / 64] & (UInt64(1) << UInt64($0 % 64)) != 0 }
+            if !carried.isEmpty { result[loop.header] = carried.map { ordered[$0].offset } }
         }
         return result
     }

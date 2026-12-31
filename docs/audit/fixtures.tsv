@@ -604,6 +604,7 @@ libLoopBody.opt.dylib	-	0
 libLoopEntry.dylib	-	0
 libLoopEscape.dylib	-	0
 libLoopExit.dylib	-	0
+libLoopFrame.O0.dylib	-	0
 libLoopIsa.dylib	store frame above-passed-address	1
 libLoopRegs.dylib	-	0
 libLoopSwitch.dylib	-	0

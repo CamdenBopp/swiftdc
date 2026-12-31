@@ -596,6 +596,14 @@ public enum WordAccess: Sendable, Equatable {
     case context(Int)
 }
 
+/// A plain load or store of frame bytes: where it starts, in the tracer's
+/// frame coordinates, and how many bytes (both words of a pair).
+public struct FrameAccess: Sendable, Equatable {
+    public let offset: Int64
+    public let bytes: Int
+    public let isStore: Bool
+}
+
 public struct MemoryWrite: Sendable, Equatable {
     /// What the tracer proved the address is: `frame` (sp, or a register it
     /// followed from sp), `context` (an async context), `array` (an array
@@ -819,6 +827,9 @@ public struct FunctionAnalysis: Sendable {
     /// context. Recorded by the snapshot pass, once for each instruction,
     /// from its block's converged state.
     public var wordAccesses: [UInt64: WordAccess] = [:]
+    /// A plain load or store → the frame bytes it reaches, at any width.
+    /// Recorded by the snapshot pass, as `wordAccesses` is.
+    public var frameAccesses: [UInt64: FrameAccess] = [:]
     /// Instruction address → the constant addresses it reads, writes or
     /// forms (`DataReference`). A pair access has one entry per word.
     public var dataReferences: [UInt64: [DataReference]] = [:]
@@ -2094,6 +2105,9 @@ public struct ValueTracer: Sendable {
                 }
                 if let detail = insn.detail, let access = wordAccess(detail, in: registers) {
                     result.wordAccesses[insn.address] = access
+                }
+                if let detail = insn.detail, let access = frameAccess(detail, in: registers) {
+                    result.frameAccesses[insn.address] = access
                 }
                 if let detail = insn.detail, let write = memoryWrite(detail, in: registers) {
                     result.memoryWrites[insn.address] = write
@@ -8018,6 +8032,17 @@ public struct ValueTracer: Sendable {
         case .asyncSlot(let offset)?: return .context(offset)
         default: return nil
         }
+    }
+
+    /// The frame bytes a plain load or store reaches, when its address is
+    /// a placed frame word and the access moves no base register.
+    private func frameAccess(_ detail: StructuredInsn, in registers: State) -> FrameAccess? {
+        let isStore = Self.plainStoreIDs.contains(detail.id.rawValue)
+        guard isStore || Self.plainLoadIDs.contains(detail.id.rawValue), !detail.writeback, !detail.postIndex,
+              case .stackSlot(.stack(let offset))? = memoryTarget(detail, in: registers),
+              let bytes = Self.accessBytes(detail)
+        else { return nil }
+        return FrameAccess(offset: offset, bytes: bytes, isStore: isStore)
     }
 
     private func memoryWrite(_ detail: StructuredInsn, in registers: State) -> MemoryWrite? {

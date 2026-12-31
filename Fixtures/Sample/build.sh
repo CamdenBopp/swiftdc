@@ -665,6 +665,8 @@ $SWIFTC -parse-as-library -Onone -emit-library -module-name AsyncReturn asyncret
 $SWIFTC -parse-as-library -O -emit-library -module-name AsyncReturn asyncreturn.swift -o libAsyncReturn.opt.dylib
 $SWIFTC -parse-as-library -Osize -emit-library -module-name AsyncReturn asyncreturn.swift -o libAsyncReturn.size.dylib
 
+echo "==> loops that carry their counter and accumulator in the frame (loopframe.c, -O0)"
+xcrun clang -arch arm64 -O0 -dynamiclib -undefined dynamic_lookup loopframe.c -o libLoopFrame.O0.dylib
 echo "==> C entry points that branch to their Swift functions, one returning a value and one not (cdecltail.swift, -Osize)"
 $SWIFTC -parse-as-library -Osize -emit-library -module-name CDeclTail cdecltail.swift -o libCDeclTail.dylib
 echo "==> two functions merged into a body that takes type metadata as its extra argument (mergedmeta.swift, -O)"

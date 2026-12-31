@@ -14620,13 +14620,26 @@ public struct Disassembler: Sendable {
         do {
             let blocks = cfg.basicBlocks(of: function, consumer: "loop-carried")
             let byStart = Dictionary(blocks.map { ($0.startAddress, $0) }, uniquingKeysWith: { first, _ in first })
-            for loop in LoopCarriedRegisters.loops(blocks: blocks) {
+            // Unoptimized, a loop carries its variables in the frame and
+            // no register: the words live into its header that its body
+            // stores, less any a printed store writes.
+            let frameAccesses = analysis.frameAccesses
+            let loops = LoopCarriedRegisters.loops(blocks: blocks, includingEmpty: !frameAccesses.isEmpty)
+            let frameWords = LoopCarriedRegisters.carriedFrameWords(blocks: blocks, loops: loops, accesses: frameAccesses)
+            let shownFrameStores: Set<Int64> = frameWords.isEmpty ? [] : Set(
+                Self.hiddenFrameStoreRules(in: function, analysis: analysis, sites: analysis.callSites)
+                    .compactMap { $0.value == .atPassedAddress ? frameAccesses[$0.key]?.offset : nil })
+            for loop in loops {
                 guard let last = byStart[loop.header]?.instructions.last?.address,
                       !loop.body.contains(where: { start in
                           byStart[start]?.instructions.contains { analysis.loopRegisterUpdates[$0.address]?.isEmpty == false } == true
                       })
                 else { continue }
-                carriedUnshown[last] = loop.registers.filter { $0 != analysis.loopCounterRegisters[last] }.map { "x\($0)" }
+                let words = (frameWords[loop.header] ?? [])
+                    .filter { !shownFrameStores.contains($0) }
+                    .map { $0 < 0 ? "local_\(String(-$0, radix: 16))" : "frame_\(String($0, radix: 16))" }
+                let carried = loop.registers.filter { $0 != analysis.loopCounterRegisters[last] }.map { "x\($0)" } + words
+                if !carried.isEmpty { carriedUnshown[last] = carried }
             }
         }
         for insn in function.instructions {
