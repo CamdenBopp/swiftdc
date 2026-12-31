@@ -57,6 +57,12 @@ The fuzz harness is now `swift Tools/fuzz.swift container|metadata ...`; its
 `splitmix64-swift/1` sequence differs from the historical harness referenced
 below. Historical seed/mutant counts remain historical evidence. The new
 harness reports timeouts separately from crashes and counts subcommand runs.
+Since 2026-12-31 the sequence is `splitmix64-swift/2`: every mutant differs
+from its seed file (v1 could write the byte already there, about one edit in
+256), both kinds of mutant run the same 14 commands (`disasm --cfg`,
+`disasm --json` and `audit` added), and the limit is 60 s for both, as gate
+Q10 states, where metadata runs had 180 s. A v1 seed does not reproduce a v2
+mutant.
 The Swift benchmark checks every repeat's output and exit status. Its smoke
 results do not replace previously recorded release performance measurements.
 

@@ -37,7 +37,7 @@
 #      $SWIFTDC_GATE_FUZZ_CONTAINER (120) mutants of libSample's load
 #      commands and $SWIFTDC_GATE_FUZZ_METADATA (40) of its metadata
 #      sections, fixed seeds, every entry point. A trap, an exit code
-#      above 1 or a run over the tool's time limit fails the gate. It is
+#      above 1 (above 2 for `audit`) or a run over 60 s fails the gate. It is
 #      a regression check, about three minutes; the 100,000-mutant
 #      campaign of docs/STABLE-1.0.md (Q10) is run by hand.
 #   8. With --push: git push origin HEAD:dev.

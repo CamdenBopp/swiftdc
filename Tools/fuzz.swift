@@ -2,8 +2,11 @@
 import Darwin
 import Foundation
 
-// Bounded, reproducible corruption of Mach-O containers or metadata. Swift v1
-// uses SplitMix64, so its seed sequences differ from the former harness.
+// Bounded, reproducible corruption of Mach-O containers or metadata. Every
+// mutant differs from the seed file: an edit never writes the byte already
+// there, and a mutant whose edits cancel is drawn again. Sequence v2 (v1 drew
+// any byte, so about one edit in 256 changed nothing and was still counted).
+// A run over `limit` seconds is a failure: gate Q10 of docs/STABLE-1.0.md.
 // Usage: swift Tools/fuzz.swift container|metadata <binary> [mutants] [seed] [build ...]
 struct SeededRandom {
     var state: UInt64
@@ -18,7 +21,8 @@ struct SeededRandom {
 struct Region { let offset: Int; let size: Int; let name: String }
 struct Tally { var accepted = 0; var rejected = 0; var crashes: [String] = []; var timeouts = 0 }
 enum FuzzError: Error { case invalid(String) }
-func run(_ executable: String, _ arguments: [String], timeout: Int = 60) throws -> (Int32, Bool, Bool) {
+let limit = 60
+func run(_ executable: String, _ arguments: [String], timeout: Int) throws -> (Int32, Bool, Bool) {
     let process = Process(), finished = DispatchSemaphore(value: 0)
     process.executableURL = URL(fileURLWithPath: executable); process.arguments = arguments
     process.standardOutput = FileHandle.nullDevice; process.standardError = FileHandle.nullDevice
@@ -78,11 +82,12 @@ func main() throws -> Int32 {
     guard !regions.isEmpty, regions.allSatisfy({ $0.size > 0 && $0.offset >= 0 && $0.offset <= base.count && $0.size <= base.count - $0.offset }) else {
         throw FuzzError.invalid("no valid mutation ranges")
     }
-    // Every entry point: the plain listing (llvm-objdump), the streamed
-    // Capstone views and the call graph each read the image differently.
-    let analysis = [["disasm"], ["disasm", "--pseudo"], ["disasm", "--structured"], ["xrefs", "--unreferenced"]]
-    let commands = container ? [["dump"], ["layout"], ["objc"], ["interface"], ["swift-version"]] + analysis
-        : [["dump"], ["interface"], ["objc"], ["objc", "--methods"], ["layout"], ["analyze"]] + analysis
+    // Every entry point, for both kinds of mutant: the plain listing
+    // (llvm-objdump), the streamed Capstone views, the graph, the JSON array
+    // path, the call graph and the audit each read the image differently.
+    let commands = [["dump"], ["interface"], ["objc"], ["objc", "--methods"], ["layout"], ["swift-version"],
+                    ["analyze"], ["disasm"], ["disasm", "--pseudo"], ["disasm", "--structured"],
+                    ["disasm", "--cfg"], ["disasm", "--json"], ["xrefs", "--unreferenced"], ["audit"]]
     let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("swiftdc-fuzz-" + UUID().uuidString)
     try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: scratch) }
@@ -90,17 +95,25 @@ func main() throws -> Int32 {
     for index in 0..<count {
         let region = regions[rng.next(regions.count)]
         var mutant = base, edits: [Int] = []
-        let number = container ? 1 + rng.next(4) : [1, 1, 2, 4][rng.next(4)]
-        for _ in 0..<number {
-            let position = region.offset + rng.next(region.size)
-            mutant[position] = UInt8(rng.next(256)); edits.append(position)
-        }
+        repeat {
+            mutant = base; edits = []
+            let number = container ? 1 + rng.next(4) : [1, 1, 2, 4][rng.next(4)]
+            for _ in 0..<number {
+                let position = region.offset + rng.next(region.size)
+                // One of the 255 other values, so the edit changes the byte.
+                let value = UInt8(rng.next(255))
+                mutant[position] = value >= mutant[position] ? value + 1 : value
+                edits.append(position)
+            }
+        } while mutant == base
         let url = scratch.appendingPathComponent("m\(index).dylib"); try mutant.write(to: url)
         for build in builds {
             for command in commands {
-                let (code, signalled, timeout) = try run(build, command + [url.path], timeout: container ? 60 : 180)
+                let (code, signalled, timeout) = try run(build, command + [url.path], timeout: limit)
                 if timeout { tallies[build]!.timeouts += 1 }
-                else if signalled || code > 1 {
+                // `audit` answers 2 for an input it cannot run on
+                // (docs/CLI-SURFACE.md); everywhere else a refusal is 1.
+                else if signalled || code > (command == ["audit"] ? 2 : 1) {
                     tallies[build]!.crashes.append("m\(index) \(region.name) \(command.joined(separator: " ")) rc=\(code) offsets=\(edits)")
                 } else if code == 0 { tallies[build]!.accepted += 1 }
                 else { tallies[build]!.rejected += 1 }
@@ -108,7 +121,7 @@ func main() throws -> Int32 {
         }
         try FileManager.default.removeItem(at: url)
     }
-    print("rng=splitmix64-swift/1 binary=\(source) mutants=\(count) seed=\(seed) sections=\(regions.count)")
+    print("rng=splitmix64-swift/2 binary=\(source) mutants=\(count) seed=\(seed) sections=\(regions.count) commands=\(commands.count) limit=\(limit)s")
     for build in builds {
         let t = tallies[build]!
         print("\(build): runs=\(count * commands.count) accepted=\(t.accepted) rejected=\(t.rejected) crashes=\(t.crashes.count) timeouts=\(t.timeouts)")
