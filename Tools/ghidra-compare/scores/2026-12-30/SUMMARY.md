@@ -111,3 +111,9 @@ swiftdc on the 2,593 scored builds: body 1056 / 1297 / 11 / 229 (correct / parti
 The three actors -Onone rows left wrong for a hidden sum are fixed at the cause: `sumStream`, `closure #1 in groupSum` (act1) and `closure #1 in throwingGroup` (act2) print the update the loop makes (`mem64[x22 + 0x70] = (mem64[x22 + 0x70] + mem64[x22 + 0x10])`), followed from the store through the stack word that holds the sum to the add and its two frame slots. Body wrong to partial, three rows. Four corpus functions change text between 763092f6 and c1de8495, all by added updates: those three loop funclets and `asyncLetMul` at act1 -Onone, which now shows its product and stays partial. `closure #1 in throwingGroup` keeps its wrong interface: the header omits the captured `n`.
 
 swiftdc on the 2,593 scored builds: body 1056 / 1300 / 8 / 229 (correct / partial / wrong / declined), body wrong 11 to 8. The interface counts stand. The eight: switch 4 (`loopsw`, `inloop`, `interp` at two builds), strings 2 (`sink`, `sinkC`), globals 2 (`modeName`, `_c_entry`).
+
+## Follow-up at cd432ca8
+
+strings s2 -O `sink` and `sinkC` print the metadata each passes to the body they share (`merged ….sink(?, ?, type metadata for Swift.String)`), and move from wrong to partial. Four corpus functions change text between c1de8495 and cd432ca8: those two and the same pair at s2 -Osize, which gain the argument and stay partial.
+
+swiftdc on the 2,593 scored builds: body 1056 / 1302 / 6 / 229 (correct / partial / wrong / declined), body wrong 8 to 6. The interface counts stand. The six: switch 4 (`loopsw`, `inloop`, `interp` at two builds), globals 2 (`modeName`, `_c_entry`).

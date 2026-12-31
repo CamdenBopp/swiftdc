@@ -128,8 +128,8 @@ By chunk (interface C/W/D, body C/P/W/D):
 | smallDEL (s1) | Osize | CORRECT | WRONG | CORRECT | CORRECT | G x0=0x7f61 rendered `_OUTLINED_FUNCTION_3(&DAT_00007f61)` |
 | combining (s1) | Osize | CORRECT | PARTIAL | CORRECT | CORRECT | G literal only as raw immediates |
 | lineSep (s1) | Osize | CORRECT | PARTIAL | CORRECT | CORRECT | G literal only as raw immediates |
-| sink (s2-O) | O | CORRECT | WRONG | DECLINED | WRONG | Both drop the String-metadata arg (x2) to the merged body: G `sink(param_1)`, S `merged ….sink(?, ?)` |
-| sinkC (s2-O) | O | CORRECT | WRONG | DECLINED | WRONG | G `sink((String)param_1)` casts and drops Character metadata x2; S `sink(?, ?)` drops x2 |
+| sink (s2-O) | O | CORRECT | WRONG | DECLINED | PARTIAL | G drops the String-metadata arg (x2) to the merged body, `sink(param_1)`; S since cd432ca8 `merged ….sink(?, ?, type metadata for Swift.String)`: three arguments, the string's two words declined |
+| sinkC (s2-O) | O | CORRECT | WRONG | DECLINED | PARTIAL | G `sink((String)param_1)` casts and drops Character metadata x2; S since cd432ca8 `merged ….sink(?, ?, type metadata for Swift.Character)` |
 | merged sink (sinkTm) (s2-O) | O | DECLINED | WRONG | DECLINED | PARTIAL | G metadata as `in_x2`, print separator count as `&MACH_HEADER.cpusubtype + 2`, terminator dropped; S raw x19/x20/x21, print(r0, " ", "\n") right |
 | sinkU (s2-O) | O | CORRECT | WRONG | CORRECT | CORRECT | G print separator `&MACH_HEADER…`, terminator dropped; S now stores `(arg0 & 0xffffffff)` (was raw w19) |
 | sinkS (s2-O) | O | DECLINED | WRONG | DECLINED | PARTIAL | G one StaticString param plus `in_x1`/`in_w2`, print wrong; S raw x21/x20/w19 |
@@ -183,7 +183,7 @@ By chunk (interface C/W/D, body C/P/W/D):
 | makePerson (s2-Onone) | Onone | CORRECT | CORRECT | CORRECT | PARTIAL | S `return ?` after the init call |
 | concat (s2-Onone) | Onone | CORRECT | PARTIAL | CORRECT | PARTIAL | G ghost `in_x4/in_x5` arg to `+`; S s as `?` |
 | optStr (s2-Onone) | Onone | DECLINED | PARTIAL | CORRECT | PARTIAL | G signature line `undefined`; nil as `ZEXT816(0)`; S `if (arg0) {"some"}` then `return ?`, nil branch not shown |
-| sink (s2-Osize) | Osize | CORRECT | WRONG | DECLINED | PARTIAL | G: print is hidden in OUTLINED_FUNCTION_1, which renders `_print(...)` without the terminator and with ' '/'\n' as `&segment_command_00000020`/`&MACH_HEADER.cpusubtype+2`; S: thunk is `merged sink(?, ?)`, merged body shows x21/x20/x19 raw, print(r0, " ", "\n") is right |
+| sink (s2-Osize) | Osize | CORRECT | WRONG | DECLINED | PARTIAL | G: print is hidden in OUTLINED_FUNCTION_1, which renders `_print(...)` without the terminator and with ' '/'\n' as `&segment_command_00000020`/`&MACH_HEADER.cpusubtype+2`; S: thunk is `merged ….sink(?, ?, type metadata for Swift.String)` since cd432ca8 (was `merged sink(?, ?)`), merged body shows x21/x20/x19 raw, print(r0, " ", "\n") is right |
 | sinkC (s2-Osize) | Osize | CORRECT | WRONG | DECLINED | PARTIAL | G: same broken print tail, and the call is shown as `sink((String)param_1)`; S: same as sink |
 | sinkU (s2-Osize) | Osize | CORRECT | WRONG | CORRECT | CORRECT | G: `_OUTLINED_FUNCTION_1()` drops the array argument, and the print tail is broken; S: now stores `(arg0 & 0xffffffff)` (was raw w19), Scalar metadata and print are right |
 | sinkS (s2-Osize) | Osize | DECLINED | WRONG | DECLINED | PARTIAL | G: in_x1/in_w2 raw for the StaticString pieces, broken print tail; S: x21/x20/w19 raw |
