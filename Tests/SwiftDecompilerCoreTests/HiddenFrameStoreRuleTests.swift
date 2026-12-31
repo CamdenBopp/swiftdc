@@ -21,8 +21,13 @@ import Testing
     // A load that only touches the store's edge reads none of it.
     #expect(rule((0x10, -16, 8, false), loads: [(-24, 8)]) == .unread)
     #expect(rule((0x10, -16, 8, false), loads: [(-8, 8)]) == .unread)
-    // Reloaded wins over a passed address: the function reads it itself.
+    // Reloaded wins over an address passed below it: the function reads
+    // it itself.
     #expect(rule((0x10, -16, 8, false), passed: [-32], loads: [(-16, 8)]) == .reloaded)
+    // At the address a call was given, the load back explains nothing:
+    // the callee read the bytes or wrote over them in between.
+    #expect(rule((0x10, -16, 8, false), passed: [-16], loads: [(-16, 8)]) == .atPassedAddress)
+    #expect(rule((0x10, -16, 16, false), passed: [-80, -16], loads: [(-8, 8)]) == .atPassedAddress)
     // Starting at a passed address: the first bytes of what the callee
     // was given, whatever else was passed.
     #expect(rule((0x10, -16, 1, false), passed: [-16]) == .atPassedAddress)
@@ -160,8 +165,11 @@ import Testing
     #expect(rule((0x10, -16, 8, false), pairs: [-32]) == .abovePassedAddress)
     #expect(rule((0x10, -24, 16, false), pairs: [-32]) == .abovePassedAddress)
     #expect(rule((0x10, -40, 8, false), pairs: [-32]) == .unread)
-    // A pair the function loads back is still its own local.
-    #expect(rule((0x10, -32, 16, false), pairs: [-32], loads: [(-24, 8)]) == .reloaded)
+    // A pair the function also loads back is still the send's: it starts
+    // at the address the send was given, which a load back does not
+    // explain. Its second word alone, loaded back, is a local.
+    #expect(rule((0x10, -32, 16, false), pairs: [-32], loads: [(-24, 8)]) == .objcSuperPair)
+    #expect(rule((0x10, -24, 8, false), pairs: [-32], loads: [(-24, 8)]) == .reloaded)
     // A slot as far from the pair as two can be is not in it.
     #expect(rule((0x10, Int64.max - 8, 8, false), pairs: [Int64.min]) == .abovePassedAddress)
 }
@@ -246,4 +254,42 @@ private func frameLoadFunction(_ words: [UInt32]) throws -> DisassembledFunction
                       "mem64[local_40] = 1; mem64[arg0] = 2", "memx[local_40] = 1"] {
         #expect(!DisassembledFunction.isFrameStoreStatement(statement), "\(statement)")
     }
+}
+
+/// The receiver register carries a frame address like an argument
+/// register does: `str x0, [sp, #8]; add x20, sp, #8; bl f; ldr x0, [sp,
+/// #8]` is an `inout` self. The store was `reloaded`, hidden, and the
+/// call read as updating a slot nothing had set.
+@Test func aStoreAtTheReceiversAddressIsShownThoughLoadedBack() throws {
+    // sub sp, sp, #0x20; str x0, [sp, #8]; add x20, sp, #8; bl 0x2000;
+    // ldr x0, [sp, #8]; add sp, sp, #0x20; ret
+    let function = try frameLoadFunction([0xd10083ff, 0xf90007e0, 0x910023f4, 0x940003fd, 0xf94007e0, 0x910083ff, 0xd65f03c0])
+    let analysis = ValueTracer().analyze(function, entry: .swiftFunction(scalarArguments: [:]))
+    let rules = Disassembler.hiddenFrameStoreRules(in: function, analysis: analysis, sites: analysis.callSites)
+    #expect(rules == [0x1004: .atPassedAddress])
+}
+
+/// A string built in place. `sbLabel` printed its two appends on
+/// `local_…` and never the store that sets the buffer to "n="
+/// (comparison corpus, strings s2 -O `interp`, scored wrong on
+/// 2026-12-30); `sbSuffix` never showed the buffer set to its argument.
+@Test func aBufferSetBeforeItIsGrownInPlaceIsShownIfPresent() async throws {
+    let path = "Fixtures/Sample/libStringBuild.O.dylib"
+    guard FileManager.default.fileExists(atPath: path) else {
+        #expect(ProcessInfo.processInfo.environment["SWIFTDC_REQUIRE_FIXTURES"] == nil, "missing \(path)")
+        return
+    }
+    let functions = try await withStableDependencies { try await Disassembler().disassemble(path: path) }
+    func lines(_ name: String) throws -> [String] {
+        try #require(functions.first { $0.displayName.hasPrefix("StringBuild.\(name)(") }).renderStructured()
+            .split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+    }
+    let label = try lines("sbLabel")
+    let set = try #require(label.firstIndex { $0.hasPrefix("mem64[local_") && $0.contains("] = 0x3d6e; ") }, "\(label)")
+    let buffer = String(label[set].dropFirst("mem64[".count).prefix { $0 != "]" })
+    let appends = label.indices.filter { label[$0].hasPrefix("Swift.String.append(self: \(buffer), ") }
+    #expect(appends.count == 2 && appends.allSatisfy { $0 > set }, "\(label)")
+    let suffix = try lines("sbSuffix")
+    let stored = try #require(suffix.firstIndex { $0.hasPrefix("mem64[local_") && $0.contains("] = x0; ") && $0.hasSuffix("= x1") }, "\(suffix)")
+    #expect(suffix.indices.contains { $0 > stored && suffix[$0].hasPrefix("Swift.String.append(self: local_") && suffix[$0].hasSuffix("\"-suffix\")") }, "\(suffix)")
 }

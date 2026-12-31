@@ -12525,15 +12525,16 @@ public struct Disassembler: Sendable {
     enum HiddenFrameStoreRule: String, Sendable {
         /// The prologue saving a register the caller owns.
         case entrySave = "entry-save"
-        /// The function loads the bytes back itself: a local or a spill.
+        /// The function loads the bytes back itself, and no call was given
+        /// the address they start at: a local or a spill.
         case reloaded
         /// One of the two words a proven `super` send is given: self and
         /// the class the search starts above. The send, `[super sel]`,
         /// says both.
         case objcSuperPair = "objc-super-pair"
-        /// Never loaded here, and it starts at a frame address a call was
-        /// given: the first bytes of the object the callee received,
-        /// whatever its size. Unexplained, so a finding.
+        /// It starts at a frame address a call was given, as an argument
+        /// or as its receiver: the first bytes of the object the callee
+        /// received, whatever its size. Unexplained, so a finding.
         case atPassedAddress = "at-passed-address"
         /// Never loaded here, above a frame address a call was given:
         /// memory a callee may read if the object reaches that far.
@@ -12565,7 +12566,13 @@ public struct Disassembler: Sendable {
             let end = store.slot + Int64(store.bytes)
             if store.savesEntryRegister {
                 result[store.address] = .entrySave
-            } else if loads.contains(where: { $0.slot < end && store.slot < $0.slot + Int64($0.bytes) }) {
+            } else if loads.contains(where: { $0.slot < end && store.slot < $0.slot + Int64($0.bytes) }),
+                      !passed.contains(store.slot) {
+                // A load back does not explain a store at an address a
+                // call was given: the callee read it or wrote over it in
+                // between. `stp x8, x9, [sp, #0x10]` set a string to "n="
+                // that two `append(self: local_30, …)` calls then grew, and
+                // only the appends were printed.
                 result[store.address] = .reloaded
             } else if superPairs.contains(where: { isInPair((store.slot, store.bytes), $0) }) {
                 result[store.address] = .objcSuperPair
@@ -12601,7 +12608,9 @@ public struct Disassembler: Sendable {
                 return (address, slot, write.bytes * write.values.count,
                         savesAnEntryRegister(write.valueRegisters, at: index, firstWrites: firstWrites))
             },
-            passed: Set(sites.values.flatMap(\.arguments).compactMap { value in
+            // The receiver register carries an address like any other: an
+            // `inout` self is the frame slot the method updates.
+            passed: Set(sites.values.flatMap { $0.arguments + [$0.selfValue] }.compactMap { value in
                 if case .frame(let slot) = value { slot } else { nil }
             }),
             loads: analysis.frameLoads.map { ($0.slot, $0.bytes) },

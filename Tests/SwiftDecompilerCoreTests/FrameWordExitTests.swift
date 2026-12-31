@@ -124,5 +124,8 @@ private func body(_ image: String, _ name: String) async throws -> [String]? {
 /// guards pin `return ?` there as their proof of a decline.
 @Test func aSlotAnOrdinaryCalleeWroteStaysUnsaidIfPresent() async throws {
     guard let persists = try await body("libFrameEscapeControls.dylib", "FrameEscape.callPersists(") else { return }
-    #expect(persists == ["frame_escape_stash(local_18)", "frame_escape_write_stashed()", "return ?"], "\(persists)")
+    // The store of 7 comes after the slot's address was given away, so it
+    // is printed though the function loads the slot back.
+    #expect(persists == ["frame_escape_stash(local_18)", "mem64[local_18] = 7", "frame_escape_write_stashed()", "return ?"],
+            "\(persists)")
 }

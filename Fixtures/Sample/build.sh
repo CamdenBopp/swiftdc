@@ -1117,6 +1117,9 @@ $CLANG -O1 -fobjc-arc -dynamiclib -framework Foundation objcdirect.m -o libObjCD
 echo "==> optional protocol properties, decided by the getter's list (objcoptionalprop.m, -O1)"
 $CLANG -O1 -fobjc-arc -dynamiclib -framework Foundation objcoptionalprop.m -o libObjCOptionalProp.dylib
 
+echo "==> a frame slot set by a store and then grown through its address (stringbuild.swift, -O)"
+xcrun swiftc -O -parse-as-library -emit-library stringbuild.swift -module-name StringBuild -o libStringBuild.O.dylib
+
 echo "==> a computed goto's exit is reached only through an unproven indirect jump (computedgoto.c, -O0 and -O1)"
 $CLANG -O0 -dynamiclib computedgoto.c -o libComputedGoto.O0.dylib
 $CLANG -O1 -dynamiclib computedgoto.c -o libComputedGoto.O1.dylib

@@ -2,25 +2,25 @@
 libABIEscapedSaves.dylib	-	0
 libABIFrameOwnership.dylib	-	0
 libABISavedSlots.dylib	-	0
-libABISource.dylib	store frame above-passed-address	4
+libABISource.dylib	store frame above-passed-address	9
 libABISource.opt.dylib	-	0
 libABISource.resilient.dylib	-	0
 libANDSOverlap.dylib	-	0
 libARCSnapshotOther.O.dylib	-	0
-libARCSnapshotOther.Onone.dylib	-	0
+libARCSnapshotOther.Onone.dylib	store frame above-passed-address	1
 libARCSnapshotOther.Osize.dylib	-	0
 libARCValueSelf.O.dylib	-	0
-libARCValueSelf.Onone.dylib	-	0
+libARCValueSelf.Onone.dylib	store frame above-passed-address	1
 libARCValueSelf.Osize.dylib	-	0
 libAbsoluteSymbols.dylib	-	0
 libAccessTwin.dylib	-	0
-libAccessTwin.onone.dylib	-	0
+libAccessTwin.onone.dylib	store frame above-passed-address	1
 libAccessorArity.dylib	-	0
 libAccessorDeclined.dylib	-	0
 libAccessorExtent.dylib	-	0
 libAccessorExtentCustom.dylib	-	0
 libAccessorKeys.O.dylib	store frame above-passed-address	13
-libAccessorKeys.Onone.dylib	store frame above-passed-address	26
+libAccessorKeys.Onone.dylib	store frame above-passed-address	27
 libAccessorKeys.Osize.dylib	store frame above-passed-address	8
 libAccessorShapes.O0.dylib	-	0
 libAccessorShapes.O1.dylib	-	0
@@ -44,7 +44,7 @@ libArgumentOpaqueProvider.Osize.dylib	-	0
 libArgumentWitness.dylib	-	0
 libArgumentWitness.stripped.dylib	-	0
 libArityTwin.dylib	-	0
-libArrayCount.Onone.dylib	-	0
+libArrayCount.Onone.dylib	store frame above-passed-address	2
 libArrayCount.Osize.dylib	-	0
 libArrayCount.dylib	-	0
 libAsanResult.O1.dylib	-	0
@@ -70,7 +70,7 @@ libAsyncIsolation.O.concurrent.dylib	-	0
 libAsyncIsolation.O.nonsending.dylib	-	0
 libAsyncIsolation.O.nonsending.stripped.dylib	-	0
 libAsyncIsolation.Onone.concurrent.dylib	store frame above-passed-address	4
-libAsyncIsolation.Onone.nonsending.dylib	store frame above-passed-address	44
+libAsyncIsolation.Onone.nonsending.dylib	store frame above-passed-address	42
 libAsyncIsolation.Osize.concurrent.dylib	-	0
 libAsyncIsolation.Osize.nonsending.dylib	-	0
 libAsyncLeafAwait.dylib	-	0
@@ -102,7 +102,7 @@ libAuthStub.arm64e.dylib	-	0
 libAuthStub.arm64e.macos11.dylib	-	0
 libAwaitDiamond.opt.dylib	-	0
 libAwaitLeafSlot.opt.dylib	-	0
-libAwaitResults.onone.dylib	-	0
+libAwaitResults.onone.dylib	store frame above-passed-address	1
 libAwaitResults.opt.dylib	-	0
 libAwaitSelfResume.O.dylib	-	0
 libAwaitSelfResume.Onone.dylib	-	0
@@ -117,7 +117,7 @@ libBackDeploy.O.dylib	-	0
 libBackDeploy.Onone.dylib	-	0
 libBackDeploy.Osize.dylib	-	0
 libBackDeployLib.dylib	-	0
-libBankSpill.dylib	store frame above-passed-address	1
+libBankSpill.dylib	store frame above-passed-address	173
 libBankSpill.opt.dylib	-	0
 libBankSpill.size.dylib	-	0
 libBindAddend.dylib	-	0
@@ -151,7 +151,7 @@ libBoxedProjectionForeignProvider.dylib	-	0
 libBufferReceiver.opt.dylib	-	0
 libByteReversal.dylib	-	0
 libCFA.O.dylib	-	0
-libCFA.Onone.dylib	store frame above-passed-address	134
+libCFA.Onone.dylib	store frame above-passed-address	164
 libCFA.Osize.dylib	-	0
 libCFStrings.dylib	-	0
 libCFStringsShort.dylib	-	0
@@ -195,7 +195,7 @@ libCallReads.O1.dylib	-	0
 libCalleeBodyTransfer.dylib	store frame above-passed-address	26
 libCalleeBodyTransfer.opt.dylib	-	0
 libCalleeBodyTransfer.size.dylib	-	0
-libCallerFrameAlias.dylib	store frame above-passed-address	52
+libCallerFrameAlias.dylib	store frame above-passed-address	49
 libCallerFrameAlias.opt.dylib	-	0
 libCallerFrameAlias.size.dylib	-	0
 libCallerProven.dylib	-	0
@@ -206,10 +206,10 @@ libCastChainKit.dylib	-	0
 libCastTargets.dylib	store frame above-passed-address	1
 libCastTargets.onone.dylib	store frame above-passed-address	9
 libChkstkWitness.dylib	-	0
-libClassArchetype.dylib	store frame above-passed-address	1
+libClassArchetype.dylib	store frame above-passed-address	29
 libClassArchetype.opt.dylib	-	0
 libClassArchetype.size.dylib	-	0
-libClassFulfill.dylib	store frame above-passed-address	3
+libClassFulfill.dylib	store frame above-passed-address	62
 libClassFulfill.opt.dylib	store frame above-passed-address	1
 libClassFulfill.size.dylib	store frame above-passed-address	1
 libClassIdentityExternal.dylib	-	0
@@ -220,7 +220,7 @@ libClassInit.size.dylib	-	0
 libClassMetatype.dylib	store frame above-passed-address	2
 libClassMetatype.opt.dylib	store frame above-passed-address	1
 libClassMetatype.size.dylib	store frame above-passed-address	1
-libClassParam.dylib	store frame above-passed-address	182
+libClassParam.dylib	store frame above-passed-address	180
 libClassParam.opt.dylib	store frame above-passed-address	2
 libClassParam.size.dylib	store frame above-passed-address	2
 libClassParamClient.dylib	-	0
@@ -274,11 +274,11 @@ libCopyResultOther.dylib	-	0
 libCoroAccessors.opt.dylib	-	0
 libCoroAccessors.opt.stripped.dylib	-	0
 libCoroDesc.O.dylib	-	0
-libCoroDesc.dylib	-	0
+libCoroDesc.dylib	store frame above-passed-address	1
 libCoroFinish.O.dylib	-	0
-libCoroFinish.dylib	-	0
+libCoroFinish.dylib	store frame above-passed-address	1
 libCoroResume.O.dylib	-	0
-libCoroResume.dylib	store frame above-passed-address	8
+libCoroResume.dylib	store frame above-passed-address	9
 libCoroYield.Onone.dylib	store frame above-passed-address	3
 libCoroYield.cc.O.dylib	store frame above-passed-address	1
 libCoroutineRamp.O.dylib	-	0
@@ -299,15 +299,15 @@ libDeadSelf.size.dylib	store frame above-passed-address	1
 libDefaultArgument.dylib	-	0
 libDeferThrow.dylib	-	0
 libDescriptorKinds.dylib	store frame above-passed-address	1
-libDestroyingDeinit.dylib	store frame above-passed-address	22
+libDestroyingDeinit.dylib	store frame above-passed-address	23
 libDestroyingDeinit.opt.dylib	store frame above-passed-address	1
 libDestroyingDeinit.size.dylib	store frame above-passed-address	1
 libDictCount.Onone.dylib	store frame above-passed-address	2
 libDictCount.Osize.dylib	-	0
 libDictCount.dylib	-	0
-libDistributedLocal.O.dylib	store frame above-passed-address	3
-libDistributedLocal.dylib	store frame above-passed-address	9
-libDroppedArgs.Onone.dylib	store frame above-passed-address	88
+libDistributedLocal.O.dylib	store frame above-passed-address	2
+libDistributedLocal.dylib	store frame above-passed-address	18
+libDroppedArgs.Onone.dylib	store frame above-passed-address	89
 libDroppedArgs.Osize.dylib	store frame above-passed-address	1
 libDroppedArgs.dylib	store frame above-passed-address	1
 libDroppedMeta.dylib	-	0
@@ -349,7 +349,7 @@ libEntrySeedKit.dylib	-	0
 libEnumArgs.O.dylib	-	0
 libEnumArgs.Onone.dylib	store frame above-passed-address	6
 libEnumFam.O.dylib	-	0
-libEnumFam.Onone.dylib	store frame above-passed-address	40
+libEnumFam.Onone.dylib	store frame above-passed-address	41
 libEnumFam.Onone.dylib	store frame unclassified	257
 libEnumFam.Osize.dylib	-	0
 libEnumIdentityExternal.dylib	store frame above-passed-address	16
@@ -373,7 +373,7 @@ libErrorExitControls.dylib	-	0
 libErrorLookalike.dylib	-	0
 libEscapedStore.dylib	store frame above-passed-address	2
 libExistComp.O.dylib	-	0
-libExistComp.Onone.dylib	-	0
+libExistComp.Onone.dylib	store frame above-passed-address	10
 libExistComp.Osize.dylib	-	0
 libExistCompKit.dylib	-	0
 libExistentialMetatypes.dylib	-	0
@@ -395,7 +395,7 @@ libExtensionMemberClient.dylib	-	0
 libExtensionMemberKit.dylib	-	0
 libExtract.dylib	-	0
 libF3Errors.O.dylib	store frame above-passed-address	14
-libF3Errors.Onone.dylib	store frame above-passed-address	242
+libF3Errors.Onone.dylib	store frame above-passed-address	240
 libF3Errors.Osize.dylib	store frame above-passed-address	14
 libF4.O.dylib	store frame above-passed-address	28
 libF4.Onone.dylib	store frame above-passed-address	439
@@ -431,16 +431,16 @@ libFieldVTableOther.dylib	-	0
 libFieldWrites.dylib	-	0
 libFixpointOrder.dylib	-	0
 libFlagWidthProbes.dylib	-	0
-libFloatBits.dylib	-	0
+libFloatBits.dylib	store frame above-passed-address	1
 libFloatBits.opt.dylib	-	0
 libFloatBitsWidth.dylib	-	0
 libFloatConstants.dylib	-	0
 libFloatPostfix.dylib	-	0
 libFloatReads.dylib	-	0
-libFloatReinterpret.dylib	-	0
+libFloatReinterpret.dylib	store frame above-passed-address	1
 libFloatReinterpret.opt.dylib	-	0
 libFloatSelf.O.dylib	-	0
-libFloatSelf.Onone.dylib	-	0
+libFloatSelf.Onone.dylib	store frame above-passed-address	6
 libFloatSelf.Osize.dylib	-	0
 libFoldedCalls.dylib	-	0
 libForcedTry.dylib	-	0
@@ -448,9 +448,9 @@ libForcedTry.opt.dylib	-	0
 libForeignClosure.dylib	-	0
 libForeignError.O.dylib	-	0
 libForeignError.dylib	store frame above-passed-address	10
-libForeignValueSelf.dylib	-	0
-libForeignValueSelf.opt.dylib	-	0
-libForeignValueSelf.size.dylib	-	0
+libForeignValueSelf.dylib	store frame above-passed-address	1
+libForeignValueSelf.opt.dylib	store frame above-passed-address	2
+libForeignValueSelf.size.dylib	store frame above-passed-address	2
 libForeignValueSelfKit.dylib	-	0
 libForwarderFormals.Osize.dylib	-	0
 libFrameEscapeControls.dylib	store frame unclassified	2
@@ -481,7 +481,7 @@ libGenExLib.O.dylib	store frame above-passed-address	1
 libGenExLib.Onone.dylib	store frame above-passed-address	21
 libGenExLib.Osize.dylib	store frame above-passed-address	1
 libGenExUse.O.dylib	store frame above-passed-address	19
-libGenExUse.Onone.dylib	store frame above-passed-address	450
+libGenExUse.Onone.dylib	store frame above-passed-address	458
 libGenExUse.Osize.dylib	store frame above-passed-address	13
 libGenericCalls.dylib	-	0
 libGenericClassPacks.Onone.dylib	store frame above-passed-address	2
@@ -490,8 +490,8 @@ libGenericClassPacks.dylib	store frame above-passed-address	1
 libGenericMetatypeCast.O.dylib	-	0
 libGenericMetatypeCast.Onone.dylib	-	0
 libGenericMetatypeCast.Osize.dylib	-	0
-libGenericResult.dylib	store frame above-passed-address	34
-libGenericSelf.dylib	store frame above-passed-address	7
+libGenericResult.dylib	store frame above-passed-address	35
+libGenericSelf.dylib	store frame above-passed-address	8
 libGenericSelf.opt.dylib	store frame above-passed-address	2
 libGenericSelf.size.dylib	store frame above-passed-address	1
 libGenericTwoField.O.dylib	store frame above-passed-address	2
@@ -512,7 +512,7 @@ libHalfForward.size.dylib	-	0
 libHalfMoves.dylib	-	0
 libHiddenStore.O.dylib	-	0
 libHiddenStore.Onone.dylib	store frame above-passed-address	3
-libHofClosure.dylib	store frame above-passed-address	23
+libHofClosure.dylib	store frame above-passed-address	20
 libHookPath.dylib	-	0
 libHopForeign.dylib	-	0
 libHopProvider.dylib	-	0
@@ -523,7 +523,7 @@ libImportArity.opt.dylib	-	0
 libImportedAddressor.opt.dylib	-	0
 libImportedClassProbe.opt.dylib	-	0
 libImportedEnum.dylib	-	0
-libImportedReceiver.dylib	store frame above-passed-address	29
+libImportedReceiver.dylib	store frame above-passed-address	30
 libImportedReceiver.opt.dylib	store frame above-passed-address	2
 libImportedReceiver.size.dylib	store frame above-passed-address	1
 libIndirect.dylib	store frame above-passed-address	15
@@ -534,17 +534,17 @@ libIndirectResultOrder.dylib	store frame above-passed-address	20
 libIndirectResultOrder.opt.dylib	store frame above-passed-address	2
 libIndirectResultOrder.size.dylib	store frame above-passed-address	2
 libIndirectSelf.dylib	store frame above-passed-address	2
-libIndirectSelf.opt.dylib	-	0
-libIndirectSelf.size.dylib	-	0
+libIndirectSelf.opt.dylib	store frame above-passed-address	1
+libIndirectSelf.size.dylib	store frame above-passed-address	1
 libIndirectTail.dylib	-	0
 libIndirectTypedAwait.O.dylib	-	0
-libIndirectTypedAwait.Onone.dylib	store frame above-passed-address	9
+libIndirectTypedAwait.Onone.dylib	store frame above-passed-address	10
 libIndirectTypedAwait.Osize.dylib	-	0
 libInheritedRemote.dylib	-	0
 libInheritedRemoteKit.dylib	-	0
 libInheritedSend.dylib	-	0
 libInheritedWitness.O.dylib	-	0
-libInheritedWitness.Onone.dylib	-	0
+libInheritedWitness.Onone.dylib	store frame above-passed-address	4
 libInheritedWitness.Osize.dylib	-	0
 libInheritedWitnessPatched.dylib	-	0
 libInputShape.arm64.dylib	-	0
@@ -553,18 +553,18 @@ libInputShapeNoStarts.stripped.dylib	store frame unclassified	3
 libInt64Fields.dylib	-	0
 libInt64Fields.onone.dylib	-	0
 libIntConvert.dylib	-	0
-libInterfaceFacts.Onone.dylib	store frame above-passed-address	40
+libInterfaceFacts.Onone.dylib	store frame above-passed-address	45
 libInterfaceFacts.dylib	store frame above-passed-address	1
 libInterfaceFacts.noreflection.dylib	store frame above-passed-address	1
 libIsaMask.dylib	store frame above-passed-address	1
 libJumpTableBounds.dylib	-	0
 libKeyPathHelper.O.dylib	store frame above-passed-address	2
-libKeyPathHelper.Onone.dylib	store frame above-passed-address	23
+libKeyPathHelper.Onone.dylib	store frame above-passed-address	25
 libKeyPathIntrinsics.dylib	-	0
 libKeyPathIntrinsicsAsm.dylib	-	0
 libKeyPathIntrinsicsAsm.unbound.dylib	-	0
 libKeyPathOps.O.dylib	-	0
-libKeyPathOps.dylib	store frame above-passed-address	2
+libKeyPathOps.dylib	store frame above-passed-address	3
 libKeyPathStringIndex.O.dylib	-	0
 libKeyPathStringIndex.Osize.dylib	-	0
 libKnownArity.dylib	-	0
@@ -580,13 +580,13 @@ libLayoutSound.dylib	-	0
 libLayoutSoundBase.dylib	-	0
 libLayoutSoundC.dylib	-	0
 libLazyWitness.dylib	store frame above-passed-address	2
-libLazyWitnessCache.Onone.dylib	store frame above-passed-address	6
+libLazyWitnessCache.Onone.dylib	store frame above-passed-address	7
 libLazyWitnessCache.dylib	-	0
 libLeafReturn.dylib	-	0
 libLibcTwins.dylib	store frame above-passed-address	1
 libLiteralEscapes.Onone.dylib	store frame above-passed-address	18
 libLiteralEscapes.dylib	-	0
-libLoadBits.Onone.dylib	-	0
+libLoadBits.Onone.dylib	store frame above-passed-address	8
 libLoadBits.Osize.dylib	-	0
 libLoadBits.dylib	-	0
 libLocalFirst.stripped.dylib	-	0
@@ -837,7 +837,7 @@ libObjCVariadicSelectors.dylib	-	0
 libOldMangledHelper.dylib	-	0
 libOldMangledHelper.stripped.dylib	-	0
 libOneCase.dylib	store frame above-passed-address	3
-libOneFieldResult.dylib	store frame above-passed-address	4
+libOneFieldResult.dylib	store frame above-passed-address	5
 libOneFieldResult.noreflection.dylib	store frame above-passed-address	1
 libOneFieldResult.opt.dylib	store frame above-passed-address	1
 libOneFieldResult.size.dylib	store frame above-passed-address	1
@@ -857,9 +857,9 @@ libOptionalScalars.dylib	-	0
 libOptionalUnreadPayload.O.dylib	-	0
 libOptionalUnreadPayload.Onone.dylib	-	0
 libOptionalUnreadPayload.Osize.dylib	-	0
-libOrderedReceiver.dylib	store frame above-passed-address	15
-libOrderedReceiver.opt.dylib	store frame above-passed-address	3
-libOrderedReceiver.size.dylib	store frame above-passed-address	3
+libOrderedReceiver.dylib	store frame above-passed-address	17
+libOrderedReceiver.opt.dylib	store frame above-passed-address	2
+libOrderedReceiver.size.dylib	store frame above-passed-address	2
 libOutcomeResult.O.dylib	-	0
 libOutcomeResult.Onone.dylib	store frame above-passed-address	3
 libOutcomeResult.Osize.dylib	-	0
@@ -870,7 +870,7 @@ libOutlinedFrame.dylib	-	0
 libOutlinedResults.dylib	-	0
 libOutlinedResults.stripped.dylib	-	0
 libPackedArithmetic.dylib	-	0
-libPackedStackArgs.dylib	-	0
+libPackedStackArgs.dylib	store frame above-passed-address	1
 libPackedStackArgs.opt.dylib	-	0
 libPackedStackArgs.size.dylib	-	0
 libPairSwap.opt.dylib	-	0
@@ -899,7 +899,7 @@ libPointerField.size.dylib	-	0
 libPointerStoreAlias.dylib	-	0
 libPreserveCalls.dylib	-	0
 libPrivateResilient.O.dylib	-	0
-libPrivateResilient.Onone.dylib	-	0
+libPrivateResilient.Onone.dylib	store frame above-passed-address	10
 libPrivateResilient.Osize.dylib	-	0
 libPrivateResilientPlain.dylib	-	0
 libPrivateTypeName.O.dylib	store frame above-passed-address	2
@@ -928,12 +928,12 @@ libReceiverUse.size.dylib	-	0
 libReceiverUseResilient.dylib	-	0
 libReceiverUseResilient.opt.dylib	-	0
 libReceiverUseResilient.size.dylib	-	0
-libReconstruction.dylib	store frame above-passed-address	43
+libReconstruction.dylib	store frame above-passed-address	62
 libReconstruction.opt.dylib	-	0
 libReconstruction.opt.stripped.dylib	-	0
 libReconstruction.osize.dylib	-	0
 libReconstruction.osize.stripped.dylib	-	0
-libReconstruction.resilient.dylib	store frame above-passed-address	113
+libReconstruction.resilient.dylib	store frame above-passed-address	132
 libRecursiveSummaryEffects.dylib	-	0
 libRegisterCall.dylib	-	0
 libRegisterLoop.Osize.dylib	-	0
@@ -953,7 +953,7 @@ libResilientOperator.O.dylib	-	0
 libResilientOperator.Onone.dylib	store frame above-passed-address	2
 libResilientOperator.Osize.dylib	-	0
 libResilientSelf.O.dylib	-	0
-libResilientSelf.Onone.dylib	store frame above-passed-address	8
+libResilientSelf.Onone.dylib	store frame above-passed-address	9
 libResilientSelf.Osize.dylib	-	0
 libResilientTypedError.Osize.dylib	-	0
 libResilientTypedError.dylib	-	0
@@ -989,7 +989,7 @@ libSameTypeExt.Onone.dylib	store frame above-passed-address	3
 libSameTypeExt.Osize.dylib	store frame above-passed-address	2
 libSample.dylib	store frame above-passed-address	1
 libSample.stripped.dylib	store frame above-passed-address	1
-libScalarPiece.dylib	-	0
+libScalarPiece.dylib	store frame above-passed-address	4
 libScalarPiece.opt.dylib	-	0
 libScalarPiece.size.dylib	-	0
 libScalarTailReturns.O.dylib	-	0
@@ -1023,9 +1023,9 @@ libSideEntry.opt.dylib	-	0
 libSigned32.dylib	-	0
 libSignedCompare.dylib	-	0
 libSignedFloat.dylib	-	0
-libSignedSelfLoad.O.dylib	-	0
-libSignedSelfLoad.Onone.dylib	-	0
-libSignedSelfLoad.Osize.dylib	-	0
+libSignedSelfLoad.O.dylib	store frame above-passed-address	6
+libSignedSelfLoad.Onone.dylib	store frame above-passed-address	52
+libSignedSelfLoad.Osize.dylib	store frame above-passed-address	3
 libSingletonSlot.dylib	store frame above-passed-address	3
 libSingletonSlot.resilient.dylib	store frame above-passed-address	13
 libSingletonSlot.size.dylib	-	0
@@ -1045,12 +1045,12 @@ libStackCallEffects.osize.dylib	-	0
 libStackHole.dylib	-	0
 libStackLifetime.dylib	store frame unclassified	2
 libStackRelease.O.dylib	-	0
-libStackRelease.Onone.dylib	store frame above-passed-address	3
+libStackRelease.Onone.dylib	store frame above-passed-address	4
 libStackRelease.Osize.dylib	-	0
 libStackReleaseCore.dylib	-	0
 libStackReleaseFake.dylib	-	0
 libStackReleaseFakeClient.dylib	-	0
-libStackScalar.dylib	-	0
+libStackScalar.dylib	store frame above-passed-address	1
 libStackScalar.opt.dylib	-	0
 libStackScalar.size.dylib	-	0
 libStaleResultRegister.O0.dylib	-	0
@@ -1059,11 +1059,12 @@ libStaleSlot.opt.dylib	-	0
 libStaticText.dylib	-	0
 libStaticWitness.dylib	-	0
 libStdSelf.dylib	-	0
-libStoredResult.dylib	store frame above-passed-address	4
+libStoredResult.dylib	store frame above-passed-address	5
 libStoredResult.opt.dylib	-	0
 libStoredResult.size.dylib	-	0
 libStrXrefs.dylib	-	0
 libStringArity.dylib	-	0
+libStringBuild.O.dylib	-	0
 libStringHighReceiver.dylib	-	0
 libStringReceiverLabel.O.dylib	-	0
 libStringReceiverLabel.Onone.dylib	store frame above-passed-address	2
@@ -1076,12 +1077,12 @@ libStrippedAccessor.stripped.dylib	-	0
 libStrippedFold.dylib	-	0
 libStrippedFold.stripped.dylib	-	0
 libStructArgs.dylib	-	0
-libStructFamily.O.dylib	store frame above-passed-address	22
-libStructFamily.Onone.dylib	store frame above-passed-address	10
-libStructFamily.Osize.dylib	store frame above-passed-address	20
+libStructFamily.O.dylib	store frame above-passed-address	32
+libStructFamily.Onone.dylib	store frame above-passed-address	28
+libStructFamily.Osize.dylib	store frame above-passed-address	22
 libStructLowering.dylib	store frame above-passed-address	26
 libSubscriptABI.dylib	-	0
-libSubscriptGetter.dylib	store frame above-passed-address	4
+libSubscriptGetter.dylib	store frame above-passed-address	5
 libSuperClient.O.dylib	-	0
 libSuperClient.Onone.dylib	-	0
 libSuperClient.Osize.dylib	-	0
@@ -1160,11 +1161,11 @@ libTwoPayloadEnum.O.dylib	-	0
 libTwoPayloadEnum.Onone.dylib	-	0
 libTwoPayloadEnum.Osize.dylib	-	0
 libTypedAwaitEdge.O.dylib	-	0
-libTypedAwaitEdge.Onone.dylib	-	0
+libTypedAwaitEdge.Onone.dylib	store frame above-passed-address	1
 libTypedAwaitEdge.Osize.dylib	-	0
 libTypedCatch.O.dylib	-	0
 libTypedCatch.Onone.dylib	store frame above-passed-address	12
-libTypedErrorBuffer.dylib	store frame above-passed-address	27
+libTypedErrorBuffer.dylib	store frame above-passed-address	28
 libTypedErrorBuffer.opt.dylib	-	0
 libTypedErrorBuffer.size.dylib	-	0
 libTypedErrorInactive0.O.dylib	-	0
@@ -1173,11 +1174,11 @@ libTypedErrorInactive0.Osize.dylib	-	0
 libTypedErrorInactive1.O.dylib	-	0
 libTypedErrorInactive1.Onone.dylib	store frame above-passed-address	19
 libTypedErrorInactive1.Osize.dylib	-	0
-libTypedSelectForward.dylib	store frame above-passed-address	34
+libTypedSelectForward.dylib	store frame above-passed-address	35
 libTypedSelectForward.evolution.dylib	-	0
 libTypedSelectForward.opt.dylib	-	0
 libTypedSelectForward.size.dylib	-	0
-libTypedThrowTail.dylib	store frame above-passed-address	23
+libTypedThrowTail.dylib	store frame above-passed-address	24
 libTypedThrowTail.opt.dylib	-	0
 libTypedThrowTail.size.dylib	-	0
 libTypedThrowsAwait.opt.dylib	-	0
@@ -1198,7 +1199,7 @@ libUnknownReturn.dylib	-	0
 libUnmanagedPiece.dylib	store frame above-passed-address	6
 libUnmanagedPiece.opt.dylib	-	0
 libUnmanagedPiece.size.dylib	-	0
-libUnplacedSelf.Onone.dylib	store frame above-passed-address	12
+libUnplacedSelf.Onone.dylib	store frame above-passed-address	16
 libUnprovenResult.dylib	-	0
 libUnrecordedType.dylib	-	0
 libUntrackedArgs.dylib	-	0
@@ -1245,7 +1246,7 @@ libWitnessReturn.dylib	-	0
 libWitnessShape.dylib	-	0
 libWitnessShape.opt.dylib	-	0
 libWitnessShape.size.dylib	-	0
-libWitnessStack.dylib	store frame above-passed-address	1
+libWitnessStack.dylib	store frame above-passed-address	86
 libWitnessStack.opt.dylib	-	0
 libWitnessStack.size.dylib	-	0
 libWitnessTail.dylib	-	0
