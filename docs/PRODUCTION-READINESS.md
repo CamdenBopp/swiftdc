@@ -1774,6 +1774,27 @@ re-scored against the listing, 26 up, none down, none newly wrong. On
 2,593 builds: interface wrong 24 -> 8 (ceiling 13), body wrong 61 -> 35
 (ceiling 52). Tools/ghidra-compare/scores/2026-12-30/SUMMARY.md.
 
+FIXED (completeness; signatureless-tail-call-to-swift-no-return; 73757ed7).
+A function with no signature that ends in a branch to a Swift function
+printed the call and no exit: `_c_entry { SG.cEntry(?) }` for the C
+entry point of a `@_cdecl` function that returns an Int32 (corpus
+globals sglob_Osize; fixture libCDeclTail.dylib). The exit after a tail
+call was `return // x0 = ?` only for a C callee that may return a value;
+it is that for a Swift callee whose signature declares a result too.
+Blast radius against cd432ca8: structured 835 lines in 123 images, 808
+added exits after folded bodies, C entry points and outlined fragments
+that branch to a value-returning Swift function. Cost +0.01%
+instructions. Audit 5,130, unchanged. 3 mutations killed; full suite
+3,352 tests, 0 issues. `Tools/blast-radius.sh <cd432ca8> <73757ed7> out --real`.
+
+DEAD END (2026-12-31, with 73757ed7). Answering yes for every
+`OUTLINED_FUNCTION_n` callee, to cover `modeName` at sglob_Osize (`sub_b60
+{ OUTLINED_FUNCTION_4() }`): 1,695 structured lines in 155 images, 1,214
+added `return // x0 = ?`, 229 in type metadata accessors where it is
+right and dozens in void value witnesses (`storeEnumTagSinglePayload`)
+where it is noise. A fragment's name does not say whether it writes x0;
+the answer needs the fragment's body (outlined-tail-fragment-result).
+
 FIXED (soundness; merged-call-metadata-argument-dropped; cd432ca8).
 A call to a merged (`Tm`) body printed without the metadata it passes.
 `sink(String)` and `sinkC(Character)` (corpus strings s2 -O; fixture
