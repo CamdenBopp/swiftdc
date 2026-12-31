@@ -1405,7 +1405,6 @@ public struct Disassembler: Sendable {
         let classTypeIndex = ClassTypeIndex.build(in: machO).adding(demangleCache.nominalTypes)
         // The chain pass decodes each chain's funclets once more, on demand, so
         // it still holds nothing beyond one chain at a time.
-        var asyncUpdatedSlots: [UInt64: Set<Int64>] = [:]
         let chainSlots = asyncChainSlots(
             index: asyncIndex,
             function: { address in
@@ -1423,8 +1422,7 @@ public struct Disassembler: Sendable {
                     .map(named.attachingAsyncFunclet) ?? named
             },
             enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex,
-            contextSize: { resolver.asyncContextSize(of: $0) },
-            updatedSlots: { asyncUpdatedSlots[$0] = $1 }
+            contextSize: { resolver.asyncContextSize(of: $0) }
         )
         let fieldMaps = (try? FieldMapBuilder.build(in: machO)) ?? [:]
         // Every closure is done: analysis reads only the facts.
@@ -1454,7 +1452,7 @@ public struct Disassembler: Sendable {
             registerSummaries: finished.registerFacts,
             outlinedFragments: outlinedFragments,
             callerProvenResults: finished.callerProvenResults,
-            asyncIndex: asyncIndex, asyncChainSlots: chainSlots, asyncUpdatedSlots: asyncUpdatedSlots
+            asyncIndex: asyncIndex, asyncChainSlots: chainSlots
         )
 
         // Pass 2: decode each span, analyse, render, release. `segment` skips a
@@ -2149,7 +2147,6 @@ public struct Disassembler: Sendable {
                 byStart[$0]?.displayName ?? resolver.callTargetName(at: $0)
             }).map(function.attachingAsyncFunclet) ?? function
         }
-        var asyncUpdatedSlots: [UInt64: Set<Int64>] = [:]
         let chainSlots = asyncChainSlots(
             index: asyncIndex,
             function: { address in
@@ -2157,8 +2154,7 @@ public struct Disassembler: Sendable {
                     .map { annotateCallTargets(in: $0, resolver: resolver) }
             },
             enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex,
-            contextSize: { resolver.asyncContextSize(of: $0) },
-            updatedSlots: { asyncUpdatedSlots[$0] = $1 }
+            contextSize: { resolver.asyncContextSize(of: $0) }
         )
         // The bodies the summaries decode, the filtered run's callees
         // included, are where a call site finds its outlined fragment.
@@ -2291,7 +2287,7 @@ public struct Disassembler: Sendable {
             registerSummaries: finished.registerFacts,
             outlinedFragments: outlinedFragments,
             callerProvenResults: finished.callerProvenResults,
-            asyncIndex: asyncIndex, asyncChainSlots: chainSlots, asyncUpdatedSlots: asyncUpdatedSlots
+            asyncIndex: asyncIndex, asyncChainSlots: chainSlots
         )
         functions = Parallel.onLargeStack { functions.map { analyzeFunction($0, context: context) } }
 
@@ -2371,9 +2367,6 @@ public struct Disassembler: Sendable {
         /// Per resume funclet, the context-slot values definitely initialized
         /// before every entry suspension and stable throughout the chain.
         let asyncChainSlots: [UInt64: [Int: AbstractValue]]
-        /// Per funclet, the async frame slots some funclet of its chain
-        /// updates (`asyncFrameUpdatedSlots`).
-        var asyncUpdatedSlots: [UInt64: Set<Int64>] = [:]
         /// The members of `self`'s type each method's analysis looks up,
         /// computed once per type for the image.
         let selfMembers = SelfMemberCache()
@@ -2897,7 +2890,6 @@ public struct Disassembler: Sendable {
                 goFunctions: context.goFunctions
             ),
             asyncContextSlots: chainSlots,
-            asyncUpdatedSlots: context.asyncUpdatedSlots[function.startAddress] ?? [],
             asyncSuspensions: Self.asyncSuspensionNotes(
                 in: function, index: context.asyncIndex, fieldMaps: context.fieldMaps,
                 enumCaseIndex: context.enumCaseIndex, classTypeIndex: context.classTypeIndex),
@@ -3470,8 +3462,7 @@ public struct Disassembler: Sendable {
         enumCaseIndex: EnumCaseIndex, classTypeIndex: ClassTypeIndex,
         admittedClosedCaller: AsyncCheckedImage.AdmittedRegion? = nil,
         checkedAsyncImage: AsyncCheckedImage? = nil,
-        contextSize: (UInt64) -> Int? = { _ in nil },
-        updatedSlots: ((_ funclet: UInt64, _ slots: Set<Int64>) -> Void)? = nil
+        contextSize: (UInt64) -> Int? = { _ in nil }
     ) -> [UInt64: [Int: AbstractValue]] {
         // An await of a callee that cannot reach this chain's context: a
         // leaf of the image that never reads its Parent word.
@@ -3545,9 +3536,6 @@ public struct Disassembler: Sendable {
             var entryName: String?
             var entryTransferFacts: [UInt64: [Int: AbstractValue]] = [:]
             var entrySuspensions: [UInt64] = []
-            // The frame slots any funclet of the chain updates: a constant
-            // stored to one is that variable's initial value.
-            var chainUpdatedSlots = Set<Int64>()
             for address in chain {
                 guard let funclet = function(address) else {
                     escapedFrom = Int.min
@@ -3580,11 +3568,6 @@ public struct Disassembler: Sendable {
                     }
                 }
                 if address == entry { entryTransferFacts = analysis.asyncSlotFactsAtBranches }
-                if updatedSlots != nil {
-                    chainUpdatedSlots.formUnion(Self.asyncFrameUpdatedSlots(in: funclet) { store in
-                        analysis.memoryWrites[store].map { $0.kind == "context" && $0.base == .asyncContext } ?? false
-                    })
-                }
                 let internalAddresses = Set(funclet.instructions.map(\.address))
                 var terminalBranches = Set(analysis.indirectControlFlowTargets.compactMap { address, target -> UInt64? in
                     if target == .asyncResumeParent { return address }
@@ -3623,9 +3606,6 @@ public struct Disassembler: Sendable {
                 for (slot, values) in analysis.asyncSlotStores {
                     stores[slot, default: []] += values
                 }
-            }
-            if let updatedSlots, !chainUpdatedSlots.isEmpty {
-                for funclet in chain { updatedSlots(funclet, chainUpdatedSlots) }
             }
             // The proof below is of a slot at the entry's suspensions. It
             // holds at a resume only when nothing that can reach the context
@@ -12263,24 +12243,6 @@ public struct Disassembler: Sendable {
         return "\(text(stored.displacement)) = (\(operands[0]) \(symbol) \(operands[1]))"
     }
 
-    /// The async frame slots a funclet updates (`asyncFrameUpdate`), by
-    /// displacement from x22, among the stores `isOwnContextStore` admits.
-    static func asyncFrameUpdatedSlots(
-        in function: DisassembledFunction, isOwnContextStore: (UInt64) -> Bool
-    ) -> Set<Int64> {
-        let entered = Set(function.instructions.compactMap { $0.controlFlow == .call ? nil : $0.branchTarget })
-            .union(function.switchTargets.values.flatMap { $0 })
-        var slots = Set<Int64>()
-        for (index, insn) in function.instructions.enumerated() where isOwnContextStore(insn.address) {
-            guard asyncFrameUpdate(storeAt: index, in: function.instructions, branchTargets: entered) != nil,
-                  let detail = insn.detail, detail.operands.count == 2,
-                  case .memory(_, nil, let displacement) = detail.operands[1].operand
-            else { continue }
-            slots.insert(displacement)
-        }
-        return slots
-    }
-
     /// For a store of a constant to an async frame slot: the statement, in
     /// the raw slot form `asyncFrameUpdate` uses (`mem64[x22 + 0x40] = 0`,
     /// the `var t = 0` of a running total). A spill saves a register that
@@ -13873,7 +13835,6 @@ public struct Disassembler: Sendable {
         typeFieldMaps: [String: FieldMap] = [:],
         calleeConventions: [UInt64: CalleeResultConvention] = [:],
         asyncContextSlots: [Int: AbstractValue] = [:],
-        asyncUpdatedSlots: Set<Int64> = [],
         asyncSuspensions: [UInt64: AsyncSuspensionNote] = [:],
         asyncIndex: AsyncFuncletIndex = .empty,
         goFunctions: GoFunctionTable? = nil,
