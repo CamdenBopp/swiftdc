@@ -20485,6 +20485,17 @@ public struct Disassembler: Sendable {
                 var calls = Set<UInt64>()
                 collectCallResults(in: value, into: &calls)
                 if !calls.isEmpty, !calls.allSatisfy({ boundResultSites[$0] != nil }) {
+                    // A result spelled inside a later statement has no
+                    // statement above the store: `bl objc_loadWeakRetained;
+                    // str x0, [sp, #0x18]; ldr x0, [sp, #0x18]; bl
+                    // objc_msgSend$poke` read `mem64[local_28] = x0` above
+                    // `[objc_loadWeakRetained(…) poke]`, x0 at entry being
+                    // the block. Only x0...x7 name a call: a register no
+                    // call returns in keeps its name, as below.
+                    if let register, Self.isResultRegister(register),
+                       calls.contains(where: { boundResultSites[$0] == nil && consumedCallResults.contains($0) }) {
+                        return "?"
+                    }
                     // A result register names the call above it. Reloaded
                     // from a spill after another call, it named that one:
                     // `bl _convertErrorToNSError; …; bl swift_errorRelease;

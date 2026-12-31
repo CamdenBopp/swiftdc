@@ -1236,6 +1236,7 @@ libVoidArguments.dylib	-	0
 libVoidRuntimeTwin.dylib	-	0
 libVoidWitness.dylib	-	0
 libWeakAddress.dylib	-	0
+libWeakLoadStore.O0.dylib	store frame above-passed-address	7
 libWideInteger.dylib	store frame above-passed-address	6
 libWideInteger.opt.dylib	-	0
 libWidthFlagProbes.dylib	-	0

@@ -1120,6 +1120,9 @@ $CLANG -O1 -fobjc-arc -dynamiclib -framework Foundation objcoptionalprop.m -o li
 echo "==> a frame slot set by a store and then grown through its address (stringbuild.swift, -O)"
 xcrun swiftc -O -parse-as-library -emit-library stringbuild.swift -module-name StringBuild -o libStringBuild.O.dylib
 
+echo "==> a weak reference loaded strongly, stored to a slot and reloaded for a send (weakloadstore.m, -O0)"
+$CLANG -fobjc-arc -O0 -dynamiclib -framework Foundation weakloadstore.m -o libWeakLoadStore.O0.dylib
+
 echo "==> a computed goto's exit is reached only through an unproven indirect jump (computedgoto.c, -O0 and -O1)"
 $CLANG -O0 -dynamiclib computedgoto.c -o libComputedGoto.O0.dylib
 $CLANG -O1 -dynamiclib computedgoto.c -o libComputedGoto.O1.dylib
