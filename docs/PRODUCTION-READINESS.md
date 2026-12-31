@@ -1774,6 +1774,23 @@ re-scored against the listing, 26 up, none down, none newly wrong. On
 2,593 builds: interface wrong 24 -> 8 (ceiling 13), body wrong 61 -> 35
 (ceiling 52). Tools/ghidra-compare/scores/2026-12-30/SUMMARY.md.
 
+FIXED (completeness; async-frame-update-through-stack-hidden; c1de8495).
+Unoptimized, an async function's `t += v` keeps the sum in a stack word
+across the overflow check and stores it through a copy of x22 reloaded
+from the stack (`ldr x9, [sp, #0x18]; ldr x8, [sp, #0x10]; str x8, [x9,
+#0x70]`, corpus act1_Onone `sumStream` 0x30f0; fixture
+libAsyncSum.none.dylib). The text rule of `asyncFrameUpdate` saw a spill
+and the loop read as adding nothing. The tracer's snapshot pass records
+where each plain 64-bit load and store reaches (`wordAccesses`), and
+`asyncFrameUpdateThroughWords` follows the stored register through frame
+reloads to the operation and its operands to loads of context words, on
+a path with one way in at every step. It declines at a call, a second
+way in, an unplaced store, and a store to an operand's word before the
+statement. Blast radius against f615cc22: 17 lines in 6 images per
+pseudocode view, all added updates. Cost +0.03% instructions. Audit
+5,130, unchanged. 15 mutations killed; full suite 3,348 tests, 0 issues.
+`Tools/blast-radius.sh <f615cc22> <c1de8495> out --real`.
+
 FIXED (completeness; async-context-constant-store-hidden; 763092f6).
 A constant stored to a slot of the function's own async context printed
 only where a funclet of the same recovered chain updates that slot. At
