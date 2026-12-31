@@ -95,3 +95,7 @@ Each is in docs/issues.md under "Found in passing" with its listing.
 - `swiftdc audit` counts a stack block's header stores and a realigned frame's stack-guard save as unexplained.
 
 The corpus is the pinned one: corpus/check.sh matched all 173 dylibs' code to MANIFEST.tsv. The baseline renders came from a release build of facc1c96 made for this pass, not from the 2026-12-16 binary, which was not kept.
+
+## Follow-up at 6b883577
+
+The one row the third pass took down, objcrt rt5-O0 `___14-[U weakBlock]_block_invoke`, was fixed at the cause: the store's value prints `?` where it printed `x0` above the statement that spells the call. Three corpus functions change text between 47708f49 and 6b883577 (that row, strings s2-Onone `switchOn`, switch ssw_Onone `strSwitch`), each only by `= x0` becoming `= ?`. A `?` and a raw register are both unresolved pieces, so no score moves and the totals above stand; the weakBlock invoke stays PARTIAL, where it was CORRECT with the store hidden.
