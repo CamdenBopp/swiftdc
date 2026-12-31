@@ -28,6 +28,32 @@ swiftdc on the 2,593 scored builds after the second pass: interface 1724 / 8 / 8
 
 The three rows that became wrong in the first pass (`rsum`, `setAt`, `dput`) are partial. wrappers `Store.first.modify` at pw -Osize stays wrong: the receiver is marked, and the ramp ends `OUTLINED_FUNCTION_12()` with no `yield` shown.
 
+## Third pass at 47708f49
+
+Five code commits after f62df494 changed 200 corpus functions (98ad25c7, 7ed563c9, 0207e88f, 2f616422, 47708f49; RUN.tsv names 47708f49 and the binary that rendered them). 150 are scored rows; 18 went up, one went down and none is newly wrong. Five more rows were re-scored on unchanged text and went up: four against a new docs/NOTATION.md row and one whose note was stale. Each area file's `Re-score 2026-12-30, third pass` paragraph lists its rows. The counts above this section describe the earlier passes.
+
+swiftdc on the 2,593 scored builds after the third pass: interface 1724 / 6 / 863 (correct / wrong / declined), body 1056 / 1295 / 13 / 229 (correct / partial / wrong / declined). Interface wrong 8 to 6, body wrong 35 to 13. tally.py over 2,601 lines: interface 1724 / 13 / 864, body 1056 / 1295 / 13 / 237.
+
+- **A string buffer's first value is a printed store**, 14 rows, body wrong to partial: strings `interp`, `interpName`, `concat` at s2 -O and -Osize; `two`, `bracket`, `longLead`, `merged escaped` at s5 -O and -Osize (`mem64[local_30] = 0x3d6e; mem64[local_30 + 0x8] = 0xe200000000000000` beside `stp x8, x9, [sp, #0x10]`). The two `merged escaped` rows also go from wrong to declined on the interface. One more, `only` at s5 -O, goes from partial to correct.
+- **The setter idiom is documented**, 4 rows, body wrong to correct on unchanged text: objcrt `-[Kid setAname:]` at rt1 and rt1c, -O2 and -Os. `self->_aname = arg0` stands for `mov w3, #0x8; b _objc_setProperty_atomic`, which docs/NOTATION.md now says; the line does not show atomicity, and the row says so. Ghidra's same text keeps its wrong, since nothing documents that reading for Ghidra.
+- **A return only a computed jump reaches is printed**, 1 row, body wrong to partial: switch `interp` at csw_O0 (`loc_b40:` then `return // x0 = ?`).
+- **A defaulted argument keeps its place**, 1 row, body wrong to partial: noncopyable `readView` at -Onone (`load<A>(fromByteOffset:as:)(self: ?, default argument 0, Swift.UInt8.self)`).
+- **A ramp that leaves by a branch yields**, 1 row, body wrong to partial: wrappers `Store.first.modify` at pw -Osize.
+- **A stale note**, 1 row, body wrong to partial on unchanged text: packs `Store.subscript` getter at g evo, as at g -O and -Osize in the second pass.
+
+One row went down and stays true. objcrt `___14-[U weakBlock]_block_invoke` at rt5-O0, body correct to partial: the store of the loaded weak reference is now printed as `mem64[local_28] = x0` (`d38 str x0, [sp, #0x18]`), a raw register. The line sits above the send that spells the `objc_loadWeakRetained` call, so nothing above it says what x0 holds. The integrator reproduced it; switch `strSwitch` at ssw_Onone has the same shape. Filed as `shown-store-names-register-of-later-call` and being fixed.
+
+The 13 rows still wrong on the body, by cause:
+
+- actors, 5: the running sum's frame stores at -Onone are neither printed nor counted (`closure #1 in groupSum`, `sumStream`, `closure #1 in throwingGroup`), and the `= 0` store at -Osize is not shown (`closure #1 in groupSum`, `sumStream`).
+- switch, 4: `loopsw` at csw_O0 and `inloop` at csw2_O0 drop the accumulator's updates; `interp` at csw_O2 and csw_Os drops `add w0, w0, #0x1`, `lsl w0, w0, #1` and `neg w0, w0` in its arms with no line that says so.
+- strings, 2: `sink` and `sinkC` at s2 -O drop the metadata argument to the merged body.
+- globals, 2: `modeName` and `_c_entry` at sglob_Osize.
+
+The 6 rows wrong on the interface are five actors closures at act2 -Onone whose header omits a capture, and globals `_c_entry`.
+
+Leads that change no score, each in docs/issues.md: at -Osize the store of an interpolated Int into the slot `description.getter` reads through an outlined call is neither printed nor counted (strings s5 `only`, `two`, `longLead`); at -Onone the second word of a two-word value stored by two `str` is not printed, and not counted when the function reloads it.
+
 ## Up, 123
 
 - **Overflow trap stated**, 47: `// traps on overflow: (a + b)`. Wrong to correct where the operands are named (intmath `addTrap`, `subTrapU` at -O and -Osize; packs `S2.subscript(i:j:)`; collections `ovf.addT`), wrong or declined to partial where they are raw registers.
