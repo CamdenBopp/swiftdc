@@ -1774,6 +1774,27 @@ re-scored against the listing, 26 up, none down, none newly wrong. On
 2,593 builds: interface wrong 24 -> 8 (ceiling 13), body wrong 61 -> 35
 (ceiling 52). Tools/ghidra-compare/scores/2026-12-30/SUMMARY.md.
 
+FIXED (completeness; async-context-constant-store-hidden; 763092f6).
+A constant stored to a slot of the function's own async context printed
+only where a funclet of the same recovered chain updates that slot. At
+-Osize the await goes through outlined fragments and the chain ends at
+the first resume, so the `var t = 0` of a running total (`str xzr, [x22,
+#0x40]`, corpus act1 -Osize `sumStream` and `closure #1 in groupSum`;
+fixture libAsyncSum.size.dylib) printed nothing and the audit counted it
+explained. It prints `mem64[x22 + 0x40] = 0` whether or not the chain is
+recovered: a constant is not a spilled register. A first draft with no
+exception added 393 lines and failed 13 pinned expectations: -Onone
+zeroes a slot and stores the argument over it at once, and the zero
+printed beside a hidden second store says the slot holds 0. A constant
+the next 64-bit store to the slot replaces, before any call, branch or
+read, is not printed (`asyncFrameStoreIsOverwritten`). Blast radius
+against 6b883577: 211 structured lines in 41 images, every one an added
+constant store (136 zeros, 67 sevens). Cost -0.10% instructions, -0.61%
+footprint. Audit 5,130, unchanged. 11 mutations killed; full suite 3,340
+tests, 0 issues. `Tools/blast-radius.sh <6b883577> <763092f6> out --real`.
+OPEN: the chain itself is still not recovered at -Osize
+(osize-async-chain-ends-at-outlined-await, issues.md).
+
 FIXED (soundness; shown-store-names-register-of-later-call; 6b883577).
 A shown store of an unbound call result named the instruction's register,
 which reads as the result of the call statement above. Where the call is
