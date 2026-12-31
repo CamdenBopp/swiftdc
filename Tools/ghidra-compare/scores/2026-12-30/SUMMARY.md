@@ -129,3 +129,9 @@ swiftdc on the 2,593 scored builds: interface 1724 / 5 / 864 (correct / wrong / 
 switch csw_O0 `loopsw` and csw2_O0 `inloop` open their loop with `// carried between passes, updates not shown: local_24, local_20`: the counter and the accumulator, which unoptimized code keeps in the frame. The updates are still not printed, and a line now says so: body wrong to partial, two rows. 38 corpus functions change text between 73757ed7 and 2b8e4e09, every one by such a note added or extended: those two, 16 in collections at -Onone, 15 in packs g -Onone (9 of them value witnesses and helpers, unscored), frames `vla` and `tempAlloc`'s closure, objcrt `-[Kid sum:]` at two builds, switch `loopSwitch` at ssw -Onone. The scored ones were partial and stay partial.
 
 swiftdc on the 2,593 scored builds: body 1056 / 1305 / 3 / 229 (correct / partial / wrong / declined), body wrong 5 to 3. The interface counts stand. The three: switch `interp` at csw -O2 and -Os (a computed goto whose arms update the accumulator before an unresolved jump), globals `modeName` at sglob_Osize (`outlined-tail-fragment-result`).
+
+## Follow-up at 445a6081
+
+switch `interp` at csw -O2 and -Os heads each unresolved jump with the registers its arm set (`// set before the jump: x0, x8`): the accumulator and the code pointer. The updates are still not printed, and a line now says the arm made them: body wrong to partial, two rows. 170 corpus functions change text between 2b8e4e09 and 445a6081, every one only by such a note added above an `indirect_jump(?)`; most are async partial functions and value witnesses whose tail jump is unresolved. No other row was re-scored: an added note takes nothing away from a row, and none of the others was wrong.
+
+swiftdc on the 2,593 scored builds: body 1056 / 1307 / 1 / 229 (correct / partial / wrong / declined), body wrong 3 to 1. The interface counts stand. The one: globals `modeName` at sglob_Osize (`outlined-tail-fragment-result`).
