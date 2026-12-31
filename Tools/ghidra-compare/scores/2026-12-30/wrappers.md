@@ -95,7 +95,7 @@ Body results by build:
 | Clamped.init(wrappedValue:lo:hi:) | pw -O | CORRECT | CORRECT | DECLINED | DECLINED | swiftdc `return ?` for the clamp |
 | Clamped.wrappedValue.getter | pw -O | DECLINED | CORRECT | DECLINED | DECLINED | folded bare ret (13 symbols); Ghidra labels it readLevel; swiftdc sub_928 now lists the 13 folded symbols, attributes none, `// nothing but a return` |
 | Clamped.wrappedValue.setter | pw -O | CORRECT | CORRECT | DECLINED | PARTIAL | tail call to folded Box.level.setter; Ghidra inlines the clamp; swiftdc now `Box.level.setter(self: ?, ?)` (was `(?)`): a bare `b`, x20 and x0 pass through, neither named |
-| Clamped.projectedValue.getter | pw -O | DECLINED | CORRECT | DECLINED | PARTIAL | folded with Box.$level.getter; Ghidra `in_x2 - in_x1` with overflow trap; swiftdc sub_188c `readProjected(?)` |
+| Clamped.projectedValue.getter | pw -O | DECLINED | CORRECT | DECLINED | PARTIAL | folded with Box.$level.getter; Ghidra `in_x2 - in_x1` with overflow trap; swiftdc sub_188c `readProjected(?)`, then `return // x0 = ?` since 73757ed7 |
 | Box.init() | pw -O | WRONG | WRONG | DECLINED | DECLINED | Ghidra returns one word `&MACH_HEADER.cputype + 1` for the three-word Clamped(5, 0, 10); swiftdc `return ?` |
 | readLevel(_:) | pw -O | CORRECT | CORRECT | DECLINED | DECLINED | folded bare ret; swiftdc sub_928 lists the folded symbols, no value shown |
 | writeLevel(_:_:) | pw -O | CORRECT | CORRECT | CORRECT | PARTIAL | swiftdc `mem64[arg0] = x8` |
@@ -124,7 +124,7 @@ Body results by build:
 | Clamped.init(wrappedValue:lo:hi:) | pw -Osize | CORRECT | CORRECT | DECLINED | DECLINED | swiftdc `return ?` |
 | Clamped.wrappedValue.getter | pw -Osize | DECLINED | CORRECT | DECLINED | DECLINED | folded bare ret (13 symbols); Ghidra labels it readLevel; swiftdc sub_928 now lists the 13 folded symbols, attributes none, `// nothing but a return` |
 | Clamped.wrappedValue.setter | pw -Osize | CORRECT | CORRECT | DECLINED | PARTIAL | Ghidra inlines the clamp; swiftdc now `Box.level.setter(self: ?, ?)` (was `(?)`) |
-| Clamped.projectedValue.getter | pw -Osize | DECLINED | CORRECT | DECLINED | PARTIAL | folded with Box.$level.getter; swiftdc sub_167c `readProjected(?)` |
+| Clamped.projectedValue.getter | pw -Osize | DECLINED | CORRECT | DECLINED | PARTIAL | folded with Box.$level.getter; swiftdc sub_167c `readProjected(?)`, then `return // x0 = ?` since 73757ed7 |
 | Box.init() | pw -Osize | WRONG | PARTIAL | DECLINED | DECLINED | Ghidra one-word result from `_OUTLINED_FUNCTION_7(5)`; swiftdc `return ?` |
 | readLevel(_:) | pw -Osize | CORRECT | CORRECT | DECLINED | DECLINED | folded bare ret; swiftdc sub_928 lists the folded symbols, no value shown |
 | writeLevel(_:_:) | pw -Osize | CORRECT | CORRECT | CORRECT | PARTIAL | swiftdc `mem64[arg0] = x8` |

@@ -117,3 +117,9 @@ swiftdc on the 2,593 scored builds: body 1056 / 1300 / 8 / 229 (correct / partia
 strings s2 -O `sink` and `sinkC` print the metadata each passes to the body they share (`merged ….sink(?, ?, type metadata for Swift.String)`), and move from wrong to partial. Four corpus functions change text between c1de8495 and cd432ca8: those two and the same pair at s2 -Osize, which gain the argument and stay partial.
 
 swiftdc on the 2,593 scored builds: body 1056 / 1302 / 6 / 229 (correct / partial / wrong / declined), body wrong 8 to 6. The interface counts stand. The six: switch 4 (`loopsw`, `inloop`, `interp` at two builds), globals 2 (`modeName`, `_c_entry`).
+
+## Follow-up at 73757ed7
+
+globals sglob_Osize `_c_entry` ends its tail call to `SG.cEntry(Int32) -> Int32` with `return // x0 = ?`: interface wrong to declined, body wrong to partial. Four corpus functions change text between cd432ca8 and 73757ed7, each by that added exit; an outlined fragment in wrappers obs -Osize is unscored, and wrappers `Clamped.projectedValue.getter` at pw -O and -Osize (folded bodies `sub_188c`, `sub_167c`) gains the exit after `readProjected(?)` and stays partial. `modeName` at sglob_Osize stays wrong: its tail call is to an outlined fragment, and the callee's name does not say whether it returns a value (`outlined-tail-fragment-result`).
+
+swiftdc on the 2,593 scored builds: interface 1724 / 5 / 864 (correct / wrong / declined), body 1056 / 1303 / 5 / 229 (correct / partial / wrong / declined). Interface wrong 6 to 5, body wrong 6 to 5. The five body rows: switch 4 (`loopsw`, `inloop`, `interp` at two builds), globals 1 (`modeName`).

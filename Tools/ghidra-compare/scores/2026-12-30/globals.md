@@ -163,7 +163,7 @@ Rules, applied identically to both tools. They match the frames scoring (ghidra/
 | bumpMain() | sglob_Osize | C | W | C | C | Ghidra `bumpCount()` with no argument; swiftdc: now `return merged ….bumpCount(&SG.mainCounter)`, exact |
 | readTwice(_:) | sglob_Osize | D | P | C | P | Ghidra `in_x0`; swiftdc `return ?` |
 | cEntry(_:) | sglob_Osize | C | C | C | C |  |
-| _c_entry | sglob_Osize | D | D | W* | W* | Ghidra emits no function for the tail-branch thunk; swiftdc now `SG.cEntry(?)` (was `SG.cEntry(arg0)`, which was right: x0 passes through), no return |
+| _c_entry | sglob_Osize | D | D | D | P | Ghidra emits no function for the tail-branch thunk; swiftdc `SG.cEntry(?)` then, since 73757ed7, `return // x0 = ?`: the argument is declined (x0 passes through) and the exit claims no value |
 | _custom_silgen_fn | sglob_Osize | C | C | D | C | swiftdc: now `return // x0 = (arg0 + 5)`, right (was placeholder); result not claimed |
 | Box.label getter | sglob_Osize | W | P | C | C | Ghidra invents param_1, raw "box" bytes |
 
