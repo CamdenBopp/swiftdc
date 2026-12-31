@@ -21,16 +21,13 @@ import Testing
         let structured = read.renderStructured(), pseudo = read.renderPseudo()
         #expect(occurrences("yield ?", in: structured) == 1 && !structured.contains("return"), "\(level): \(structured)")
         // At -Osize the ramp leaves through a tail branch to an outlined
-        // epilogue: the flat view ends on that call, claiming neither.
-        #expect(occurrences("yield ?", in: pseudo) == (level == "Osize" ? 0 : 1) && !pseudo.contains("return"),
-                "\(level): \(pseudo)")
-        if level != "Osize" {
-            // At -Osize these two leave through a tail branch to an outlined
-            // epilogue, which is still a call (issues.md).
-            for name in ["pick.modify", "scaled.modify"] {
-                let text = try function(name).renderStructured()
-                #expect(occurrences("yield ?", in: text) == 1 && !text.contains("return"), "\(level) \(name): \(text)")
-            }
+        // epilogue, and yields through it: the flat view ended on that
+        // call, an accessor that never yields.
+        #expect(occurrences("yield ?", in: pseudo) == 1 && !pseudo.contains("return"), "\(level): \(pseudo)")
+        for name in ["pick.modify", "scaled.modify"] {
+            let text = try function(name).renderStructured()
+            #expect(occurrences("yield ?", in: text) == 1 && !text.contains("return"), "\(level) \(name): \(text)")
+            if level == "Osize" { #expect(text.hasSuffix("OUTLINED_FUNCTION_5()\n    yield ?\n}"), "\(name): \(text)") }
         }
         // A yield the field map proves keeps its storage, and a getter
         // that returns still returns.

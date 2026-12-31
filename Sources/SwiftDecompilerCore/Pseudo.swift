@@ -45,6 +45,12 @@ public extension DisassembledFunction {
     private func exitAfterTailCall(_ insn: Instruction) -> String? {
         guard insn.controlFlow == .branch || insn.controlFlow == .conditionalBranch, let callee = insn.callee
         else { return nil }
+        // A coroutine ramp's exit is its yield, and a ramp that leaves by
+        // a branch yields through it: an -Osize `modify` whose epilogue
+        // was outlined ended `OUTLINED_FUNCTION_12()` and read as an
+        // accessor that never yields. The structured view says the same
+        // after a tail call in a body of several blocks.
+        if insn.exit == nil, Disassembler.isCoroutineRamp(self) { return "yield ?" }
         guard Self.signatureKnown(displayName: analysisDisplayName, objcSignature: objcMethod?.signature) else {
             if callerProvenResult { return "return ?" }
             return ControlFlowStructure.resultMayBeAValue(callee) ? ControlFlowStructure.tailCallReturn : nil
