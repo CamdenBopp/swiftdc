@@ -1774,6 +1774,24 @@ re-scored against the listing, 26 up, none down, none newly wrong. On
 2,593 builds: interface wrong 24 -> 8 (ceiling 13), body wrong 61 -> 35
 (ceiling 52). Tools/ghidra-compare/scores/2026-12-30/SUMMARY.md.
 
+FIXED (completeness; loop-carried-frame-words-unshown; 2b8e4e09).
+Unoptimized code keeps a loop's counter and accumulator in the frame
+(`ldr w8, [sp, #0x10]; add w8, w8, #1; str w8, [sp, #0x10]`). Each store
+is a reloaded frame store and hidden, no register is carried, and a loop
+over a switch printed empty arms with no carried note (corpus switch
+csw_O0 `loopsw`, csw2_O0 `inloop`; fixture libLoopFrame.O0.dylib). The
+tracer records each plain load and store of a placed frame word
+(`frameAccesses`), `LoopCarriedRegisters.carriedFrameWords` solves
+liveness over them once for the function, and the loop's note names the
+words live into its header that its body stores, after the registers:
+`// carried between passes, updates not shown: local_24, local_20`. A
+word a printed store writes, or one accessed at two overlapping widths,
+is left out. Blast radius against 73757ed7: structured 286 lines in 46
+images, all loop notes; the other views 0. Cost +0.09% instructions (a
+per-loop draft over sets cost +0.46%). Audit 5,130, unchanged. 9
+mutations killed; full suite 3,360 tests, 0 issues.
+`Tools/blast-radius.sh <73757ed7> <2b8e4e09> out --real`.
+
 FIXED (completeness; signatureless-tail-call-to-swift-no-return; 73757ed7).
 A function with no signature that ends in a branch to a Swift function
 printed the call and no exit: `_c_entry { SG.cEntry(?) }` for the C
