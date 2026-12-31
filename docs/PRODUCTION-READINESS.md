@@ -1774,6 +1774,16 @@ re-scored against the listing, 26 up, none down, none newly wrong. On
 2,593 builds: interface wrong 24 -> 8 (ceiling 13), body wrong 61 -> 35
 (ceiling 52). Tools/ghidra-compare/scores/2026-12-30/SUMMARY.md.
 
+FIXED (completeness; ramp-tail-branch-no-yield; 2f616422). An -Osize
+coroutine ramp that leaves by a branch to its outlined epilogue ended
+on the call with no `yield` (corpus wrappers pw -Osize
+`Store.first.modify`; libCoroutineRamp.Osize `Pair.pick.modify`). The
+flat view now says `yield ?` after it. Blast radius against 0207e88f:
+10 structured and 11 pseudo lines in 4 fixture files. Audit 4,519
+unchanged, cost -0.08% instructions. Four mutations killed. Command:
+`swiftdc disasm Fixtures/Sample/libCoroutineRamp.Osize.dylib
+--structured -f pick.modify`.
+
 FIXED (soundness; stranded-return-not-shown; 0207e88f). A computed goto's
 exit is reached only through `br x8`; corpus switch csw -O0 `interp`
 printed no return. A return no edge enters now prints under its label

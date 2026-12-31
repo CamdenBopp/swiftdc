@@ -322,9 +322,11 @@ Filed 2026-12-11 by the gap inventory ([GAPS.md](GAPS.md)), on a3e63abf:
 
 - **coroutine-ramp-return** (found 2026-12-08 by the sprint #158 agent;
   soundness): fixed in 73a8eaaf for every ramp that ends in `ret`.
-  Remainder, completeness: at -Osize a ramp that leaves by a tail branch
-  to an outlined epilogue (`Pair.pick.modify`, `scaled.modify`) ends on
-  that call with no yield (`coroutineramp.swift`). [open]
+  The remainder, an -Osize ramp that leaves by a tail branch to an
+  outlined epilogue, FIXED 2026-12-30 in 2f616422 (fixed.md). Left: a ramp
+  whose last branch goes to a callee a rule hides prints nothing for it,
+  not reproduced. [open, the hidden-callee case not reproduced; last
+  checked 2026-12-30 at 2f616422]
 - **coroutine-resume-call-unresolved** (found 2026-12-08, sprint #158
   agent; completeness): a caller's `blr x8` into the ramp's continuation
   stays `indirect_call(?)`, though each path's continuation is a constant
