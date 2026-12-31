@@ -38,7 +38,9 @@ func anAwaitedIntegerAndDoubleAreItsTwoFieldsIfPresent(image: String) async thro
     #expect(try chain("flippedReal", in: functions) == [flipped, "return (awaited1.d + -7.0)"])
     // Two Doubles are d0 and d1.
     let spread = try chain("spread", in: functions)
-    #expect(spread.first == "let awaited1 = await AwaitedMixed.point(?)")
+    // Unoptimized, the two words of the result's variable are zeroed first.
+    let zeroed = image.contains(".opt") ? [] : ["mem64[x22 + 0x10] = 0", "mem64[x22 + 0x18] = 0"]
+    #expect(Array(spread.prefix(zeroed.count + 1)) == zeroed + ["let awaited1 = await AwaitedMixed.point(?)"])
     // Unoptimized, this one leaves through the context.
     if image.contains(".opt") { #expect(spread.last == "return (awaited1.y - awaited1.x)") }
     // `str d0, [x9, #0x10]!` moves x9 first, so y goes to x9 + 0x18 of the

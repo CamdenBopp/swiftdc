@@ -12281,27 +12281,81 @@ public struct Disassembler: Sendable {
         return slots
     }
 
-    /// For a store of a constant to an async frame slot that some funclet
-    /// of the chain updates (`updatedSlots`): the statement, in the raw
-    /// slot form `asyncFrameUpdate` uses (`mem64[x22 + 0x40] = 0`, the
-    /// `var t = 0` of a running total). A slot no funclet updates may be a
-    /// spill, and stays hidden. The caller has shown that the store writes
-    /// the function's own async context; `values` is what the tracer
-    /// proved it stores, and only a single constant is read.
+    /// For a store of a constant to an async frame slot: the statement, in
+    /// the raw slot form `asyncFrameUpdate` uses (`mem64[x22 + 0x40] = 0`,
+    /// the `var t = 0` of a running total). A spill saves a register that
+    /// holds a live value; a constant is not one, so the store is the
+    /// code's own write. An earlier rule printed it only where a funclet
+    /// of the recovered chain updates the slot, and at -Osize the chain
+    /// ends at the first await that goes through an outlined fragment:
+    /// `str xzr, [x22, #0x40]` printed nothing and no line counted it.
+    /// The caller has shown that the store writes the function's own
+    /// async context; `values` is what the tracer proved it stores, and
+    /// only a single constant is read.
     static func asyncFrameInitialization(
-        _ insn: Instruction, values: [AbstractValue], updatedSlots: Set<Int64>
+        _ insn: Instruction, values: [AbstractValue]
     ) -> String? {
         guard let detail = insn.detail, detail.id == AARCH64_INS_STR, !detail.writeback, detail.operands.count == 2,
               case .register(let source) = detail.operands[0].operand,
               source.kind == .gpr || source.kind == .zero, source.widthBits == 64,
               case .memory(let base?, nil, let displacement) = detail.operands[1].operand, base.key == "x22",
-              updatedSlots.contains(displacement),
               values.count == 1, case .immediate(let value) = values[0]
         else { return nil }
         let slot = displacement == 0 ? "mem64[x22]"
             : displacement > 0 ? "mem64[x22 + 0x\(String(displacement, radix: 16))]"
             : "mem64[x22 - 0x\(String(-displacement, radix: 16))]"
         return "\(slot) = \(Int64(bitPattern: value))"
+    }
+
+    /// Whether the 64-bit frame slot stored at `index` is stored again in
+    /// the straight line below before anything can read it: `str xzr,
+    /// [x22, #0x18]; str x0, [x22, #0x18]`, the zeroing -Onone gives a
+    /// variable's slot ahead of the value. The second store is a spill and
+    /// is not printed, so printing the first would leave a reader with a
+    /// slot that holds zero when it holds the argument. The line ends at a
+    /// call, a branch, an instruction a branch enters at, a write of x22,
+    /// and at any other access to memory that is not a store to the frame
+    /// or a 64-bit load of a different slot of it.
+    static func asyncFrameStoreIsOverwritten(
+        storeAt index: Int, in instructions: [Instruction], branchTargets: Set<UInt64>
+    ) -> Bool {
+        func slot(_ insn: Instruction) -> (displacement: Int64, isStore: Bool)? {
+            guard let detail = insn.detail, !detail.writeback, detail.operands.count == 2,
+                  case .register(let register) = detail.operands[0].operand,
+                  register.kind == .gpr || register.kind == .zero, register.widthBits == 64,
+                  case .memory(let base?, nil, let displacement) = detail.operands[1].operand, base.key == "x22"
+            else { return nil }
+            switch detail.id {
+            case AARCH64_INS_STR, AARCH64_INS_STUR: return (displacement, true)
+            case AARCH64_INS_LDR, AARCH64_INS_LDUR: return (displacement, false)
+            default: return nil
+            }
+        }
+        guard instructions.indices.contains(index), let first = slot(instructions[index]), first.isStore else { return false }
+        for insn in instructions[(index + 1)...] {
+            guard !branchTargets.contains(insn.address), let detail = insn.detail else { return false }
+            switch insn.controlFlow {
+            case .call?, .branch?, .return?: return false
+            default: break
+            }
+            if let other = slot(insn) {
+                if other.displacement == first.displacement { return other.isStore }
+                guard abs(other.displacement - first.displacement) >= 8 else { return false }
+                if detail.writtenRegisterKeys.contains("x22") { return false }
+                continue
+            }
+            if detail.writtenRegisterKeys.contains("x22") { return false }
+            // A store of another width to the frame reads nothing:
+            // `strb wzr, [x22, #0x28]`.
+            let storesToFrameOnly = !detail.writeback && detail.operands.allSatisfy { info in
+                guard info.operand.isMemory else { return true }
+                guard case .memory(let base?, nil, _) = info.operand else { return false }
+                return base.key == "x22" && info.isWritten && !info.isRead
+            }
+            if storesToFrameOnly { continue }
+            if detail.operands.contains(where: { $0.operand.isMemory }) { return false }
+        }
+        return false
     }
 
     /// Whether a function with no signature reaches a `ret` with x0 or v0
@@ -20712,11 +20766,16 @@ public struct Disassembler: Sendable {
                         ? instructionIndexByAddress[insn.address].flatMap {
                             Self.asyncFrameUpdate(storeAt: $0, in: function.instructions, branchTargets: enteredAddresses)
                         } : nil
-                    // A constant stored to a slot some funclet of the chain
-                    // updates is that variable's initial value.
+                    // A constant stored to a slot of the frame is no spill:
+                    // a variable's initial value, or a value kept for later.
+                    // One the next store to the slot replaces unread is not
+                    // what the slot holds.
                     let initialization = update == nil && write.kind == "context" && write.base == .asyncContext
                         && statements.isEmpty && !isCalleeContextHeader(write)
-                        ? Self.asyncFrameInitialization(insn, values: write.values, updatedSlots: asyncUpdatedSlots)
+                        && instructionIndexByAddress[insn.address].map {
+                            !Self.asyncFrameStoreIsOverwritten(storeAt: $0, in: function.instructions, branchTargets: enteredAddresses)
+                        } == true
+                        ? Self.asyncFrameInitialization(insn, values: write.values)
                         : nil
                     level = isCalleeContextHeader(write) ? "context"
                         : update != nil ? "frame-update"

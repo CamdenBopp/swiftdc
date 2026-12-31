@@ -116,31 +116,94 @@ private func update(_ words: [UInt32], entered: Set<UInt64> = []) throws -> Stri
     #expect(total.contains("mem64[arg0 + 0x40] = ") && !total.contains("mem64[x22"), "\(total)")
 }
 
-/// A constant stored to a frame slot that a funclet of the chain updates
-/// is that variable's first value: asyncsum.swift's `var t = 0` is `str
-/// xzr, [x22, #0x40]` in one funclet, and `t += v` updates the slot in
-/// another. A constant stored to any other slot may be a spill.
-@Test func aConstantStoredToAnUpdatedSlotIsItsInitialValue() throws {
+/// A constant stored to a frame slot is the code's own write, never a
+/// spill: asyncsum.swift's `var t = 0` is `str xzr, [x22, #0x40]`.
+@Test func aConstantStoredToAFrameSlotIsShown() throws {
     let engine = try #require(CapstoneEngine())
-    func initialization(_ word: UInt32, values: [AbstractValue] = [.immediate(0)],
-                        updated: Set<Int64> = [0x40]) throws -> String? {
+    func initialization(_ word: UInt32, values: [AbstractValue] = [.immediate(0)]) throws -> String? {
         let data = Data((0..<4).map { UInt8(truncatingIfNeeded: word >> ($0 * 8)) })
         let decoded = try #require(engine.disassemble(data, address: 0x1000).first)
         let insn = Instruction(address: decoded.address, text: decoded.text, controlFlow: decoded.controlFlow,
                                branchTarget: decoded.branchTarget, detail: decoded.detail)
-        return Disassembler.asyncFrameInitialization(insn, values: values, updatedSlots: updated)
+        return Disassembler.asyncFrameInitialization(insn, values: values)
     }
     let storeZero: UInt32 = 0xf90022df   // str xzr, [x22, #0x40]
     #expect(try initialization(storeZero) == "mem64[x22 + 0x40] = 0")
     // str x8, [x22, #0x40], x8 proven 5.
     #expect(try initialization(0xf90022c8, values: [.immediate(5)]) == "mem64[x22 + 0x40] = 5")
-    // No funclet updates the slot.
-    #expect(try initialization(storeZero, updated: [0x48]) == nil)
-    #expect(try initialization(storeZero, updated: []) == nil)
     // A value that is not a constant.
     #expect(try initialization(0xf90022c8, values: [.argument(0)]) == nil)
     // A 32-bit store: str wzr, [x22, #0x40].
     #expect(try initialization(0xb90042df) == nil)
     // Another base register: str xzr, [x21, #0x40].
     #expect(try initialization(0xf90022bf) == nil)
+}
+
+/// At -Osize the await goes through outlined fragments and the chain is
+/// not recovered past the first resume, so the funclet that updates the
+/// total is not in the chain that holds `var t = 0`. The store is shown
+/// all the same.
+@Test func theInitialValueIsShownWhereTheChainIsNotRecoveredIfPresent() async throws {
+    let path = "Fixtures/Sample/libAsyncSum.size.dylib"
+    guard FileManager.default.fileExists(atPath: path) else {
+        #expect(ProcessInfo.processInfo.environment["SWIFTDC_REQUIRE_FIXTURES"] == nil, "missing \(path)")
+        return
+    }
+    let functions = try await withStableDependencies { try await Disassembler(preset: .default).disassemble(path: path) }
+    let text = functions.filter { $0.displayName.contains("sumStream") }.map { $0.renderStructured() }.joined(separator: "\n")
+    #expect(text.contains("    mem64[x22 + 0x40] = 0"), "\(text)")
+}
+
+/// -Onone zeroes a variable's slot and stores the value over it at once:
+/// `str xzr, [x22, #0x18]; str x0, [x22, #0x18]`. The second store is a
+/// spill and is not printed, so the zero is not printed either.
+@Test func aConstantTheNextStoreReplacesIsNotWhatTheSlotHolds() throws {
+    let engine = try #require(CapstoneEngine())
+    func overwritten(_ words: [UInt32], entered: Set<UInt64> = []) throws -> Bool {
+        let data = Data(words.flatMap { word in (0..<4).map { UInt8(truncatingIfNeeded: word >> ($0 * 8)) } })
+        let instructions = engine.disassemble(data, address: 0x1000).map {
+            Instruction(address: $0.address, text: $0.text, controlFlow: $0.controlFlow,
+                        branchTarget: $0.branchTarget, detail: $0.detail)
+        }
+        try #require(instructions.count == words.count)
+        return Disassembler.asyncFrameStoreIsOverwritten(storeAt: 0, in: instructions, branchTargets: entered)
+    }
+    let zero: UInt32 = 0xf9000edf        // str xzr, [x22, #0x18]
+    let again: UInt32 = 0xf9000ec0       // str x0, [x22, #0x18]
+    #expect(try overwritten([zero, again]))
+    // Other slots of the frame are read and written in between:
+    // add x8, x22, #0x18; ldr x9, [x22, #0x20]; str x0, [x22, #0x20].
+    #expect(try overwritten([zero, 0x910062c8, 0xf94012c9, 0xf90012c0, again]))
+    // A store of another width to the frame: strb wzr, [x22, #0x28].
+    #expect(try overwritten([zero, 0x3900a2df, again]))
+    // A narrow load of the slot: ldrb w9, [x22, #0x18].
+    #expect(try !overwritten([zero, 0x394062c9, again]))
+    #expect(try !overwritten([zero]))
+    // The slot is read first: ldr x9, [x22, #0x18].
+    #expect(try !overwritten([zero, 0xf9400ec9, again]))
+    // Part of it is read first: ldur x9, [x22, #0x1c].
+    #expect(try !overwritten([zero, 0xf841c2c9, again]))
+    // A call in between may read it.
+    #expect(try !overwritten([zero, 0x94000010, again]))
+    // Something else enters at the second store.
+    #expect(try !overwritten([zero, again], entered: [0x1004]))
+    // A store through another register may be read back: str x0, [x8].
+    #expect(try !overwritten([zero, 0xf9000100, again]))
+    // x22 is another frame below `mov x22, x8` and `ldr x22, [x22, #0x10]`.
+    #expect(try !overwritten([zero, 0xaa0803f6, again]))
+    #expect(try !overwritten([zero, 0xf9400ad6, again]))
+}
+
+/// awaitedpair.swift at -Onone: `second` zeroes the slot of its argument's
+/// copy and stores the argument over it. No line says the slot is zero.
+@Test func aZeroedSlotTheArgumentReplacesIsNotShownIfPresent() async throws {
+    let path = "Fixtures/Sample/libAwaitedPair.dylib"
+    guard FileManager.default.fileExists(atPath: path) else {
+        #expect(ProcessInfo.processInfo.environment["SWIFTDC_REQUIRE_FIXTURES"] == nil, "missing \(path)")
+        return
+    }
+    let functions = try await withStableDependencies { try await Disassembler(preset: .default).disassemble(path: path) }
+    let second = functions.filter { $0.displayName.contains("AwaitedPair.second(") }.map { $0.renderStructured() }
+    try #require(!second.isEmpty)
+    #expect(!second.joined(separator: "\n").contains("mem64[x22"))
 }

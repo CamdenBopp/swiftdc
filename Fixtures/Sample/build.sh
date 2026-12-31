@@ -667,6 +667,8 @@ $SWIFTC -parse-as-library -Osize -emit-library -module-name AsyncReturn asyncret
 
 echo "==> a running total kept in the async frame across an await (asyncsum.swift, -O)"
 $SWIFTC -parse-as-library -O -emit-library -module-name AsyncSum asyncsum.swift -o libAsyncSum.opt.dylib
+echo "==> the same at -Osize: the await goes through outlined fragments and the funclet chain is not recovered (asyncsum.swift, -Osize)"
+$SWIFTC -parse-as-library -Osize -emit-library -module-name AsyncSum asyncsum.swift -o libAsyncSum.size.dylib
 
 echo "==> a parameter carried across the entry hop to the generic executor (asyncplain.swift, -O)"
 $SWIFTC -parse-as-library -O -emit-library -module-name AsyncPlain asyncplain.swift -o libAsyncPlain.opt.dylib
