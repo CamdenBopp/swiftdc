@@ -1774,6 +1774,24 @@ re-scored against the listing, 26 up, none down, none newly wrong. On
 2,593 builds: interface wrong 24 -> 8 (ceiling 13), body wrong 61 -> 35
 (ceiling 52). Tools/ghidra-compare/scores/2026-12-30/SUMMARY.md.
 
+FIXED (completeness; unresolved-jump-register-updates-unshown; 445a6081).
+A computed-goto handler updates its state in registers and leaves by
+`br` to a target that is not recovered (corpus switch csw_O2 and csw_Os
+`_interp`: `add w0, w0, #1` then `br x10`). A register write prints only
+when something the render keeps reads it, and the reader here is behind
+the jump, so each handler printed `indirect_jump(?)` alone. A block
+ending in an unresolved `br` now carries the x0-x28 registers it wrote,
+other than those the jump reads; a call drops the caller-saved ones
+written before it. The views print `// set before the jump: x0, x8`
+above the jump. It names registers and states no value. csw_O2
+`_interp`: `x0, x8, x9` and `x0, x8` three times. Blast radius against
+2b8e4e09, 1,436 inputs: 1,085 added lines in 215 images in each
+pseudocode view, every one such a note above an unresolved jump (mostly
+async partial functions), listing 0, nothing removed. Audit 5,130,
+unchanged. Cost +0.30% instructions. Eight mutations killed by
+SetBeforeJumpTests; suite 3,366.
+`Tools/blast-radius.sh <2b8e4e09> <445a6081> out --real`.
+
 FIXED (completeness; loop-carried-frame-words-unshown; 2b8e4e09).
 Unoptimized code keeps a loop's counter and accumulator in the frame
 (`ldr w8, [sp, #0x10]; add w8, w8, #1; str w8, [sp, #0x10]`). Each store

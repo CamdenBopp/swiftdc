@@ -531,3 +531,12 @@ Six more read-only agents, same rules, on the Objective-C backlog. All six repor
 - Q10, 2026-12-27: the gate has a bounded fuzz step (189cd604), first run inside the gate at 2fc5e4fa (116 s, 1,480 runs, clean). The first campaign (4 x 25,000 container mutants, release build of 6ea51071) found a trap in the listing path, 19 crashes in the two runs that finished, all one defect: objdump-listing-repeats-trap, fixed (fixed.md). The restart on that build ended three runs clean (675,000 runs) and found a second trap in the fourth, wide-section-address-trap, fixed in d555b839. The campaign restarts from zero again on that build; metadata mutants follow.
 - Q14 landed 2026-12-27 (fixed.md).
 - Left in M1: re-render every row scored wrong and confirm or correct its cause; held-out corpus; fuzz in the gate; absolute time and footprint baselines.
+
+## q10-fuzz-campaign-0.30.0-stack, prepared 2026-12-31
+
+- Source: gate Q10 of [STABLE-1.0.md](STABLE-1.0.md). Every count on record was measured on the old Mach-O stack except 50,000 metadata runs on libSample (44845d77). The campaign is owed from zero on the current stack, and the owner cleared the disk for it on 2026-12-31.
+- Shape: 100,000 container mutants and 100,000 metadata mutants, 25,000 of each from libSample, libReconstruction, libAsyncFns and libObjCAggregateArgs, through every entry point (`Tools/fuzz.swift`: nine commands for a container mutant, ten for a metadata one, about 1.9 million runs). Each file's 25,000 are five chunks of 5,000 with their own seed (container 3011 to 3045, metadata 4011 to 4045), so an interruption costs one chunk and a rerun skips the finished ones. Four chunks run at a time.
+- Binary: one release build, frozen for the whole campaign: the gate's own build of the commit on origin/dev when the campaign starts. Its SHA-256 is written beside the logs. A robustness fix restarts the campaign from zero on the new build.
+- Rehearsed 2026-12-31 at 2b8e4e09: 3 mutants a chunk through all 40 chunks, 1,140 runs, 0 crashes, 0 timeouts, 77 s, which puts the full campaign near 35 hours. A binary that dies of SIGSEGV on every run was reported in all 40 chunks (`rc=11`, chunk `rc=1`).
+- Pass: all 40 chunks end `rc=0` (0 crashes, 0 runs over the time limit). Then Q10's row in STABLE-1.0.md and its evidence table are rewritten with the counts.
+- Status: not started. The fix that was in hand landed as 445a6081; the campaign starts on the gate's build of origin/dev once that push passes.
