@@ -1774,6 +1774,21 @@ re-scored against the listing, 26 up, none down, none newly wrong. On
 2,593 builds: interface wrong 24 -> 8 (ceiling 13), body wrong 61 -> 35
 (ceiling 52). Tools/ghidra-compare/scores/2026-12-30/SUMMARY.md.
 
+FIXED (completeness; frame-store-at-passed-address-reloaded; 47708f49).
+A store at a frame address a call was given was hidden as "reloaded"
+when the function loads the slot back, and the receiver register's
+frame address did not count as given. A string built in place
+(`_StringGuts.grow(self: local)`, then appends) never showed the
+buffer's first value: corpus strings s2 -O `interp`, `concat`,
+`interpName`. The store is now printed whether or not it is loaded
+back. Blast radius against 2f616422: 8,687 structured and 8,467 pseudo
+lines in 264 fixture files; every pseudo line is a store or a count
+line. Audit 4,519 -> 5,123: 62 images rise, all above-passed-address,
+because words above a receiver's frame address are counted where they
+were hidden as never read. Cost +0.11% instructions. Three mutations
+killed. Command: `swiftdc disasm Fixtures/Sample/libStringBuild.O.dylib
+--structured -f sbLabel`.
+
 FIXED (completeness; ramp-tail-branch-no-yield; 2f616422). An -Osize
 coroutine ramp that leaves by a branch to its outlined epilogue ended
 on the call with no `yield` (corpus wrappers pw -Osize

@@ -64,6 +64,7 @@ is hidden by named rules; `swiftdc audit` counts each rule.
 |---|---|
 | `arg0`, `arg1`, … | The function's parameters, in source order |
 | `self`, `self.field`, `self->_ivar` | The receiver and its stored properties or ivars, named from metadata |
+| `self->_ivar = v`, `self->_ivar = [v copy]`, `self->_ivar = nil` in an Objective-C method | A store to that ivar. It also stands for the runtime's property helpers when the object is `self` and the offset is that ivar's: `objc_setProperty…(self, _cmd, v, offset)` (with `[v copy]` when the helper's name says copy) and `objc_storeStrong(&self->_ivar, nil)`. The helper applies the property's ownership and atomicity, which the line does not show; the plain listing names the helper |
 | `local_<hex>` | A slot of the function's frame, by offset |
 | `mem64[address] = value` | A store of that width to that address, shown raw because no field or variable is proven for it |
 | `&result` | The address the caller passed for an indirect result |
