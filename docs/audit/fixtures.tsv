@@ -1011,6 +1011,7 @@ libSelfAgainKit.dylib	-	0
 libSelfRegister.dylib	-	0
 libSelfRegisterRole.dylib	-	0
 libSelfTail.opt.dylib	-	0
+libSetBeforeJump.dylib	-	0
 libSetCount.Onone.dylib	store frame above-passed-address	2
 libSetCount.Osize.dylib	-	0
 libSetCount.dylib	-	0

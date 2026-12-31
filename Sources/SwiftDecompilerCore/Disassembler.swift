@@ -326,6 +326,10 @@ public struct Instruction: Sendable {
         /// loop carries from pass to pass, where the loop shows no update
         /// of any. The structured view says so at the loop.
         var loopCarriedUnshown: [String] = []
+        /// On a branch through a register: the general registers its
+        /// block set after its last call, other than the one it jumps
+        /// through. Printed only where the jump's target is not known.
+        var setBeforeJump: [String] = []
         /// For a conditional branch on the overflow or the carry flag: the
         /// addition or subtraction it tests, rendered (`(arg0 + arg1)`).
         /// The structured view names it where it folds the guard away.
@@ -12243,6 +12247,30 @@ public struct Disassembler: Sendable {
         return "\(text(stored.displacement)) = (\(operands[0]) \(symbol) \(operands[1]))"
     }
 
+    /// The general registers a block holds new values in when it leaves
+    /// through a register, other than the one it jumps through, in number
+    /// order; empty for a block that ends any other way. Where the jump's
+    /// target is not recovered the block prints as `indirect_jump(?)`
+    /// alone: a computed goto's arm that is `add w0, w0, #1; ldrb w10,
+    /// [x8], #1; ldr x10, [x9, x10, lsl #3]; br x10` read as a jump that
+    /// changes nothing, where it adds one to the accumulator and steps
+    /// the cursor. A call ends the life of what x0 to x18 held and has a
+    /// statement of its own for what it leaves there; x19 to x28 set
+    /// before it are still set after it.
+    static func registersSetBeforeJump(in block: [Instruction]) -> [String] {
+        guard let last = block.last, last.controlFlow == .branch, last.branchTarget == nil,
+              let through = last.detail?.readRegisterKeys
+        else { return [] }
+        var written = Set<Int>()
+        for insn in block.dropLast() {
+            if insn.controlFlow == .call { written = written.filter { $0 >= 19 }; continue }
+            for key in insn.detail?.writtenRegisterKeys ?? [] where key.hasPrefix("x") && !through.contains(key) {
+                if let number = Int(key.dropFirst()), number <= 28 { written.insert(number) }
+            }
+        }
+        return written.sorted().map { "x\($0)" }
+    }
+
     /// The same statement where the code goes through the frame, as -Onone
     /// writes `t += v`: the sum is kept in a stack word across the overflow
     /// check and stored through a reloaded copy of x22.
@@ -14642,6 +14670,11 @@ public struct Disassembler: Sendable {
                 if !carried.isEmpty { carriedUnshown[last] = carried }
             }
         }
+        var setBeforeJump: [UInt64: [String]] = [:]
+        for block in cfg.basicBlocks(of: function, consumer: "set-before-jump") {
+            let registers = Self.registersSetBeforeJump(in: block.instructions)
+            if let last = block.instructions.last, !registers.isEmpty { setBeforeJump[last.address] = registers }
+        }
         for insn in function.instructions {
             if let requirement = insn.facts.witnessRequirement {
                 witnessLayoutNames[insn.address] = Self.dispatchThunkPrefix + requirement
@@ -15067,7 +15100,7 @@ public struct Disassembler: Sendable {
                                        dataSymbol: resolver.dataSymbolName)
             let stores = leaf.statements
             guard function.hasProvenMachineValueReturn || !stores.isEmpty || !leaf.unexplained.isEmpty
-                    || !carriedUnshown.isEmpty else {
+                    || !carriedUnshown.isEmpty || !setBeforeJump.isEmpty else {
                 return function.retainingCFG(cfg)
             }
             let type = DisassembledFunction.splitSignature(function.analysisDisplayName)?.result
@@ -15075,9 +15108,11 @@ public struct Disassembler: Sendable {
             let instructions = function.instructions.map { original in
                 // A loop's carried registers are noted whatever else the
                 // instruction is.
-                let insn = carriedUnshown[original.address].map { registers -> Instruction in
+                let noted = carriedUnshown[original.address] != nil || setBeforeJump[original.address] != nil
+                let insn = (noted ? original : nil).map { original -> Instruction in
                     var facts = original.facts
-                    facts.loopCarriedUnshown = registers
+                    facts.loopCarriedUnshown = carriedUnshown[original.address] ?? []
+                    facts.setBeforeJump = setBeforeJump[original.address] ?? []
                     return Instruction(
                         address: original.address, text: original.text, annotation: original.annotation,
                         controlFlow: original.controlFlow, branchTarget: original.branchTarget,
@@ -20828,6 +20863,7 @@ public struct Disassembler: Sendable {
             // before this one proved (a self dispatch) is kept.
             var facts = insn.facts
             if let registers = carriedUnshown[insn.address] { facts.loopCarriedUnshown = registers }
+            if let registers = setBeforeJump[insn.address] { facts.setBeforeJump = registers }
             facts.callBeforeReturn = nil
 
             // A `self` field access: the differentiator. `ldp x19, x20, [x20,

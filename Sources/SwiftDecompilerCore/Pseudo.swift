@@ -394,7 +394,11 @@ public extension DisassembledFunction {
                     return binding.isEmpty ? "await \(call)" : "let \(binding) = await \(call)"
                 }
                 let comment = target == "?" ? "/* unresolved indirect branch @ 0x\(String(insn.address, radix: 16)) */ " : ""
-                return "\(comment)indirect_jump(\(target))"
+                // Where the jump goes is not known, so neither is what
+                // reads the registers its block set: they are named.
+                let set = target == "?" && !insn.facts.setBeforeJump.isEmpty
+                    ? "// set before the jump: \(insn.facts.setBeforeJump.joined(separator: ", "))\n" : ""
+                return "\(set)\(comment)indirect_jump(\(target))"
             }
             guard insn.controlFlow == .call else { return nil }
             // The list is what was tracked, never the whole call: a register

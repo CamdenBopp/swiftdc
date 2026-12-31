@@ -665,6 +665,8 @@ $SWIFTC -parse-as-library -Onone -emit-library -module-name AsyncReturn asyncret
 $SWIFTC -parse-as-library -O -emit-library -module-name AsyncReturn asyncreturn.swift -o libAsyncReturn.opt.dylib
 $SWIFTC -parse-as-library -Osize -emit-library -module-name AsyncReturn asyncreturn.swift -o libAsyncReturn.size.dylib
 
+echo "==> a threaded interpreter whose handlers change registers before a computed goto (setbeforejump.c, -O2)"
+xcrun clang -arch arm64 -O2 -dynamiclib -undefined dynamic_lookup setbeforejump.c -o libSetBeforeJump.dylib
 echo "==> loops that carry their counter and accumulator in the frame (loopframe.c, -O0)"
 xcrun clang -arch arm64 -O0 -dynamiclib -undefined dynamic_lookup loopframe.c -o libLoopFrame.O0.dylib
 echo "==> C entry points that branch to their Swift functions, one returning a value and one not (cdecltail.swift, -Osize)"
