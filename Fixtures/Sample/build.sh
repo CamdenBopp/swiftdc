@@ -665,6 +665,8 @@ $SWIFTC -parse-as-library -Onone -emit-library -module-name AsyncReturn asyncret
 $SWIFTC -parse-as-library -O -emit-library -module-name AsyncReturn asyncreturn.swift -o libAsyncReturn.opt.dylib
 $SWIFTC -parse-as-library -Osize -emit-library -module-name AsyncReturn asyncreturn.swift -o libAsyncReturn.size.dylib
 
+echo "==> two functions merged into a body that takes type metadata as its extra argument (mergedmeta.swift, -O)"
+$SWIFTC -parse-as-library -O -emit-library -module-name MergedMeta mergedmeta.swift -o libMergedMeta.dylib
 echo "==> the same unoptimized: the sum waits in a stack word across the overflow check and is stored through a reloaded copy of x22 (asyncsum.swift, -Onone)"
 $SWIFTC -parse-as-library -Onone -emit-library -module-name AsyncSum asyncsum.swift -o libAsyncSum.none.dylib
 echo "==> a running total kept in the async frame across an await (asyncsum.swift, -O)"

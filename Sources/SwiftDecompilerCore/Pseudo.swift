@@ -1991,6 +1991,16 @@ public extension DisassembledFunction {
                 kept[index] = "default argument \(generator.index)"
             }
         }
+        // A merged (`Tm`) function takes, after its first original's
+        // formals, one argument for each constant its originals differ in.
+        // Metadata there is such a constant, which the body reads as a
+        // value: `sink(String)` and `sinkC(Character)` share a body that
+        // boxes its argument with the metadata each passes in x2, and
+        // both calls read `merged ….sink(?, ?)`.
+        // `calleeText` is the statement up to the call's list, which may
+        // open with a binding: `let r0 = merged ….sink`.
+        if let callee, Disassembler.isMergedBody(callee) { return kept }
+        if let calleeText, Disassembler.isMergedBody(calleeText) || calleeText.contains(" merged ") { return kept }
         while let last = kept.last, isGenericPlumbingArgument(last) { kept.removeLast() }
         return kept
     }
