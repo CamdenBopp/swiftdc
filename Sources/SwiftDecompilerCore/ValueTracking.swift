@@ -588,6 +588,14 @@ public struct FrameLoad: Sendable, Equatable {
     public let bytes: Int
 }
 
+/// The word a 64-bit load or store reaches: a frame word by its offset in
+/// the tracer's frame coordinates, or a word of the function's own async
+/// context by its byte offset.
+public enum WordAccess: Sendable, Equatable {
+    case frame(Int64)
+    case context(Int)
+}
+
 public struct MemoryWrite: Sendable, Equatable {
     /// What the tracer proved the address is: `frame` (sp, or a register it
     /// followed from sp), `context` (an async context), `array` (an array
@@ -806,6 +814,11 @@ public struct FunctionAnalysis: Sendable {
     public var arrayElements: [UInt64: [Int: AbstractValue]] = [:]
     /// Store address → the write, for stores no other fact describes.
     public var memoryWrites: [UInt64: MemoryWrite] = [:]
+    /// A 64-bit load or store of one register → the word it reaches, where
+    /// the tracer placed it in the frame or in the function's own async
+    /// context. Recorded by the snapshot pass, once for each instruction,
+    /// from its block's converged state.
+    public var wordAccesses: [UInt64: WordAccess] = [:]
     /// Instruction address → the constant addresses it reads, writes or
     /// forms (`DataReference`). A pair access has one entry per word.
     public var dataReferences: [UInt64: [DataReference]] = [:]
@@ -2078,6 +2091,9 @@ public struct ValueTracer: Sendable {
                 if let detail = insn.detail {
                     let references = dataReferences(detail, in: registers)
                     if !references.isEmpty { result.dataReferences[insn.address] = references }
+                }
+                if let detail = insn.detail, let access = wordAccess(detail, in: registers) {
+                    result.wordAccesses[insn.address] = access
                 }
                 if let detail = insn.detail, let write = memoryWrite(detail, in: registers) {
                     result.memoryWrites[insn.address] = write
@@ -7986,6 +8002,22 @@ public struct ValueTracer: Sendable {
         guard let first = words.first else { return [] }
         let bytes = UInt64(first.widthBits / 8)
         return words.indices.map { DataReference(address: address &+ UInt64($0) * bytes, kind: kind) }
+    }
+
+    /// Where a plain 64-bit load or store of one register reaches, when
+    /// that is a word of the frame or of the function's own async context
+    /// (`ldr x8, [x11, #0x70]` with x11 a reloaded copy of x22).
+    private func wordAccess(_ detail: StructuredInsn, in registers: State) -> WordAccess? {
+        guard [AARCH64_INS_LDR, AARCH64_INS_LDUR, AARCH64_INS_STR, AARCH64_INS_STUR].contains(detail.id),
+              !detail.writeback, !detail.postIndex, detail.operands.count == 2,
+              case .register(let register) = detail.operands[0].operand,
+              register.kind == .gpr || register.kind == .zero, register.widthBits == 64
+        else { return nil }
+        switch memoryTarget(detail, in: registers) {
+        case .stackSlot(.stack(let offset))?: return .frame(offset)
+        case .asyncSlot(let offset)?: return .context(offset)
+        default: return nil
+        }
     }
 
     private func memoryWrite(_ detail: StructuredInsn, in registers: State) -> MemoryWrite? {

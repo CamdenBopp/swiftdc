@@ -12243,6 +12243,151 @@ public struct Disassembler: Sendable {
         return "\(text(stored.displacement)) = (\(operands[0]) \(symbol) \(operands[1]))"
     }
 
+    /// The same statement where the code goes through the frame, as -Onone
+    /// writes `t += v`: the sum is kept in a stack word across the overflow
+    /// check and stored through a reloaded copy of x22.
+    ///
+    ///     ldr x8, [x11, #0x70]; adds x8, x8, x9; str x8, [sp, #0x10]
+    ///     tbnz w8, #0, trap; b next
+    ///     next: ldr x9, [sp, #0x18]; ldr x8, [sp, #0x10]; str x8, [x9, #0x70]
+    ///
+    /// `accesses` is where the tracer placed each 64-bit load and store.
+    /// The stored register is followed up through reloads of frame words
+    /// to an add, subtract, multiply or bitwise operation, and each of its
+    /// register operands up to a load of a word of the own context; an
+    /// operand that is anything else declines. The walk stays on one path:
+    /// from an instruction to the only one that runs just before it, a
+    /// conditional branch that falls through or the one branch that enters
+    /// from above. It ends at a call, at an instruction two paths reach,
+    /// and at a store the tracer did not place. No store between an operand's load and the statement writes
+    /// that operand's word, so the statement is true where it is printed:
+    /// the second copy of the sum, stored after the total itself, is not.
+    static func asyncFrameUpdateThroughWords(
+        storeAt index: Int, in instructions: [Instruction],
+        accesses: [UInt64: WordAccess], switchTargets: Set<UInt64>
+    ) -> String? {
+        var branchesTo: [UInt64: [Int]] = [:]
+        for (position, insn) in instructions.enumerated() where insn.controlFlow != .call {
+            if let target = insn.branchTarget { branchesTo[target, default: []].append(position) }
+        }
+        func isLoad(_ insn: Instruction) -> Bool {
+            insn.detail.map { $0.id == AARCH64_INS_LDR || $0.id == AARCH64_INS_LDUR } ?? false
+        }
+        func register(_ insn: Instruction) -> String? {
+            guard let detail = insn.detail, case .register(let register)? = detail.operands.first?.operand,
+                  register.kind == .gpr, register.widthBits == 64 else { return nil }
+            return register.key
+        }
+        /// The one instruction that runs just before the one at
+        /// `position`, or nil where there is none or more than one: the
+        /// one above it when that falls through and no branch enters, or
+        /// the one branch that enters, from above, when the one above
+        /// does not fall through. A call ends the path, and so does a
+        /// store the tracer did not place.
+        func step(above position: Int) -> Int? {
+            guard position > 0 else { return nil }
+            let here = instructions[position], above = instructions[position - 1]
+            guard !switchTargets.contains(here.address) else { return nil }
+            let entering = branchesTo[here.address] ?? []
+            let fallsThrough = above.controlFlow != .branch && above.controlFlow != .return
+            let previous: Int
+            if fallsThrough {
+                guard entering.isEmpty else { return nil }
+                previous = position - 1
+            } else {
+                guard entering.count == 1, entering[0] < position else { return nil }
+                previous = entering[0]
+            }
+            guard let detail = instructions[previous].detail, instructions[previous].controlFlow != .call else { return nil }
+            if detail.operands.contains(where: { $0.operand.isMemory && $0.isWritten }),
+               accesses[instructions[previous].address] == nil { return nil }
+            return previous
+        }
+        /// The instructions that run between the one at `upper` and the
+        /// one at `lower`, neither included.
+        func between(_ upper: Int, _ lower: Int) -> [Int]? {
+            var path: [Int] = [], current = lower
+            while let next = step(above: current) {
+                if next == upper { return path }
+                path.append(next)
+                current = next
+            }
+            return nil
+        }
+        func definition(of key: String, above position: Int) -> Int? {
+            var current = position
+            while let next = step(above: current) {
+                current = next
+                if instructions[current].detail?.writtenRegisterKeys.contains(key) ?? true { return current }
+            }
+            return nil
+        }
+        /// The instruction that computed `key`'s value at `position`,
+        /// through any number of reloads of a frame word.
+        func source(of key: String, above position: Int) -> Int? {
+            guard let defined = definition(of: key, above: position) else { return nil }
+            // An instruction that writes a register and has a placed
+            // access is a load. Each reload is followed from its store,
+            // which is above it, so this ends.
+            guard case .frame(let word)? = accesses[instructions[defined].address] else { return defined }
+            var current = defined
+            while let next = step(above: current) {
+                current = next
+                let insn = instructions[current]
+                guard case .frame(let other)? = accesses[insn.address], !isLoad(insn) else { continue }
+                if other == word {
+                    guard let stored = register(insn) else { return nil }
+                    return source(of: stored, above: current)
+                }
+                if abs(other - word) < 8 { return nil }
+            }
+            return nil
+        }
+        func text(_ displacement: Int) -> String {
+            displacement == 0 ? "mem64[x22]"
+                : displacement > 0 ? "mem64[x22 + 0x\(String(displacement, radix: 16))]"
+                : "mem64[x22 - 0x\(String(-displacement, radix: 16))]"
+        }
+        guard instructions.indices.contains(index), !isLoad(instructions[index]),
+              case .context(let target)? = accesses[instructions[index].address],
+              let stored = register(instructions[index]),
+              let computed = source(of: stored, above: index),
+              let detail = instructions[computed].detail, detail.operands.count == 3,
+              !["lsl", "lsr", "asr", "ror", "xt"].contains(where: instructions[computed].text.contains)
+        else { return nil }
+        let symbol: String
+        switch detail.id {
+        case AARCH64_INS_ADD, AARCH64_INS_ADDS: symbol = "+"
+        case AARCH64_INS_SUB, AARCH64_INS_SUBS: symbol = "-"
+        case AARCH64_INS_MUL: symbol = "*"
+        case AARCH64_INS_AND: symbol = "&"
+        case AARCH64_INS_ORR: symbol = "|"
+        case AARCH64_INS_EOR: symbol = "^"
+        default: return nil
+        }
+        var operands: [String] = []
+        for info in detail.operands.dropFirst() {
+            switch info.operand {
+            case .immediate(let value):
+                operands.append(String(value))
+            case .register(let register) where register.kind == .gpr && register.widthBits == 64:
+                guard let loaded = source(of: register.key, above: computed),
+                      case .context(let word)? = accesses[instructions[loaded].address],
+                      let path = between(loaded, index),
+                      !path.contains(where: { position in
+                          let insn = instructions[position]
+                          guard case .context(let other)? = accesses[insn.address], !isLoad(insn) else { return false }
+                          return abs(other - word) < 8
+                      })
+                else { return nil }
+                operands.append(text(word))
+            default:
+                return nil
+            }
+        }
+        return "\(text(target)) = (\(operands[0]) \(symbol) \(operands[1]))"
+    }
+
     /// For a store of a constant to an async frame slot: the statement, in
     /// the raw slot form `asyncFrameUpdate` uses (`mem64[x22 + 0x40] = 0`,
     /// the `var t = 0` of a running total). A spill saves a register that
@@ -20726,6 +20871,9 @@ public struct Disassembler: Sendable {
                     let update = write.kind == "context" && statements.isEmpty && !isCalleeContextHeader(write)
                         ? instructionIndexByAddress[insn.address].flatMap {
                             Self.asyncFrameUpdate(storeAt: $0, in: function.instructions, branchTargets: enteredAddresses)
+                                ?? (write.base == .asyncContext ? Self.asyncFrameUpdateThroughWords(
+                                    storeAt: $0, in: function.instructions, accesses: analysis.wordAccesses,
+                                    switchTargets: Set(function.switchTargets.values.flatMap { $0 })) : nil)
                         } : nil
                     // A constant stored to a slot of the frame is no spill:
                     // a variable's initial value, or a value kept for later.

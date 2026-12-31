@@ -91,6 +91,7 @@ libAsyncReturn.dylib	-	0
 libAsyncReturn.opt.dylib	-	0
 libAsyncReturn.size.dylib	-	0
 libAsyncSlotChronology.dylib	-	0
+libAsyncSum.none.dylib	-	0
 libAsyncSum.opt.dylib	-	0
 libAsyncSum.size.dylib	-	0
 libAsyncThrow.opt.dylib	-	0
