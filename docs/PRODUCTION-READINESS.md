@@ -1774,6 +1774,22 @@ re-scored against the listing, 26 up, none down, none newly wrong. On
 2,593 builds: interface wrong 24 -> 8 (ceiling 13), body wrong 61 -> 35
 (ceiling 52). Tools/ghidra-compare/scores/2026-12-30/SUMMARY.md.
 
+FIXED (soundness; merged-call-metadata-argument-dropped; cd432ca8).
+A call to a merged (`Tm`) body printed without the metadata it passes.
+`sink(String)` and `sinkC(Character)` (corpus strings s2 -O; fixture
+libMergedMeta.dylib) are each `adrp x2; ldr x2; b merged`, and both read
+`merged ….sink(?, ?)`: the same call, one argument short, where the
+plain listing had `args(?, ?, type metadata for Swift.String)`.
+`strippingGenericPlumbing` took the trailing metadata for a generic
+argument passed after the formals; a merged body takes there the
+constants its originals differ in. The strip keeps every argument of a
+merged callee. Blast radius against c1de8495: structured 126 lines in 7
+images, pseudo 138 in 8, listing 0; every pair a merged call gaining its
+arguments, 60 of them the swift-syntax JSON encoder's per-integer-type
+`encode` witnesses. Cost +0.04% instructions. Audit 5,130, unchanged. 4
+mutations killed; full suite 3,350 tests, 0 issues.
+`Tools/blast-radius.sh <c1de8495> <cd432ca8> out --real`.
+
 FIXED (completeness; async-frame-update-through-stack-hidden; c1de8495).
 Unoptimized, an async function's `t += v` keeps the sum in a stack word
 across the overflow check and stores it through a copy of x22 reloaded
