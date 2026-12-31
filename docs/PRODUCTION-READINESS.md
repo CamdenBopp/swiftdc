@@ -1774,6 +1774,22 @@ re-scored against the listing, 26 up, none down, none newly wrong. On
 2,593 builds: interface wrong 24 -> 8 (ceiling 13), body wrong 61 -> 35
 (ceiling 52). Tools/ghidra-compare/scores/2026-12-30/SUMMARY.md.
 
+FIXED (soundness; shown-store-names-register-of-later-call; 6b883577).
+A shown store of an unbound call result named the instruction's register,
+which reads as the result of the call statement above. Where the call is
+spelled inside a later statement there is none above: `bl
+objc_loadWeakRetained; str x0, [sp, #0x18]; ldr x0, [sp, #0x18]; bl
+objc_msgSend$poke` read `mem64[local_28] = x0` above
+`[objc_loadWeakRetained((arg0 + 32)) poke]`, x0 at entry being the block
+(corpus objcrt rt5 -O0 `___14-[U weakBlock]_block_invoke`, scored down by
+the third pass; fixture weakloadstore.m). The value prints `?` when the
+register is x0...x7; a register no call returns in keeps its name. Blast
+radius against 47708f49: 27 lines in 9 images per view, every one an `x0`
+or `x1` becoming `?`. Cost +0.02% instructions. A first draft without the
+register condition changed 108 lines in 22 images and failed
+anUnboundResultInACalleeSavedRegisterIsNamedIfPresent. Full suite 3,337
+tests, 0 issues. `Tools/blast-radius.sh <47708f49> <6b883577> out --real`.
+
 FIXED (completeness; frame-store-at-passed-address-reloaded; 47708f49).
 A store at a frame address a call was given was hidden as "reloaded"
 when the function loads the slot back, and the receiver register's

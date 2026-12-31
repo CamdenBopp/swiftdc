@@ -531,8 +531,3 @@ Six more read-only agents, same rules, on the Objective-C backlog. All six repor
 - Q10, 2026-12-27: the gate has a bounded fuzz step (189cd604), first run inside the gate at 2fc5e4fa (116 s, 1,480 runs, clean). The first campaign (4 x 25,000 container mutants, release build of 6ea51071) found a trap in the listing path, 19 crashes in the two runs that finished, all one defect: objdump-listing-repeats-trap, fixed (fixed.md). The restart on that build ended three runs clean (675,000 runs) and found a second trap in the fourth, wide-section-address-trap, fixed in d555b839. The campaign restarts from zero again on that build; metadata mutants follow.
 - Q14 landed 2026-12-27 (fixed.md).
 - Left in M1: re-render every row scored wrong and confirm or correct its cause; held-out corpus; fuzz in the gate; absolute time and footprint baselines.
-
-## shown-store-names-register-of-later-call, started 2026-12-30
-
-- Source: third scoring pass 2026-12-30, objcrt rt5-O0 `___14-[U weakBlock]_block_invoke` (C to P). Reproduced at 47708f49: the render prints `mem64[local_28] = x0` above `[objc_loadWeakRetained((arg0 + 32)) hello]`. The store (`d38 str x0, [sp, #0x18]`) is of that call's result, and the call is spelled inside the later send, so no statement above the store shows what x0 holds; at entry x0 is the block, which the render calls `arg0`. Exposed by 47708f49, which shows the store.
-- Plan: a shown store whose value is an unbound call result spelled in a later statement prints `?` (memoryWriteStatement, Disassembler.swift). Fixture, test, mutation, blast radius, suite.
