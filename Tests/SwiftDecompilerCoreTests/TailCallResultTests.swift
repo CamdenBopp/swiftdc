@@ -71,7 +71,7 @@ private func lines(_ path: String, _ name: String) async throws -> [String]? {
     }
     // A known arity with no SDK prototype is a contract of its own, as
     // are a runtime entry point, an outlined helper, an unnamed function
-    // and a Swift function.
+    // and a Swift function that returns nothing.
     for name in ["__chkstk_darwin", "__stack_chk_fail", "swift_release", "swift_retain", "objc_release",
                  "OUTLINED_FUNCTION_3", "sub_1000", "M.f() -> ()"] {
         #expect(!ControlFlowStructure.resultMayBeAValue(name), "\(name)")

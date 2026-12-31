@@ -2263,10 +2263,16 @@ struct ControlFlowStructure {
     /// Whether a tail call of `callee` may leave the caller's result in
     /// x0. An SDK prototype answers: `strlen` does, `free` does not. With
     /// no prototype, a C callee of no known arity is declared nowhere, so
-    /// nothing says it returns nothing. A runtime entry point, a Swift
-    /// function and an outlined helper each have their own contract.
+    /// nothing says it returns nothing. A Swift function says what it
+    /// returns. A runtime entry point and an outlined helper each have
+    /// their own contract.
     static func resultMayBeAValue(_ callee: String) -> Bool {
         if let declared = SDKCPrototypes.entry(callee)?.first { return declared != "v" }
+        // A Swift callee says what it returns: `_c_entry`, the `@_cdecl`
+        // thunk `b SG.cEntry(Int32) -> Int32`, returns that Int32.
+        if let signature = DisassembledFunction.splitSignature(callee) {
+            return !["()", "Swift.Void", "Swift.Never"].contains(signature.result)
+        }
         return Disassembler.isUndeclaredCSymbol(callee) && DisassembledFunction.knownCArity(of: callee) == nil
     }
 

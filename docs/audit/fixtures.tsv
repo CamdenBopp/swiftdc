@@ -152,6 +152,7 @@ libBoxedProjectionControls.dylib	-	0
 libBoxedProjectionForeignProvider.dylib	-	0
 libBufferReceiver.opt.dylib	-	0
 libByteReversal.dylib	-	0
+libCDeclTail.dylib	-	0
 libCFA.O.dylib	-	0
 libCFA.Onone.dylib	store frame above-passed-address	164
 libCFA.Osize.dylib	-	0
