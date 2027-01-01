@@ -1,0 +1,51 @@
+swiftdc readiness, measured (8e12110b, 1286 images)
+
+metric                 kind          n  correct  partial   wrong  declined   score  95% interval
+boundaries             oracle    67869    67868        0       0         1 100.0%  100.0%–100.0%
+emulator               oracle     1174     1174        0       0         0 100.0%   99.7%–100.0%
+graded:actors          graded      191       44      124       0        23  55.5%   48.4%–62.4%
+graded:all             graded     2601     1056     1308       0       237  65.7%   63.9%–67.5%
+graded:collections     graded      175        8      162       0         5  50.9%   43.5%–58.2%
+graded:frames          graded      349       39      310       0         0  55.6%   50.3%–60.7%
+graded:globals         graded      153       34       98       0        21  54.2%   46.3%–61.9%
+graded:intmath         graded      398      346       34       0        18  91.2%   88.0%–93.6%
+graded:linker          graded      102       35       50       0        17  58.8%   49.1%–67.9%
+graded:noncopyable     graded      126       52       35       0        39  55.2%   46.5%–63.6%
+graded:objcrt          graded      389      240      133       0        16  78.8%   74.5%–82.6%
+graded:packs           graded      206       79       89       0        38  60.0%   53.1%–66.4%
+graded:strings         graded      268      125      129       0        14  70.7%   65.0%–75.8%
+graded:switch          graded      133       17       92       0        24  47.4%   39.1%–55.8%
+graded:wrappers        graded      111       37       52       0        22  56.8%   47.5%–65.6%
+load                   oracle     1286     1286        0       0         0 100.0%   99.7%–100.0%
+robustness             oracle      300      300        0       0         0 100.0%   98.7%–100.0%
+stripped               oracle    36004     6087     2301       0     27616  20.1%   19.7%–20.5%
+symbols                oracle    36970    36970        0       0         0 100.0%  100.0%–100.0%
+xrefs                  oracle    48709    48697        2      10         0 100.0%  100.0%–100.0%
+
+capability                                     score  interval        measured by
+Mach-O parsing                               100.0%   99.2%–100.0%    load (oracle, n=1286), robustness (oracle, n=300)
+Binary structure recovery                    100.0%  100.0%–100.0%    boundaries (oracle, n=67869)
+Objective-C metadata                            —    unmeasured       
+Swift metadata                                  —    unmeasured       
+Symbol recovery                              100.0%  100.0%–100.0%    symbols (oracle, n=36970)
+Stripped Swift function identification        20.1%   19.7%–20.5%     stripped (oracle, n=36004)
+Function boundaries                          100.0%  100.0%–100.0%    boundaries (oracle, n=67869)
+Cross-reference recovery                     100.0%  100.0%–100.0%    xrefs (oracle, n=48709)
+ARM64 instruction decoding                      —    unmeasured       
+ARM64 semantic modeling                      100.0%   99.7%–100.0%    emulator (oracle, n=1174)
+Objective-C behavioral reconstruction         78.8%   74.5%–82.6%     graded:objcrt (graded, n=389)
+C and mixed-language reconstruction           56.5%   47.7%–64.9%     graded:globals (graded, n=153), graded:linker (graded, n=102)
+Swift behavioral reconstruction               59.4%   52.0%–66.5%     graded:collections (graded, n=175), graded:strings (graded, n=268), graded:wrappers (graded, n=111)
+Control-flow reconstruction                   47.4%   39.1%–55.8%     graded:switch (graded, n=133)
+Value propagation                             95.6%   93.8%–96.8%     emulator (oracle, n=1174), graded:intmath (graded, n=398)
+Aggregate ABI handling                        55.6%   50.3%–60.7%     graded:frames (graded, n=349)
+Witness dispatch                                —    unmeasured       
+Generic specialization                        60.0%   53.1%–66.4%     graded:packs (graded, n=206)
+ARC and ownership reconstruction              55.2%   46.5%–63.6%     graded:noncopyable (graded, n=126)
+Async/await reconstruction                    55.5%   48.4%–62.4%     graded:actors (graded, n=191)
+High-fidelity Swift source reconstruction     65.7%   63.9%–67.5%     graded:all (graded, n=2601)
+
+Binary analysis                              100.0%  weight 0.30, 4 of 7 capabilities measured
+Practical reverse-engineering utility         71.2%  weight 0.35, 7 of 7 capabilities measured
+Broad Swift decompilation                     58.6%  weight 0.35, 6 of 7 capabilities measured
+Overall (measured capabilities only)          75.4%  17 of 21 capabilities

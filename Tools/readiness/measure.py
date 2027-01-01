@@ -40,7 +40,7 @@ The corpus figures describe these fixtures, not accuracy on arbitrary
 apps. Write the output directory into docs/ only with the commit it was
 measured at.
 """
-import argparse, json, math, os, random, re, shutil, subprocess, sys, tempfile
+import argparse, collections, json, math, os, random, re, shutil, subprocess, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -192,6 +192,32 @@ def swiftdc_functions(swiftdc, path):
         return rc, None
 
 
+def folded_names(path):
+    """The demangled names of every __text address that carries more than
+    one symbol: identical bodies the linker or the compiler folded. Each
+    name is true of the address, so the stripped metric accepts any.
+
+    A fixture that is itself partly stripped (`libX.stripped.dylib`) has
+    lost the local names of a folded address, and swiftdc can still name
+    one from a witness table. Its unstripped sibling (`libX.dylib`), the
+    same code at the same addresses, supplies them."""
+    by_address = collections.defaultdict(set)
+    path = Path(path)
+    sibling = path.with_name(path.name.replace(".stripped", ""))
+    for image in {path, sibling}:
+        if not image.exists():
+            continue
+        rc, out, _ = run(["nm", "-m", "-n", "-U", str(image)])
+        if rc == 0:
+            for line in out.splitlines():
+                m = re.match(r"([0-9a-f]+) \(__TEXT,__text\) .* (\S+)$", line)
+                if m:
+                    by_address[int(m.group(1), 16)].add(m.group(2))
+    shared = {a: s for a, s in by_address.items() if len(s) > 1}
+    names = demangle(sorted({s for group in shared.values() for s in group}))
+    return {a: {names.get(s, s) for s in group} for a, group in shared.items()}
+
+
 def hx(value):
     return "none" if value is None else f"{value:#x}"
 
@@ -304,6 +330,7 @@ def measure_image(swiftdc, path, scratch):
         src, after = swiftdc_functions(swiftdc, stripped)
         if after is not None:
             kept = {address(f["address"]): f for f in after}
+            folded = None
             for start, f in found.items():
                 if f.get("source") != "symbol" or not is_swift_symbol(f.get("symbol", "")):
                     continue
@@ -314,6 +341,11 @@ def measure_image(swiftdc, path, scratch):
                     out["stripped"].add("declined")
                 else:
                     outcome = stripped_outcome(g["name"], f["name"])
+                    if outcome == "wrong":
+                        if folded is None:
+                            folded = folded_names(path)
+                        if g["name"] in folded.get(start, ()):
+                            outcome = "correct"  # the other true name of a folded address
                     out["stripped"].add(outcome, None if outcome == "correct"
                                         else f"{name}: {g['name'][:90]}  for  {f['name'][:90]}")
         else:
