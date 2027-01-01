@@ -850,10 +850,44 @@ public struct DisassembledFunction: Sendable {
         return shown
     }
 
+    /// The argument registers a closure's straight-line entry reads before
+    /// writing them, `x0` to `x7` and the indirect-result register `x8`,
+    /// in order. Stops at the first call or branch, where nothing more is
+    /// proven.
+    static func argumentRegistersReadAtEntry(in function: DisassembledFunction) -> [String] {
+        var written: Set<Int> = [], read: Set<Int> = []
+        for insn in function.instructions {
+            guard insn.controlFlow == .sequential || insn.controlFlow == nil, let detail = insn.detail else { break }
+            for key in detail.readRegisterKeys where key.hasPrefix("x") {
+                if let number = Int(key.dropFirst()), number <= 8, !written.contains(number) { read.insert(number) }
+            }
+            for key in detail.writtenRegisterKeys where key.hasPrefix("x") {
+                if let number = Int(key.dropFirst()) { written.insert(number) }
+            }
+        }
+        return read.sorted().map { "x\($0)" }
+    }
+
+    /// For a closure whose entry reads more argument registers than its
+    /// name has parameters: the registers it reads. A closure's name gives
+    /// its declared parameters and not what it captures, and an unoptimized
+    /// closure takes each capture in the next register: `closure #1 () ->
+    /// Swift.Int` opening `str x0, [sp, #0x18]` has an input its header does
+    /// not show. The line names registers and claims nothing about which is
+    /// a capture.
+    func closureEntryReadsLine() -> String? {
+        guard let name = demangledName, let tree = SwiftEntitySignature.of(printed: name),
+              tree.kind == .explicitClosure || tree.kind == .implicitClosure,
+              tree.wrappers.isEmpty, let formals = tree.formals else { return nil }
+        let reads = Self.argumentRegistersReadAtEntry(in: self)
+        guard reads.filter({ $0 != "x8" }).count > formals.count else { return nil }
+        return "// reads at entry: \(reads.joined(separator: ", "))"
+    }
+
     /// The notes under a function's header. An async replacement is both
     /// an async function and a replacement, and says both.
     func headerNoteLines() -> [String] {
-        let lines = [cxxDeclarationLine(), asyncHeaderLine(), replacementLine()].compactMap { $0 }
+        let lines = [cxxDeclarationLine(), asyncHeaderLine(), closureEntryReadsLine(), replacementLine()].compactMap { $0 }
         return lines.isEmpty ? [specializedLayoutLine()].compactMap { $0 } : lines
     }
 
