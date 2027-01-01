@@ -1802,6 +1802,192 @@ the second with the fuzz campaign on four cores beside it. It has no
 refusal, and would pass 4,096 MB near 99 million instructions
 (issues.md, `xrefs-no-memory-budget`).
 
+FIXED (soundness; vtable-slot-load-width; 1b5c0a6b). The second half
+of row 16 of research/swift-source-sweep-2027-01-01. The tracer's
+vtable-method load case took any `ldr` or `ldur` for a pointer load,
+and AARCH64_INS_LDR is also the id of `ldr w1, …` and `ldr d0, …`. A
+vtable entry is one 64-bit function pointer, and the narrow words
+through the isa are header fields (`uint32_t InstanceSize` and
+`uint16_t InstanceAlignMask`). After 432b92f9 libForeignSuper
+`GEnc.__deallocating_deinit` read `swift_deallocClassInstance(self, (?
+& 0xffffffff), ?)` at all three levels and `Enc.__allocating_init()`
+read `let r0 = swift_allocObject(Self, (? & 0xffffffff), ?)` at -Onone
+and -O, and `swiftdc lab` on the -Onone deinit still printed `call
+x0=self x1=(self-vtable-method(offset: 48) & 0xffffffff)` for a 32-bit
+read of the InstanceSize word. The case now also requires a
+general-register destination of 64 bits, as its two sibling cases
+already did. A W or a vector destination gets `.unknown`. Blast radius
+against 432b92f9, 5,840 renders: 59 images, 73 lines in each text view
+and 219 in JSON, all one change, the masked unknown becoming `?`. 60
+are now `swift_deallocClassInstance(self, ?, ?)` and 13
+`swift_allocObject(Self, ?, ?)`. Seven were checked against the
+listing: each is `ldr w, [isa or Self, #0x30]` beside `ldrh w, [..,
+#0x34]`. The only detail lost is that the operand is 32 bits wide, and
+no method name changed anywhere. Cost +0.04% instructions, +0.23%
+footprint. Two mutations killed by VTableSlotLoadWidthTests; suite in
+CI (verify/g12b). Audit 5,326, unchanged. `Tools/blast-radius.sh
+<432b92f9> <1b5c0a6b> out --real`.
+
+FIXED (soundness; resilient-superclass-vtable-offset; 432b92f9). The
+first half of row 16 of research/swift-source-sweep-2027-01-01.
+VTableIndex.build took the descriptor's vtable offset as words from
+the metadata address point for every class. Under a resilient
+superclass it counts from the start of the class's own members, which
+the runtime places after the superclass's when it builds the metadata,
+and the file does not hold that bound. libForeignSuper `class GEnc<U>:
+JSONEncoder` read its deallocating deinit as
+`swift_deallocClassInstance(self, (ForeignSuper.GEnc.mine() -> A &
+0xffffffff), ?)` at all three levels, and `class Enc: JSONEncoder`
+read its allocating initializer as `let r0 = swift_allocObject(Self,
+(ForeignSuper.Enc.other.setter : Swift.Int & 0xffffffff), ?)` at
+-Onone and -O. +0x30 of class metadata is the 32-bit InstanceSize and
++0x34 the 16-bit InstanceAlignMask: no method is read.
+VTableIndex.slotByteOffset now returns nil for a class whose
+descriptor has a resilient superclass, and build leaves its slots out
+of the method and coroutine-ramp tables. A real dispatch in such a
+class was already unresolved (`Enc.caller`), so no true name is lost.
+Blast radius against 1ee63f4c, 5,840 renders: the three unstripped
+images of the new fixture only, 10 lines per text view and 30 in JSON.
+The two lines now read `swift_deallocClassInstance(self, (? &
+0xffffffff), ?)` and `let r0 = swift_allocObject(Self, (? &
+0xffffffff), ?)`; the mask is the other half of row 16 (1b5c0a6b).
+Cost +0.01% instructions, -0.03% footprint. One mutation killed by
+ResilientSuperclassVTableOffsetTests; suite in CI (verify/g12a). Audit
+5,278 to 5,326: the six new images, and the baseline binary counts the
+same on them. `Tools/blast-radius.sh <1ee63f4c> <432b92f9> out
+--real`.
+
+FIXED (soundness; array-literal-element-store-width; 1ee63f4c). Row 65
+of research/swift-source-sweep-2027-01-01. A store into an array
+literal's element recorded the value of the register operand whatever
+the store's width. libValueSweep `litTrunc(x) {
+sinkU8([UInt8(truncatingIfNeeded: x), 2]) }` read `sinkU8([(arg0 &
+0xffffffff), 2])` at -Onone: the element is one byte, `strb w8, [x0,
+#0x20]`, and the literal showed what w8 holds. storeKeepsOnlyLowBytes
+is true for a general register stored narrower than a word, and such
+an element is now narrowed to the store's width. A vector register's
+store is its own width and is untouched. Blast radius against
+b749ae68, 5,816 renders: one line in one image, the fixture at -Onone,
+now `sinkU8([(arg0 & 255), 2])`. Cost -0.01% instructions. Three
+mutations killed by ArrayLiteralElementWidthTests; suite in CI
+(verify/g21e). Audit 5,278, unchanged. `Tools/blast-radius.sh
+<b749ae68> <1ee63f4c> out --real`.
+
+FIXED (soundness; array-intrinsic-name-lookalike; b749ae68). Row 64 of
+research/swift-source-sweep-2027-01-01. Three places matched the
+array-literal intrinsics with `contains`: the tracer tags the result
+of `_allocateUninitializedArray` as a literal under construction, the
+render gives `_finalizeUninitializedArray` its argument as its value,
+and the statement pass folds the allocation into a placeholder. A user
+function whose name contains an intrinsic's was taken for it.
+libValueSweep `callsLookalikeAllocate` read `[…]`, the call gone, and
+`callsLookalikeFinalize(x)` read `return (arg0 + 5)`, the call gone
+and its result replaced by its argument, at all three levels.
+isArrayLiteralIntrinsic now accepts only the standard library's
+function, `Swift.<name>` followed by its generic clause or argument
+list, and the three places ask it. A mutation that put the tracer's
+test back survived the proposal's tests, so the fixture gained
+`storesThroughLookalike`: under that mutation it read `return […]`
+with the store hidden, and it now reads `mem64[r0 + 0x20] = arg0`.
+Blast radius against b2f2361a, 5,816 renders: the three fixture images
+only, 24 lines per text view, the two calls shown with their own
+results and the new function. The real intrinsic still folds
+(`sinkInts([arg0, 7, 8, 9, 10])`, asserted). Cost +0.05% instructions.
+Five mutations killed by ArrayIntrinsicNameTests; suite in CI
+(verify/g21d). Audit 5,278, unchanged. `Tools/blast-radius.sh
+<b2f2361a> <b749ae68> out --real`.
+
+FIXED (soundness; small-string-nonzero-tail; b2f2361a). Row 63 of
+research/swift-source-sweep-2027-01-01. A register pair is read as a
+small string when its top byte is a small-ASCII discriminator and the
+counted bytes are printable, and nothing past the count was looked at.
+libValueSweep `vs_two(0x4142434445464748, 0xE1 << 56)`, two integers
+passed to a C function, read `vs_two("H")` at all three levels: one
+string argument for two, and seven bytes of x0 dropped. A small string
+keeps every byte past its count zero (_SmallString's invariant,
+stdlib/public/core/SmallString.swift). The fifteen code-unit bytes are
+the low word and the low seven bytes of the high word, and a pair with
+a non-zero byte past its count is now not a string. Blast radius
+against 99ccaffc, 5,816 renders: the three fixture images only, 6
+lines per text view, now `vs_two(0x4142434445464748,
+0xe100000000000000)`. No string any other fixture prints is lost. Cost
+-0.01% instructions. Two mutations killed by SmallStringTailTests;
+suite in CI (verify/g21c). Audit 5,278, unchanged.
+`Tools/blast-radius.sh <99ccaffc> <b2f2361a> out --real`.
+
+FIXED (soundness; partial-keypath-intrinsic-layout; 99ccaffc). Row 62
+of research/swift-source-sweep-2027-01-01. `swift_getAtPartialKeyPath`
+had no row in the signature tables, so its call was laid out by
+position. It takes the root by address and the key path, and returns
+an `Any` through the buffer in x8 (stdlib/public/core/KeyPath.swift,
+`_getAtPartialKeyPath`). libValueSweep `readPartial` read
+`swift_getAtPartialKeyPath(local_20, arg1, arg1, arg2)` at -O and
+-Osize, and a second site `(local_30, arg1, arg1, arg2, arg3)`: the
+root's address and the key path, then whatever the caller's registers
+still held. It now has a signature row of two registers with an
+indirect result, x8 as an input of the call, and the provider row in
+the generated non-throwing table. Blast radius against 66521ae1, 5,816
+renders: the -O and -Osize fixture images only, 8 lines per text view,
+each such call now `swift_getAtPartialKeyPath(local_20, arg1)`. No
+other fixture calls it. Cost +0.02% instructions. Four mutations
+killed by PartialKeyPathIntrinsicTests; suite in CI (verify/g21b).
+Audit 5,278, unchanged. `Tools/blast-radius.sh <66521ae1> <99ccaffc>
+out --real`.
+
+FIXED (soundness; signed-division-of-unsigned-operand; 66521ae1). Row
+69 of research/swift-source-sweep-2027-01-01. NOTATION.md gives `/`
+and `%` the signedness of the operands' types, and `/ᵁ`, `%ᵁ` mark a
+`udiv` whose dividend is not proven unsigned. Nothing marked the other
+direction: an `sdiv` whose operand is typed UInt printed bare, so it
+read as unsigned. In the new fixture libValueSweep `sdivK(_ a: UInt)
+-> UInt { UInt(bitPattern: Int(bitPattern: a) / 7) }` read `return
+(arg0 / 7)`, the line `a / 7` prints, at all three levels, and
+`sremOnUInts` read `(arg0 % (arg1 | 1))` over an `sdiv` and `msub`.
+For a = UInt.max the signed quotient is 0 and the unsigned one
+0x2492492492492492. signedDivisionNeedsMark is true when either
+operand of a signed division or remainder is typed unsigned, and the
+render then prints `/ˢ` or `%ˢ`, as a signed order on such an operand
+already prints `<ˢ`. NOTATION.md has the three rows, and the
+differential oracle's expression reader knows the two tokens. Nothing
+becomes unknown. Blast radius against 823048b5, 5,816 renders: only
+the three new images, 14 lines per text view, each a `/` or `%`
+gaining its mark. Cost +0.02% instructions. Three mutations killed by
+SignedDivisionMarkTests; suite in CI (verify/g21a). Audit 5,278 over
+1,303 images: the three new ones bring 42 unexplained stores at -Onone
+and 1 each at -O and -Osize. `Tools/blast-radius.sh <823048b5>
+<66521ae1> out --real`.
+
+FIXED (soundness; leading-result-buffers, call half; 823048b5). Row 2
+and the caller half of row 1 of
+research/swift-source-sweep-2027-01-01. As 22e8fed8 for the entry: the
+buffers of a tuple result with an address-only element are pointer
+arguments ahead of the formals, and every layout that reads a register
+by position started at x0. libLeadingBuffers `callAny(k) { anyInt(k &+
+10, 11) }` read `anyInt(local_40, (arg0 + 10))` at -O: the Any's
+buffer as the first formal, k + 10 as the second, and 11 dropped.
+`Duo.anyInt(self: (25, arg0.a), local_40, (arg1 + 24))` shifted the
+formals into the receiver. All three levels. A call or branch whose
+callee's layout name satisfies mayTakeUncountedResultBuffers now gets
+an empty list before any layout reads a register by position. The list
+ends in `…` when the callee prints at least one formal; a function of
+no formals and a property getter stay closed, and a receiver in x20
+stays. The buffers are not counted, so the formals are declined, not
+renumbered. Blast radius against 22e8fed8, 5,804 renders, 140 lines in
+each text view, 16 images: the fixture; the toolchain's
+libSwiftIfConfig (and its stripped copy) and
+libSwiftParserDiagnostics, where calls such as
+`nodesDescriptionAndCommonParent(local_50, ?)` printed the buffer as a
+formal; the six x8-entry oracles, whose calls into another image's
+`wideAndInt` read `(?)` and in one case `(buffer0)`, now `(…)`; and
+three libGenericTwoField images and libInt64Fields at -Onone, which
+lose a true arity to `…` because the tuple's element is not proven
+loadable from this image. Cost +0.03% instructions. Six mutations
+killed by LeadingResultBufferCallTests; suite in CI (verify/g01b).
+Audit 5,234, unchanged. `Tools/blast-radius.sh <22e8fed8> <823048b5>
+out --real`. Left open: a witness call named by its shape may still
+print the buffers as formals (issues.md,
+witness-shape-call-result-buffers).
+
 FIXED (soundness; leading-result-buffers, entry half; 22e8fed8). Each
 element of a tuple result is a result of its own, and an address-only
 one comes back through a buffer passed as a pointer argument ahead of
