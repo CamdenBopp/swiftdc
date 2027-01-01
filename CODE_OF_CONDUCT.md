@@ -37,8 +37,9 @@ messages, discussions, and anywhere else you're representing swiftdc.
 ## Reporting
 
 If something here is broken, or you aren't sure whether it is, email
-camden@bopp.net or camden.bopp@icloud.com. Reports are read by the
-maintainer, Camden Bopp, and kept private. You'll get a reply, and you don't
+camden@bopp.net or camden.bopp@icloud.com, or
+[message cebopp1 on Discord](https://discord.com/users/918370866289602611).
+Reports are read by the maintainer, Camden Bopp, and kept private. You'll get a reply, and you don't
 need proof or a perfect account to send one.
 
 If the problem involves the maintainer, you can also use

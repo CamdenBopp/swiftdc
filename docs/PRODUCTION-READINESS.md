@@ -1802,6 +1802,26 @@ the second with the fuzz campaign on four cores beside it. It has no
 refusal, and would pass 4,096 MB near 99 million instructions
 (issues.md, `xrefs-no-memory-budget`).
 
+FIXED (robustness; objdump-repeats-unpure-text; 815cc8dd).
+The Q10 campaign on f8262c96 ended one container chunk
+(libReconstruction, seed 3024) with two runs over 60 s. Both were
+mutant 2930, and one of its four changed bytes matters: it clears
+S_ATTR_PURE_INSTRUCTIONS on `__text`. llvm-objdump then takes every
+symbol of the section for data and disassembles from each to the end
+of the section: 2,507,538 lines and 97 MB for 8,393 instructions.
+swiftdc read them all and kept one per address, so `disasm`, `--cfg`,
+`--json` and `analyze` printed the right thing for 114G instructions
+and 1,248 MB (the seed: 5.5G), a cost that grows with functions times
+instructions. An image with any code section that lacks the attribute
+now goes to the in-process decoder and llvm-objdump is not run on it:
+108.5G -> 5.1G instructions and 1,193 -> 22 MB on the reproduction
+(`Tools/blast-radius.sh <b75b2c0e> <815cc8dd> out --real`). Its
+listing text is Capstone's. Structured and pseudo renders: no change
+in 5,780. Listing and JSON change only in the three images without
+the attribute. Five mutations killed by RepeatedListingTests; suite
+3,392. Audit 5,202 (the new copy of libReconstruction has its 62).
+The campaign restarts from zero on the pushed build.
+
 FIXED (soundness; subscript-setter-leftover-register; b75b2c0e).
 A call to a subscript setter printed a register its caller left behind
 as an argument: libSubscriptLeftover `setSeven(g, i, k) { g[i] = 7 }`
