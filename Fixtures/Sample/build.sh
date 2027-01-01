@@ -1429,6 +1429,12 @@ python3 -I highsectionaddress.py libReconstruction.dylib inputshape_highsection.
 echo "==> a __text section without S_ATTR_PURE_INSTRUCTIONS: llvm-objdump prints it once more for each other code section (libObjCAggregateArgs.dylib, flag cleared by clearpureinstructions.py)"
 python3 -I clearpureinstructions.py libObjCAggregateArgs.dylib libTextNotPure.dylib
 
+echo "==> a __text without S_ATTR_PURE_INSTRUCTIONS and many symbols: llvm-objdump prints it from every symbol to its end, 2.5 million lines for 8,393 instructions (libReconstruction.dylib, flag cleared by clearpureinstructions.py)"
+python3 -I clearpureinstructions.py libReconstruction.dylib libReconstructionNotPure.dylib
+
+echo "==> a second code section without S_ATTR_PURE_INSTRUCTIONS: llvm-objdump repeats it the same way (libCodeSections.dylib, flag cleared on __realtime by clearpureinstructions.py)"
+python3 -I clearpureinstructions.py libCodeSections.dylib libRealtimeNotPure.dylib __realtime
+
 echo "==> a type no __swift5_types record lists (unrecordedtype.swift, -O -wmo; record removed by droptyperecord.py)"
 xcrun swiftc -O -wmo -parse-as-library -emit-library unrecordedtype.swift -module-name UnrecordedType -o libUnrecordedType.dylib
 python3 -I droptyperecord.py libUnrecordedType.dylib '_$s14UnrecordedType5InnerVMn'

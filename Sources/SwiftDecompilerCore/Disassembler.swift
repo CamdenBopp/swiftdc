@@ -1106,6 +1106,12 @@ public struct Disassembler: Sendable {
             return await disassemble(machO: machO, functionFilter: filter)
         }
 
+        // llvm-objdump would print this image's code many times over: the
+        // in-process decoder lists it, as it does a dyld-cache image.
+        if Self.objdumpRepeats(codeSections(in: machO)) {
+            return await disassemble(machO: machO)
+        }
+
         // Unfiltered: one full objdump pass (its text is the default file listing).
         // Every architecture extension, as Capstone decodes: with no CPU or
         // features a plain arm64 slice decodes as ARMv8.0, and the LSE and
@@ -1135,6 +1141,19 @@ public struct Disassembler: Sendable {
             functionFilter: nil,
             decodedWholeImage: true
         )
+    }
+
+    /// Whether `llvm-objdump -d --macho` prints these sections more than
+    /// once. It takes a symbol for a function only in a section that carries
+    /// S_ATTR_PURE_INSTRUCTIONS; in any other it takes every symbol for data,
+    /// finds no next function, and disassembles from each symbol to the end
+    /// of the section. libReconstruction.dylib with that one bit clear on
+    /// `__text` (8,393 instructions) came back as 2,507,538 lines and 97 MB,
+    /// and reading them cost 114G instructions and 1,248 MB against 5.5G
+    /// (found by fuzzing, 2027-01-01). The output grows with functions times
+    /// instructions, so nothing bounds it on a large image.
+    static func objdumpRepeats(_ sections: [CodeSection]) -> Bool {
+        sections.contains { !$0.pureInstructions }
     }
 
     /// Disassemble a `MachOFile` fully in-process with Capstone — no

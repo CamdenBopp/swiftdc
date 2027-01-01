@@ -16,6 +16,10 @@ struct CodeSection: Equatable, Sendable {
     let segment: String
     let name: String
     let range: Range<UInt64>
+    /// Whether the section carries S_ATTR_PURE_INSTRUCTIONS. llvm-objdump
+    /// reads the symbols of a section without it as data
+    /// (`Disassembler.objdumpRepeats`).
+    var pureInstructions = true
 
     static func of(_ machO: MachOFile, functionStarts: [UInt64]) -> [CodeSection] {
         let starts = functionStarts.sorted()
@@ -32,7 +36,9 @@ struct CodeSection: Equatable, Sendable {
             let start = UInt64(section.address)
             let range = start ..< start + UInt64(section.size)
             if section.sectionName == "__text" {
-                sections.append(CodeSection(segment: "__TEXT", name: "__text", range: range))
+                sections.append(CodeSection(
+                    segment: "__TEXT", name: "__text", range: range,
+                    pureInstructions: section.flags.attributes.contains(.pure_instructions)))
                 continue
             }
             let attributes = section.flags.attributes
@@ -41,7 +47,9 @@ struct CodeSection: Equatable, Sendable {
                   !["__stub_helper", "__objc_stubs"].contains(section.sectionName),
                   holdsAStart(range)
             else { continue }
-            sections.append(CodeSection(segment: "__TEXT", name: section.sectionName, range: range))
+            sections.append(CodeSection(
+                segment: "__TEXT", name: section.sectionName, range: range,
+                pureInstructions: attributes.contains(.pure_instructions)))
         }
         return sections.sorted { $0.range.lowerBound < $1.range.lowerBound }
     }

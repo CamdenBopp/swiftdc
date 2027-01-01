@@ -1,7 +1,9 @@
 """Write a copy of a thin 64-bit Mach-O whose `__TEXT,__text` section does
 not carry S_ATTR_PURE_INSTRUCTIONS.
 
-    python3 -I clearpureinstructions.py <input> <output>
+    python3 -I clearpureinstructions.py <input> <output> [section]
+
+The section is `__text` unless one is named.
 
 The section still holds the same code and the same function starts. Found
 by fuzzing on 2026-12-27: with the attribute clear, `llvm-objdump -d
@@ -16,7 +18,7 @@ LC_SEGMENT_64 = 0x19
 S_ATTR_PURE_INSTRUCTIONS = 0x80000000
 
 
-def main(source, destination):
+def main(source, destination, wanted=b"__text"):
     data = bytearray(open(source, "rb").read())
     magic, _, _, _, ncmds, _, _, _ = struct.unpack_from("<8I", data, 0)
     if magic != 0xFEEDFACF:
@@ -30,16 +32,16 @@ def main(source, destination):
                 section = offset + 72 + index * 80
                 name = bytes(data[section:section + 16]).rstrip(b"\0")
                 segment = bytes(data[section + 16:section + 32]).rstrip(b"\0")
-                if (segment, name) == (b"__TEXT", b"__text"):
+                if (segment, name) == (b"__TEXT", wanted):
                     flags = struct.unpack_from("<I", data, section + 64)[0]
                     struct.pack_into("<I", data, section + 64, flags & ~S_ATTR_PURE_INSTRUCTIONS)
                     cleared += flags & S_ATTR_PURE_INSTRUCTIONS != 0
         offset += cmdsize
     # A copy with nothing changed would test nothing.
     if cleared != 1:
-        sys.exit("clearpureinstructions: expected one __TEXT,__text with the attribute, found %d" % cleared)
+        sys.exit("clearpureinstructions: expected one __TEXT,%s with the attribute, found %d" % (wanted.decode(), cleared))
     open(destination, "wb").write(data)
 
 
 if __name__ == "__main__":
-    main(sys.argv[1], sys.argv[2])
+    main(sys.argv[1], sys.argv[2], *[name.encode() for name in sys.argv[3:4]])
