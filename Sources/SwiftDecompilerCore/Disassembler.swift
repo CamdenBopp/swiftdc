@@ -15208,9 +15208,21 @@ public struct Disassembler: Sendable {
         }.map(\.address))
         var unprovenGenericLayoutSites = Set<UInt64>()
         var unplacedSetterValueSites = Set<UInt64>()
+        var uncountedResultBufferSites = Set<UInt64>()
         for insn in function.instructions
         where insn.controlFlow == .call || insn.controlFlow == .branch {
             guard let callee = DisassembledFunction.calleeName(of: insn) else { continue }
+            // A callee whose tuple result may take buffers ahead of its
+            // formals (`mayTakeUncountedResultBuffers`) has no proven
+            // mapping from the argument registers to its formals: the
+            // buffers come first, in a number its name does not give. The
+            // text is checked before the layout name is worked out.
+            if Self.mayPrintTupleResult(witnessLayoutNames[insn.address] ?? callee),
+               Self.mayTakeUncountedResultBuffers(
+                   layoutName(at: insn.address, callee: callee), enumCaseIndex: enumCaseIndex,
+                   classTypeIndex: classTypeIndex, fieldMaps: typeFieldMaps) {
+                uncountedResultBufferSites.insert(insn.address)
+            }
             if Self.isSwiftCall(insn, swiftTargets: swiftTargets),
                Self.ordinarySetterAssignedValueType(callee) != nil {
                 let name = layoutName(at: insn.address, callee: callee)
@@ -16398,6 +16410,26 @@ public struct Disassembler: Sendable {
                DisassembledFunction.isLocalFunctionName(closure), Self.listsNoFormals(closure) {
                 argumentsByAddress[address] = []
                 strategy = "forwarder-no-formals"
+                continue
+            }
+            // A callee that may take result buffers ahead of its formals
+            // has no proven argument order: x0 is a buffer, not its first
+            // formal, and a value `self` in registers follows the formals
+            // that follow the buffers. `anyInt(k + 10, 11)` read
+            // `anyInt(local_40, (arg0 + 10))`, the buffer as k and k as j
+            // with j dropped; `v.anyInt(k + 24, 25)` read `Duo.anyInt(self:
+            // (25, arg0.a), local_40, (arg1 + 24))`; and `Hold.both(k + 40)`
+            // read `both(self: ?, buffer0)`. Nothing is read by position,
+            // and a receiver in x20 stays. The list is left open where the
+            // callee prints a formal; a getter and a function of no
+            // formals take none, and `anyNone()` stays closed.
+            if uncountedResultBufferSites.contains(address) {
+                argumentsByAddress[address] = []
+                let name = calleeByAddress[address].map { layoutName(at: address, callee: $0) }
+                if name.map({ DisassembledFunction.splitSignature($0) != nil && !Self.listsNoFormals($0) }) != false {
+                    unprovenVariadicSites.insert(address)
+                }
+                strategy = "unproven-arity"
                 continue
             }
             // A String's instance getter takes nothing but `self`, its two
