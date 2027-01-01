@@ -19,6 +19,7 @@ proven prints `?` or stays raw. Nothing here is a guess.
 | `// N stores not shown and not explained (see swiftdc audit)` | The function has N stores to memory that the view prints nothing for and no rule explains hiding. `swiftdc audit` lists each by address (2026-12-27) | That the stores are dead, or that the count covers stores hidden by a named rule |
 | `// value analysis stopped at its fixpoint cap: …` (or `state budget`) | The value tracer gave up on this function at one of its bounds and claims nothing: no value, argument or condition below is recovered (2026-12-27) | That the function is malformed. It is large |
 | `// carried between passes, updates not shown: x19, x21` | In the structured view, before a loop: these registers hold a value from one pass to the next and are written in the loop, and the loop's text shows no update of them. A named counter (`i += 1`) is the one register update a loop with this line can show (2026-12-28) | What the updates are |
+| `// set before the jump: x0, x8`, above `indirect_jump(?)` | The block ending in this jump wrote these registers after its last call, other than the register it jumps through. The jump's target is not known, so whatever reads them is not shown (2026-12-31, 445a6081) | The values, or that the target reads them |
 | `// no statement recovered from N instructions` | The view printed nothing for this body. With `: K runtime calls hidden` it says how many calls a rule hid | That the function does nothing |
 | `// nothing but a return` | The body is a `ret` | |
 | `// continues into 0x…` | The function's span ends at a boundary, not a return: control runs on into the next address | |
@@ -128,6 +129,7 @@ Lines under a function's name, before its statements.
 | `// - (void)fetch:(long long)arg0 completion:(id /* block */)arg1;` | The Objective-C signature of this method, from its type encoding. `id /* block */` is an object the encoding marks as a block |
 | `// replaces X  [dynamic replacement record]` | The image registers this function as the dynamic replacement for `X` |
 | `// N symbols folded onto 0x… by identical code folding; none can be attributed`, then the symbols | Several functions with identical code share this address. The body is true of each; which one a caller meant is not known |
+| `// reads at entry: x0, x1` | On a closure: before any call or branch the entry reads these argument registers without writing them first, and that is more of x0 to x7 than the name has parameters. A capture or the context arrives after the declared parameters and no name shows it. x8, the indirect result register, is listed and not counted (2027-01-01, 7a9e8bf5) | Which register is a capture, or its type. A closure without the line may still read one after its first call |
 
 ## Structure
 
