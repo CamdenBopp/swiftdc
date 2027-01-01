@@ -6048,7 +6048,15 @@ public struct ValueTracer: Sendable {
                     }
                 }
                 if case .arrayElement(let site, let offset)? = target {
-                    recordArrayElement?(site, offset, value)
+                    // A store narrower than its general register keeps only
+                    // the low bytes: `strb w8, [x0, #0x20]` of
+                    // `[UInt8(truncatingIfNeeded: x), 2]` is not the `arg0 &
+                    // 0xffffffff` that w8 holds, and the literal read
+                    // `[(arg0 & 0xffffffff), 2]`.
+                    let bytes = Self.accessBytes(detail) ?? 8
+                    let narrows = Self.storeKeepsOnlyLowBytes(
+                        bytes: bytes, isGeneralRegister: first.operand.register?.kind == .gpr)
+                    recordArrayElement?(site, offset, narrows ? narrowed(value, bits: bytes * 8) : value)
                 }
                 if case .selfField = target {
                     // A register holding a prior field load is a snapshot.
@@ -7048,6 +7056,13 @@ public struct ValueTracer: Sendable {
         let value = source(operand, in: registers)
         guard operand.operand.register?.kind == .vector else { return value }
         return Self.storedWords(value)
+    }
+
+    /// Whether a store of `bytes` from a register writes less than the
+    /// register holds: a general register stored narrower than a word. A
+    /// vector register's store is its own width (`str s0` is the Float).
+    static func storeKeepsOnlyLowBytes(bytes: Int, isGeneralRegister: Bool) -> Bool {
+        isGeneralRegister && bytes < 8
     }
 
     static func storedWords(_ value: AbstractValue) -> AbstractValue {
