@@ -1780,6 +1780,28 @@ re-scored against the listing, 26 up, none down, none newly wrong. On
 2,593 builds: interface wrong 24 -> 8 (ceiling 13), body wrong 61 -> 35
 (ceiling 52). Tools/ghidra-compare/scores/2026-12-30/SUMMARY.md.
 
+FIXED (completeness; outlined-tail-fragment-result; 6b99e18f).
+A function that ends in a branch to an outlined fragment printed the
+call and no exit (corpus globals sglob -Osize `modeName`, a folded
+`sub_b60`: `b _OUTLINED_FUNCTION_4`, and the fragment builds "fast" in
+x0/x1 and returns). The exit after a tail branch asked only an SDK
+prototype, a Swift signature or an undeclared C name, and a fragment
+has none. Now the callee's body answers when no declaration does:
+`CalleeRegisterSummary.writesResultItself` is set when the body writes
+x0, has a `ret` and neither calls nor branches out, and both views end
+such a tail with `return // x0 = ?`. A declaration that says "returns
+nothing" wins. Blast radius against 7a9e8bf5, 1,437 inputs: 431 added
+`return // x0 = ?` in each pseudocode view (211 of them replacing a
+bare `return` in the structured view), 112 images, listing and JSON
+unchanged; the callees are fragments, folded `sub_` bodies, enum-tag
+value witnesses and a few getters. The first run also gave a return to
+a jump into the Go runtime's `abort`, which writes x0 and traps: hence
+the `ret` requirement. Audit 5,130, unchanged. Cost +0.38%
+instructions. Twelve mutations killed by OutlinedTailResultTests; suite
+3,379. Re-scored: `modeName` body WRONG to PARTIAL, so no scored row is
+wrong on either axis (interface 1724 / 0 / 869, body 1056 / 1308 / 0 /
+229). `Tools/blast-radius.sh <7a9e8bf5> <6b99e18f> out --real`.
+
 FIXED (completeness; closure-header-omits-capture-register; 7a9e8bf5).
 A closure's printed name carries its declared parameters only; captures
 arrive in the argument registers after them and no name shows them
