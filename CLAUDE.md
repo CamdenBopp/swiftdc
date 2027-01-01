@@ -221,6 +221,20 @@ around what a rebuild costs:
   audit baseline and a bounded fuzz run, one gate at a time on the host). It tests the
   committed HEAD in its own worktree (`../compiler-gate`), so keep working
   while it runs; never edit in that tree.
+- **A stack of commits gets its suites in CI:** `Tools/verify-pr.sh <commit>
+  <name>` pushes one local commit as `verify/<name>` and opens a draft pull
+  request against dev, where the `ci` workflow runs the enforcing suite
+  (about 80 minutes, several at once; this host runs one suite at a time).
+  The commit still gets, here and before it is committed, its build, its
+  own tests, its mutation proofs, a release build and the blast radius
+  against the commit below it. Read each run (`--status`), then `--close`
+  it: these pull requests are never merged. A red run means the commit and
+  those stacked on it are not done. Nothing reaches dev except through the
+  gate, which runs the whole suite on the tip. Use this for a queue of
+  independent fixes; a single fix, or one that changes shared analysis,
+  runs the suite here first as before. (Owner's decision, 2027-01-01:
+  `verify/*` branches and draft pull requests are allowed; pushing
+  anything else is not.)
 - **Chain the long pipeline in the background:** suite, fixture views, the
   release build, then the apps, in one command. Review the fixture diffs
   while the release build runs.
