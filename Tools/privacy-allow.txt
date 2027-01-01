@@ -6,6 +6,7 @@
 #
 email	CODE_OF_CONDUCT.md	camden@bopp\.net	The published conduct contact, there on purpose (owner, 2027-01-01).
 email	CODE_OF_CONDUCT.md	camden\.bopp@icloud\.com	The second published conduct contact, there on purpose (owner, 2027-01-01).
+email	*	r@0x[0-9a-f]+\.(hi|lo)	`swiftdc lab` notation for the high or low word of the call result at an address, not a mail address.
 device-id	README.md	00008120-001122AABBCCDDEE	A made-up UDID in the devices example; the text beside it says the values are made up.
 #
 # For the private-term rule, once a local terms list exists. These are the
