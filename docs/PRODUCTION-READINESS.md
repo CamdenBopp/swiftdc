@@ -1802,6 +1802,28 @@ the second with the fuzz campaign on four cores beside it. It has no
 refusal, and would pass 4,096 MB near 99 million instructions
 (issues.md, `xrefs-no-memory-budget`).
 
+FIXED (soundness; existential-extension-call-scratch-register;
+97d92acb). A call to an instance member an extension adds is laid out
+by position, and the list showed every argument register that held a
+value. libExtCeiling `useTagAny(t, s) { t.tag(s) }` parks the opened
+existential in x4 on its way to x20 and read `Tagger.tag(?, ?, ?, ?,
+__swift_project_boxed_opaque_existential_1(arg0, ?))` at -O and
+-Osize; `useKeep(p, x, y) { p.keep(x) &+ y }` read `String.keep(arg1,
+?, ?, arg2)` at -Onone and `keep(arg1, ?, arg1, arg2)` at -Osize for a
+member that takes one formal. The list is now cut to the words of the
+printed formals, or the registers the body provably reads when that
+is more, and a cut list ends in `…`: `tag(?, ?, ?, ?, …)`,
+`keep(arg1, ?, ?, …)`, `keep(arg1, …)`. Blast radius against 815cc8dd,
+5,792 renders: the three new images and one call in the toolchain's
+libSwiftParserDiagnostics, the same defect (`nodeTypeNameForDiagnostics
+(allowBlockNames:)(0, self[0x18], self[0x20], <the projection>)` now
+ends `self[0x20], …)`). Cost -0.02% instructions. Eight mutations
+killed by ExtensionMemberBoundTests, and a ninth found a dead line,
+removed; suite 3,397. Audit 5,202. `Tools/blast-radius.sh <815cc8dd>
+<97d92acb> out --real`. Left open: the receiver of a protocol
+extension's member is not shown (issues.md,
+protocol-extension-receiver-absent).
+
 FIXED (robustness; objdump-repeats-unpure-text; 815cc8dd).
 The Q10 campaign on f8262c96 ended one container chunk
 (libReconstruction, seed 3024) with two runs over 60 s. Both were
