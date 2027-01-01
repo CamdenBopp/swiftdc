@@ -6006,8 +6006,14 @@ public struct ValueTracer: Sendable {
                 }
             case .vtableMethod(let offset):
                 // The dispatch loads the vtable slot only through a pointer-width
-                // read; a narrower load isn't a method pointer.
-                let isPointerLoad = detail.id == AARCH64_INS_LDR || detail.id == AARCH64_INS_LDUR
+                // read; a narrower load isn't a method pointer. `ldr` is
+                // also the mnemonic of a 32-bit and of a floating-point
+                // load, so the destination says which this is: `ldr w1,
+                // [x8, #0x30]` reads the InstanceSize word of class
+                // metadata, and it read `swift_deallocClassInstance(self,
+                // (ForeignSuper.GEnc.mine() -> A & 0xffffffff), ?)`.
+                let isPointerLoad = (detail.id == AARCH64_INS_LDR || detail.id == AARCH64_INS_LDUR)
+                    && dest.kind == .gpr && dest.widthBits == 64
                 write(dest, isPointerLoad ? .selfVTableMethod(offset: offset) : .unknown, into: &registers)
             case .resultSlot(let offset):
                 // Reading the buffer back: only an exact-width match of a tracked
