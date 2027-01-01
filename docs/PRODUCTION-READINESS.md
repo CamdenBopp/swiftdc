@@ -1802,6 +1802,30 @@ the second with the fuzz campaign on four cores beside it. It has no
 refusal, and would pass 4,096 MB near 99 million instructions
 (issues.md, `xrefs-no-memory-budget`).
 
+FIXED (soundness; subscript-setter-leftover-register; b75b2c0e).
+A call to a subscript setter printed a register its caller left behind
+as an argument: libSubscriptLeftover `setSeven(g, i, k) { g[i] = 7 }`
+read `Grid.subscript.setter(self: arg0, 7, arg1, arg2)` and `setCell`
+read `setter(self: arg0, arg2, arg1, arg2)`, at -Onone, -O and -Osize,
+for a class setter and a mutating struct setter. The setter's name
+fails the identifier test of the signature layout, so the call is
+positional, with a floor from the body's reads and no ceiling. The
+ceiling is now the words of the value and the indices (two for a
+String, one for an integer scalar, none for a float; no ceiling when a
+width is unknown), or the highest general register the body may read
+when that is more, which keeps self's word in a nonmutating struct
+setter. Blast radius against b66e2c39, every fixture and the
+swift-syntax dylibs: only the three new images change. Audit 5,140
+(the new -Onone image has 10 stores of the existing kind `frame
+above-passed-address`). Cost +0.03% instructions. Eight mutations
+killed by SubscriptLeftoverTests; suite 3,391.
+`Tools/blast-radius.sh <b66e2c39> <b75b2c0e> out --real`.
+Rechecked with the same probe at b66e2c39 (three levels): the getters
+of `Date`, `URL`, `UUID` and `TaskPriority` read `getter(self: ?)`
+(s01-2 and TASKPRIO not reproduced), and enum values in a call, a
+select and a store through a class argument print as cases (s08-1's
+fixed parts hold).
+
 FIXED (soundness; extension-member-formal-dropped; b66e2c39).
 A call to a method an extension adds to String lost a String formal
 with nothing to say so: libExtFormal `useAppending` (`a.appending2(b)`)
