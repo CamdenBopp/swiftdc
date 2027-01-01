@@ -2038,6 +2038,11 @@ echo "==> a String formal of an extension's member that no register shows (extfo
 $SWIFTC -Onone -parse-as-library -emit-library -module-name ExtFormal extformal.swift -o libExtFormal.Onone.dylib
 $SWIFTC -O -parse-as-library -emit-library -module-name ExtFormal extformal.swift -o libExtFormal.O.dylib
 $SWIFTC -Osize -parse-as-library -emit-library -module-name ExtFormal extformal.swift -o libExtFormal.Osize.dylib
+
+echo "==> a call to an extension's member with a leftover argument register (extceiling.swift, -Onone, -O, -Osize)"
+$SWIFTC -Onone -parse-as-library -emit-library -module-name ExtCeiling extceiling.swift -o libExtCeiling.Onone.dylib
+$SWIFTC -O -parse-as-library -emit-library -module-name ExtCeiling extceiling.swift -o libExtCeiling.O.dylib
+$SWIFTC -Osize -parse-as-library -emit-library -module-name ExtCeiling extceiling.swift -o libExtCeiling.Osize.dylib
 echo "==> a register the caller left after a subscript setter's value and indices (subscriptleftover.swift, -Onone, -O and -Osize)"
 $SWIFTC -Onone -parse-as-library -emit-library -module-name SubscriptLeftover subscriptleftover.swift -o libSubscriptLeftover.Onone.dylib
 $SWIFTC -O -parse-as-library -emit-library -module-name SubscriptLeftover subscriptleftover.swift -o libSubscriptLeftover.O.dylib

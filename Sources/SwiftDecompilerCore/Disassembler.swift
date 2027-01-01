@@ -11125,6 +11125,39 @@ public struct Disassembler: Sendable {
         return max(words, mayRead)
     }
 
+    /// The general-register words a call to an instance member an
+    /// extension adds is proven to pass: the words of its printed formals,
+    /// or the registers its body provably reads when that is more (its
+    /// Self metadata and witness table follow the formals, and so do the
+    /// words of a value `self` that is not in x20). A register past both
+    /// is not shown as an argument: `useTagAny(t, s) { t.tag(s) }` moved
+    /// the opened existential to x20 through x4 and read `Tagger.tag(?, ?,
+    /// ?, ?, <the projection>)`, a fifth argument for a member whose body
+    /// reads four. Nil for any other callee, and for a member with a
+    /// formal whose words are not known, which bounds nothing.
+    static func extensionMemberProvenWords(
+        callee: String, provenReads: Int, enumCaseIndex: EnumCaseIndex, classTypeIndex: ClassTypeIndex
+    ) -> Int? {
+        guard callee.hasPrefix("(extension in "),
+              let signature = DisassembledFunction.splitSignature(callee),
+              let range = DisassembledFunction.outermostArgumentListRange(of: signature.head)
+        else { return nil }
+        var words = 0
+        for parameter in DisassembledFunction.splitTopLevelArguments(signature.head[range]) {
+            let type = parameter.trimmingCharacters(in: .whitespaces)
+            if twoWordStringTypes.contains(type) {
+                words += 2
+            } else {
+                switch scalarParameterClass(type, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex) {
+                case .integer?: words += 1
+                case .floating?: break
+                default: return nil
+                }
+            }
+        }
+        return max(words, provenReads)
+    }
+
     /// `function` with the bound its analysis was abandoned at noted on its
     /// first instruction, or unchanged when it was not abandoned.
     static func marking(_ function: DisassembledFunction, abandonedAt reason: String?) -> DisassembledFunction {
@@ -17318,6 +17351,23 @@ public struct Disassembler: Sendable {
                                 enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex)
                     }
                 } ?? values.count
+                // A member an extension adds shows the registers its
+                // formals and its body prove. One its body may read only
+                // through a call it makes is a possible further argument,
+                // and a value `self` that is not in x20 follows the formals
+                // with nothing to prove it when the body ignores it: a cut
+                // list ends in `…`.
+                let summary = callTargets[address].flatMap { registerSummaries[$0] }
+                if let summary, let callee = calleeByAddress[address],
+                   let proven = Self.extensionMemberProvenWords(
+                       callee: layoutName(at: address, callee: callee), provenReads: summary.provenArgumentCount,
+                       enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex),
+                   values.count > proven {
+                    argumentsByAddress[address] = Array(values.prefix(proven))
+                    unprovenVariadicSites.insert(address)
+                    strategy = "extension-member-bound"
+                    continue
+                }
                 argumentsByAddress[address] = values.count > ceiling ? Array(values.prefix(ceiling)) : values
             } else if unavailableBodyInputSites.contains(address), strategy == "positional",
                       calleeByAddress[address] != nil {

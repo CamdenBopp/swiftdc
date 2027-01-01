@@ -394,6 +394,9 @@ libExportedAsync.Onone.dylib	store frame above-passed-address	12
 libExportedAsync.Osize.dylib	-	0
 libExportedThrows.O.dylib	-	0
 libExportedThrows.dylib	store frame above-passed-address	5
+libExtCeiling.O.dylib	-	0
+libExtCeiling.Onone.dylib	-	0
+libExtCeiling.Osize.dylib	-	0
 libExtFormal.O.dylib	-	0
 libExtFormal.Onone.dylib	-	0
 libExtFormal.Osize.dylib	-	0
