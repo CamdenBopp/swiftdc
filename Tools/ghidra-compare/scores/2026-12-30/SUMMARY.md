@@ -141,3 +141,11 @@ swiftdc on the 2,593 scored builds: body 1056 / 1307 / 1 / 229 (correct / partia
 The five interface rows left wrong were all actors act2 -Onone closures whose header printed the declared parameters (`() -> Swift.Int`) while the entry reads a capture in the next argument register. Each header now adds `// reads at entry: x0, x3`, the registers the entry reads before writing them, where that is more than the name has parameters. The capture's register is in each list, checked against the listing. The note names no parameter and no type, so these rows are DECLINED and not CORRECT (RUBRIC addendum): interface wrong to declined, five rows. Across the corpus the change only adds such notes under closure headers; no other row was re-scored, since an added note takes nothing away and no other interface row was wrong.
 
 swiftdc on the 2,593 scored builds: interface 1724 / 0 / 869 (correct / wrong / declined), interface wrong 5 to 0. The body counts stand: 1056 / 1307 / 1 / 229, the one being globals `modeName` at sglob_Osize (`outlined-tail-fragment-result`).
+
+## Follow-up at 6b99e18f
+
+The one body row left wrong was globals `modeName` at sglob_Osize: a folded `sub_b60` that is a single branch to an outlined fragment, printed as the call and no exit. A tail branch to a body that no prototype or signature describes, and that writes x0, has a `ret` and neither calls nor branches out, now ends `return // x0 = ?`. The row goes from WRONG to PARTIAL: the function is shown returning a value it does not name.
+
+Twelve corpus builds change text between 7a9e8bf5 and 6b99e18f, at 24 places, each an added `return // x0 = ?` after such a tail (or the bare `return` it replaces). Fourteen of the places are `getEnumTagSinglePayload` value witnesses, which are not scored. The scored rows among the rest keep their scores: `intPairRet` and `twoRet` at s4 -Osize (`sub_928`, DECLINED, the value still not shown), `dynY` at pw -Osize (`sub_944`, PARTIAL) and `reg_tail_unknown` at alias (`sub_280(?)`, PARTIAL, which already said the tail returns). The added line is true at each: the callee body writes x0 and returns.
+
+swiftdc on the 2,593 scored builds: interface 1724 / 0 / 869 (correct / wrong / declined), body 1056 / 1308 / 0 / 229 (correct / partial / wrong / declined). Body wrong 1 to 0. No scored row is wrong on either axis.
