@@ -2050,9 +2050,24 @@ public extension DisassembledFunction {
     /// too fragile to recover faithfully, so `[…]` shows the literal's presence
     /// without inventing its contents. Nil for any other callee.
     static func arrayLiteralPlaceholder(callee: String) -> String? {
-        callee.contains("_allocateUninitializedArray")
-            || callee.contains("_finalizeUninitializedArray")
+        isArrayLiteralIntrinsic(callee, "_allocateUninitializedArray")
+            || isArrayLiteralIntrinsic(callee, "_finalizeUninitializedArray")
             ? "[…]" : nil
+    }
+
+    /// Whether `callee` is the standard library's `intrinsic`
+    /// (`_allocateUninitializedArray` or `_finalizeUninitializedArray`):
+    /// `Swift.`'s own generic function, at the start of the printed name
+    /// or after the space that ends a specialization clause (`generic
+    /// specialization <Swift.Int> of Swift._allocate…`). No other module
+    /// is named `Swift`, so no other function prints that way. A function
+    /// whose name only contains the spelling is any function:
+    /// `M.log_finalizeUninitializedArrayCount(x) &+ 5` read `return (arg0
+    /// + 5)` with no call, the intrinsic's hand-back of its argument, and
+    /// `use(M.my_allocateUninitializedArrayPool(3))` read `[…]`.
+    static func isArrayLiteralIntrinsic(_ callee: String, _ intrinsic: String) -> Bool {
+        guard let name = callee.range(of: "Swift.\(intrinsic)<") else { return false }
+        return name.lowerBound == callee.startIndex || callee[callee.index(before: name.lowerBound)] == " "
     }
 
     /// Parse a Swift accessor's demangled name — `Module.Type.property.getter :

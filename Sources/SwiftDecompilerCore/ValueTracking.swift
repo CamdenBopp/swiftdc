@@ -1528,7 +1528,7 @@ public struct ValueTracer: Sendable {
             // `c.n &- old` read `(arg0.n - arg0.n)`.
             writesNoFields = readsOnly || (applies && (retainedRegister != nil
                 || (namedABI && ValueTracer.fieldPreservingRuntimeCalls.contains(runtimeName))))
-            allocatesArray = callee.contains("_allocateUninitializedArray")
+            allocatesArray = DisassembledFunction.isArrayLiteralIntrinsic(callee, "_allocateUninitializedArray")
             returnsVoidByName = DisassembledFunction.splitSignature(callee)?.result == "()"
                 || DisassembledFunction.swiftAccessorProperty(callee)?.isGetter == false
                 || ValueTracer.voidRuntimeCalls.contains(runtimeName)

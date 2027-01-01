@@ -18584,7 +18584,8 @@ public struct Disassembler: Sendable {
                 }
                 // `_finalizeUninitializedArray(array)` IS the array — render its
                 // argument, which carries the recovered elements.
-                if callee.contains("_finalizeUninitializedArray"), let first = inner.first {
+                if DisassembledFunction.isArrayLiteralIntrinsic(callee, "_finalizeUninitializedArray"),
+                   let first = inner.first {
                     return renderValue(first, depth: depth + 1)
                 }
                 // Any other array-literal runtime call collapses to `[…]`.

@@ -61,6 +61,13 @@ public struct Pool { public var n: Int }
 @inline(never) public func use(_ p: Pool) { gInt = p.n }
 public func callsLookalikeAllocate(_ x: Int) { use(my_allocateUninitializedArrayPool(3)) }
 public func callsLookalikeFinalize(_ x: Int) -> Int { log_finalizeUninitializedArrayCount(x) &+ 5 }
+// A lookalike whose result is a pointer the caller stores through at the
+// offset an array's first element has (`str x, [x0, #0x20]`): the store is
+// a store through a call result, not an element of a literal.
+@inline(never) public func buf_allocateUninitializedArrayRaw(_ n: Int) -> UnsafeMutablePointer<Int> { .allocate(capacity: n) }
+public func storesThroughLookalike(_ x: Int) -> UnsafeMutablePointer<Int> {
+    let p = buf_allocateUninitializedArrayRaw(8); p[4] = x; return p
+}
 
 // ---- An array literal of bytes (row 65) ---------------------------------
 // -Onone: `_allocateUninitializedArray(2)`, then `strb w8, [x0, #0x20]`
