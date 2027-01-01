@@ -2,19 +2,20 @@ import Foundation
 import Testing
 @testable import SwiftDecompilerCore
 
-private func structured(_ words: [UInt32], symbol: String, demangled: String? = nil, jump: String? = nil) throws -> String {
+private func structured(_ words: [UInt32], symbol: String, demangled: String? = nil, jump: String? = nil, flat: Bool = false) throws -> String {
     let engine = try #require(CapstoneEngine())
     let bytes = words.flatMap { word in (0..<4).map { UInt8(truncatingIfNeeded: word >> ($0 * 8)) } }
     let decoded = engine.disassemble(Data(bytes), address: 0x1000)
     try #require(decoded.count == words.count)
-    return DisassembledFunction(symbol: symbol, demangledName: demangled, startAddress: 0x1000,
+    let function = DisassembledFunction(symbol: symbol, demangledName: demangled, startAddress: 0x1000,
         instructions: decoded.map {
             // What enrichment records for a `br` through a register.
             var facts = Instruction.Facts()
             if $0.controlFlow == .branch, $0.branchTarget == nil { facts.indirectJumpTarget = jump }
             return Instruction(address: $0.address, text: $0.text, controlFlow: $0.controlFlow,
                                branchTarget: $0.branchTarget, detail: $0.detail, facts: facts)
-        }, source: .symbol).renderStructured()
+        }, source: .symbol)
+    return flat ? function.renderPseudo() : function.renderStructured()
 }
 
 /// A computed goto's exit is reached only through `br x8`, a jump to a
@@ -108,4 +109,38 @@ private func structured(_ words: [UInt32], symbol: String, demangled: String? = 
     if let tag = try await returns("libEnumFam.Osize.dylib", "getEnumTagSinglePayload value witness for ") {
         #expect(tag.contains("return // x0 = ?"), "\(tag)")
     }
+}
+
+/// The flat view has no line for a bare `return`, so a computed goto's
+/// body ended at its last `indirect_jump(?)` and read as a function with
+/// no exit, where the structured view printed `return // x0 = ?`
+/// (setbeforejump.s `_sbj_run`, computedgoto.c `cgRun`).
+@Test func theFlatViewPrintsAReturnOnlyAnUnprovenJumpReachesIfPresent() async throws {
+    for (file, symbol) in [("libSetBeforeJump.dylib", "_sbj_run"), ("libComputedGoto.O0.dylib", "_cgRun"),
+                           ("libComputedGoto.O1.dylib", "_cgRun")] {
+        let path = "Fixtures/Sample/\(file)"
+        guard FileManager.default.fileExists(atPath: path) else {
+            #expect(ProcessInfo.processInfo.environment["SWIFTDC_REQUIRE_FIXTURES"] == nil, "missing \(path)")
+            continue
+        }
+        let functions = try await withStableDependencies { try await Disassembler().disassemble(path: path) }
+        let run = try #require(functions.first { $0.symbol == symbol }).renderPseudo()
+        // One `ret`, printed once.
+        #expect(run.components(separatedBy: "    return // x0 = ?\n").count == 2, Comment(rawValue: run))
+    }
+}
+
+/// The flat view says it only where the structured view does: not for
+/// dead code (`b done; ret; done: ret`), not where the jump is proven
+/// (`br x2; ret`), and not in a function that returns `()`.
+@Test func theFlatViewPrintsNoReturnTheStructuredViewDoesNot() throws {
+    let dead = try structured([0x14000002, 0xd65f03c0, 0xd65f03c0], symbol: "_dead", flat: true)
+    #expect(!dead.contains("return"), Comment(rawValue: dead))
+    let words: [UInt32] = [0xd61f0040, 0xd65f03c0]
+    let proven = try structured(words, symbol: "_tail", jump: "arg0", flat: true)
+    #expect(!proven.contains("return"), Comment(rawValue: proven))
+    let unproven = try structured(words, symbol: "_tail", jump: "?", flat: true)
+    #expect(unproven.hasSuffix("indirect_jump(?)\n    return // x0 = ?\n}"), Comment(rawValue: unproven))
+    let void = try structured(words, symbol: "$s1M1fyyF", demangled: "M.f() -> ()", jump: "?", flat: true)
+    #expect(!void.contains("return"), Comment(rawValue: void))
 }

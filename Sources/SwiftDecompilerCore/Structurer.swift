@@ -69,12 +69,24 @@ public extension DisassembledFunction {
         name.hasPrefix("merged ") ? String(name.dropFirst("merged ".count)) : name
     }
 
-    private func renderStructuredBody(maxStructuringDepth: Int) -> String {
-        let blocks = Self.splittingErrorEdges(basicBlocks(consumer: "structured-renderer"))
-        guard blocks.count > 1 else { return Probe.muted { renderPseudo() } }
+    /// The `ret`s the structured view prints as `return // x0 = ?` because
+    /// no path from the entry reaches them, in a function with a jump to a
+    /// place not proven. The flat view prints the
+    /// same line there. It has no line for a bare `return`, and without
+    /// this one a computed goto's body ended at its last
+    /// `indirect_jump(?)` and read as a function with no exit.
+    func strandedUnknownReturnAddresses() -> Set<UInt64> {
+        guard instructions.contains(where: {
+            $0.controlFlow == .branch && $0.branchTarget == nil && $0.indirectJumpTarget == "?"
+        }) else { return [] }
+        let blocks = Probe.muted { Self.splittingErrorEdges(basicBlocks(consumer: "structured-renderer")) }
+        guard blocks.count > 1 else { return [] }
+        return controlFlowStructure(blocks: blocks, depth: ControlFlowStructure.defaultMaxDepth)
+            .strandedUnknownReturnAddresses()
+    }
 
-        let depth = maxStructuringDepth > 0 ? maxStructuringDepth : ControlFlowStructure.defaultMaxDepth
-        let cfg = ControlFlowStructure(
+    private func controlFlowStructure(blocks: [BasicBlock], depth: Int) -> ControlFlowStructure {
+        ControlFlowStructure(
             blocks: blocks, objectiveCArguments: objcMethod != nil, maxDepth: depth,
             isThrowing: signatureThrows,
             // A specialization that binds its thrown type to `Swift.Never`
@@ -93,6 +105,14 @@ public extension DisassembledFunction {
             isCoroutineRamp: Disassembler.isCoroutineRamp(self),
             returnsNothing: Self.isVoidValueWitness(Self.withoutMergedPrefix(analysisDisplayName))
         )
+    }
+
+    private func renderStructuredBody(maxStructuringDepth: Int) -> String {
+        let blocks = Self.splittingErrorEdges(basicBlocks(consumer: "structured-renderer"))
+        guard blocks.count > 1 else { return Probe.muted { renderPseudo() } }
+
+        let depth = maxStructuringDepth > 0 ? maxStructuringDepth : ControlFlowStructure.defaultMaxDepth
+        let cfg = controlFlowStructure(blocks: blocks, depth: depth)
         let header = "\(displayName) {"
         // The ObjC signature and the async-chain line share one header slot: at
         // most one applies (an ObjC IMP is never an async funclet).
@@ -517,12 +537,25 @@ struct ControlFlowStructure {
     /// jump whose target is not proven. Empty without such a jump: a return
     /// nothing reaches is then dead code, as after a call that does not
     /// return.
-    private func strandedReturns() -> Set<Int> {
-        let jumpsUnproven = blocks.indices.contains { index in
+    /// The `ret`s of blocks no path from the entry reaches, where a jump
+    /// to a place not proven may: x0 there is not known (`valuelessReturn(of:)`).
+    /// The caller has checked that the function has such a jump.
+    func strandedUnknownReturnAddresses() -> Set<UInt64> {
+        Set(unreached.compactMap { index in
+            isReturn(blocks[index]) && valuelessReturn(of: blocks[index]) == Self.tailCallReturn
+                ? blocks[index].instructions.last?.address : nil
+        })
+    }
+
+    private var jumpsUnproven: Bool {
+        blocks.indices.contains { index in
             guard let last = blocks[index].instructions.last else { return false }
             return last.controlFlow == .branch && last.branchTarget == nil && last.indirectJumpTarget == "?"
                 && forwardSuccessors[index].isEmpty && backSuccessors[index].isEmpty
         }
+    }
+
+    private func strandedReturns() -> Set<Int> {
         guard jumpsUnproven else { return [] }
         let entered = Set(forwardSuccessors.joined()).union(backSuccessors.joined())
         return Set(blocks.indices.filter { index in

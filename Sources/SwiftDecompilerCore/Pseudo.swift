@@ -91,6 +91,7 @@ public extension DisassembledFunction {
         var statements: [String] = []
         var declarations: [Int: String] = [:]   // statement index -> declared name
         var hiddenCalls = 0
+        let strandedReturns = strandedUnknownReturnAddresses()
         for (index, insn) in instructions.enumerated() {
             var recovered = Self.pseudoStatement(of: insn, hideRuntime: hideRuntime)
             // A tail call that ends a path: a body of one block is rendered
@@ -125,6 +126,7 @@ public extension DisassembledFunction {
             let fallback: String? = if insn.controlFlow != .return { nil }
                 else if signatureThrows { Self.unresolvedSwiftExitStatement }
                 else if hasProvenMachineValueReturn { "return ?" }
+                else if strandedReturns.contains(insn.address) { ControlFlowStructure.tailCallReturn }
                 else { nil }
             if let statement = recovered ?? fallback {
                 statements += statement.components(separatedBy: "\n")
