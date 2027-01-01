@@ -104,7 +104,7 @@ The architecture plan's rules apply. Three are specific to ARC:
 **A0.1 Contract table (refactor).** Replace the prefix list with a
 table keyed by exact runtime name, built from the 295-entry runtime
 catalogue already extracted from the compiler checkout
-(`/Users/camden/swift`) and from the Objective-C runtime's ARC entry
+(`~/swift`) and from the Objective-C runtime's ARC entry
 points. Each row states:
 
 - the count change, to which argument: `+1`, `-1`, `+n` (`_n` forms),

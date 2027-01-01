@@ -1,14 +1,14 @@
 # Swift type-metadata and reflection layout: ground truth from the compiler source
 
-Status: mined directly from `/Users/camden/swift` (a local `swiftlang/swift` checkout) on
+Status: mined directly from `~/swift` (a local `swiftlang/swift` checkout) on
 2026-09-08, for swiftdc's metadata/`FieldMap` path. Every structural claim below carries a
-`file:line` citation into that tree. Per the authority hierarchy in `/Users/camden/compiler/CLAUDE.md`,
+`file:line` citation into that tree. Per the authority hierarchy in `~/compiler/CLAUDE.md`,
 this document is rank 4 (research documentation) — current swiftdc source and its tests
 outrank it if they ever disagree.
 
 **A caveat about the compiler's own docs**: `docs/ABI/TypeMetadata.rst` in the Swift tree is
 stale and says so about itself — its "Nominal Type Descriptor" section opens with **"Warning:
-this is all out of date!"** (`/Users/camden/swift/docs/ABI/TypeMetadata.rst:349`) and its class
+this is all out of date!"** (`~/swift/docs/ABI/TypeMetadata.rst:349`) and its class
 metadata section still says the parent pointer is "currently always null" as a TODO
 (`TypeMetadata.rst:268`), which current `Metadata.h` contradicts (`Parent` is a real, resolvable
 relative-indirectable pointer, see §3/§4). Every layout fact in this document therefore comes
@@ -25,7 +25,7 @@ Two families of section, with different owners in the compiler:
 
 - **Reflection sections** (field/associated-type/builtin/capture/multi-payload-enum records) are
   named by `getReflectionSectionName` in IRGen. On Mach-O the rule is literally
-  `"__TEXT,__swift5_" + LongName` (`/Users/camden/swift/lib/IRGen/GenReflection.cpp:1673-1677`),
+  `"__TEXT,__swift5_" + LongName` (`~/swift/lib/IRGen/GenReflection.cpp:1673-1677`),
   and each section's accessor pins the long name:
   `getFieldTypeMetadataSectionName` → `"fieldmd"` (`GenReflection.cpp:1682-1686`),
   `getBuiltinTypeMetadataSectionName` → `"builtin"` (`:1688-1692`),
@@ -35,7 +35,7 @@ Two families of section, with different owners in the compiler:
   `getReflectionTypeRefSectionName` → `"typeref"` (`:1712-1716`),
   `getMultiPayloadEnumDescriptorSectionName` → `"mpenum"` (`:1718-1722`).
   The ELF `.def` table lists the same seven plus `swift5_protocol_conformances`
-  (`/Users/camden/swift/include/swift/RemoteInspection/ELFReflectionSections.def:17-24`) — Mach-O
+  (`~/swift/include/swift/RemoteInspection/ELFReflectionSections.def:17-24`) — Mach-O
   keeps conformances in a separately-named section (next bullet).
 - **Metadata/conformance sections** (`__swift5_types`, `__swift5_types2`, `__swift5_protos`,
   `__swift5_proto`) are macro'd directly for Mach-O in the runtime's image-inspection header and
@@ -44,8 +44,8 @@ Two families of section, with different owners in the compiler:
   `MachOProtocolConformancesSection "__swift5_proto"`,
   `MachOTypeMetadataRecordSection "__swift5_types"`,
   `MachOExtraTypeMetadataRecordSection "__swift5_types2"`
-  (`/Users/camden/swift/stdlib/public/runtime/ImageInspectionCommon.h:26-35`), with the emission
-  sites at `/Users/camden/swift/lib/IRGen/GenDecl.cpp:4483` (`__swift5_protos`), `:4630`
+  (`~/swift/stdlib/public/runtime/ImageInspectionCommon.h:26-35`), with the emission
+  sites at `~/swift/lib/IRGen/GenDecl.cpp:4483` (`__swift5_protos`), `:4630`
   (`__swift5_proto`), `:4716-4717` (`__swift5_types` / `__swift5_types2`).
 
 | Section | Element type | Defined at | Holds |
@@ -126,8 +126,8 @@ name + mangled metadata-source string).
 ## 3. Relative pointers: encoding and offline resolution
 
 Everything above is glued together with 32-bit relative pointers, defined once in
-`/Users/camden/swift/include/swift/Basic/RelativePointer.h` and aliased per-`Runtime` in
-`/Users/camden/swift/include/swift/ABI/TargetLayout.h`. There are three distinct shapes; conflating
+`~/swift/include/swift/Basic/RelativePointer.h` and aliased per-`Runtime` in
+`~/swift/include/swift/ABI/TargetLayout.h`. There are three distinct shapes; conflating
 them is the most likely source of a wrong-address bug in an offline reader.
 
 **Core arithmetic** (`RelativePointer.h:144-179`), used by all three:
@@ -362,7 +362,7 @@ offset for it in a resilient-ancestry binary; see §6.
 ### 5.2 Class fields include the superclass prefix, computed at instantiation time, not compile time
 
 The runtime function that fills in a class's field offsets, `initClassFieldOffsetVector`
-(`/Users/camden/swift/stdlib/public/runtime/Metadata.cpp:4223-4312`), starts its running `size`
+(`~/swift/stdlib/public/runtime/Metadata.cpp:4223-4312`), starts its running `size`
 either from the **already-known instance size of the live superclass metadata**
 (`super->getInstanceSize()`, `:4242`) or, for a root class, from the heap-object header
 (`:4257-4261`) — then lays out this class's own fields by simple sequential
@@ -454,7 +454,7 @@ each backed by runtime behavior above rather than by inference:
 ## 7. Ranked recommendations for swiftdc's metadata/FieldMap path
 
 Ordered by the project's own priority list (soundness → completeness → robustness →
-determinism → …, `/Users/camden/compiler/CLAUDE.md`). swiftdc does not hand-roll ABI parsing —
+determinism → …, `~/compiler/CLAUDE.md`). swiftdc does not hand-roll ABI parsing —
 `FieldMapBuilder`/`StaticLayoutCalculator` delegate to MachOSwiftSection's `SwiftLayout` module
 (`.build/checkouts/MachOSwiftSection/Sources/SwiftLayout/StaticLayoutCalculator.swift`), which
 already has decline logic for "a cross-module resilient type, an unsupported kind, an
@@ -523,7 +523,7 @@ about reimplementing the ABI — reimplementing a second copy would itself be a 
 ## Verification notes
 
 - All line numbers were read directly from the files at the stated paths on 2026-09-08; re-check
-  with `grep -n` against the same paths before relying on them if `/Users/camden/swift` has since
+  with `grep -n` against the same paths before relying on them if `~/swift` has since
   moved past this commit (this checkout tracks upstream `swiftlang/swift` and is not itself
   pinned, per `swiftdc build environment` project memory).
 - The `docs/ABI/TypeMetadata.rst` narrative was cross-checked against current `Metadata.h`/

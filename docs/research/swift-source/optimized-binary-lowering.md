@@ -1,7 +1,7 @@
 # What `-O` erases and transforms: ground truth for swiftdc's optimized-binary path
 
 > Research artifact. Not production code. Every claim below cites a `file:line` in the
-> canonical `swiftlang/swift` checkout at `/Users/camden/swift` (read-only; not modified by
+> canonical `swiftlang/swift` checkout at `~/swift` (read-only; not modified by
 > this pass), or a `file:line` in swiftdc itself (also read-only in this pass — the only
 > file this pass writes is this one). Per the project's authority hierarchy in `CLAUDE.md`,
 > this document is rank 4 (research documentation): verify against current source before
@@ -289,7 +289,7 @@ fold:
 **The mangling grammar has a reserved slot for a compiler-driven merge — `Tm`, "merged
 function" (`docs/ABI/Mangling.rst:268`, `Node::Kind::MergedFunction`,
 `include/swift/Demangling/DemangleNodes.def:183`) — and nothing in the current tree
-produces it.** `grep -rl MergedFunction .` inside `/Users/camden/swift` (excluding
+produces it.** `grep -rl MergedFunction .` inside `~/swift` (excluding
 `.git`) returns only the four demangling files
 (`Demangler.cpp:144,3046`, `Remangler.cpp:1905,2733-2734`, `OldRemangler.cpp`,
 `NodePrinter.cpp`) — parse/print support with **no producer** anywhere in

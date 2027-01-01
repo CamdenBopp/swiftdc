@@ -1,6 +1,6 @@
 # Async functions and coroutine accessors — ABI ground truth for swiftdc
 
-Mined from `/Users/camden/swift` (read-only, HEAD `1b7bd8eaf460396047c2644d1d69afb4a404b13d`,
+Mined from `~/swift` (read-only, HEAD `1b7bd8eaf460396047c2644d1d69afb4a404b13d`,
 2026-09-07) to ground swiftdc's recognition of `async` functions and `read`/`modify`
 (and the newer `yielding borrow`/`yielding mutate`) coroutine accessors in the actual
 ABI, not heuristics. Every ABI claim below carries a `file:line` citation into that

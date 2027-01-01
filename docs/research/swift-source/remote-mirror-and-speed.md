@@ -1,8 +1,8 @@
 # RemoteMirror architecture and speed techniques, mined for swiftdc
 
 Status: current as of this writing. All citations are `file:line` against the
-official `swiftlang/swift` checkout at `/Users/camden/swift` (read-only, not
-modified). swiftdc lives at `/Users/camden/compiler`; the "swiftdc has/lacks X"
+official `swiftlang/swift` checkout at `~/swift` (read-only, not
+modified). swiftdc lives at `~/compiler`; the "swiftdc has/lacks X"
 claims below were checked against its Sources tree the same session — grep
 commands are noted so they can be re-run.
 
@@ -367,7 +367,7 @@ ranges (`:1079-1086`) — O(images), not O(re-parse an image's load commands).
 Worth noting for calibration: swiftdc's own `CacheSymbolResolver` already
 does *better* than this for its own cross-image range check —
 `imageIndex(containing:)`
-(`/Users/camden/compiler/Sources/SwiftDecompilerCore/CacheSymbols.swift:223-231`)
+(`~/compiler/Sources/SwiftDecompilerCore/CacheSymbols.swift:223-231`)
 binary-searches a `[(range, base, image)]` array sorted at
 init (`:74-95`), which is O(log images) rather than Apple's O(images). That
 one data structure is worth keeping as the template for any *new* per-image
@@ -523,12 +523,12 @@ contained refactor within one module. "Larger" = cross-cutting; per
 ## Verification notes
 
 - Every file:line citation above was read directly from
-  `/Users/camden/swift` in this session; none were taken from memory or from
-  `docs/research/` notes. `/Users/camden/swift` was not modified.
+  `~/swift` in this session; none were taken from memory or from
+  `docs/research/` notes. `~/swift` was not modified.
 - The "swiftdc lacks X" claims (no demangle memoization; no shared-cache
   address-space unification needed because it isn't a live process; no
   ptrauth handling *in swiftdc's own code*, delegated to MachOSwiftSection)
-  were each checked against `/Users/camden/compiler`'s actual source with
+  were each checked against `~/compiler`'s actual source with
   `grep`/`Read`, not assumed from the architecture description — see the
   specific grep commands quoted inline in §6 items 1 and the arm64e note in
   §5, and the dependency-checkout grep for `ptrauth`/`arm64e` under

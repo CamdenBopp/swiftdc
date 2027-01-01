@@ -13,8 +13,8 @@
 | LittleSwift | `952240c3605242ad5d32f88b9f8c139151ab060d` | `Sources/LittleSwift` |
 | Swift toolchain | `xcrun swiftc` (Swift 6.3), arm64e-apple-macos | ground truth (SIL/asm) |
 
-External repos live at `/Users/camden/decompiler-research/{ghidra,malimite,littleswift}` and the
-comparison probe at `/Users/camden/decompiler-research/probes/constructs.swift`. They are **not**
+External repos live at `~/decompiler-research/{ghidra,malimite,littleswift}` and the
+comparison probe at `~/decompiler-research/probes/constructs.swift`. They are **not**
 vendored into this repo and are **not** runtime dependencies — research references only.
 
 Ghidra was studied by reading its C++ decompiler source (a sparse checkout of just
@@ -78,7 +78,7 @@ This is the central architectural tension the comparison illuminates (§7–§9)
 
 ## 2. Empirical comparison matrix
 
-Probe: `/Users/camden/decompiler-research/probes/constructs.swift`, built `-Onone` and `-O`.
+Probe: `~/decompiler-research/probes/constructs.swift`, built `-Onone` and `-O`.
 Command: `swiftdc disasm libC.dylib --pseudo -f <fn>`. Verdicts checked against disassembly and SIL.
 
 | Construct | swiftdc (`-Onone`) | Verdict |

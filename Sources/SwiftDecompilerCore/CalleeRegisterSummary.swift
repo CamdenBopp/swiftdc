@@ -2339,7 +2339,7 @@ enum Preservation {
                 apply(detail, site: insn.address, to: &state)
                 // A move whose value stays `below(k)` is a move too: the second
                 // allocation of a chain hangs below the same base as the first
-                // (`mov sp, x28` at GoodLinks 0x100a9cc34).
+                // (a move of sp from a register, in a GoodLinks function).
                 if let onStackMove, state.value("sp") != spBefore || detail.writtenRegisterKeys.contains("sp") {
                     var proven = false
                     if let base = state.probedBase, case .below(base) = state.value("sp") { proven = true }

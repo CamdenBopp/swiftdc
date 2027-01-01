@@ -129,7 +129,7 @@ private extension ProbeEvent {
 
 /// A word of the function's own frame that one state holds as `.unknown`
 /// and another lacks proves the same nothing, so the tracer's convergence
-/// test sees no change (GoodLinks 0x100a88730's slot at -256 alternated
+/// test sees no change (one GoodLinks function's slot at -256 alternated
 /// around a ten-block loop until the bound). An incoming slot reads the
 /// caller's bytes while absent, so there presence still counts, as it does
 /// for a known value.

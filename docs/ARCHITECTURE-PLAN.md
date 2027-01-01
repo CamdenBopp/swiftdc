@@ -506,7 +506,7 @@ the parent word. A callee whose summary shows it never writes through
 the parent word, apart from the return path, leaves every caller slot
 intact. Unknown callees (imports, indirect awaits) are handled by the
 Swift async ABI itself, which must be read in the compiler source
-(`/Users/camden/swift`) before this claim is relied on: if the ABI
+(`~/swift`) before this claim is relied on: if the ABI
 guarantees a callee does not write the caller's frame, that is a proof
 for every callee, and if it does not, indirect awaits stay declined.
 

@@ -223,7 +223,7 @@ stack arguments.
 - #115 (A07-c), reported 2026-12-06 on b3751ba2: NOT REPRODUCED, and no
   target. `await x` lowers to `swift_asyncLet_get` and a copy out of
   the buffer, the scope end to `swift_asyncLet_finish`; nothing in
-  /Users/camden/swift/lib or the Concurrency Swift sources emits
+  ~/swift/lib or the Concurrency Swift sources emits
   `swift_asyncLet_consume` (checked by grep: only the runtime header and
   AsyncLet.cpp). Every read of a child result renders `?`; begin, get
   and finish are in disassembly order at three levels. Constraints for

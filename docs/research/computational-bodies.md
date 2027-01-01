@@ -155,7 +155,7 @@ metadata quality), or (c) low-value (trivial `==`, cosmetic folds). Per the loop
 own guidance, STOP and REPORT rather than force a low-value patch.
 
 **Proposed next area:** research the Swift `yield_once` coroutine ABI
-authoritatively (the compiler checkout at `/Users/camden/swift` documents the
+authoritatively (the compiler checkout at `~/swift` documents the
 convention) to decide whether `_modify` / `_read` accessors — the single largest
 unblocked population (~1,850) and a genuine Swift construct, not plumbing-only —
 can be rendered without a full coroutine-frame model. Evidence-first, decline over

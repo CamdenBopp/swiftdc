@@ -17,7 +17,7 @@ Revisions:
 - littleswift: 952240c3605242ad5d32f88b9f8c139151ab060d
 - Swift toolchain: xcrun swiftc (Swift 6.3), arm64e-apple-macos
 
-## Empirical matrix — our tool on /Users/camden/decompiler-research/probes/constructs.swift (-Onone)
+## Empirical matrix — our tool on ~/decompiler-research/probes/constructs.swift (-Onone)
 
 STRONG (Swift-semantic recovery, verified):
 - arith         return (((arg0 * arg1) + arg0) - 3)

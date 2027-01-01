@@ -1,7 +1,7 @@
 # Swift name-mangling grammar — ground truth for swiftdc symbol classification
 
 > Research artifact. Not production code. Every claim below cites a `file:line` in the
-> canonical `swiftlang/swift` checkout at `/Users/camden/swift` (read-only; not modified by
+> canonical `swiftlang/swift` checkout at `~/swift` (read-only; not modified by
 > this pass) or in swiftdc itself. Per the project's authority hierarchy, this document is
 > rank 4 (research documentation) — verify against current source before acting on it, and
 > update this file in the same change if it drifts.
@@ -15,7 +15,7 @@
 | vendored demangler swiftdc actually links | `MxIris-Reverse-Engineering/swift-demangling` at `.build/checkouts/swift-demangling` | spot-checked only, to confirm swiftdc's dependency exposes the same `Node.Kind` vocabulary and printed wording as canonical `NodePrinter.cpp` |
 
 **Important caveat up front**: swiftdc does not link Apple's C++ demangler. Per
-`/Users/camden/compiler/Package.swift:57,137`, it depends on the third-party Swift
+`~/compiler/Package.swift:57,137`, it depends on the third-party Swift
 reimplementation `swift-demangling`, and its one call site is
 `Sources/SwiftDecompilerCore/Disassembler.swift:3241-3243`:
 
@@ -525,7 +525,7 @@ gate on):
 
 - Every citation in this document was read directly from the pinned `swift` revision in
   §0; none are carried over from memory or from `docs/research/` prose. Re-run
-  `git -C /Users/camden/swift rev-parse HEAD` before trusting a line number against a
+  `git -C ~/swift rev-parse HEAD` before trusting a line number against a
   newer checkout — Demangler.cpp/NodePrinter.cpp line numbers drift across commits.
 - The `0x03`-`0x08` doc/parser disagreement (§3) is itself a reproducible check: grep
   `Mangling.rst` for `NOT IMPLEMENTED` (lines 102-109) and compare against the `default:`

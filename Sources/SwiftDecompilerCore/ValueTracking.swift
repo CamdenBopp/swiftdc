@@ -3186,8 +3186,8 @@ public struct ValueTracer: Sendable {
         // A plain store to an exact slot of this frame that no escaped frame
         // address can reach: it cannot change memory read through any other
         // pointer, such as a probed allocation's size. An escaped local
-        // reaches only its own object (GoodLinks' 0x10085222c passes a stale
-        // `x29 - 0x20` in x8 to a call before spilling each allocation's sp
+        // reaches only its own object (a GoodLinks function passes a stale
+        // local's address in x8 to a call before spilling each allocation's sp
         // far below it), and a dynamic allocation's marker escapes no frame
         // region.
         let storesOnlyToOwnFrame: Bool = {
@@ -3351,7 +3351,7 @@ public struct ValueTracer: Sendable {
     /// fresh-self flag) mean something by presence and compare literally,
     /// as do incoming slots (offset 0 and up), which read the caller's bytes
     /// while absent. A word of the function's own frame reads as unknown
-    /// either way: GoodLinks 0x100a88730's slot at -256 flipped between the
+    /// either way: one GoodLinks function's slot at -256 flipped between the
     /// two around a ten-block loop and hit the bound once the probe proof
     /// kept its frame across the loop's calls.
     static func sameFacts(_ a: State?, _ b: State) -> Bool {
@@ -8653,8 +8653,8 @@ public struct ValueTracer: Sendable {
         guard probedMatch || (summaryProven && !containsFrame(size)) else { return }
         if case .frame = spBefore {} else if spBefore != previous { return }
         // Each allocation in a chain nests sp one subtraction deeper, and the
-        // arithmetic depth limit made the seventh unknown (GoodLinks
-        // 0x100858518 makes seven, one per keyed container). A deep chain
+        // arithmetic depth limit made the seventh unknown (one GoodLinks
+        // function makes seven, one per keyed container). A deep chain
         // is rebased to "some amount below its base", which names no size
         // and keeps the base the proof needs.
         // The register sp was moved from holds the buffer's address, and

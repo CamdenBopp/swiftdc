@@ -227,8 +227,8 @@ private func body(_ words: [UInt32], name: String) throws -> DisassembledFunctio
 }
 
 /// A push below a dynamic allocation stays below it. GoodLinks passes
-/// outgoing stack arguments while sp holds an allocation (`stp x28, x0,
-/// [sp, #-0x10]!`), and the writeback made sp unknown before the store was
+/// outgoing stack arguments while sp holds an allocation (a pre-indexed
+/// `stp` through sp), and the writeback made sp unknown before the store was
 /// placed, so the store forgot every save and the callee read as clobbering
 /// x19, x20 and x29. Here `aStoreIntoADynamicAllocationKeepsTheSaves`'
 /// store becomes `stp xzr, xzr, [sp, #-0x10]!`.
@@ -408,7 +408,7 @@ private func body(_ words: [UInt32], name: String) throws -> DisassembledFunctio
 
 /// A pointer in the saved registers' padding, bytes the prologue never
 /// stored, is a local's: LLVM places small locals there (GoodLinks passes
-/// `x29 - 0x48` as an inout x20 and stores a flag byte at `x29 - 0x41`). Like
+/// such an address as an inout x20 and stores a flag byte in one). Like
 /// a pointer to a local below the save area, it reaches none of the saves:
 /// the save area, like the frame record, is no object of this frame. A
 /// pointer into a word the prologue stored is no local's and reaches them.
@@ -450,8 +450,8 @@ private func body(_ words: [UInt32], name: String) throws -> DisassembledFunctio
 }
 
 /// A local in the save area's padding that the body writes before passing its
-/// address on (GoodLinks: `sturb w25, [x29, #-0x41]`, then `sub x1, x29,
-/// #0x41` to a call) is still padding: only the prologue's stores, before x29
+/// address on (GoodLinks: a byte store below x29, then that byte's
+/// address to a call) is still padding: only the prologue's stores, before x29
 /// holds the frame address, make a byte of the save area.
 ///
 ///     str x28, [sp, #-0x60]!; stp x27, x26, [sp, #0x10]
@@ -470,7 +470,7 @@ private func body(_ words: [UInt32], name: String) throws -> DisassembledFunctio
 
 /// A byte loaded through the frame pointer is data, not a frame address:
 /// storing it to a local escapes nothing (GoodLinks copies a Bool stack
-/// argument, `ldrb w15, [x29, #0x58]; strb w15, [sp, #0x130]`). Its
+/// argument with a byte load through x29 and a byte store at sp). Its
 /// destination was a possible frame alias, which made the store an escape of
 /// the whole frame, so the callee read as clobbering x19, x20 and x29.
 ///
@@ -500,7 +500,7 @@ private func body(_ words: [UInt32], name: String) throws -> DisassembledFunctio
 /// A frame address a body leaves in x8 (`mov x8, sp; add x8, x8, x1`, a
 /// local indexed by an unknown amount, so any word of the frame) is no input
 /// to an in-image callee that never reads x8: the caller's saves and frame
-/// record stay its own. GoodLinks 0x10017e040 leaves such an x8 before a
+/// record stay its own. A GoodLinks function leaves such an x8 before a
 /// call, and the frame-wide escape made it clobber x29 for its callers.
 ///
 ///     stp x29, x30, [sp, #-0x20]!; stp x20, x19, [sp, #0x10]; mov x29, sp
@@ -835,8 +835,8 @@ private func callTarget(_ function: DisassembledFunction) throws -> UInt64 {
 }
 
 /// Outgoing stack arguments pushed and popped while sp holds a probed
-/// allocation keep its proof (GoodLinks 0x1003bf44c: `stp x28, x0, [sp,
-/// #-0x10]!; …; bl; add sp, sp, #0x10`). The pop moved sp from below the
+/// allocation keep its proof (a GoodLinks function: a 16-byte push, a
+/// call, then a 16-byte pop). The pop moved sp from below the
 /// allocation's base to below base + 16, which no longer matched the probe's
 /// base, so the next call forgot every save. Here the probed test's call
 /// becomes `stp xzr, xzr, [sp, #-0x10]!; bl 0x3000; add sp, sp, #0x10;

@@ -15878,7 +15878,7 @@ shape it excludes.
   from its requirement, and its address was the `__DATA_CONST,__const`
   slot dyld binds to the requirement's method descriptor: `sample.stripped`
   printed `0x1000084B0` for both `Point ==` and `Direction ==`, where the
-  witnesses are `0x100001164` and `0x100001508`. GoodLinks' `StatusView.body`
+  witnesses are `0x100001164` and `0x100001508`. A SwiftUI view's `body` in GoodLinks
   printed a `__const` slot the same way. A protocol requirement printed its
   method descriptor (`…Tq`), and an async witness its function pointer
   record (`…TWTu`). Every address comment is now checked
@@ -16580,8 +16580,8 @@ because it cannot be distinguished from a right one by reading the output.
   from the call's stores at their packed offsets (Apple arm64 aligns each
   word to its own size), a word only from a store of its own width:
   `("Fatal error", ?, "StaticText/statictext.swift", 14, 0)`, and in
-  GoodLinks `("Fatal error", "init(coder:) has not been implemented",
-  "GoodLinks/MainSplitViewController.swift", 37, 0)`.
+  GoodLinks the same call shows its message literal, a source-path
+  literal, a line number and the flags.
 - **FIXED (soundness) — a StaticString parameter read as three
   arguments.** A StaticString is a start pointer, a code-unit count and a
   flags byte, and with no layout for it the call fell back to one register
@@ -18079,14 +18079,14 @@ because it cannot be distinguished from a right one by reading the output.
 - **FIXED — a stripped binary's mangled-name metadata helper was an
   anonymous `sub_`.** IRGen emits `__swift_instantiateConcreteTypeFromMangledNameV2`
   privately into every image, so stripping leaves it unnamed, and it is
-  among the most-called functions: 14,770 `sub_100008a20(…)` in GoodLinks.
+  among the most-called functions: 14,770 calls to one `sub_…(…)` in GoodLinks.
   Its 20-instruction body has one fixed shape (lib/IRGen/MetadataRequest.cpp),
   and an unnamed function whose body is exactly that shape, whose branch
   goes to the epilogue and whose one call is
   `swift_getTypeByMangledNameInContext` (or `…2`), is now named for it,
   marked `[recognized by its body: a helper IRGen emits]`, and treated as
   the metadata plumbing it is. GoodLinks `--pseudo`: 14,770 → 0
-  references to `sub_100008a20`, 512,227 → 504,342 lines;
+  references to that `sub_`, 512,227 → 504,342 lines;
   `libSample.stripped`'s helper calls now match `libSample`'s exactly.
   The recogniser is now a table of helper bodies taken from the fixtures'
   own symbols (`helperShapes`): the mangled-name helper's -O and -Onone
@@ -18095,7 +18095,7 @@ because it cannot be distinguished from a right one by reading the output.
   instructions (`memcpy` value witnesses, a lone `ret`) are left out. An
   oracle test names each helper in every arm64 fixture with its labels
   hidden and finds only the symbol's own name. GoodLinks:
-  `sub_100008ce8` (2,077 calls) and `sub_100008d0c` (3,280) are now the
+  two more unnamed functions (2,077 calls and 3,280) are now the
   project and allocate helpers. The boxed-existential helpers now leave
   out the witness-table count (`__swift_project_boxed_opaque_existential`):
   one body serves `…_0`, `…_1` and merged `…Tm` forms, and named `…_1`
@@ -18371,7 +18371,7 @@ correct empty answer. See the empty-result rule in `CLAUDE.md`.
   register, so the summary treated every register but sp and x29 as a
   possible input to an in-image callee without an arity, and the tracer took
   x0–x8 and x20: any frame address a body left in a scratch register
-  escaped there (GoodLinks 0x10017e040 leaves `mov x8, sp; add x8, x8, x19`,
+  escaped there (a GoodLinks function leaves a frame address in x8,
   a local indexed by an unknown amount, before a call, and the whole-frame
   escape made it clobber x29 for its callers). Each summary now records the
   incoming x0–x28 its body may read before writing them
@@ -18388,8 +18388,8 @@ correct empty answer. See the empty-result rule in `CLAUDE.md`.
 - **FIXED (2026-11-11, completeness): the summary did not report a chain's
   later allocations to the tracer.** `provenAllocationSites` (10e0f62)
   recorded an sp move only when sp's abstract value changed, but the second
-  allocation of a chain leaves sp `below(k)` with the same k (GoodLinks
-  0x100a9cc34 and 0x100a9cc64), so the tracer, which holds those sizes as
+  allocation of a chain leaves sp `below(k)` with the same k (two sites in
+  one GoodLinks function), so the tracer, which holds those sizes as
   unknown, lost the chain there. Any instruction that writes sp now counts
   as a move. Fixture reuseProbedDeepTwice (two allocations of a size three
   loads deep, native 7, now `return 7`). Against 9b9f2bc: 5 files, 230
@@ -18401,7 +18401,7 @@ correct empty answer. See the empty-result rule in `CLAUDE.md`.
   frame word alternated between unknown and absent.** 2292132 compared
   numbered registers by facts but every slot literally, and the tracer
   spells an unknown word both ways (a store of `.unknown`, a meet that drops
-  a key). GoodLinks 0x100a88730's slot at -256 alternated around a
+  a key). One GoodLinks function's slot at -256 alternated around a
   ten-block loop until the iteration bound, so the function claimed nothing
   (its probe calls and a witness went unnamed) once the next commit kept
   its frame across the loop's calls. A word of the function's own frame now
@@ -18412,8 +18412,8 @@ correct empty answer. See the empty-result rule in `CLAUDE.md`.
   last probe's size.** At `___chkstk_darwin` the tracer recorded x9 only
   when it knew it, so a probe of an unknown size left the previous probe's
   size standing, and an allocation after it by that earlier size was
-  accepted as probed though this probe covered another (GoodLinks
-  0x100a9cc50 probes an unknown size with the second probe's still
+  accepted as probed though this probe covered another (a GoodLinks
+  function probes an unknown size with the second probe's still
   recorded). The probe now clears the size it cannot name. Fixture
   probeStaleSize (the second allocation reuses the first rounded size
   under a probe of `***pp`: rendered `return 7` from the stale proof, now
@@ -18423,8 +18423,8 @@ correct empty answer. See the empty-result rule in `CLAUDE.md`.
   allocation's proof at the push of stack arguments.** The summary keeps
   the proof across a constant shift of sp (e978917, 5581ef5), but the
   tracer ended it at any write to sp, and made sp unknown at a writeback
-  through it: `sub sp, sp, #0x20; bl; add sp, sp, #0x20` (GoodLinks
-  0x1007b5b14) and `str x8, [sp, #-0x10]!` (0x100b04f9c) below a probed
+  through it: a constant drop of sp around a call and a pre-indexed store
+  through sp (one GoodLinks function each) below a probed
   allocation forgot the frame at every later call (4 of the 13 sampled
   unknown-sp functions left). A writeback through such an sp now moves it
   by the constant, and a constant shift of sp from itself keeps the proof
@@ -18490,7 +18490,7 @@ correct empty answer. See the empty-result rule in `CLAUDE.md`.
   sp at its seventh link.** Each allocation nests sp one subtraction
   deeper, and an operand at the arithmetic depth limit (8) made the next
   value unknown: a synthesized Codable init makes one buffer per keyed
-  container, seven in GoodLinks 0x100858518, and every call after the
+  container, seven in one GoodLinks function, and every call after the
   seventh forgot the frame (7 of the 19 sampled unknown-sp functions). A
   proven allocation whose sp reaches depth 6 is rebased to `frame(base) -
   ?`, which names no size and keeps the base the proof reads. Fixtures
@@ -18505,7 +18505,7 @@ correct empty answer. See the empty-result rule in `CLAUDE.md`.
 - **FIXED (2026-11-10, completeness): any escape ended the probe proof at
   the spill of the new sp.** 326a7ee let a store to an exact frame slot keep
   `___chkstk_darwin`'s proof only while no frame address had escaped at
-  all. GoodLinks 0x10085222c leaves `x29 - 0x20` in x8 before an unrelated
+  all. One GoodLinks function leaves a local's address in x8 before an unrelated
   call, which escapes that local, then spills each of three allocations' sp
   far below it; the tracer lost the proof, sp became unknown, and every
   later call forgot the frame. The store now keeps the proof when no escaped
@@ -18524,18 +18524,18 @@ correct empty answer. See the empty-result rule in `CLAUDE.md`.
   lost a probed allocation's proof.** After a push below a probed
   allocation, `add sp, sp, #0x10` moved sp from below the allocation's base
   k to below k + 16, which no longer matched the base the probe recorded, so
-  the next call forgot every save (GoodLinks 0x1003bf44c). sp moved from
+  the next call forgot every save (seen in a GoodLinks function). sp moved from
   itself by the transfer (an immediate add or sub, a writeback through sp)
   now carries the proof to its new bound; an sp taken from another
   register's allocation still proves nothing. No fixture render changes.
   GoodLinks cfg.unresolved-indirect-call 12,225 -> 12,204.
 - **FIXED (2026-11-10, completeness): a push below a dynamic allocation
   lost sp.** A function that passes outgoing stack arguments while sp holds
-  a probed allocation pushes them (`stp x28, x0, [sp, #-0x10]!`). The
+  a probed allocation pushes them (a pre-indexed `stp` through sp). The
   summary's writeback rule reset any base that was no exact frame address
   before the store could place it inside the allocation, so sp became
   unknown, the store forgot every save, and the callee read as clobbering
-  x19–x29 (GoodLinks 0x1003bf44c, the fifth of the sample's x29-clobbering
+  x19–x29 (a GoodLinks function, the fifth of the sample's x29-clobbering
   callees). A writeback through sp inside an allocation now moves it within
   the allocation: a store through the dynamic path as before, and a load to
   the allocation shifted by its writeback, so a pop may again reach the
@@ -18549,7 +18549,7 @@ correct empty answer. See the empty-result rule in `CLAUDE.md`.
   transfer marked every register an unmodelled instruction writes as a
   possible frame alias when it read one, and a narrow load (`ldrb`, `ldrh`,
   `ldrsw` and kin) reads its base. GoodLinks copies a Bool stack argument
-  (`ldrb w15, [x29, #0x58]; strb w15, [sp, #0x130]`), which became an escape
+  (a byte load through x29, then a byte store at sp), which became an escape
   of the whole frame and a callee summarised as clobbering x19–x29. A load of
   fewer than eight bytes now gives its destination no alias; a writeback
   base keeps it. An eight-byte `ldr` already gave none.
@@ -18561,9 +18561,9 @@ correct empty answer. See the empty-result rule in `CLAUDE.md`.
   cfg.unresolved-indirect-call 12,350 -> 12,225.
 - **FIXED (2026-11-10, completeness): a local in the save area's padding
   reached the saves.** LLVM places small locals in the alignment holes of
-  the prologue's save area: GoodLinks passes `x29 - 0x48` (between x28's
-  save and the x27/x26 pair) as an inout x20, and stores a flag at
-  `x29 - 0x41` before passing its address on. 06da5b7 kept the whole save
+  the prologue's save area: GoodLinks passes the address of such a hole
+  (between two saves) as an inout x20, and stores a flag byte in
+  one before passing its address on. 06da5b7 kept the whole save
   area reachable from any address inside it, so those callees were
   summarised as clobbering x29 and 47ceb26 escaped each caller's frame
   (three of the five x29-clobbering callees behind the 40-site sample's
@@ -19877,14 +19877,14 @@ correct empty answer. See the empty-result rule in `CLAUDE.md`.
   so a guard must kill well below the ceiling. Remaining: the 1.8× time, and
   the decode still holds the image about twice over. Earlier record: At
   `74b7b06`, release build, `/usr/bin/time -l swiftdc xrefs
-  "/Applications/Fiery Feeds.app/Contents/MacOS/Fiery Feeds" --arch arm64
+  "/Applications/<App>.app/Contents/MacOS/<App>" --arch arm64
   --unreferenced`: 953 s, max RSS 5.47 GB, **peak footprint 11.05 GB**,
   126,173 output lines, exit 0. origin/master took 153.5 s (below). The
   symbolizer fix (`c00e5a7`) removed about 35 s of it. `sample` at 60 s and
   200 s then put 7,903 of 13,878 analysis samples under
   `ReferenceResolver.loadedName(at:)`: MachOKit's `resolveBind(at:)` walks
   every chained pointer of the image on each lookup. A bind table built once
-  (`ChainedFixupTable`) took a filtered `disasm --pseudo -f Article` from
+  (`ChainedFixupTable`) took a filtered `disasm --pseudo -f <name>` from
   222.2 s / 224.5 s to 57.0 s / 57.2 s (alternating runs, footprint +35 MB,
   output byte-identical), Clarc `disasm --pseudo` 35.5 s to 28.6 s, Macs Fan
   Control and UTM unchanged (few bound loads), all six outputs
@@ -21521,7 +21521,7 @@ if a test was observed to fail without the fix.
   small-string word with `mov`/`movk` and branches into the middle of the
   sequence from another path; the join dropped the low bits and four call
   arguments rendered a word whose low 32 or 48 bits were zero-filled, a
-  value neither path makes (`LocalizationValue.init(0x746f4e2000000000, …)`).
+  value neither path makes (an argument of a `LocalizationValue.init` call).
   The result is now `(value & ~field) | inserted`, which folds to the same
   constant when the register is one, is exact for a symbolic value and is
   unknown otherwise. `partial_writes.s` runs each probe natively over 100
@@ -21816,7 +21816,7 @@ if a test was observed to fail without the fix.
   matching `args(?…)` notes. Clarc `--pseudo` changes 227
   lines and GoodLinks 2,091, every one of them padding, the dropped
   marker, or (7 on GoodLinks) a setter call printed as the call rather
-  than `self.Node = /* unresolved call @ … */ ?`, the assignment form
+  than `self.<field> = /* unresolved call @ … */ ?`, the assignment form
   being kept for a known value. `memmove()`, `memcpy()` and `free()` go
   from 175 to 0 on Clarc and from 902 to 0 on GoodLinks.
 - **FIXED 2026-11-08 for calls through a register (soundness): other calls with nothing tracked still render
@@ -22067,10 +22067,10 @@ if a test was observed to fail without the fix.
 - **FIXED (soundness): an outlined epilogue's reload counted as a
   clobber.** Read as an unknown clobber, the reload lost `self` in 158
   GoodLinks `--pseudo` lines: an assertion path such as
-  `-[DDAbstractDatabaseLogger saveThreshold]`'s `sub_100d70128` saves x19
-  to x24, calls the fragment `sub_1001664d4` (`mov x19, x1; mov x20, x0`)
-  and leaves through `ldp x29, x30, [sp, #0x30]; b 0x10016f85c`, whose
-  `ldp x20, x19, [sp, #0x20]; …; b objc_release` hands back what it saved.
+  `-[DDAbstractDatabaseLogger saveThreshold]`'s outlined helper saves x19
+  to x24, calls a fragment that rewrites x19 and x20,
+  and leaves through a tail branch to an outlined epilogue, whose
+  reload of x20 and x19 from the frame hands back what it saved.
   A load from entry sp or above that no write since entry can reach is
   now `incoming(k)`, a register every exit reloads that way is a reload,
   and a caller evaluates it against its own frame at the call or tail
@@ -22088,8 +22088,8 @@ if a test was observed to fail without the fix.
   native execution); three GoodLinks lines, `?` to `arg0` in
   `-[GDTCORTransport initWithMappingID:transformers:target:]`,
   `sendDataEvent:onComplete:` and `sendEvent:onComplete:`, whose helpers
-  write x19 themselves and leave through the outlined epilogue at
-  0x10016f87c; Clarc, Terminal, TextEdit, Chess and GoodLinks
+  write x19 themselves and leave through an outlined epilogue of
+  the same kind; Clarc, Terminal, TextEdit, Chess and GoodLinks
   `xrefs --unreferenced` byte-identical. Clarc `disasm --pseudo`, release,
   three alternating rounds: instructions retired 287.7G to 285.6G (run
   spread 1.1%), wall 22.9 s both, peak footprint 66.9 MB to 70.7 MB
@@ -22325,7 +22325,7 @@ if a test was observed to fail without the fix.
   `sample.Point.init((0, 0), (0, 0))` to `sample.Point.init(0.0, 0.0)` in
   `--pseudo`, `--structured`, the listing and `--json`; every other
   fixture view is byte-identical. Clarc `--pseudo` changes two lines, both
-  `SwiftUI.Animation.spring(0.3, 0.85, (0, 0))` to `spring(0.3, 0.85, 0.0)`
+  `SwiftUI.Animation.spring(…, …, (0, 0))` to `spring(…, …, 0.0)`
   (the defaulted `blendDuration: 0`); Terminal `--pseudo` is
   byte-identical.
 - **FIXED (soundness): `dup` into four lanes was held as two eight-byte
@@ -22579,7 +22579,7 @@ if a test was observed to fail without the fix.
   `selectedRange` send prints on its own; GoodLinks 3 sends gain a
   leading argument the float rule had declined, each checked against the
   listing (`reloadFromCacheWithGoogleAppID:r22`, where x2 is the retained
-  result of the send before it, and `attempts:1`, from `mov w2, #1`).
+  result of the send before it, and a constant 1 moved into w2).
   Terminal: 80 hunks once `let rN` renumbering is normalised away. 70
   decline values at or after a struct or floating argument (`setFrame:1
   display:?`, where 1 was `display:`; `updateContentSize:r1 rowCount:r2`,
@@ -22919,8 +22919,8 @@ if a test was observed to fail without the fix.
   Release `disasm --pseudo`, normalised lines: Terminal 132, TextEdit 0,
   Chess 124, Clarc 114, GoodLinks 218; about half name a written range,
   and one whole write per app declines where the old render was one word
-  (`self->logicalSize = Double(arg1)` for a CGSize, Clarc's `self.start =
-  0` from `stp x11, x10`).
+  (`self->logicalSize = Double(arg1)` for a CGSize, and in Clarc a
+  two-word field set to 0 by a pair store).
 - **FIXED (soundness, below): a read of part of a field rendered as the
   whole field.**
 - **FIXED (f051793, soundness): a read of part of a field rendered as the
@@ -22928,11 +22928,11 @@ if a test was observed to fail without the fix.
   of the field holding its offset, whatever it read: `fieldwrites.swift`'s
   `secondOfPair` (`ldr x0, [x20, #0x28]`, pair.b) rendered `return
   self.pair`; Terminal closed `self->_signalPipe` twice where it closes
-  each of its two descriptors; GoodLinks formatted `self->fg` three times
+  each of its two descriptors; GoodLinks formatted one ivar three times
   for three colour bytes. The load's note now names its byte range, and
   a loaded value does too, with the width every load of that offset in the
   function agrees on (`self.pair[8..<16]`, `self->_signalPipe[4..<8]`,
-  `self->fg[1..<2]`); where loads of one offset differ in width, only the
+  a one-byte range of the GoodLinks ivar); where loads of one offset differ in width, only the
   start is shown (`objc_field_copy.m`'s `mixed`: `self->_pair[8...]`).
   Blast radius: `fieldwrites.swift`, `objc_field_copy.m`, and the second
   word of a String passed from a field (`libConditions`, `libSample`,
@@ -22955,8 +22955,8 @@ if a test was observed to fail without the fix.
   second words' `[8...]` also become `[8..<16]`). Release `disasm
   --pseudo`, lines changed after normalising `let rN`: Terminal 4,
   TextEdit and Chess none, Clarc 3, GoodLinks 127, every one a word of a
-  paired load from `self` now named by its own range (`self.impl[0..<8]`,
-  `self.visitor[24..<32]`); no function loses a callee. Three of
+  paired load from `self` now named by its own range (one field's `[0..<8]`,
+  another's `[24..<32]`); no function loses a callee. Three of
   Terminal's are `return self->_cursorPosition` (and
   `_displayCursorPosition`, `_scrollRange`) in methods returning a
   two-word struct, `ldp x8, x1, [x0, #0x30]; mov x0, x8; ret`: they now
@@ -23579,7 +23579,7 @@ now reads `accessorLike(…)`.
   (both builds) `fraction:(arg0 + 0x4004000000000000)` reads `+ 2.5`, and
   libSample.stripped `self.radius * 0x400921fb54442d18` reads
   `* 3.141592653589793`. Release `disasm --pseudo`: TextEdit 1 line, Chess
-  2 (`* 4.0`, `+ 180.0`), GoodLinks 2 (`* 0.85`, `* 0.65`), Terminal and
+  2 (`* 4.0`, `+ 180.0`), GoodLinks 2 (two constant factors), Terminal and
   Clarc none.
 - **FIXED (audited 2026-11-10): a `CGFloat?` constant renders as its
   payload.** `.frame(height: 14.0)` reads

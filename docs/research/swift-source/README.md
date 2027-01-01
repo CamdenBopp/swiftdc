@@ -1,9 +1,9 @@
 # Swift compiler source mining
 
 Ground-truth notes for [swiftdc](../../..), mined from the official
-`swiftlang/swift` checkout at `/Users/camden/swift` (full clone, `main` at
+`swiftlang/swift` checkout at `~/swift` (full clone, `main` at
 `1b7bd8ea`, 2026-09-07). Every claim in these docs carries a
-`/Users/camden/swift` `file:line` citation, so they sit at rank 4 of the
+`~/swift` `file:line` citation, so they sit at rank 4 of the
 [authority hierarchy](../../../CLAUDE.md): hypotheses about the source, not the
 source itself. Re-verify against HEAD before acting, and fix the doc in the same
 change when a citation goes stale.

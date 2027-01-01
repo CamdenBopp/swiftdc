@@ -1,9 +1,9 @@
 # Value witnesses and enum layout: ground truth from the compiler source
 
-Status: mined directly from `/Users/camden/swift` (a local `swiftlang/swift` checkout, HEAD
+Status: mined directly from `~/swift` (a local `swiftlang/swift` checkout, HEAD
 `1b7bd8ea` on `main`, 2026-09-07) on 2026-09-08, for swiftdc's `SwiftLayout`/enum-tag-recovery
 path. Every structural claim below carries a `file:line` citation into that tree. Per the
-authority hierarchy in `/Users/camden/compiler/CLAUDE.md`, this document is rank 4 (research
+authority hierarchy in `~/compiler/CLAUDE.md`, this document is rank 4 (research
 documentation) — current swiftdc source and its tests outrank it if they ever disagree. It is a
 companion to `docs/research/swift-source/type-metadata-layout.md` (nominal descriptors, field
 records, relative pointers); this document picks up where that one stops, at the value-witness
@@ -41,7 +41,7 @@ Seven questions, in the order asked:
 7. Ranked recommendations for swiftdc.
 
 All numeric ABI constants below are **arm64 Darwin** unless stated otherwise — swiftdc's build
-requires Apple Silicon (`/Users/camden/compiler/CLAUDE.md`: "Requires Apple Silicon"). The x86_64
+requires Apple Silicon (`~/compiler/CLAUDE.md`: "Requires Apple Silicon"). The x86_64
 and simulator constants differ and are noted in §2 for completeness, since swiftdc can still be
 pointed at an x86_64 Mach-O slice or dyld cache image.
 
@@ -729,12 +729,12 @@ genuinely different failure modes that must render differently, matching the pro
 ## Verification notes
 
 - **Reproduce the arm64 Darwin ABI constant table (§2.2)**: grep
-  `/Users/camden/swift/stdlib/public/SwiftShims/swift/shims/System.h` for
+  `~/swift/stdlib/public/SwiftShims/swift/shims/System.h` for
   `SWIFT_ABI_DARWIN_ARM64_LEAST_VALID_POINTER`, `SWIFT_ABI_ARM64_SWIFT_SPARE_BITS_MASK`,
   `SWIFT_ABI_ARM64_OBJC_RESERVED_BITS_MASK`, `SWIFT_ABI_ARM64_OBJC_NUM_RESERVED_LOW_BITS` — values
   are literal `#define`s, not computed, so a direct read is a full proof, not a sample.
 - **Reproduce the `performBasicLayout` aggregate-composition claim (§1.4)**: read
-  `/Users/camden/swift/stdlib/public/runtime/Metadata.cpp:2662-2721` end to end; every accumulator
+  `~/swift/stdlib/public/runtime/Metadata.cpp:2662-2721` end to end; every accumulator
   (`isPOD`, `isCopyable`, `isBitwiseTakable`, `isBitwiseBorrowable`, `isAddressableForDependencies`,
   `alignMask`, `size`) is a single `for` loop with no branches that could special-case an unusual
   field — the pseudocode in §1.4 is a direct transcription, not a summary.
@@ -746,7 +746,7 @@ genuinely different failure modes that must render differently, matching the pro
   Not run as part of this pass; flagged for whoever implements recommendation 1's differential
   test.
 - **Verify the "already vendored" claim (§0, §7.1)** without trusting this document: `cd
-  /Users/camden/compiler && grep -n SwiftLayout Package.swift` (expect line 135) and `cd
+  ~/compiler && grep -n SwiftLayout Package.swift` (expect line 135) and `cd
   .build/checkouts/MachOSwiftSection && git show 287886a9:Package.swift | grep -n
   'library(.SwiftLayout\|SwiftInspection ='` (expect both products declared at the pinned
   commit). Re-run before relying on it — dependency pins move.

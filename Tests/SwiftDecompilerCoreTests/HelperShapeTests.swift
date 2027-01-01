@@ -7,7 +7,7 @@ import MachOSwiftSection
 
 /// `__swift_instantiateConcreteTypeFromMangledNameV2` is a private helper
 /// IRGen emits into every image, so a stripped binary leaves it unnamed and
-/// its calls read `sub_100008a20(0x1010f3150, 0x100dac540)` (GoodLinks). Its
+/// its calls read `sub_…(0x…, 0x…)`, two addresses (GoodLinks). Its
 /// body has one fixed shape, which names it; a function that differs in its
 /// callee or its branch is not it (`mangledhelper.s`).
 @Test func theMangledNameMetadataHelperIsNamedByItsBodyIfPresent() async throws {

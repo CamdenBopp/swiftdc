@@ -1,6 +1,6 @@
 # The Swift native calling convention on arm64, from IRGen source
 
-Mined from `/Users/camden/swift` (read-only) to ground swiftdc's self/error
+Mined from `~/swift` (read-only) to ground swiftdc's self/error
 register tracking and argument recovery in the actual ABI, not heuristics.
 Every claim below carries a `file:line` citation into that checkout. Where the
 checkout doesn't settle a question — most notably the exact numeric threshold
@@ -499,12 +499,12 @@ Concrete gaps and decline conditions this mining surfaces:
 
 ## Verification notes
 
-- Every `file:line` above was read directly from `/Users/camden/swift` at
+- Every `file:line` above was read directly from `~/swift` at
   whatever commit was checked out on 2026-09-08; no line was inferred from
-  memory of Swift's public source. Re-run `git -C /Users/camden/swift log -1`
+  memory of Swift's public source. Re-run `git -C ~/swift log -1`
   before trusting a line number against a different checkout state.
 - `clang::CodeGen::swiftcall::SwiftAggLowering` (the aggregate classifier
-  itself) was not located anywhere under `/Users/camden/swift`; a bounded
+  itself) was not located anywhere under `~/swift`; a bounded
   filesystem search for `SwiftCallingConv.cpp` outside this checkout and the
   installed Xcode toolchain also found nothing. Treat §2's boundary claims as
   bounded by call-site behavior, not by having read the classifier.
