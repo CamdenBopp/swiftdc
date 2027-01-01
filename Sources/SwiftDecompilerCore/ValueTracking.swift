@@ -5319,6 +5319,11 @@ public struct ValueTracer: Sendable {
     /// x1 = high 8 bytes, with the count in the top byte's low nibble and the
     /// `0xE` small-string discriminator in its high nibble). Returns the text
     /// when it decodes to printable UTF-8, else nil.
+    ///
+    /// Every byte past the count is zero in a small string
+    /// (`_SmallString`'s invariant, stdlib SmallString.swift): a pair with
+    /// anything there is two integers. `vs_two(0x4142434445464748, 0xE1 <<
+    /// 56)` read `vs_two("H")`, seven bytes of x0 dropped.
     public static func decodeSmallString(lo: UInt64, hi: UInt64) -> String? {
         let discriminator = UInt8(truncatingIfNeeded: hi >> 56)
         guard (discriminator & 0xF0) == 0xE0 else { return nil }
@@ -5327,9 +5332,10 @@ public struct ValueTracer: Sendable {
 
         var bytes: [UInt8] = []
         for shift in stride(from: 0, to: 64, by: 8) { bytes.append(UInt8(truncatingIfNeeded: lo >> shift)) }
-        for shift in stride(from: 0, to: 64, by: 8) { bytes.append(UInt8(truncatingIfNeeded: hi >> shift)) }
+        for shift in stride(from: 0, to: 56, by: 8) { bytes.append(UInt8(truncatingIfNeeded: hi >> shift)) }
         let content = Array(bytes.prefix(count))
-        guard content.allSatisfy({ $0 >= 0x20 && $0 < 0x7f }) else { return nil }
+        guard bytes.dropFirst(count).allSatisfy({ $0 == 0 }),
+              content.allSatisfy({ $0 >= 0x20 && $0 < 0x7f }) else { return nil }
         return String(decoding: content, as: UTF8.self)
     }
 
