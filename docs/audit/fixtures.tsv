@@ -1238,6 +1238,9 @@ libValueMethod.dylib	-	0
 libValueMethod.stripped.dylib	-	0
 libValueSelf.dylib	-	0
 libValueSelfWords.dylib	-	0
+libValueSweep.O.dylib	store frame above-passed-address	1
+libValueSweep.Onone.dylib	store frame above-passed-address	42
+libValueSweep.Osize.dylib	store frame above-passed-address	1
 libValueWitnessArgs.dylib	-	0
 libVariadic.dylib	-	0
 libVariadicCalls.dylib	-	0

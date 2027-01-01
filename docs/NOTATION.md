@@ -73,6 +73,9 @@ is hidden by named rules; `swiftdc audit` counts each rule.
 | `<`, `>=` and friends | Signed comparison |
 | `<ᵁ`, `>ᵁ`, `>=ᵁ`, `<=ᵁ` | Unsigned comparison |
 | `>>ˢ`, `>>ᵁ` | Arithmetic and logical right shift |
+| `/`, `%` | Division and remainder at the signedness of the operands' types: signed on `Int`, unsigned on `UInt` |
+| `/ᵁ`, `%ᵁ` | Unsigned division and remainder (`udiv`) of a dividend not proven unsigned |
+| `/ˢ`, `%ˢ` | Signed division and remainder (`sdiv`) where an operand is typed unsigned |
 | `bit N of x set`, `bit N of x clear` | A single-bit test |
 | `+`, `-`, `*` | Two's-complement arithmetic. By itself it says nothing about overflow checking |
 | `// traps on overflow: (a + b)`, `// traps on unsigned overflow: (a - b)` | In the structured view: the operation named is overflow-checked and traps when it overflows. The check's own `if … trap()` is folded into this line (2026-12-27). With no operation after the colon the operands were not spelled |

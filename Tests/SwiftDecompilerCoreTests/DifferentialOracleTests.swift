@@ -89,6 +89,7 @@ private struct ExpressionParser {
         // markers carry U+1D41 and must be matched before their bare forms.
         let operators = [
             "<=\u{1D41}", ">=\u{1D41}", "<\u{1D41}", ">\u{1D41}", "/\u{1D41}", "%\u{1D41}",
+            "/\u{02E2}", "%\u{02E2}",
             ">>\u{02E2}", "<=\u{02E2}", ">=\u{02E2}", "<\u{02E2}", ">\u{02E2}",
             ">>\u{1D41}", ">>\u{02E2}", "<<", ">>", "<=", ">=", "==", "!=", "&&", "||",
             "+", "-", "*", "/", "%", "&", "|", "^", "<", ">", "!", "~", "?", ":", "(", ")",
@@ -294,8 +295,8 @@ private func integerBinary(_ op: String, _ a: Int, _ b: Int) throws -> EvalValue
         case "+": return .int(a &+ b)
         case "-": return .int(a &- b)
         case "*": return .int(a &* b)
-        case "/": return b == 0 ? .int(0) : .int(a == Int.min && b == -1 ? Int.min : a / b)
-        case "%": return b == 0 ? .int(0) : .int(a == Int.min && b == -1 ? 0 : a % b)
+        case "/", "/\u{02E2}": return b == 0 ? .int(0) : .int(a == Int.min && b == -1 ? Int.min : a / b)
+        case "%", "%\u{02E2}": return b == 0 ? .int(0) : .int(a == Int.min && b == -1 ? 0 : a % b)
         case "/\u{1D41}": return b == 0 ? .int(0) : .int(Int(bitPattern: UInt(bitPattern: a) / UInt(bitPattern: b)))
         case "%\u{1D41}": return b == 0 ? .int(0) : .int(Int(bitPattern: UInt(bitPattern: a) % UInt(bitPattern: b)))
         case "&": return .int(a & b)

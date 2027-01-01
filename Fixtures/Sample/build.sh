@@ -2672,3 +2672,8 @@ echo "==> a tuple result with an address-only element takes its buffers in x0 (x
 $SWIFTC -Onone -parse-as-library -emit-library -module-name LeadingBuffers leadingbuffers.swift -o libLeadingBuffers.Onone.dylib
 $SWIFTC -O -parse-as-library -emit-library -module-name LeadingBuffers leadingbuffers.swift -o libLeadingBuffers.O.dylib
 $SWIFTC -Osize -parse-as-library -emit-library -module-name LeadingBuffers leadingbuffers.swift -o libLeadingBuffers.Osize.dylib
+
+echo "==> small value shapes: sdiv on UInt, a PartialKeyPath read, two integers that are not a small string, array-intrinsic lookalikes, array literals of bytes and of wide elements (valuesweep.swift, -Onone, -O and -Osize)"
+$SWIFTC -Onone -parse-as-library -emit-library -module-name ValueSweep valuesweep.swift -o libValueSweep.Onone.dylib
+$SWIFTC -O -parse-as-library -emit-library -module-name ValueSweep valuesweep.swift -o libValueSweep.O.dylib
+$SWIFTC -Osize -parse-as-library -emit-library -module-name ValueSweep valuesweep.swift -o libValueSweep.Osize.dylib

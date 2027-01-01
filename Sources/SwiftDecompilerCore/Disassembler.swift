@@ -13081,6 +13081,16 @@ public struct Disassembler: Sendable {
         }
     }
 
+    /// Whether a signed division or remainder shows its mark: one of its
+    /// operands is typed unsigned, so the bare operator would read as the
+    /// unsigned operation. A constant has no type of its own and decides
+    /// nothing.
+    static func signedDivisionNeedsMark(
+        _ lhs: AbstractValue, _ rhs: AbstractValue, arguments: [Int: ValueType]
+    ) -> Bool {
+        [lhs, rhs].contains { TypeInference.typeOf($0, arguments: arguments).isUnsignedInteger }
+    }
+
     /// The returns that leave a call's result in x0 in a function that
     /// writes x0 itself before another return: `written` says, per
     /// return, whether the function wrote x0 after its last call, and
@@ -18407,6 +18417,16 @@ public struct Disassembler: Sendable {
                 // folds the identity.)
                 if op == .subtract, case .immediate(0) = lhs {
                     return "-\(operand(rhs))"
+                }
+                // `sdiv` on an operand typed unsigned: a plain `/` or `%` there
+                // reads as the unsigned operation. `UInt(bitPattern:
+                // Int(bitPattern: a) / 7)` read `(arg0 / 7)`, the line `a / 7`
+                // prints, and for a = UInt.max the one is 0 and the other
+                // 0x2492492492492492. The signed operation is exposed, as a
+                // signed order's is (`<ˢ`).
+                if op == .divide || op == .remainder,
+                   Self.signedDivisionNeedsMark(lhs, rhs, arguments: argumentTypes) {
+                    return "(\(operand(lhs)) \(op.symbol)\u{02E2} \(operand(rhs)))"
                 }
                 // `udiv`: a plain `/` or `%` only when the dividend is a proven
                 // UInt; otherwise the U1 marker, never the signed operator it
