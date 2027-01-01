@@ -1802,6 +1802,24 @@ the second with the fuzz campaign on four cores beside it. It has no
 refusal, and would pass 4,096 MB near 99 million instructions
 (issues.md, `xrefs-no-memory-budget`).
 
+FIXED (soundness; extension-member-formal-dropped; b66e2c39).
+A call to a method an extension adds to String lost a String formal
+with nothing to say so: libExtFormal `useAppending` (`a.appending2(b)`)
+read `appending2(self: ?)` and `usePick` read `pick(self: ?, arg1)`, at
+-Onone, -O and -Osize. An unconstrained extension's instance member has
+no signature layout, so its list is positional and trimmed of its
+unknown tail. The demangled formals give a floor (two words for a
+String, one for a proven integer scalar, none otherwise), and a list
+shorter than it now ends in `…`: `appending2(self: ?, …)`,
+`pick(self: ?, arg1, …)`; `times(self: ?, arg1)` is unchanged. Blast
+radius against d75e17b7, every fixture and the swift-syntax dylibs:
+only the three new images change. Audit 5,130, unchanged. Cost -0.00%
+instructions. Six mutations killed by ExtensionFormalFloorTests; suite
+3,386. `Tools/blast-radius.sh <d75e17b7> <b66e2c39> out --real`.
+Rechecked with it at d75e17b7 (a probe of my own, three levels):
+`hasSuffix(self: ?, ?)`, `contains(self: ?, ?)` and a two-word struct's
+`join(self: (?, ?), ?)` are declines, not wrong renders.
+
 FIXED (completeness; flat-view-stranded-return-missing; d75e17b7).
 A return that only a jump to a place not proven reaches printed in the
 structured view (`return // x0 = ?`, 0207e88f) and not in the flat
