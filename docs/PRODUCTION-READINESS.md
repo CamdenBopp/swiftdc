@@ -1780,6 +1780,20 @@ re-scored against the listing, 26 up, none down, none newly wrong. On
 2,593 builds: interface wrong 24 -> 8 (ceiling 13), body wrong 61 -> 35
 (ceiling 52). Tools/ghidra-compare/scores/2026-12-30/SUMMARY.md.
 
+FIXED (completeness; flat-view-stranded-return-missing; d75e17b7).
+A return that only a jump to a place not proven reaches printed in the
+structured view (`return // x0 = ?`, 0207e88f) and not in the flat
+one, which has no line for a bare `return`: `_sbj_run` in
+libSetBeforeJump and `_cgRun` in libComputedGoto ended at their last
+`indirect_jump(?)`. The flat view now asks the structure for the `ret`s
+of unreached blocks where x0 is not known and prints the same line
+there; the blocks are built only for a function with such a jump. Blast
+radius against 6b99e18f, 1,437 inputs: 147 added lines in 14 files in
+the flat view, every one that line, and nothing in the other three
+views. Audit 5,130, unchanged. Cost -0.04% instructions. Four mutations
+killed by StrandedReturnTests; suite 3,381.
+`Tools/blast-radius.sh <6b99e18f> <d75e17b7> out --real`.
+
 FIXED (completeness; outlined-tail-fragment-result; 6b99e18f).
 A function that ends in a branch to an outlined fragment printed the
 call and no exit (corpus globals sglob -Osize `modeName`, a folded
