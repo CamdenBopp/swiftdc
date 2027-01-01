@@ -2028,6 +2028,10 @@ echo "==> an imported String method's receiver, after its formals (stringreceive
 $SWIFTC -Onone -parse-as-library -emit-library -module-name ReceiverLabel stringreceiverlabel.swift -o libStringReceiverLabel.Onone.dylib
 $SWIFTC -O -parse-as-library -emit-library -module-name ReceiverLabel stringreceiverlabel.swift -o libStringReceiverLabel.O.dylib
 $SWIFTC -Osize -parse-as-library -emit-library -module-name ReceiverLabel stringreceiverlabel.swift -o libStringReceiverLabel.Osize.dylib
+echo "==> a String formal of an extension's member that no register shows (extformal.swift, -Onone, -O and -Osize)"
+$SWIFTC -Onone -parse-as-library -emit-library -module-name ExtFormal extformal.swift -o libExtFormal.Onone.dylib
+$SWIFTC -O -parse-as-library -emit-library -module-name ExtFormal extformal.swift -o libExtFormal.O.dylib
+$SWIFTC -Osize -parse-as-library -emit-library -module-name ExtFormal extformal.swift -o libExtFormal.Osize.dylib
 echo "==> Imported receiver ABI and unchanged ordinary self (imported_receiver.swift/.s, -Onone/-O/-Osize)"
 IMPORTED_RECEIVER_TMP=$(mktemp -d)
 $CLANG -arch arm64 -mmacosx-version-min=15.0 -c imported_receiver.s -o "$IMPORTED_RECEIVER_TMP/entry.o"

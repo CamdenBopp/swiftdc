@@ -10747,6 +10747,27 @@ public struct Disassembler: Sendable {
         SwiftLowering.fixedWidthIntegers.contains(receiver) ? 1 : nil
     }
 
+    /// The fewest general registers the printed formals of an instance
+    /// member an extension adds take, from x0: two for a String, one for a
+    /// formal that is one integer register, none for any other, whose
+    /// lowering its name does not give. Nil for a callee that is no such
+    /// member: a static one is laid out by its signature, and a
+    /// specialization's name prints formals its body may no longer take.
+    static func extensionMemberFormalWordFloor(
+        _ callee: String, enumCaseIndex: EnumCaseIndex, classTypeIndex: ClassTypeIndex
+    ) -> Int? {
+        guard callee.hasPrefix("(extension in "),
+              let signature = DisassembledFunction.splitSignature(callee),
+              let range = DisassembledFunction.outermostArgumentListRange(of: signature.head)
+        else { return nil }
+        return DisassembledFunction.splitTopLevelArguments(signature.head[range]).reduce(0) { total, parameter in
+            let type = parameter.trimmingCharacters(in: .whitespaces)
+            if twoWordStringTypes.contains(type) { return total + 2 }
+            let scalar = scalarParameterClass(type, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex)
+            return total + (scalar == .integer ? 1 : 0)
+        }
+    }
+
     /// Whether the `self` of a value type another module extends is one
     /// floating-point register's, so no general register holds any of it:
     /// a frozen standard float.
@@ -17250,6 +17271,19 @@ public struct Disassembler: Sendable {
                 argumentsByAddress[address] = []
                 unprovenVariadicSites.insert(address)
                 strategy = "unproven-arity"
+            }
+            // A member an extension adds stays positional, and a positional
+            // list is trimmed of its unknown tail: one with fewer words than
+            // the member's printed formals take has lost a formal, and says
+            // so. `(extension in M):Swift.String.appending2(Swift.String)`
+            // called with nothing tracked read `appending2(self: ?)`, a
+            // one-parameter method given none, and `pick(Swift.Int,
+            // Swift.String)` read `pick(self: ?, arg1)`.
+            if let callee = calleeByAddress[address],
+               let floor = Self.extensionMemberFormalWordFloor(
+                   layoutName(at: address, callee: callee), enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex),
+               (argumentsByAddress[address]?.count ?? 0) < floor {
+                unprovenVariadicSites.insert(address)
             }
         }
 
