@@ -11,13 +11,18 @@
 /// - `swift_getAtKeyPath`: x0 the root's address, x1 the key path; the
 ///   value returns through x8, which the format cannot state, so the
 ///   result is `v`: x0 carries nothing.
+/// - `swift_getAtPartialKeyPath`: the same two registers, and its `Any`
+///   through x8. `Root` is read from the `PartialKeyPath<Root>`'s class.
+///   (`swift_getAtAnyKeyPath` is not here: an `AnyKeyPath` carries no
+///   root, so that one does take `RootValue`'s metadata, in x2.)
 /// - `swift_setAtWritableKeyPath`: x0 the root's address (inout), x1 the
 ///   key path, x2 the new value's address.
 /// - `swift_setAtReferenceWritableKeyPath`: x0 the root's address, x1 the
 ///   key path, x2 the new value's address.
 ///
 /// Without these, a call took whatever registers were live past them:
-/// `swift_getAtKeyPath(local_30, arg1, arg1, arg2)`.
+/// `swift_getAtKeyPath(local_30, arg1, arg1, arg2)`, and a read through a
+/// partial key path `swift_getAtPartialKeyPath(local_20, arg1, arg1, arg2)`.
 ///
 /// The getter's result buffer in x8 is also an input: the call writes
 /// through it, so a value stored there before the call must not survive it
@@ -26,10 +31,11 @@
 enum SwiftIntrinsicSignatures {
     static let table: [String: String] = [
         "swift_getAtKeyPath": "v ii",
+        "swift_getAtPartialKeyPath": "v ii",
         "swift_setAtWritableKeyPath": "v iii",
         "swift_setAtReferenceWritableKeyPath": "v iii",
     ]
 
     /// Entry points whose result is written through the buffer in x8.
-    static let resultThroughX8: Set<String> = ["swift_getAtKeyPath"]
+    static let resultThroughX8: Set<String> = ["swift_getAtKeyPath", "swift_getAtPartialKeyPath"]
 }

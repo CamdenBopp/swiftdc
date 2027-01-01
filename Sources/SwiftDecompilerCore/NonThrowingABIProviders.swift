@@ -19814,6 +19814,7 @@ swift_getAssociatedConformanceWitnessRelative 222
 swift_getAssociatedTypeWitness 222
 swift_getAssociatedTypeWitnessRelative 222
 swift_getAtKeyPath 222
+swift_getAtPartialKeyPath 222
 swift_getBorrowTypeMetadata 222
 swift_getCanonicalPrespecializedGenericMetadata 222
 swift_getCanonicalSpecializedMetadata 222

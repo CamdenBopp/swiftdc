@@ -183,11 +183,12 @@ extension Disassembler {
 
     /// The runtime entry points that do return through x8: `swift_getAtKeyPath`
     /// is the stdlib's generic `_getAtKeyPath<Root, Value>` (KeyPath.swift),
-    /// whose `Value` is indirect, and the rest return a C++ or C struct by
+    /// whose `Value` is indirect, `swift_getAtPartialKeyPath` its sibling
+    /// returning `Any`, and the rest return a C++ or C struct by
     /// `sret` (Reflection.h, ReflectionMirror.cpp, Private.h,
     /// FoundationShims.h). Leading underscores dropped.
     static let swiftResultBufferRuntimeNames: Set<String> = [
-        "swift_getAtKeyPath", "swift_reflectAny", "swift_reflectionMirror_subscript",
+        "swift_getAtKeyPath", "swift_getAtPartialKeyPath", "swift_reflectAny", "swift_reflectionMirror_subscript",
         "swift_getTypeByMangledName", "swift_getTypeByMangledNode", "swift_stdlib_operatingSystemVersion",
     ]
 
