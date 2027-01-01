@@ -1780,6 +1780,28 @@ re-scored against the listing, 26 up, none down, none newly wrong. On
 2,593 builds: interface wrong 24 -> 8 (ceiling 13), body wrong 61 -> 35
 (ceiling 52). Tools/ghidra-compare/scores/2026-12-30/SUMMARY.md.
 
+MEASURED (2027-01-01, memory; Q14 of STABLE-1.0.md; release build of
+d75e17b7). The five commands the memory budget does not cover, on
+libSwiftSyntax (12.7 MB, 665,462 instructions) and on the toolchain's
+`lib_InternalSwiftScan.dylib` (170 MB, 27.5 million instructions), peak
+footprint from `/usr/bin/time -l` under `Tools/audit/guard.sh <out>
+4000`, every run rc 0:
+
+| Command | libSwiftSyntax | lib_InternalSwiftScan |
+|---|---|---|
+| `objc` | 17 MB | 64 MB |
+| `layout` | 63 MB | 75 MB |
+| `dump` | 77 MB | 86 MB |
+| `interface` | 138 MB | 87 MB |
+| `xrefs --unreferenced` | 209 MB | 1,172 MB |
+
+Four of them do not grow with the code. `xrefs` does, by about 41 bytes
+an instruction, and retires about 1.0 and 1.5 million instructions for
+each instruction of the image (684G and 42,028G): 57 s and 54 minutes,
+the second with the fuzz campaign on four cores beside it. It has no
+refusal, and would pass 4,096 MB near 99 million instructions
+(issues.md, `xrefs-no-memory-budget`).
+
 FIXED (completeness; flat-view-stranded-return-missing; d75e17b7).
 A return that only a jump to a place not proven reaches printed in the
 structured view (`return // x0 = ?`, 0207e88f) and not in the flat
