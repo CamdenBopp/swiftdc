@@ -60,6 +60,7 @@ Benchmarks/outputs/
 # record of the exact commit that builds.
 work/
 Tools/audit/apps.conf
+Tools/audit/private-terms.txt
 __pycache__/
 
 # Synthetic corpus products (regenerate with Tools/synthcorpus/build.sh)

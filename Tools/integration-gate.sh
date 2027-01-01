@@ -13,6 +13,14 @@
 # test. In order:
 #
 #   1. HEAD fast-forwards origin/dev (rebase first if it does not).
+#   1b. The privacy guard (Tools/privacy-check.py) and its own tests: the
+#      lines the change adds and its commit messages, then the whole tree.
+#      Home paths, installed-app paths, addresses, credential shapes, a
+#      quoted source path from another binary and session links fail the
+#      gate unless Tools/privacy-allow.txt lists them with a reason. The
+#      identifiers of private apps are checked only where the git-ignored
+#      Tools/audit/private-terms.txt exists in the calling checkout;
+#      SWIFTDC_GATE_REQUIRE_TERMS=1 makes its absence a failure.
 #   2. Fixtures come from the content-addressed cache (Tools/fixtures.sh).
 #   3. The full enforcing suite, while the release build runs beside it
 #      in .build-release, then renders and measures HEAD into the
@@ -92,6 +100,33 @@ cd "$tree"
 out=${SWIFTDC_GATE_OUT:-$tree/.build/gate}/$(git rev-parse --short HEAD)
 rm -rf "$out"; mkdir -p "$out"
 step "$(git rev-list --count "$base..$head") commit(s) over origin/dev, in $tree; output in $out"
+
+# 1b. Privacy. The guard's own tests, the lines this change adds and its
+# commit messages, then the whole tree. The gate tree is a clean checkout,
+# so the git-ignored terms list is read from the calling one; without it
+# the app identifier rule does not run, and the guard's output says so.
+step "privacy guard"
+python3 -I Tools/tests/test_privacy_check.py > "$out/privacy-tests.txt" 2>&1 ||
+  fail "the privacy guard's own tests fail ($out/privacy-tests.txt)"
+terms=$repo/Tools/audit/private-terms.txt
+require=${SWIFTDC_GATE_REQUIRE_TERMS:+--require-terms}
+prc=0
+python3 -I Tools/privacy-check.py --terms "$terms" $require --diff "$base" --messages \
+  > "$out/privacy-diff.txt" 2>&1 || prc=$?
+cat "$out/privacy-diff.txt" >&2
+case $prc in
+  0) ;;
+  1) fail "the change adds private content ($out/privacy-diff.txt; python3 -I Tools/privacy-check.py --explain)" ;;
+  *) fail "privacy guard exited $prc ($out/privacy-diff.txt)" ;;
+esac
+prc=0
+python3 -I Tools/privacy-check.py --terms "$terms" $require > "$out/privacy-tree.txt" 2>&1 || prc=$?
+tail -n 3 "$out/privacy-tree.txt" >&2
+case $prc in
+  0) ;;
+  1) fail "private content in the tree ($out/privacy-tree.txt)" ;;
+  *) fail "privacy guard exited $prc ($out/privacy-tree.txt)" ;;
+esac
 
 release() { # release <sha> <scratch-path> <source-dir>
   (cd "$3" && swift build -c release --scratch-path "$2" > "$out/release-$1.log" 2>&1) ||

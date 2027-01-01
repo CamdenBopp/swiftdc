@@ -1,0 +1,15 @@
+# Known, accepted hits of Tools/privacy-check.py. Tab-separated:
+#   rule-id<TAB>path-glob<TAB>regex<TAB>reason
+# The regex must match the whole matched text (the path, address or term the
+# rule found, not the line). An entry that matches nothing is reported as a
+# warning in full-tree mode: delete it then. Every entry needs a reason.
+#
+email	CODE_OF_CONDUCT.md	camden@bopp\.net	The published conduct contact, there on purpose (owner, 2027-01-01).
+email	CODE_OF_CONDUCT.md	camden\.bopp@icloud\.com	The second published conduct contact, there on purpose (owner, 2027-01-01).
+device-id	README.md	00008120-001122AABBCCDDEE	A made-up UDID in the devices example; the text beside it says the values are made up.
+#
+# For the private-term rule, once a local terms list exists. These are the
+# owner's call: uncomment the ones judged public. Chess and
+# TextEdit have public Apple source; Terminal does not.
+# private-term	*	MBC[A-Za-z]+	Chess classes: Apple publishes the Chess source.
+# private-term	*	(DD[A-Z][A-Za-z]+|GDT[A-Z][A-Za-z]+|FIR[A-Z][A-Za-z]+)	CocoaLumberjack, GoogleDataTransport and Firebase classes: open-source libraries, not an app's own code.

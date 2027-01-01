@@ -425,6 +425,26 @@ had carried.
   a real device capture.
 - The app audit harness ([Tools/audit](Tools/audit/README.md)) reads its app
   list from the git-ignored `Tools/audit/apps.conf`.
+- `Tools/privacy-check.py` enforces this. The gate runs it on the lines a
+  change adds and on its commit messages (`--diff origin/dev --messages`),
+  then on the whole tree; `python3 -I Tools/privacy-check.py --explain`
+  lists the rules: home paths other than `/Users/you`, installed-app paths,
+  email addresses, credential and device-identifier shapes, a quoted source
+  path with a line number from somebody else's binary, and session links.
+  Run it with `--staged` before a commit.
+- The identifiers of the apps under audit are checked only where the
+  git-ignored `Tools/audit/private-terms.txt` exists. Build it with
+  `Tools/audit/harvest-private-terms.py` after adding an app. A run without
+  it prints `private-terms list absent`: that run has not checked app
+  identifiers.
+- A hit that is acceptable goes in `Tools/privacy-allow.txt` with its
+  reason. Never reword a line to get past the guard.
+- The guard cannot see an address, a constant or an instruction fragment
+  taken from a private binary. Those stay the author's job: quote your own
+  fixture, never the app. A corpus app whose own code is quoted comes from
+  a public repository whose licence file is MIT, and only symbols of its
+  own modules are quoted.
+- History is not rewritten to remove what was once committed.
 
 ## Gotchas
 
