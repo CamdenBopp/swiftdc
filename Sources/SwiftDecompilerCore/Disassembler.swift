@@ -8464,6 +8464,15 @@ public struct Disassembler: Sendable {
         if let initialized = classInitializerSelfType(of: function, classTypeIndex: classTypeIndex) {
             return initialized
         }
+        // An accessor's label from metadata is its owner and a kind, with
+        // no property between them, and the parse below takes the owner
+        // for the property and the type around it for self: stripped,
+        // `NestedOverride.Shell.Inner.getter` was seeded `self: Shell` and
+        // returned `(self.second + (self.first + (self.first << 1)))`,
+        // Shell's fields for Inner's mine and more.
+        if function.source == .metadata, let label = function.analysisName, isMetadataAccessorLabel(label) {
+            return nil
+        }
         guard let fromSymbol = selfTypeFromDemangledName(function.analysisName) else { return nil }
         if resolves(fromSymbol) { return fromSymbol }
         // A class instance member takes self in x20 whether or not the class
@@ -8582,6 +8591,14 @@ public struct Disassembler: Sendable {
         " of ",                     // "dispatch thunk of", "variable initialization expression of"
         "@objc ",                   // an ObjC thunk: self is in x0, not x20
     ]
+
+    /// Whether a name metadata gave a class's vtable entry is an accessor's:
+    /// `Owner.getter`, `.setter`, `.modify` or `.read`
+    /// (`MetadataSymbolizer.label`). Metadata carries a kind and no member
+    /// name, where a symbol's name is `Owner.property.getter : T`.
+    static func isMetadataAccessorLabel(_ label: String) -> Bool {
+        [".getter", ".setter", ".modify", ".read"].contains { label.hasSuffix($0) }
+    }
 
     /// `sample.Dog.breed.getter : Swift.String` → `Dog`.
     ///

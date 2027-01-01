@@ -721,6 +721,12 @@ libNegativeAbsolute.dylib	-	0
 libNestedField.dylib	store frame above-passed-address	4
 libNestedField.opt.dylib	-	0
 libNestedField.size.dylib	-	0
+libNestedOverride.O.dylib	-	0
+libNestedOverride.O.stripped.dylib	-	0
+libNestedOverride.Onone.dylib	store frame above-passed-address	10
+libNestedOverride.Onone.stripped.dylib	store frame above-passed-address	10
+libNestedOverride.Osize.dylib	-	0
+libNestedOverride.Osize.stripped.dylib	-	0
 libNinthFormal.dylib	-	0
 libNinthFormal.size.dylib	-	0
 libNoCode.dylib	-	0

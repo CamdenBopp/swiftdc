@@ -2686,3 +2686,12 @@ for level in Onone O Osize; do
     cp libForeignSuper.$level.dylib libForeignSuper.$level.stripped.dylib
     strip -x libForeignSuper.$level.stripped.dylib
 done
+
+echo "==> a nested class's override accessors named from metadata after strip -x: the label has no property component (nestedoverride.swift, -Onone, -O and -Osize, each also stripped)"
+$SWIFTC -Onone -parse-as-library -emit-library -module-name NestedOverride nestedoverride.swift -o libNestedOverride.Onone.dylib
+$SWIFTC -O -parse-as-library -emit-library -module-name NestedOverride nestedoverride.swift -o libNestedOverride.O.dylib
+$SWIFTC -Osize -parse-as-library -emit-library -module-name NestedOverride nestedoverride.swift -o libNestedOverride.Osize.dylib
+for level in Onone O Osize; do
+    cp libNestedOverride.$level.dylib libNestedOverride.$level.stripped.dylib
+    strip -x libNestedOverride.$level.stripped.dylib
+done
