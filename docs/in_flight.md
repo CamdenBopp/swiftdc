@@ -540,4 +540,3 @@ Six more read-only agents, same rules, on the Objective-C backlog. All six repor
 - Binary: one release build, frozen for the whole campaign: the gate's own build of the commit on origin/dev when the campaign starts. Its SHA-256 is written beside the logs. A robustness fix restarts the campaign from zero on the new build.
 - Pass: all 40 chunks end `rc=0` (0 crashes, 0 runs over 60 s). Then Q10's row in STABLE-1.0.md and its evidence table are rewritten with the counts.
 - Status: running since 2026-12-31 on the gate's release build of f8262c96 (origin/dev; SHA-256 04d05b4330002620436fe84ecf680a714df52036c58da17ff1d56749d5a26ad1), four chunks at a time under `caffeinate`. A first start on b2e0142f with the old harness ran 20 minutes and was stopped for the tightening above; none of it counts. No robustness change lands on the build under test until the campaign ends; one that must restarts it from zero.
-

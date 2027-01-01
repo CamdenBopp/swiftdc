@@ -81,7 +81,7 @@ Ranked order from the triage, for the items still listed: s19-1, TASKPRIO, s15-2
 - s11-8: values from value-witness tables / metadata field offsets `return ?` though lab knows them. [open, reported by a sweep, not reproduced by the integrator]
 - s07-5/s10-1: closure-typed formals unseeded. [open, reported by a sweep, not reproduced by the integrator]
 - s07-6: closure-making functions `return ?`; context metadata bare address. [open, reported by a sweep, not reproduced by the integrator]
-- s07-7: -Onone closure captures (x1, x2 after formals) unseeded; drops receiver. [open, reported by a sweep, not reproduced by the integrator]
+- s07-7: -Onone closure captures (x1, x2 after formals) unseeded; drops receiver. [open, reported by a sweep, not reproduced by the integrator; since 7a9e8bf5 (2027-01-01) the header names the registers such a closure reads at entry, the body still does not seed them]
 - s06-2: any `[x20` in a body reclassifies a by-value method as x20-self (`swiftValueTypeSelfFields` ~10345 guard). [open, reported by a sweep, not reproduced by the integrator]
 - s06-3/s13-7: load through a class reference held in a struct argument field not a field read. [open, reported by a sweep, not reproduced by the integrator]
 - s16-4: store with extended register offset (`str w2, [x0, w1, sxtw #2]`) not rendered. [open, reported by a sweep, not reproduced by the integrator]

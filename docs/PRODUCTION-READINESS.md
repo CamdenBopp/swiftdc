@@ -1780,6 +1780,23 @@ re-scored against the listing, 26 up, none down, none newly wrong. On
 2,593 builds: interface wrong 24 -> 8 (ceiling 13), body wrong 61 -> 35
 (ceiling 52). Tools/ghidra-compare/scores/2026-12-30/SUMMARY.md.
 
+FIXED (completeness; closure-header-omits-capture-register; 7a9e8bf5).
+A closure's printed name carries its declared parameters only; captures
+arrive in the argument registers after them and no name shows them
+(corpus actors act2 -Onone `closure #1 in onMain`: header
+`() -> Swift.Int`, first instruction `str x0, [sp, #0x18]`). A closure
+whose straight-line entry, up to the first call or branch, reads more
+of x0 to x7 before writing them than its name has parameters now
+carries the header note `// reads at entry: x0, x1` in the listing and
+both pseudocode views. x8 is listed and not counted; a partial-apply
+forwarder, a funclet or a thunk gets no note. It names registers and
+does not say which one is a capture. Blast radius against 445a6081,
+1,436 inputs: 155 added lines in 34 images in each of the three views,
+every one such a note, nothing removed, JSON unchanged. Audit 5,130,
+unchanged. Cost +0.02% instructions. Eight mutations killed by
+ClosureEntryReadsTests; suite 3,372.
+`Tools/blast-radius.sh <445a6081> <7a9e8bf5> out --real`.
+
 FIXED (completeness; unresolved-jump-register-updates-unshown; 445a6081).
 A computed-goto handler updates its state in registers and leaves by
 `br` to a target that is not recovered (corpus switch csw_O2 and csw_Os
