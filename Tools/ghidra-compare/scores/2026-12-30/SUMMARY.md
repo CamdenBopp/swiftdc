@@ -135,3 +135,9 @@ swiftdc on the 2,593 scored builds: body 1056 / 1305 / 3 / 229 (correct / partia
 switch `interp` at csw -O2 and -Os heads each unresolved jump with the registers its arm set (`// set before the jump: x0, x8`): the accumulator and the code pointer. The updates are still not printed, and a line now says the arm made them: body wrong to partial, two rows. 170 corpus functions change text between 2b8e4e09 and 445a6081, every one only by such a note added above an `indirect_jump(?)`; most are async partial functions and value witnesses whose tail jump is unresolved. No other row was re-scored: an added note takes nothing away from a row, and none of the others was wrong.
 
 swiftdc on the 2,593 scored builds: body 1056 / 1307 / 1 / 229 (correct / partial / wrong / declined), body wrong 3 to 1. The interface counts stand. The one: globals `modeName` at sglob_Osize (`outlined-tail-fragment-result`).
+
+## Follow-up at 7a9e8bf5
+
+The five interface rows left wrong were all actors act2 -Onone closures whose header printed the declared parameters (`() -> Swift.Int`) while the entry reads a capture in the next argument register. Each header now adds `// reads at entry: x0, x3`, the registers the entry reads before writing them, where that is more than the name has parameters. The capture's register is in each list, checked against the listing. The note names no parameter and no type, so these rows are DECLINED and not CORRECT (RUBRIC addendum): interface wrong to declined, five rows. Across the corpus the change only adds such notes under closure headers; no other row was re-scored, since an added note takes nothing away and no other interface row was wrong.
+
+swiftdc on the 2,593 scored builds: interface 1724 / 0 / 869 (correct / wrong / declined), interface wrong 5 to 0. The body counts stand: 1056 / 1307 / 1 / 229, the one being globals `modeName` at sglob_Osize (`outlined-tail-fragment-result`).
