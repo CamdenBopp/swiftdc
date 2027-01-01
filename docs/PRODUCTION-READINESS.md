@@ -1802,6 +1802,24 @@ the second with the fuzz campaign on four cores beside it. It has no
 refusal, and would pass 4,096 MB near 99 million instructions
 (issues.md, `xrefs-no-memory-budget`).
 
+FIXED (soundness; leading-result-buffers, entry half; 22e8fed8). Each
+element of a tuple result is a result of its own, and an address-only
+one comes back through a buffer passed as a pointer argument ahead of
+the formals, from x0. The entry was seeded from x0 regardless:
+libLeadingBuffers `anyInt(Int, Int) -> (Any, Int)` read `sink(arg1)`
+and `mem64[arg0] = arg1`, `Duo.anyInt` named `self.a` `self.b`, and
+`Hold<T>.both` called the second buffer `type metadata for Self`, at
+all three levels (rows 1, 3 and 4 of
+research/swift-source-sweep-2027-01-01). An entry whose printed result
+is a tuple with an element not proven loadable now seeds no general
+register and keeps x20 and the float bank. Blast radius against
+97d92acb, 5,804 renders: the new images, and 123 structured lines in
+the toolchain's libSwiftIfConfig and libSwiftParserDiagnostics, each
+under such a function (`mem128[arg0] = ?` for a store through the
+buffer is now `mem128[x0] = ?`). Cost +0.08% instructions. Eleven
+mutations killed by LeadingResultBufferEntryTests; suite 3,404. Audit
+5,234. `Tools/blast-radius.sh <97d92acb> <22e8fed8> out --real`.
+
 FIXED (soundness; existential-extension-call-scratch-register;
 97d92acb). A call to an instance member an extension adds is laid out
 by position, and the list showed every argument register that held a
