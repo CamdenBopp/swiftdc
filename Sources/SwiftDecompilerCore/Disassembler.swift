@@ -2840,10 +2840,30 @@ public struct Disassembler: Sendable {
         let takesNoIsolationPrefix = hasAsyncEntryABI && Self.hopsToGenericExecutorOnEntry(function) {
             context.asyncIndex.suspensions[$0]?.isExecutorHop == true
         }
+        // A tuple result with an element not proven loadable may arrive as
+        // one or two buffers ahead of the formals, in x0 and x1
+        // (`mayTakeUncountedResultBuffers`), and then every general
+        // register seeded above is that many late: `anyInt(Int, Int) ->
+        // (Any, Int)` read `sink(arg1)` and `mem64[arg0] = arg1` for
+        // sink(k) and the store of k through the buffer, `Duo.anyInt`
+        // named self.a `self.b`, and `Hold<T>.both` called x1, the second
+        // buffer, `type metadata for Self`. Such an entry keeps what an
+        // async one keeps: the floating-point bank and x20. A
+        // specialization of such a function prints the declaration's
+        // result and keeps the buffer of any element it could not make
+        // direct (Generics.cpp, `createSubstitutedAndSpecializedTypes`):
+        // `<String> of Keep.pair` read `mem64[arg0] = x8`.
+        let mayTakeResultBuffers = function.layoutName.map {
+            Self.mayTakeUncountedResultBuffers(
+                $0, enumCaseIndex: context.enumCaseIndex, classTypeIndex: context.classTypeIndex,
+                fieldMaps: context.fieldMaps)
+        } ?? false
+        let syncEntry = mayTakeResultBuffers
+            ? Self.asyncEntryParameterConvention(metatypeEntry.entry) : metatypeEntry.entry
         let entry = hasAsyncEntryABI
             ? nonsendingEntry ?? (takesNoIsolationPrefix ? metatypeEntry.entry
                                   : Self.asyncEntryParameterConvention(metatypeEntry.entry))
-            : metatypeEntry.entry
+            : syncEntry
         let selfTypeName = instanceSelfTypeName ?? thinSelf?.typeName ?? (metatypeEntry.seeded ? metatypeSelf : nil)
         let fieldMap: FieldMap? = if let objcMethod, !objcMethod.isClassMethod {
             context.objcIndex.fieldMaps[objcMethod.className]
@@ -11009,6 +11029,84 @@ public struct Disassembler: Sendable {
         guard returnsGenericTupleFromX0(callee) else { return 0 }
         if hasTwoLeadingTupleResultBuffers(callee) { return 2 }
         return tupleResultBufferElement(callee) == nil ? nil : 1
+    }
+
+    /// Whether the result `name` prints may be returned through buffers
+    /// passed ahead of its formals, in a number the name does not prove:
+    /// a tuple with an element that is not proven loadable. Each element
+    /// of a tuple result is a result of its own (SILFunctionType.cpp,
+    /// `DestructureResults`), an address-only one through a buffer, and a
+    /// buffer beside a direct result or beside another buffer is not the
+    /// sret in x8: it is an ordinary pointer argument before the formals,
+    /// from x0 (GenCall.cpp, `expandIndirectResults` and `CanUseSRet`).
+    /// `anyInt(Int, Int) -> (Any, Int)` takes the Any's buffer in x0, k
+    /// in x1 and j in x2; `Hold<T>.both(Int) -> (T, T)` takes two buffers
+    /// and k in x2.
+    ///
+    /// False for a generic function's own tuple, which
+    /// `leadingTupleResultBuffers` counts or declines, for a result that
+    /// is no tuple (one result has x8 or the result registers), and for a
+    /// tuple whose every element is loadable.
+    static func mayTakeUncountedResultBuffers(
+        _ name: String, enumCaseIndex: EnumCaseIndex, classTypeIndex: ClassTypeIndex,
+        fieldMaps: [String: FieldMap]
+    ) -> Bool {
+        // Necessary text, checked before the name is split: most names
+        // print no tuple after an arrow or a getter's colon.
+        guard mayPrintTupleResult(name), !returnsGenericTupleFromX0(name),
+              let result = swiftReturnTypeName(ofDemangled: name)
+        else { return false }
+        return hasElementNotProvenLoadable(
+            tuple: result, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex, fieldMaps: fieldMaps)
+    }
+
+    /// One pass over the bytes: `> (` or `: (` not followed by `)`
+    /// somewhere. False proves the name prints no tuple result.
+    static func mayPrintTupleResult(_ name: String) -> Bool {
+        var a: UInt8 = 0, b: UInt8 = 0, c: UInt8 = 0 // the last three bytes
+        for byte in name.utf8 {
+            if a == UInt8(ascii: ">") || a == UInt8(ascii: ":"), b == UInt8(ascii: " "), c == UInt8(ascii: "("),
+               byte != UInt8(ascii: ")") { return true }
+            (a, b, c) = (b, c, byte)
+        }
+        return false
+    }
+
+    /// Frozen standard-library structs that are one word and that the
+    /// lowering's tables do not list. `_HashTable.Bucket` is `offset:
+    /// Int` (stdlib/public/core/HashTable.swift), and `__RawDictionaryStorage
+    /// .find(_:) -> (bucket: Bucket, found: Bool)` returns in x0 and x1.
+    static let loadableResultElements: Set<String> = ["Swift._HashTable.Bucket"]
+
+    /// Whether `type` is a tuple with an element that is not proven
+    /// loadable, at any depth: a tuple in a tuple is returned as its own
+    /// elements. An element is proven loadable when the lowering places
+    /// it in registers, or when this image lays it out in full as
+    /// scalars, however many (a value too large for the result registers
+    /// is still one direct result, returned whole through x8). A generic
+    /// parameter, an existential, a type of another module and a payload
+    /// enum are not. False for anything that is not a tuple.
+    static func hasElementNotProvenLoadable(
+        tuple type: String, enumCaseIndex: EnumCaseIndex, classTypeIndex: ClassTypeIndex,
+        fieldMaps: [String: FieldMap], depth: Int = 0
+    ) -> Bool {
+        guard let elements = tupleElements(ofParameter: type) else { return false }
+        return elements.contains { element in
+            if loadableResultElements.contains(element.type)
+                || SwiftLowering.of(element.type, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex).isDirect {
+                return false
+            }
+            if tupleElements(ofParameter: element.type) != nil {
+                // Past the depth bound nothing is proven.
+                return depth >= SwiftLowering.maximumFieldPathDepth
+                    || hasElementNotProvenLoadable(
+                        tuple: element.type, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex,
+                        fieldMaps: fieldMaps, depth: depth + 1)
+            }
+            return SwiftLowering.directValueRegisters(
+                of: element.type, fieldMaps: fieldMaps, enumCaseIndex: enumCaseIndex,
+                classTypeIndex: classTypeIndex) == nil
+        }
     }
 
     /// An ordinary free function with two unconstrained type parameters,

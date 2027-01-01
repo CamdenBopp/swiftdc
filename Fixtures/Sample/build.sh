@@ -2667,3 +2667,8 @@ xcrun clang -arch arm64 -O2 -dynamiclib -Wl,-undefined,dynamic_lookup boundaddre
 
 echo "==> a result written after the last call in a function whose preserved registers nothing proves (asanresult.c, -O1, AddressSanitizer)"
 xcrun clang -arch arm64 -O1 -fsanitize=address -dynamiclib asanresult.c -o libAsanResult.O1.dylib
+
+echo "==> a tuple result with an address-only element takes its buffers in x0 (x1) ahead of the formals: entries and calls (leadingbuffers.swift, -Onone, -O, -Osize)"
+$SWIFTC -Onone -parse-as-library -emit-library -module-name LeadingBuffers leadingbuffers.swift -o libLeadingBuffers.Onone.dylib
+$SWIFTC -O -parse-as-library -emit-library -module-name LeadingBuffers leadingbuffers.swift -o libLeadingBuffers.O.dylib
+$SWIFTC -Osize -parse-as-library -emit-library -module-name LeadingBuffers leadingbuffers.swift -o libLeadingBuffers.Osize.dylib

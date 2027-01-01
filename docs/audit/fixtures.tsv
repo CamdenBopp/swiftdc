@@ -591,6 +591,9 @@ libLayoutSoundC.dylib	-	0
 libLazyWitness.dylib	store frame above-passed-address	2
 libLazyWitnessCache.Onone.dylib	store frame above-passed-address	7
 libLazyWitnessCache.dylib	-	0
+libLeadingBuffers.O.dylib	store frame above-passed-address	1
+libLeadingBuffers.Onone.dylib	store frame above-passed-address	30
+libLeadingBuffers.Osize.dylib	store frame above-passed-address	1
 libLeafReturn.dylib	-	0
 libLibcTwins.dylib	store frame above-passed-address	1
 libLiteralEscapes.Onone.dylib	store frame above-passed-address	18
