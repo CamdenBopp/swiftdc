@@ -19,7 +19,7 @@ struct SeededRandom {
     }
 }
 struct Region { let offset: Int; let size: Int; let name: String }
-struct Tally { var accepted = 0; var rejected = 0; var crashes: [String] = []; var timeouts = 0 }
+struct Tally { var accepted = 0; var rejected = 0; var crashes: [String] = []; var timeouts: [String] = [] }
 enum FuzzError: Error { case invalid(String) }
 let limit = 60
 func run(_ executable: String, _ arguments: [String], timeout: Int) throws -> (Int32, Bool, Bool) {
@@ -110,7 +110,11 @@ func main() throws -> Int32 {
         for build in builds {
             for command in commands {
                 let (code, signalled, timeout) = try run(build, command + [url.path], timeout: limit)
-                if timeout { tallies[build]!.timeouts += 1 }
+                // Named like a crash: a run over the limit that cannot be
+                // found again cannot be fixed.
+                if timeout {
+                    tallies[build]!.timeouts.append("m\(index) \(region.name) \(command.joined(separator: " ")) over \(limit)s offsets=\(edits)")
+                }
                 // `audit` answers 2 for an input it cannot run on
                 // (docs/CLI-SURFACE.md); everywhere else a refusal is 1.
                 else if signalled || code > (command == ["audit"] ? 2 : 1) {
@@ -124,10 +128,10 @@ func main() throws -> Int32 {
     print("rng=splitmix64-swift/2 binary=\(source) mutants=\(count) seed=\(seed) sections=\(regions.count) commands=\(commands.count) limit=\(limit)s")
     for build in builds {
         let t = tallies[build]!
-        print("\(build): runs=\(count * commands.count) accepted=\(t.accepted) rejected=\(t.rejected) crashes=\(t.crashes.count) timeouts=\(t.timeouts)")
-        for sample in t.crashes.prefix(10) { print("  \(sample)") }
+        print("\(build): runs=\(count * commands.count) accepted=\(t.accepted) rejected=\(t.rejected) crashes=\(t.crashes.count) timeouts=\(t.timeouts.count)")
+        for sample in t.crashes.prefix(10) + t.timeouts.prefix(10) { print("  \(sample)") }
     }
-    return tallies.values.contains { !$0.crashes.isEmpty || $0.timeouts > 0 } ? 1 : 0
+    return tallies.values.contains { !$0.crashes.isEmpty || !$0.timeouts.isEmpty } ? 1 : 0
 }
 do { exit(try main()) }
 catch { FileHandle.standardError.write(Data("\(error)\n".utf8)); exit(2) }
