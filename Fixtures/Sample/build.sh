@@ -2677,3 +2677,12 @@ echo "==> small value shapes: sdiv on UInt, a PartialKeyPath read, two integers 
 $SWIFTC -Onone -parse-as-library -emit-library -module-name ValueSweep valuesweep.swift -o libValueSweep.Onone.dylib
 $SWIFTC -O -parse-as-library -emit-library -module-name ValueSweep valuesweep.swift -o libValueSweep.O.dylib
 $SWIFTC -Osize -parse-as-library -emit-library -module-name ValueSweep valuesweep.swift -o libValueSweep.Osize.dylib
+
+echo "==> classes under a resilient superclass of another image: a metadata header word is no vtable slot, and a stripped override of Foundation's method is not known to take an instance (foreignsuper.swift, -Onone, -O and -Osize, each also stripped)"
+$SWIFTC -Onone -parse-as-library -emit-library -module-name ForeignSuper foreignsuper.swift -o libForeignSuper.Onone.dylib
+$SWIFTC -O -parse-as-library -emit-library -module-name ForeignSuper foreignsuper.swift -o libForeignSuper.O.dylib
+$SWIFTC -Osize -parse-as-library -emit-library -module-name ForeignSuper foreignsuper.swift -o libForeignSuper.Osize.dylib
+for level in Onone O Osize; do
+    cp libForeignSuper.$level.dylib libForeignSuper.$level.stripped.dylib
+    strip -x libForeignSuper.$level.stripped.dylib
+done

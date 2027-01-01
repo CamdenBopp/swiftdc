@@ -19,6 +19,9 @@ import MachOSwiftSection
 /// verified against a real dispatch: `Vec.x.getter` is slot 0 of a class whose
 /// vtable begins at word 12, giving byte `0x60` — exactly the `ldr x8, [x8, #0x60]`
 /// the compiler emits.
+///
+/// A class with a resilient superclass is not indexed: its header's offset
+/// is not a metadata offset (`slotByteOffset`).
 public struct VTableIndex: Sendable {
     /// typeName → (dispatch byte offset → method implementation address).
     private let methods: [String: [Int: UInt64]]
@@ -142,6 +145,21 @@ public struct VTableIndex: Sendable {
         coroutineRamps[type]?[offset]
     }
 
+    /// The byte offset of vtable slot `slot` from a class's metadata address
+    /// point, or nil when the descriptor does not fix one. Under a
+    /// resilient superclass the header's offset counts from the start of
+    /// the class's own members, which the runtime places after the
+    /// superclass's when it builds the metadata (swift/include/swift/ABI/
+    /// Metadata.h, `TargetVTableDescriptorHeader::getVTableOffset` adds
+    /// the bounds' `ImmediateMembersOffset`). Read as an offset from the
+    /// address point, `class Enc: JSONEncoder`'s two words put
+    /// `other.setter` at 0x30, the InstanceSize word, and its allocating
+    /// initializer read `swift_allocObject(Self, (ForeignSuper.Enc.other.
+    /// setter : Swift.Int & 0xffffffff), ?)`.
+    static func slotByteOffset(vTableOffset: Int, slot: Int, hasResilientSuperclass: Bool) -> Int? {
+        hasResilientSuperclass ? nil : (vTableOffset + slot) * MemoryLayout<UInt64>.size
+    }
+
     /// Every implementation address in a class's own vtable — used to build the
     /// set of `self`'s accessors so a dispatch to one renders as `self.property`.
     public func methodAddresses(type: String) -> [UInt64] {
@@ -233,7 +251,9 @@ public struct VTableIndex: Sendable {
                 // name, so the field is read as code, which the record is not,
                 // and the slot is left out.
                 guard let target = machO.relativeAddress(fromOffset: fieldOffset, displacement: relative) else { continue }
-                let byteOffset = (base + slot) * pointerSize
+                guard let byteOffset = Self.slotByteOffset(
+                    vTableOffset: base, slot: slot, hasResilientSuperclass: model.descriptor.hasResilientSuperclass)
+                else { continue }
                 // A coroutine's descriptor with the record bit is a
                 // callee-allocated one; an async method's record is not a
                 // coroutine's and is left to the async index.

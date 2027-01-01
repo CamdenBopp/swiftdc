@@ -457,6 +457,12 @@ libForcedTry.opt.dylib	-	0
 libForeignClosure.dylib	-	0
 libForeignError.O.dylib	-	0
 libForeignError.dylib	store frame above-passed-address	10
+libForeignSuper.O.dylib	store frame above-passed-address	1
+libForeignSuper.O.stripped.dylib	store frame above-passed-address	1
+libForeignSuper.Onone.dylib	store frame above-passed-address	22
+libForeignSuper.Onone.stripped.dylib	store frame above-passed-address	22
+libForeignSuper.Osize.dylib	store frame above-passed-address	1
+libForeignSuper.Osize.stripped.dylib	store frame above-passed-address	1
 libForeignValueSelf.dylib	store frame above-passed-address	1
 libForeignValueSelf.opt.dylib	store frame above-passed-address	2
 libForeignValueSelf.size.dylib	store frame above-passed-address	2
