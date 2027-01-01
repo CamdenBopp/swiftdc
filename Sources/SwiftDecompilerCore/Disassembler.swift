@@ -11074,6 +11074,38 @@ public struct Disassembler: Sendable {
         return formals.map { max($0, mayRead) }
     }
 
+    /// The most general-register words a call to a subscript setter of
+    /// this image can pass: the words of its new value and its indices, or
+    /// the highest register its body may read when that is more (a
+    /// `nonmutating set` takes its value type's words after them). Its
+    /// `self` is otherwise in x20, so a register past both holds what the
+    /// caller left: `setSeven(g, i, k) { g[i] = 7 }` read `Grid.subscript.
+    /// setter(self: arg0, 7, arg1, arg2)`, `k` still in x2. Nil for any
+    /// other callee, and for a setter with a formal whose words are not
+    /// known, which bounds nothing.
+    static func subscriptSetterCallCeiling(
+        callee: String, mayRead: Int, enumCaseIndex: EnumCaseIndex, classTypeIndex: ClassTypeIndex
+    ) -> Int? {
+        guard DisassembledFunction.subscriptAccessorKind(callee) == "setter",
+              let signature = DisassembledFunction.splitSignature(callee),
+              let range = DisassembledFunction.outermostArgumentListRange(of: signature.head)
+        else { return nil }
+        var words = 0
+        for parameter in DisassembledFunction.splitTopLevelArguments(signature.head[range]) {
+            let type = parameter.trimmingCharacters(in: .whitespaces)
+            if twoWordStringTypes.contains(type) {
+                words += 2
+            } else {
+                switch scalarParameterClass(type, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex) {
+                case .integer?: words += 1
+                case .floating?: break
+                default: return nil
+                }
+            }
+        }
+        return max(words, mayRead)
+    }
+
     /// `function` with the bound its analysis was abandoned at noted on its
     /// first instruction, or unchanged when it was not abandoned.
     static func marking(_ function: DisassembledFunction, abandonedAt reason: String?) -> DisassembledFunction {
@@ -17257,9 +17289,14 @@ public struct Disassembler: Sendable {
                 // before reading it. A declared formal the body ignores is
                 // still an argument, so the printed count is kept, and a
                 // summary that claims nothing may read every register.
+                // A subscript setter of this image is bounded the same way,
+                // by the words of its value and indices.
                 let ceiling = calleeByAddress[address].flatMap { callee in
                     callTargets[address].flatMap { registerSummaries[$0] }.flatMap {
                         Self.mergedCallCeiling(callee: callee, mayRead: $0.argumentCount)
+                            ?? Self.subscriptSetterCallCeiling(
+                                callee: layoutName(at: address, callee: callee), mayRead: $0.argumentCount,
+                                enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex)
                     }
                 } ?? values.count
                 argumentsByAddress[address] = values.count > ceiling ? Array(values.prefix(ceiling)) : values

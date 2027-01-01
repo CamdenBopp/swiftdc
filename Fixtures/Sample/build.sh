@@ -2032,6 +2032,10 @@ echo "==> a String formal of an extension's member that no register shows (extfo
 $SWIFTC -Onone -parse-as-library -emit-library -module-name ExtFormal extformal.swift -o libExtFormal.Onone.dylib
 $SWIFTC -O -parse-as-library -emit-library -module-name ExtFormal extformal.swift -o libExtFormal.O.dylib
 $SWIFTC -Osize -parse-as-library -emit-library -module-name ExtFormal extformal.swift -o libExtFormal.Osize.dylib
+echo "==> a register the caller left after a subscript setter's value and indices (subscriptleftover.swift, -Onone, -O and -Osize)"
+$SWIFTC -Onone -parse-as-library -emit-library -module-name SubscriptLeftover subscriptleftover.swift -o libSubscriptLeftover.Onone.dylib
+$SWIFTC -O -parse-as-library -emit-library -module-name SubscriptLeftover subscriptleftover.swift -o libSubscriptLeftover.O.dylib
+$SWIFTC -Osize -parse-as-library -emit-library -module-name SubscriptLeftover subscriptleftover.swift -o libSubscriptLeftover.Osize.dylib
 echo "==> Imported receiver ABI and unchanged ordinary self (imported_receiver.swift/.s, -Onone/-O/-Osize)"
 IMPORTED_RECEIVER_TMP=$(mktemp -d)
 $CLANG -arch arm64 -mmacosx-version-min=15.0 -c imported_receiver.s -o "$IMPORTED_RECEIVER_TMP/entry.o"

@@ -1093,6 +1093,9 @@ libStructFamily.Osize.dylib	store frame above-passed-address	22
 libStructLowering.dylib	store frame above-passed-address	26
 libSubscriptABI.dylib	-	0
 libSubscriptGetter.dylib	store frame above-passed-address	5
+libSubscriptLeftover.O.dylib	-	0
+libSubscriptLeftover.Onone.dylib	store frame above-passed-address	10
+libSubscriptLeftover.Osize.dylib	-	0
 libSuperClient.O.dylib	-	0
 libSuperClient.Onone.dylib	-	0
 libSuperClient.Osize.dylib	-	0
