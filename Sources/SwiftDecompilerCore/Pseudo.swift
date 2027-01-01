@@ -53,7 +53,8 @@ public extension DisassembledFunction {
         if insn.exit == nil, Disassembler.isCoroutineRamp(self) { return "yield ?" }
         guard Self.signatureKnown(displayName: analysisDisplayName, objcSignature: objcMethod?.signature) else {
             if callerProvenResult { return "return ?" }
-            return ControlFlowStructure.resultMayBeAValue(callee) ? ControlFlowStructure.tailCallReturn : nil
+            return ControlFlowStructure.resultMayBeAValue(callee, bodyWritesResult: insn.facts.tailCalleeWritesResult)
+                ? ControlFlowStructure.tailCallReturn : nil
         }
         return signatureReturnsThroughUnprovenTailCall(insn) ? "return ?" : nil
     }

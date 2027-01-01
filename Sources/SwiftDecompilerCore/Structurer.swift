@@ -2266,14 +2266,21 @@ struct ControlFlowStructure {
     /// nothing says it returns nothing. A Swift function says what it
     /// returns. A runtime entry point and an outlined helper each have
     /// their own contract.
-    static func resultMayBeAValue(_ callee: String) -> Bool {
+    ///
+    /// `bodyWritesResult` is the callee's own body answering where no
+    /// declaration does (`Instruction.Facts.tailCalleeWritesResult`): an
+    /// outlined fragment that builds the result and returns. A
+    /// declaration wins over it: a `-> ()` function that leaves a scratch
+    /// value in x0 returns nothing.
+    static func resultMayBeAValue(_ callee: String, bodyWritesResult: Bool = false) -> Bool {
         if let declared = SDKCPrototypes.entry(callee)?.first { return declared != "v" }
         // A Swift callee says what it returns: `_c_entry`, the `@_cdecl`
         // thunk `b SG.cEntry(Int32) -> Int32`, returns that Int32.
         if let signature = DisassembledFunction.splitSignature(callee) {
             return !["()", "Swift.Void", "Swift.Never"].contains(signature.result)
         }
-        return Disassembler.isUndeclaredCSymbol(callee) && DisassembledFunction.knownCArity(of: callee) == nil
+        return bodyWritesResult
+            || Disassembler.isUndeclaredCSymbol(callee) && DisassembledFunction.knownCArity(of: callee) == nil
     }
 
     /// What follows a tail call that ends a path. Only the bare `return`
@@ -2282,7 +2289,8 @@ struct ControlFlowStructure {
     private func exitAfterTailCall(_ block: BasicBlock) -> String {
         let exit = valuelessReturn
         guard exit == "return", !signatureKnown, let last = block.instructions.last,
-              let callee = DisassembledFunction.calleeName(of: last), Self.resultMayBeAValue(callee),
+              let callee = DisassembledFunction.calleeName(of: last),
+              Self.resultMayBeAValue(callee, bodyWritesResult: last.facts.tailCalleeWritesResult),
               // A call the view hides has no line for the exit to follow.
               DisassembledFunction.pseudoStatement(of: last, hideRuntime: true) != nil
                 || DisassembledFunction.conditionalExit(of: last)?.call != nil

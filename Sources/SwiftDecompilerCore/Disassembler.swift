@@ -330,6 +330,12 @@ public struct Instruction: Sendable {
         /// block set after its last call, other than the one it jumps
         /// through. Printed only where the jump's target is not known.
         var setBeforeJump: [String] = []
+        /// On a tail branch to a body of the image: that body writes x0
+        /// itself and neither calls nor branches out, so x0 at this
+        /// function's exit is a value the fragment made. An
+        /// outlined tail (`b OUTLINED_FUNCTION_4`, which builds a String
+        /// and returns) has no name that says so.
+        var tailCalleeWritesResult = false
         /// For a conditional branch on the overflow or the carry flag: the
         /// addition or subtraction it tests, rendered (`(arg0 + arg1)`).
         /// The structured view names it where it folds the guard away.
@@ -14709,6 +14715,15 @@ public struct Disassembler: Sendable {
             let registers = Self.registersSetBeforeJump(in: block.instructions)
             if let last = block.instructions.last, !registers.isEmpty { setBeforeJump[last.address] = registers }
         }
+        // A tail branch to a fragment of the image that writes x0 itself
+        // and then returns: sglob -Osize `modeName` is `b
+        // OUTLINED_FUNCTION_4`, and the fragment builds "fast".
+        let resultTails = Set(function.instructions.compactMap { insn -> UInt64? in
+            guard insn.controlFlow == .branch, let target = insn.branchTarget,
+                  registerSummaries[target]?.writesResultItself == true
+            else { return nil }
+            return insn.address
+        })
         for insn in function.instructions {
             if let requirement = insn.facts.witnessRequirement {
                 witnessLayoutNames[insn.address] = Self.dispatchThunkPrefix + requirement
@@ -15126,6 +15141,9 @@ public struct Disassembler: Sendable {
                 // the full pass notes. A leaf whose value the tracer could
                 // not hold has no other fact, and read as void.
                 || Self.writesUnprovenResult(function, cfg: cfg)
+                // A tail into a fragment that makes the result is noted by
+                // the full pass too.
+                || !resultTails.isEmpty
         else {
             // No facts is still an observed unknown result, not an absent exit.
             // Do not run unrelated enrichment when only this contract is known:
@@ -20898,6 +20916,7 @@ public struct Disassembler: Sendable {
             var facts = insn.facts
             if let registers = carriedUnshown[insn.address] { facts.loopCarriedUnshown = registers }
             if let registers = setBeforeJump[insn.address] { facts.setBeforeJump = registers }
+            facts.tailCalleeWritesResult = resultTails.contains(insn.address)
             facts.callBeforeReturn = nil
 
             // A `self` field access: the differentiator. `ldp x19, x20, [x20,
@@ -21631,12 +21650,16 @@ public struct Disassembler: Sendable {
             // same block boundary and no successors, so the retained graph
             // remains valid while every view reads these final instructions.
             let flow: ControlFlow? = asyncReturns.contains(insn.address) ? .return : insn.controlFlow
+            // A tail into a fragment that makes the result has no note of
+            // its own, and the exit after it is read from this fact.
+            var keptFacts = insn.facts
+            keptFacts.tailCalleeWritesResult = facts.tailCalleeWritesResult
             let untouched = Instruction(
                 address: insn.address, text: insn.text, annotation: insn.annotation,
                 controlFlow: flow, branchTarget: insn.branchTarget,
                 callArguments: insn.callArguments, callSelf: insn.callSelf,
                 resultConsumed: insn.resultConsumed, sourceType: insn.sourceType, detail: insn.detail,
-                callee: .kept(insn.callee), facts: insn.facts
+                callee: .kept(insn.callee), facts: keptFacts
             )
             guard let site = sites[insn.address] else {
                 // A fact with no note of its own still has to be carried.

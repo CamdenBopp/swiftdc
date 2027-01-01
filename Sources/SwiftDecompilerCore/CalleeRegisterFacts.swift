@@ -17,6 +17,8 @@ struct CalleeRegisterFacts: Sendable {
     let floatArgumentWidths: [Int: Int]
     let mayWriteFloatResult: Bool
     let mayWriteResult: Bool
+    /// `CalleeRegisterSummary.writesResultItself`.
+    let writesResultItself: Bool
     let readsFramePointer: Bool
     let readsContextRegister: Bool
     let readsSelfRegister: Bool
@@ -102,6 +104,7 @@ struct CalleeRegisterFacts: Sendable {
         floatArgumentWidths = summary.floatArgumentWidths
         mayWriteFloatResult = summary.mayWriteFloatResult
         mayWriteResult = summary.mayWriteResult
+        writesResultItself = summary.writesResultItself
         readsFramePointer = summary.readsFramePointer
         readsContextRegister = summary.readsContextRegister
         readsSelfRegister = summary.readsSelfRegister

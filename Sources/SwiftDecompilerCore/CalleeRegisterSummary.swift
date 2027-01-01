@@ -342,6 +342,18 @@ struct CalleeRegisterSummary: Sendable, Equatable {
         set { inputForwardFlags = (inputForwardFlags & ~3) | newValue.rawValue }
     }
     var needsEntryPreservation = false
+    /// One of the body's own instructions writes x0 (or w0), and the body
+    /// neither calls nor branches out: x0 at its `ret` is not a callee's
+    /// leftover. Unlike `mayWriteResult` it is evidence, not caution.
+    /// False until seen. (A bit of the packed flags: the summary has no
+    /// spare byte, and one more would add eight to every function's.)
+    var writesResultItself: Bool {
+        get { inputForwardFlags & 64 != 0 }
+        set {
+            if newValue { inputForwardFlags |= 64 }
+            else { inputForwardFlags &= ~64 }
+        }
+    }
     /// Every reachable exit retains the caller's return-address origin
     /// under the carried effects. Positive error-register facts additionally
     /// require the strict transitive preservation closure in `finish`.
@@ -742,6 +754,12 @@ struct CalleeRegisterSummary: Sendable, Equatable {
         var leavesOnlyThroughReturn = preservedFacts?.leavesOnlyThroughReturn ?? true
         var hasUnmodelledFallthrough = false
         var writesResult = preservedFacts?.mayWriteResult ?? false
+        // A rebuild that reuses the read facts does not look again, and a
+        // body with no call is never rebuilt for its callees.
+        var writesOwnResult = false
+        var transfersOut = false
+        // A body that ends in a trap hands nothing back.
+        var returns = false
         for insn in preservedFacts == nil ? instructions : [] {
             guard let detail = insn.detail else { return nil }
             if insn.controlFlow != .return && insn.controlFlow != .branch {
@@ -758,12 +776,14 @@ struct CalleeRegisterSummary: Sendable, Equatable {
                let target = insn.branchTarget, addresses.contains(target), target <= insn.address {
                 leavesOnlyThroughReturn = false
             }
-            if detail.writtenRegisterKeys.contains("x0")
-                || insn.controlFlow == .call
+            if detail.writtenRegisterKeys.contains("x0") { writesOwnResult = true }
+            if insn.controlFlow == .return { returns = true }
+            if insn.controlFlow == .call
                 || ((insn.controlFlow == .branch || insn.controlFlow == .conditionalBranch)
                     && insn.branchTarget.map(addresses.contains) != true) {
-                writesResult = true
+                transfersOut = true
             }
+            if detail.writtenRegisterKeys.contains("x0") || transfersOut { writesResult = true }
             writtenCalleeSaved.formUnion(Preservation.writtenRegisterKeys(in: detail).intersection(calleeSavedKeys))
             for info in detail.operands where info.isWritten {
                 guard case .memory(let base, _, _) = info.operand else { continue }
@@ -966,6 +986,7 @@ struct CalleeRegisterSummary: Sendable, Equatable {
         }
         summary.mayReadRegisters = mayRead
         summary.mayWriteResult = writesResult
+        summary.writesResultItself = writesOwnResult && !transfersOut && returns
         summary.resultReads = readFacts?.resultReads ?? Self.resultReads(
             instructions, blockStarts: Set(blocks.map(\.startAddress)), isFunction: isFunction,
             provenNonThrowing: DisassembledFunction.splitSignature(function.analysisDisplayName)

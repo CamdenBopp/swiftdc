@@ -874,6 +874,7 @@ libOutlinedCopy.Osize.dylib	-	0
 libOutlinedFrame.dylib	-	0
 libOutlinedResults.dylib	-	0
 libOutlinedResults.stripped.dylib	-	0
+libOutlinedTail.dylib	-	0
 libPackedArithmetic.dylib	-	0
 libPackedStackArgs.dylib	store frame above-passed-address	1
 libPackedStackArgs.opt.dylib	-	0

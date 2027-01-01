@@ -117,6 +117,9 @@ $SWIFTC -parse-as-library -O -emit-library -module-name PairSwap pairswap.swift 
 echo "==> a leaf function whose result the tracer cannot hold, and one that returns nothing (leafreturn.s)"
 $CLANG -arch arm64 -dynamiclib leafreturn.s -o libLeafReturn.dylib
 
+echo "==> tail branches to outlined fragments that do and do not write x0 (outlinedtail.s)"
+$CLANG -arch arm64 -dynamiclib outlinedtail.s -o libOutlinedTail.dylib
+
 echo "==> a signatureless C function ending each path in a tail call of an undeclared callee, and a Swift caller with a signature as the control (tailresult.c, -O2; tailresultswift.swift, -O)"
 xcrun clang -arch arm64 -O2 -dynamiclib -undefined dynamic_lookup tailresult.c -o libTailResult.dylib
 $SWIFTC -O -emit-library -module-name TailResultSwift tailresultswift.swift -Xlinker -undefined -Xlinker dynamic_lookup -o libTailResultSwift.O.dylib
