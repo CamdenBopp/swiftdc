@@ -72,12 +72,13 @@ private func structuredLines(_ path: String, function prefix: String) async thro
 
 /// A callee nothing proves returns a pointer stays a bare call, and the
 /// store keeps the register: `complete_frame_return_self` has no
-/// signature.
+/// signature. Its body is `mov x0, x20; ret`: it reads the x20 it is
+/// entered with, so its list is left open.
 @Test func aStoreThroughAnUnprovenCalleesResultStaysARegisterIfPresent() async throws {
     guard let lines = try await structuredLines(
         "Fixtures/Sample/libCallerFrameAlias.dylib", function: "FrameSelf.Cell.cachedAlias()")
     else { return }
-    #expect(lines.contains("complete_frame_return_self()"))
+    #expect(lines.contains("complete_frame_return_self(…)"))
     #expect(lines.contains("mem64[x0] = 99"))
 }
 

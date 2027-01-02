@@ -1802,6 +1802,585 @@ the second with the fuzz campaign on four cores beside it. It has no
 refusal, and would pass 4,096 MB near 99 million instructions
 (issues.md, `xrefs-no-memory-budget`).
 
+FIXED (soundness; body-read-call-hides-entry-x20; 3878ae50). Row 38
+(b23-3) of research/swift-source-sweep-2027-01-01. In
+libCoroAccessors.opt (coroaccessors.swift, -O with the
+CoroutineAccessors feature), with 40502416, `protocol witness for
+CoroAccessors.Slot.v.yielding_mutate : Swift.Int in conformance
+CoroAccessors.Item : CoroAccessors.Slot` rendered `sub_bbc()` for
+`c30: stp x20, x19, [sp, #-0x20]!` ... `c5c: bl 0xbbc`, with x20
+unwritten before the call, where the callee, a folded ramp, begins
+`bbc: mov x1, x20`. `swiftdc lab` has `call x0=r@0xc54 v0=r@0xc54 ;
+layout body-reads(0)`. The stripped image printed the same call. A
+closed empty list says the callee takes nothing, and it takes the
+caller's x20. The `body-reads` layout bounds the list of a callee with
+no signature by what its body reads of x0 to x7, and opens the list
+only for stack arguments or an unproven tail of argument registers.
+The callee's summary already proves the body consumes its entry x20
+(`provenEntryRegisterReads`, bit 20), and nothing on this path read
+that bit. A method's `self` and a closure's context travel in x20
+(swift/docs/ABI/CallingConventionSummary.rst), outside the argument
+registers, so a list built from x0 to x7 cannot show it, and
+`receiverIsUnplaced` needs a mangled name, which `sub_bbc` has not.
+Now `Disassembler.bodyTakesAnUnshownSelfRegister(callee:
+provenEntryReads:receiverShown:)` is asked at the end of the
+`body-reads` branch. Where the callee is named by a bare identifier
+(`sub_...`, an outlined fragment, a C name), its body provably
+consumes its entry x20 and the site shows no receiver, the site joins
+`unprovenVariadicSites` and its list ends in `…`. It names no `self`:
+nothing proves a folded body or a fragment is an instance member. A
+Swift name keeps `receiverIsUnplaced`'s mark. After: `sub_bbc(…)` in
+both pseudocode views and both images. `sub_bcc()` in the stripped
+`Item: Slot.read`, whose body is `adrp x0; add x0; ret`, stays closed.
+Blast radius against the release build of 40502416, 6,132 renders: 116
+images in the pseudocode views (110 fixture images, 6 swift-syntax
+dylibs), 816 statements in each view; 117 images and 903 lines in the
+listing (`args(…)` beside the call, and libARCSnapshotOther.Osize,
+whose call shows in the listing only); JSON `arguments` gain `"…"`.
+387 statements are in -Osize fixtures, 65 in -O, 34 in -Onone and 330
+in swift-syntax. Every changed statement is the old one with `…` added
+to one call's list, and five also show one more value. By kind:
+`OUTLINED_FUNCTION_N()` to `(…)`, 151, and `(x)` to `(x, …)`, 168
+(checked: OUTLINED_FUNCTION_79 in libAccessorKeys.Osize, `4a00: add
+x1, x20, x8`; _4 in libClassInit.size, `cd4: mov x0, x20`). `sub_N()`
+to `(…)`, 77, and `(x)` to `(x, …)`, 391 (checked: sub_f04 in
+libCoroYield.cc.O, `f0c: mov x1, x20`; sub_c7c in libF3Errors.O, `c7c:
+ldr x0, [x20, #0x10]`; sub_e304 in libSwiftIfConfig.stripped, `e31c:
+ldr x21, [x20]`). A C name's `()` to `(…)`, 24, in the hand-written
+assembly of libCallerFrameAlias, libCalleeBodyTransfer and
+libIndirectResultOrder (`complete_frame_return_self` and
+`complete_body_own_alias` are `mov x0, x20; ret`). Each of those old
+lines was false by omission. `sub_37cc0(?, X.placeholder.getter,
+sub_d72c)` to `sub_37cc0(?, X.placeholder.getter, sub_d72c, type
+metadata for X, …)`, 5, in libSwiftParserDiagnostics.stripped: the
+fourth value is true (`37c98: adrp x3`, `37c9c: ldr x3, [x3, #0x358]`
+before `37ca0: b 0x37cc0`, whose body has `37ce0: mov x19, x3` and
+`37cec: mov x22, x20`); lab had `layout body-reads(4)` before and
+after, and the closed list dropped it as trailing generic plumbing. An
+independent scan of every changed callee's instructions found the
+entry x20 read before any write in all of them: directly in 763 sites,
+through a tail call or a call in 34, and in 21 by a spill and reload,
+the reload fragment, two fragments sharing one name in libF4.Osize or
+a nested callee. False renders removed: 816. True renders declined or
+weakened: 0. Cost -0.02% instructions, +0.16% footprint, within
+budget. Two existing tests pinned a closed list this fix opens, and
+both callees are `mov x0, x20; ret`: ClassInitTests expected
+`OUTLINED_FUNCTION_4()` for the outlined epilogue of `Plain.init` and
+`Pair.init` at -Osize, and StoreBaseResultTests expected
+`complete_frame_return_self()`. Each now expects `(…)`. Six mutations
+killed by BodyReadsSelfRegisterTests (5 tests); suite in CI
+(verify/g17b). Audit: unchanged, 1,382 images, 5,504 findings. Not
+fixed: a body that consumes another preserved register it was entered
+with (x19, x21 to x28) still prints a closed list (issues.md,
+`body-read-other-preserved-registers`). `Tools/blast-radius.sh
+<40502416> <3878ae50> out --real`.
+
+FIXED (soundness; yield-in-function-named-like-coroutine-accessor;
+40502416). Rows 36 (b23-1) and 37 (b23-2) of
+research/swift-source-sweep-2027-01-01. New fixture yieldname.swift
+has a class `Ledger` with properties named `read` and `modify`, a
+struct named `modify`, and a closure, a `defer` body and a local
+function inside coroutine accessors. With 6900e5f6, at all three
+levels `variable initialization expression of YieldName.Ledger.read :
+Swift.Int` printed `YieldName.seed(41)` then `yield ?`, and `type
+metadata accessor for YieldName.modify` printed `yield ?`, for `b84:
+bl 0x938`, `b8c: ret` with `exit x0=r@0xb84` (-Onone; a tail call
+`a7c: b 0x930` with no `ret` at -O) and for `1374: adrp x0`, `1378:
+add x0, x0, #0x68`, `137c: mov x1, #0`, `1380: ret` with `exit
+x0=0x4068` (-O). At -Onone also `helper #1 (Swift.Int) -> Swift.Int in
+YieldName.Ledger.total.read : Swift.Int` printed `yield ?` for `1250:
+bl 0x938` (`call x0=arg0`), `125c: ret` with `exit x0=r@0x1250`, and
+the same `yield ?` stood at the `ret` of `closure #1 (Swift.Int) ->
+Swift.Int in YieldName.Ledger.scaled.modify`, its partial apply
+forwarder and `$defer #1 () -> () in YieldName.Ledger.value.modify`.
+Seventeen functions that are no coroutine printed a yield at -Onone
+and eleven at -O and -Osize (the key path getter and setter of
+`Note.read`, the value witnesses and metadata accessor of
+`YieldName.modify`, both initializers, `modify.init(a:b:)`). None has
+a `.resume` funclet. `Disassembler.isCoroutineRamp` cut the printed
+name at its first ` : ` and asked whether the rest ends in `.read`,
+`.modify` or a `yielding` spelling. Enrichment drops every exit at a
+ramp's `ret` and writes a yield there, the structured view prints a
+yield for a valueless return, and the flat view prints one after a
+tail call. The text ends that way for entities that are not accessors.
+The compiler makes a function a coroutine only when its declaration is
+an accessor of a coroutine kind: `getAsCoroutineAccessor`
+(swift/lib/SIL/IR/SILFunctionType.cpp) is nil unless the constant's
+declaration is an `AccessorDecl` whose `isCoroutine()`
+(swift/include/swift/AST/Decl.h) holds, and the coroutine kind stays
+None otherwise. In the mangling (swift/docs/ABI/Mangling.rst) the
+accessor is its own operator, a closure is `fU` with the accessor as
+its context, and a variable's initializer is `fi` on the storage. Now
+`Disassembler.symbolNamesCoroutineAccessor(_:)` demangles the
+function's own symbol and is true when a child of the global node is a
+read, modify, yielding borrow or yielding mutate accessor, directly or
+under a protocol witness, dispatch thunk, vtable thunk, partial apply
+forwarder or `static`, followed at most four deep; false for any other
+tree; nil for a symbol that is no Swift mangling. `isCoroutineRamp`
+keeps the name test and then asks the symbol, taking nil as yes. A
+stripped image's recovered name is still judged by its text. The
+symbol only takes a ramp away. After, in both pseudocode views: the
+initializer expression prints `YieldName.seed(41)` alone, the metadata
+accessor `return // x0 = type metadata for YieldName.modify` and the
+helper `return YieldName.seed(arg0)`. The closure and
+`modify.init(a:b:)` read `return ?`, the `defer` body and the key path
+getter end without an exit line, and the witnesses read `return // x0
+= arg0` (`1974: ret`, `exit x0=arg0`), `return // x0 = 0` (`1310: mov
+w8, #-1`, `1314: add w0, w8, #1`, `1318: ret`) or a bare `return`. The
+eleven accessors of the fixture still yield, and they are the only
+functions that do, at each level. Blast radius against the release
+build of 6900e5f6, 6,132 renders: three images, all the new fixture.
+45 `yield ?` lines leave each pseudocode view, the listing's exit
+notes and JSON with them. No existing fixture and no swift-syntax
+dylib changed in any view: each fixture symbol whose name passes the
+text test is an accessor or a wrapper of one. False renders removed:
+45 in each view. True renders declined or weakened: 0. Cost +0.03%
+instructions, +0.02% footprint, within budget. Fifteen mutations
+killed by YieldNameTests (7 tests); suite in CI (verify/g17a). Audit:
+three new images. libYieldName.Onone has 15 findings, frame stores
+above an address passed to a call in the getters, the setter, the
+closure and the `defer` body, the same 15 with the baseline binary; -O
+and -Osize have none. 1,382 images, 5,504 findings. Not fixed: with
+the yield gone `variable initialization expression of
+YieldName.Ledger.read` prints `YieldName.seed(41)` and no `return`,
+though lab has `exit x0=r@0xb84` at -Onone (issues.md,
+`initializer-expression-bare-call`); the same name test is repeated in
+`modifyProperty`, `readYieldPieces`, `isLegacyCoroutineAccessorName`
+and `isYieldingAccessorName`, with no wrong render reproduced
+(`coroutine-name-test-recurrences`). `Tools/blast-radius.sh <6900e5f6>
+<40502416> out --real`.
+
+FIXED (soundness; statement-call-floor-marker-dropped; 6900e5f6). Row
+24 (b20-06) of research/swift-source-sweep-2027-01-01. New fixture
+floorstatement.swift has `extension Sized { func grown(_ k: Int) ->
+Int }`, called three times in `useAny` as `t.grown(k &+ 50) &+
+t.grownPair(k &+ 51).1 &+ t.grown(k &+ 52)`. With aa7eb311, at -Onone
+`FloorStatement.useAny` rendered its third call as `(extension in
+FloorStatement):FloorStatement.Sized.grown(self: ?)` for `98c: mov
+x20, x0`, `990: adds x0, x8, #0x34`, `994: bl 0x728`. At -O and -Osize
+`function signature specialization <Arg[0] = Existential To Protocol
+Constrained Generic> of FloorStatement.useAny` rendered both calls
+that way, for `964: add x0, x22, #0x32`, `970: mov x20, x23`, `974: bl
+0x734` and `9e8: add x0, x22, #0x34`, `9f4: mov x20, x23`, `9f8: bl
+0x734`. `grown` takes one Int and x0 is set for it at every call; a
+closed list with only the receiver says it was given none. `swiftdc
+lab` has `call v0=r@0x964 x20=r@0x97c ; layout positional(0)` at
+0x994. With every argument register unknown the positional branch
+assigns no list, and the formal floor (b66e2c39) then marks the site
+in `unprovenVariadicSites`, the one place that marks a site without
+giving it a list. The `…` is appended inside `renderArgumentList`, so
+it prints only where a list is rendered. The folded-expression path
+renders `argumentsByAddress[addr] ?? []` and gets it; the statement
+path mapped over an optional list and rendered nothing, so the mark
+was dropped. The callee's one Int formal in x0 is the plain Swift
+convention (`NativeConventionSchema`, swift/lib/IRGen/GenCall.cpp,
+expands the formals first). Now, on the statement path, a site in
+`unprovenVariadicSites` with no list renders as an empty list, which
+`renderArgumentList` ends in `…`. After, in both pseudocode views:
+`(extension in FloorStatement):FloorStatement.Sized.grown(self: ?, …)`
+at 0x994 (-Onone) and at 0x974 and 0x9f8 (-O, -Osize). The tracked
+-Onone call keeps `Sized.grown(self: ?, (arg1 + 50))`. Blast radius
+against the release build of aa7eb311, 6,120 renders: the pseudocode
+views change in the three new images only, 5 statements in each view.
+The listing and JSON change in seven images. libFloorStatement.Onone,
+.O and .Osize, 5 calls: the statement, and `args(…)` beside `self=?`
+in the listing; old lines false. libExtCeiling.Onone `93c: bl
+Tagger.tag(Swift.String)`, libExtFormal.Onone `670: bl
+String.appending2(Swift.String)`, libExtFormal.O `590: b` and .Osize
+`580: b` to the same, 4 calls folded into an expression: the listing
+note gains `args(…)` and the JSON instruction `"arguments": ["…"]`.
+The expression that consumes each already read `Tagger.tag(self: ?,
+…)` and `appending2(self: ?, …)`; the call's own note had no list.
+Each callee takes a String (`938: ldr x0, [sp, #0x20]` and `928: ldr
+x1, [sp, #8]` before 93c, `580: mov x0, x2`, `584: mov x1, x3` before
+590), so the old notes were false by omission. No swift-syntax dylib
+changed in any view. False renders removed: 5 statements in each view
+and 4 listing notes. True renders declined or weakened: 0. Cost +0.04%
+instructions, -0.11% footprint, within budget. Two mutations killed by
+StatementFloorMarkerTests; suite in CI (verify/g14b). Audit: three new
+images. libFloorStatement.Onone has 10 findings and .O and .Osize one
+each, all frame stores above an address passed to a call, the same
+counts with the baseline binary. 1,379 images, 5,489 findings. With
+this toolchain the -O and -Osize images also hold a generic
+specialization of the specialized `useAny`, whose calls read `generic
+specialization <FloorStatement.Unit> of ...Sized.grown(…)` before and
+after. `Tools/blast-radius.sh <aa7eb311> <6900e5f6> out --real`.
+
+FIXED (soundness; protocol-extension-receiver-absent; aa7eb311). Row
+23 (b20-05) of research/swift-source-sweep-2027-01-01. New fixture
+protoextself.swift has `extension Src { func extGen<U: Aux>(_ u: U, _
+k: Int) -> Int }` called as `t.extGen(One(v: 1), k &+ 43)`. With
+5c6b201b, at -Onone `ProtoExtSelf.useGen` rendered `return (extension
+in ProtoExtSelf):ProtoExtSelf.Src.extGen<A where A1:
+ProtoExtSelf.Aux>(local_40, (arg1 + 43), type metadata for A, type
+metadata for ProtoExtSelf.One, ?, 0x4010)` and the same with
+`local_28` at -O and -Osize: two formals, four hidden generic words
+and no receiver, for `960: mov x20, x0` ... `9c4: bl 0x728` (-Onone),
+`83c: mov x20, x0` ... `860: bl 0x6d0` (-O) and `830: mov x20, x0` ...
+`848: bl 0x6d8` (-Osize). Nothing writes x20 between the move and the
+call, and `swiftdc lab` has `x20=arg0 ... layout positional(6)` at -O.
+`useAny` read `Src.extGen<...>(local_60, ?, ?, type metadata for
+ProtoExtSelf.One, ?, 0x4010)` at -Onone (`c80: mov x20, x0`, `cc0: bl
+0x728`) and a seven-value list at -O and -Osize (`a74: mov x20, x6`,
+`a78: bl 0x6d0`). The receiver t, or the opened payload, is in x20 at
+every one of these calls. `Disassembler.receiverIsUnplaced` ended by
+counting: a call that prints more values than its formals take was
+read as holding the receiver's words among them. That is right for a
+value type's member, whose `self` follows the formals in x0 to x7. A
+protocol extension's `self` has the generic type Self, so it is
+formally indirect or a class-bounded generic type, and
+`irgen::hasSelfContextParameter` (swift/lib/IRGen/GenCall.cpp) is true
+for both: `self` is dropped from the formals and expanded last as the
+context, x20 on arm64. The generic words come after the formals, so
+the count passes them and the receiver is never marked. Nothing
+recorded that the extended type is a protocol:
+`SwiftEntitySignature.Builder.readContext` kept the extension's
+components and dropped the kind of its second child. Now
+`SwiftEntitySignature.extendsProtocol` says the extended type's node
+is a protocol and `takesSelfAsProtocolSelf` says that, and no `where`
+clause on the extension. In `receiverIsUnplaced`, an instance member
+reached as itself whose signature says so has an unplaced receiver
+whatever the list holds. A constrained extension (`where Self == Int`
+makes `self` a direct word after the formals), a static member and a
+specialization keep the count rule. After, in both pseudocode views:
+`return (extension in ProtoExtSelf):ProtoExtSelf.Src.extGen<A where
+A1: ProtoExtSelf.Aux>(self: ?, local_40, (arg1 + 43), type metadata
+for A, type metadata for ProtoExtSelf.One, ?, 0x4010)` for `useGen` at
+-Onone and `(extension in ProtoExtSelf):ProtoExtSelf.Src.extGen<A
+where A1: ProtoExtSelf.Aux>(self: ?, local_60, ?, ?, type metadata for
+ProtoExtSelf.One, ?, 0x4010)` for `useAny` at -Onone; `libExtCeiling`
+`useTagAny` at -O and -Osize reads `Tagger.tag(self: ?, ?, ?, ?, ?,
+…)` for `Tagger.tag(?, ?, ?, ?, …)`. The receiver is marked, not
+placed: the value in x20 is an address whose source name is not proven
+here. Blast radius against the release build of 5c6b201b, 6,108
+renders: 39 images, 343 statements in each pseudocode view, 354 lines
+in the listing (a `self=?` note, and the binding where the call is
+folded), 343 `receiverUnplaced` in JSON. Every changed statement is
+the old one with `self: ?, ` inserted after the callee's `(`, and
+every callee is an instance member of an unconstrained protocol
+extension (Swift's CodingKey 110, Error 22, UnkeyedEncodingContainer
+18, Collection 7, TaskExecutor 6, Executor 4,
+KeyedEncodingContainerProtocol 4, OptionSet 3, Sequence 3 and two
+decoding containers; swift-syntax's SyntaxProtocol 110,
+SyntaxCollection 39, ParserNote 4, TokenError 2; DistributedActor 1,
+Tagger 2, Src 6). By the shape of the old list: a closed list of
+values, 239 (205 statements, 34 folded), old line false (checked:
+`DistributedActor.hash(into:)` in libDistributedLocal.O, `214c: ldr
+x20, [x20]` before `2184: bl`; `SyntaxCollection.count.getter` in
+libSwiftIfConfig.stripped, `13cb4: sub x20, x29, #0x140`). A closed
+list of unknowns, 71, old line false (checked: `OptionSet.union` in
+libInt64Fields.onone and `Executor.enqueue` in libExecutorWords.Onone,
+x20 unwritten from entry; `isMissingAllTokens.getter` in
+libSwiftParserDiagnostics, `2672c: mov x20, x8`). An open list, 33,
+old line read as a call that might have no receiver (checked:
+`Tagger.tag` in libExtCeiling.O; `nodeTypeNameForDiagnostics` in
+libSwiftParserDiagnostics, `14084: mov x20, x3`, lab `x20=
+r@0x14070`). False renders removed: 343. True renders declined or
+weakened: 0. Cost -0.01% instructions, +0.05% footprint, within
+budget. Four mutations killed by ProtocolExtensionReceiverTests (6
+tests), and ExtensionMemberBoundTests has its `useTagAny` expectation
+updated; suite in CI (verify/g14a). Audit: three new images.
+libProtoExtSelf.Onone has 11 findings, frame stores above an address
+passed to a call in `useGen` and `useAny`, the same 11 with the
+baseline binary; the -O and -Osize images have none. 1,376 images,
+5,477 findings. Not fixed: the constrained protocol extension stays on
+the count rule (issues.md, `constrained-protocol-extension-receiver`);
+`useAny`'s `extGen` at -O and -Osize prints a seventh value, x6, which
+only carries the receiver to x20
+(`existential-receiver-carrier-as-argument`); the hidden generic words
+print as arguments (`hidden-generic-words-print-as-arguments`).
+`Tools/blast-radius.sh <5c6b201b> <aa7eb311> out --real`.
+
+FIXED (soundness; value-struct-register-seeded-from-partial-unit;
+5c6b201b). Row 61 of research/swift-source-sweep-2027-01-01. New
+fixture tailunit.swift has `struct SS { var lo: Int32; var r:
+ClosedRange<Int8>; func h(_ k: Int) -> Int { Int(r.upperBound) &- k &*
+79 } }`. With 84319d04, at -O and -Osize `TailUnit.SS.h(Swift.Int) ->
+Swift.Int` rendered `return ((arg0 * -79) + ((self.lo << 16) >>ˢ 56))`
+for `62c: lsl x8, x1, #16`, `630: mov x9, #-0x4f`, `634: mul x9, x0,
+x9`, `638: add x0, x9, x8, asr #56`, `63c: ret`. `(x1 << 16) asr 56`
+is the signed byte at bits 40..47 of x1, `r.upperBound`; an Int32 has
+no such bits and the function never reads `lo`. `swiftdc lab` had
+`entry swift-value-instance self: SS seeds: x0=arg0 x1=self[0]`, and
+`swiftdc layout` `+0x0 4B lo: Swift.Int32`, `offsets past 0x4 are NOT
+trusted: typeDescriptorNotFound(Swift.ClosedRange)`. At -Onone `SS.h`
+was already `return ?`. `FieldMap.mixedScalarFieldBanksInRegisters`
+names a field as a register when it is alone in its 8-byte unit, and
+checks that no two trusted fields share one. `fields` is only the
+trusted prefix, so a field after it is invisible to the check: `SS`
+passed as one Int32 alone in unit 0 and x1 was seeded with it. A
+loadable struct is lowered by bytes, not by fields:
+`NativeConventionSchema` (swift/lib/IRGen/GenCall.cpp) hands each
+scalar to clang's SwiftAggLowering at its offset (`addTypedData`,
+swift/lib/IRGen/GenType.cpp), which merges integers that share a unit.
+`SS` is `{ i32, i8, i8 }` at 0, 4 and 5: one register. The -Onone
+listing shows it: `str x1, [sp, #0x18]`, then `ldr w10, [sp, #0x18]`,
+`ldrb w9, [sp, #0x1c]`, `ldrsb x8, [sp, #0x1d]` from the one slot.
+Now, when the layout stopped early, `mixedScalarFieldBanksInRegisters`
+returns nil unless the last trusted field ends on an 8-byte boundary
+(`FieldMap.lastUnitIsWhole(_:stoppedEarly:)`). The bytes after the
+last trusted field are unknown, so its unit is proven that field's
+only when the field ends it. A complete layout is checked as before.
+After: `return ?` for `SS.h` at -O and -Osize. `RS.f`, whose `a` and
+`b` are whole words, keeps `return (self.a - (self.b * arg0))` at the
+three levels. Blast radius against the release build of 84319d04,
+6,096 renders: three images, all the new fixture, 12 lines in each
+pseudocode view and in the listing, 24 in JSON. No existing fixture
+and no swift-syntax dylib changed in any view. False renders removed,
+2: `SS.h` at -O and -Osize. True renders declined, 4: `SS.f` at each
+level (3) and `SS.lo.getter` at -Onone (1), where `return ((arg0 *
+-73) + (((self.lo & 0xffffffff) << 32) >>ˢ 32))`, `return (((self.lo
+<< 32) >>ˢ 32) - (73 * arg0))` and `return ((self.lo << 32) >>ˢ 32)`
+become `return ?`. They were true by value, reading only the low 32
+bits of the shared register (`630: sub sp`, `634: str x0, [sp, #0x8]`,
+`638: ldr w0, [sp, #0x8]` in the getter), and are declined with the
+rest: the register is the unit `lo` is in, not `lo`, and the tracer
+has no value that says so. Cost +0.02% instructions, -0.24% footprint,
+within budget. Three mutations killed by TailUnitFieldTests (3 tests);
+suite in CI (verify/g18e). Audit: three new images, no findings. 1,373
+images, 5,466 findings. Not fixed: with its registers declined, `SS`'s
+methods fall back to `entry swift-instance self: SS seeds: x20=self`,
+though the struct arrives in x1. No body here reads x20 and no
+rendered line is wrong (issues.md,
+`value-struct-register-layout-prefix-trust`). `Tools/blast-radius.sh
+<84319d04> <5c6b201b> out --real`.
+
+FIXED (soundness; stripped-override-label-seeded-instance-self;
+84319d04). Row 43 of research/swift-source-sweep-2027-01-01. Fixture
+foreignsuper.swift has `class Enc: JSONEncoder { override init() …;
+override func encode<T: Encodable>(_:) … }`, stripped. Both overrides
+are labelled `ForeignSuper.Enc.override`. With e3a3128a, the
+allocating initializer rendered `swift_allocObject(self, (self[0x30] &
+0xffffffff), (self[0x34] & 0xffff))` at -Onone and `let r0 =
+swift_allocObject(self, (self[0x30] & 0xffffffff), (self[0x34] &
+0xffff))` at -O for, at -O, `e30: mov x0, x20`, `e34: ldr w1, [x20,
+#0x30]`, `e38: ldrh w2, [x20, #0x34]`, `e3c: bl swift_allocObject`.
+x20 is the metatype: it is passed as the metadata argument and +0x30
+and +0x34 are the instance size and alignment mask of a class's
+metadata. No instance exists until the call returns. `swiftdc lab` had
+`entry swift-instance self: Enc seeds: x20=self` at the three levels;
+-Osize outlines the allocation, so only the entry fact was wrong
+there. When an override's base method descriptor is in another image,
+`MetadataSymbolizer` labels the entry `Owner.override`, since its kind
+and flags are not in this image. `Disassembler.selfType` parsed that
+label as `Type.method`, found `Enc`'s field map and made every such
+override an instance method with self in x20. An override descriptor
+is the class, the base method's descriptor and an implementation
+(swift/include/swift/ABI/Metadata.h,
+`TargetMethodOverrideDescriptor`); whether the entry takes an instance
+is in the base descriptor's flags
+(swift/include/swift/ABI/MetadataValues.h,
+`MethodDescriptorFlags::isInstance`: "'init' is not considered an
+instance member"), and an initializer's vtable entry is the allocating
+one, entered with the metatype. Now, in `selfType`, a function named
+from metadata whose label ends in `.override`
+(`Disassembler.isMetadataOverrideLabel`) gets no self type. An
+instance override and an allocating initializer or class method carry
+the same label, so neither is chosen. After: `swift_allocObject(?, ?,
+?)` at -Onone and `let r0 = swift_allocObject(?, ?, ?)` at -O, the
+form the unstripped `GEnc.__allocating_init` prints.
+`ForeignSuper.Plain.getter`, a vtable entry of the class's own, keeps
+`self.a`. Blast radius against the release build of e3a3128a, 6,084
+renders: five images, 22 lines in each pseudocode view, 28 in the
+listing, 94 in JSON. Forty functions labelled `.override` in six
+stripped images lose the instance entry; eleven change a rendered
+line. False renders removed, 3 lines: the `swift_allocObject` line of
+`Enc`'s initializer in libForeignSuper.Onone.stripped (two sites,
+`ed0` and `1638`) and .O.stripped (`e3c`). True detail declined, 8
+functions. The `encode` override's receiver, 3 (each level):
+`Foundation.JSONEncoder.encode<A where A: Swift.Encodable>(self: self,
+?)`, receiver true, becomes `Foundation.JSONEncoder.encode<A where A:
+Swift.Encodable>(self: ?, arg0)`; the listing's `self=self` becomes
+`self=?`, and at -Onone `swift_retain(self)` and two
+`swift_release(self)` become `(?)`. The entry is no longer an instance
+method, so it is laid out as a plain function and x0, the value's
+address, is named `arg0` (`f0c: mov x0, x24` … `f1c: blr x8`, lab
+`call x0=arg0 x1=arg1 x2=arg2`); the unstripped image prints `(self:
+self, arg0)`. libSwiftIfConfig.stripped, four
+`ActiveSyntaxRewriter.override` thunks: `sub_67a8(?, ?, self)` becomes
+`(?, ?, ?)`; the unstripped twin names `721c`
+`ActiveSyntaxRewriter.visit(AttributeListSyntax)`, an instance method,
+and the listing is `721c: mov x2, x20`.
+libSwiftParserDiagnostics.stripped, one `PresentNodeChecker.override`
+(`visit(TokenSyntax)` unstripped): `mem8[self + 0x11] = 1` becomes
+`mem8[x21 + 0x11] = 1` for `46c50: mov x21, x20`, `46c8c: strb w8,
+[x21, #0x11]`; the raw register is still true. Cost -0.02%
+instructions, -0.39% footprint, within budget. Two mutations killed by
+MetadataOverrideLabelSelfTests (2 tests); suite in CI (verify/g12e).
+Audit: no image changed. 1,370 images, 5,466 findings. Not fixed:
+reading the kind of such an override from the base's method descriptor
+symbol, which the image binds, would recover the true ones (issues.md,
+`cross-image-override-kind-from-descriptor`). `Tools/blast-radius.sh
+<e3a3128a> <84319d04> out --real`.
+
+FIXED (soundness;
+awaited-accessor-arguments-read-from-isolation-words; e3a3128a). Row
+57 (b29-2) of research/swift-source-sweep-2027-01-01. New fixture
+awaitedgetter.swift has `@concurrent func readFive(_ t: Table, _ i:
+Int) async -> Int { await t[5] &+ i }`, where `Table`'s async
+subscript getter is in another image (awaitedgetterprovider.swift,
+built with NonisolatedNonsendingByDefault). With c1a976ec,
+`AwaitedGetter.readFive` rendered `let awaited2 = await
+AwaitedGetterProvider.Table.subscript.getter(self: ?, 0)` at -Onone,
+`AwaitedGetterProvider.Table.subscript.getter(self: ?, 0)` at -O and
+`AwaitedGetterProvider.Table.subscript.getter(self: ?,
+OUTLINED_FUNCTION_0(r0))` at -Osize for, at -O, `ba4: mov x0, #0`,
+`ba8: mov x1, #0`, `bac: mov w2, #5`, `bbc: b <stub>` (`swiftdc lab`:
+`layout swift-signature(1)`). x0 and x1 are the caller's nil isolation
+and the index, 5, is x2. -Onone has `bd0: mov w8, #5` and -Osize `b84:
+mov w2, #5` before the same branch. `readZero` was wrong the same way
+at -Osize. `readTotal`, `await Pair(a: i, b: 4).total`, is `1030: mov
+x0, #0`, `1034: mov x1, #0`, `1038: mov x2, x20`, `103c: mov x3, x19`,
+`104c: b <stub>` and rendered
+`AwaitedGetterProvider.Pair.total.getter(0, 0, r0)` at the three
+levels: the two nil isolation words as arguments of a getter that has
+none. `Disassembler.hasUnprovenAsyncIsolationPrefix` says a callee's
+integer arguments may sit behind two isolation words when the callee
+is an async entry of this image or its name says ` async `. An
+accessor's name never says `async` (`… .subscript.getter : (Swift.Int)
+-> Swift.Int`), and one in another image is a stub with no entry here.
+So the ordinary layout read x0. A nonsending function takes its
+caller's isolation as an implicit leading parameter
+(swift/lib/SILGen/SILGenConcurrency.cpp reads it back as the isolated
+argument in its `NonisolatedNonsending` case;
+swift/lib/SILOptimizer/Mandatory/LowerHopToActor.cpp spells it
+`SILParameterInfo::ImplicitLeading`), and under
+NonisolatedNonsendingByDefault that includes an async getter. A direct
+branch out of an async body is a tail call to an async function: a
+funclet calls a synchronous function with `bl`. The new
+`Disassembler.asyncTailCallSites(of:)` lists the direct branches of a
+function that has a funclet or whose signature says async, and
+`hasUnprovenAsyncIsolationPrefix` takes such a site whose callee is
+named `… .getter : …` as an async getter with an unproven prefix. Its
+integer registers are then named only where x(n) and x(n+2) agree, as
+for any other async callee. Runtime entries and functions whose own
+name says `async` are untouched. Whether the getter is nonsending is
+in its image, not here: the two readings cannot be told apart at the
+call, so both are declined. After:
+`AwaitedGetterProvider.Table.subscript.getter(self: ?, ?)` for
+`readFive` at the three levels and
+`AwaitedGetterProvider.Pair.total.getter(…)` for `readTotal` at the
+three levels. `readZero` keeps `(self: ?, 0)` at -Onone and -O, where
+x0 and x2 are both 0, and is `(self: ?, ?)` at -Osize. At -Osize
+`OUTLINED_FUNCTION_0(r0)` (`b80: bl OUTLINED_FUNCTION_0`) is now a
+statement of its own instead of the getter's index. `readFirst`,
+`callFive` and `Reader.read` are unchanged. Blast radius against the
+release build of c1a976ec, 6,084 renders: six images, 30 lines in each
+pseudocode view, 28 in the listing, 90 in JSON. False renders removed,
+7 sites, in libAwaitedGetter.Onone, .O and .Osize: the subscript index
+read from the isolation word, 4 (`readFive` at each level, `readZero`
+at -Osize); `Pair.total.getter(0, 0, r0)` becomes `(…)`, 3, and with
+it `let r0 = Pair.init(a:b:)(?, 4)` loses its binding, 3, since
+nothing names r0 any more. True detail declined, 3 sites, all
+`(extension in Swift):Swift.Task< where B ==
+Swift.Never>.value.getter`. libAwaitResults.onone and .opt,
+`useTaskValue`: `(?, ?)` becomes `(…)`, and the listing's `args(?, ?,
+type metadata for Swift.Int)` becomes `args(…)`.
+closed-await-hop-oracle: `await … .value.getter(?, r4, (type metadata
+for () + 8))` becomes `(…)` and `let r4 = swift_task_create(…)` loses
+its binding. The listing there is `100001ac8: add x2, x21, #0x8`,
+`100001ad0: mov x1, x20`, `100001ae8: b <stub>`: the task in x1 and
+the metadata in x2 were right, because the standard library's
+`Task.value` takes no prefix. Nothing at the call says so, so they are
+declined with the rest. No swift-syntax dylib changed. Cost +0.03%
+instructions, +0.19% footprint, within budget. Five mutations killed
+by AwaitedAccessorPrefixTests (4 tests); suite in CI (verify/g09b).
+Audit: four new images. libAwaitedGetterProvider.dylib, built -Onone,
+has 11 findings of the -Onone kind (`frame above-passed-address` in
+the three async bodies and `_finalizeUninitializedArray`); the three
+libAwaitedGetter images have none. 1,370 images, 5,466 findings. Not
+fixed: a table of the standard library's async getters would recover
+the three true sites (issues.md,
+`stdlib-async-getter-arguments-declined`). `Tools/blast-radius.sh
+<c1a976ec> <e3a3128a> out --real`.
+
+FIXED (soundness; generic-hop-read-as-no-isolation-prefix; c1a976ec).
+Row 13 (b29-1) of research/swift-source-sweep-2027-01-01. New fixture
+nonsendinghop.swift has `nonisolated(nonsending) func plain(_ a, _ b,
+_ c, _ d) async -> Int { let r = await swapped(b, a); sink(d, c);
+return r }` with the `@concurrent` `swapped` (`sink(a, b); return a &-
+b`) inlined at its top. With 6ab5e416, at -O the resume funclets of
+`NonsendingHop.plain` rendered `NonsendingHop.sink(arg3, arg2)`,
+`await
+hop_to_executor(_swift_implicitisolationactor_to_executor_cast(arg0,
+arg1))` and `return (arg3 - arg2)` for `adc: stp x2, x3, [x22,
+#0x20]`, `ae0: stp x0, x1, [x22, #0x10]`, `aec: mov x1, #0`, `af0: mov
+x2, #0`, `af4: b swift_task_switch`, `b0c: ldp x1, x0, [x22, #0x20]`,
+`b14: bl sink`. x0 and x1 are the caller's isolation and a is x2, so
+the call is `sink(arg1, arg0)` and the result `arg1 - arg0`; the
+cast's two words are the isolation, not formals. `throwing`,
+`headOnly` and `Box.method` rendered the same two lines, and `swiftdc
+lab` seeded their entries `x0=arg0 x1=arg1 x2=arg2 x3=arg3`. -Onone
+inlines nothing and -Osize outlines the hop: neither names a formal.
+`Disassembler.hopsToGenericExecutor` took `mov x1, #0; mov x2, #0; b
+swift_task_switch` at an entry as proof that the function is not
+nonsending, since SILGen's prolog picks the generic executor only for
+a function with no isolation (swift/lib/SILGen/SILGenConcurrency.cpp,
+`setExpectedExecutorForGeneric`, `emitExpectedExecutorProlog`). That
+is true of a function's own prolog hop and says nothing of which hop
+comes first in the binary: an inlined `@concurrent` callee brings its
+prolog hop, and the nonsending caller's own is redundant and removed
+(swift/lib/SILOptimizer/Mandatory/OptimizeHopToExecutor.cpp,
+`removeRedundantHopToExecutors`). The entry pass and the frame-slot
+pass (`asyncChainSlots`) both asked the helper, which is why `plain`,
+whose entry the body-reads proof seeds rightly from x2, was wrong in
+its resume funclets. A nonsending function that left its caller's
+executor hops back before any exit (`needsExecutor` in the same file
+keeps that hop), through
+`_swift_implicitisolationactor_to_executor_cast`, which takes both
+isolation words (LowerHopToActor.cpp, `getExecutorForImplicitActor`,
+NoInline). No register outlives a hop, so such an entry reads x0 and
+x1, as they arrived, before the hop. The helper now tracks those reads
+(a missing access flag counts as one) and the hop proves no prefix
+only where x0 or x1 is unread. An entry that saves both x0 and x1
+before the hop looks the same whether it is a nonsending function
+saving its isolation pair or a function with no prefix and two
+formals. The code chose "no prefix", which is false for the first. Two
+readings the evidence cannot tell apart are declined, not chosen, so
+true renders of the second kind become `?` too. That is the price of
+the fix. After, `plain` at -O: `NonsendingHop.sink(?, ?)`, `await
+hop_to_executor(_swift_implicitisolationactor_to_executor_cast(?, ?))`
+and `return ?`. `one`, which never reads x1, keeps `sink(arg0, arg0)`
+and `return (arg0 + 1)`. Blast radius against the release build of
+6ab5e416, 6,068 renders: two images change in the four views, 34 lines
+structured, 32 pseudo, 44 listing, 128 JSON. `swiftdc lab -f " async"`
+on the 118 inputs that import swift_task_switch shows 20 entries in 8
+images lose their general register seeds. False renders removed, 4
+functions, all in libNonsendingHop.O: `plain` (resume funclets; its
+entry seeds are unchanged), `throwing`, `headOnly` and `Box.method`
+(entry seeds and resume funclets). 16 listing lines: `sink(arg3,
+arg2)`, the cast of `(arg0, arg1)`, `return (arg3 - arg2)`, `cond:
+(arg3 != arg2)`. True renders declined, 17 functions with no prefix
+whose entry is `stp x0, x1, [x22, …]` and the hop. Three lose rendered
+text, 6 listing lines: `swapped` and `two` in libNonsendingHop.O
+(`sink(arg0, arg1)`, `return (arg0 - arg1)`; `sink(arg1, arg0)`,
+`return (arg0 - arg1)`) and `NonsendingPrefix.relay` in
+libNonsendingPrefix.concurrent.opt.dylib, `@concurrent`, `e3c: stp x0,
+x1, [x22, #0x10]`, `e68: ldp x1, x0, [x22, #0x10]`, `e6c: bl plain`,
+whose `return (NonsendingPrefix.plain(arg1, arg0) + 1)`, true, becomes
+`return (NonsendingPrefix.plain(?, ?) + 1)`. Fourteen lose only the
+entry seeds and no line of any view: `AsyncIsolation.hidden`, `inner`,
+`mix` and `long` in libAsyncIsolation.O.concurrent and
+.Osize.concurrent (8), `AsyncLoopCount.loopFetch` and `oneFetch` in
+libAsyncLoopCount.O, `ObjCAsyncCompletion.awaitTwoBlocks` in
+libObjCAsyncCompletion.O, `RuntimeArity.resumeFailing`,
+`TypedSelectForward.pickAsync` in libTypedSelectForward.evolution, and
+`NonsendingPrefix.held`. Outside the new fixture the fix removes no
+false render and declines 15 true entries, one of them with rendered
+text. No swift-syntax dylib changed. Cost +0.08% instructions, -0.12%
+footprint, within budget. Four mutations killed by NonsendingHopTests
+(5 tests); suite in CI (verify/g09a). The tests pin the declined state
+of `held`, `relay`, `swapped` and `two` with the true render in a
+comment, so a recovery has a test to flip. Audit: three new images.
+libNonsendingHop.Onone has 4 findings of the kind every -Onone fixture
+with an enum hash has (`frame above-passed-address` in
+`Zero.hash(into:)` and `_finalizeUninitializedArray`); .O and .Osize
+have none. 1,366 images, 5,455 findings. Not fixed: recovering the
+true ones needs a chain-wide proof that no funclet of the chain hops
+back to a saved isolation (issues.md,
+`no-isolation-prefix-chain-proof`). `Tools/blast-radius.sh <6ab5e416>
+<c1a976ec> out --real`.
+
 FIXED (soundness; getter-throw-exit-read-as-return; 6ab5e416). Row 54
 of research/swift-source-sweep-2027-01-01. Fixture throwsites.swift
 has `var typed: Int { get throws(Fault) { if n < 0 { throw .high };
