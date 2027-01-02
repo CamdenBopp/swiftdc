@@ -275,10 +275,18 @@ public struct Instruction: Sendable {
         /// entry. It takes the declaration's arguments; which code it is
         /// is decided when images load.
         public var currentReplacement: Bool = false
+        /// The call goes through the vtable slot the receiver's declared
+        /// class gives the named method, and the receiver is not the
+        /// function's own `self`: a parameter, a stored field, a call's
+        /// result. The slot proves the method, never the code: the
+        /// receiver's own class filled it, with the named implementation
+        /// or with an override.
+        public var isVirtualDispatch: Bool = false
         /// What a callee named for a declaration is of it, when it is
         /// not that declaration's entry; nil for an ordinary callee.
         public var calleeRole: String? {
-            previousImplementation ? "previous implementation of " : currentReplacement ? "replacement of " : nil
+            previousImplementation ? "previous implementation of " : currentReplacement ? "replacement of "
+                : isVirtualDispatch ? "virtual " : nil
         }
         /// The exact call target was resolved to an ARC entry point in its
         /// runtime image. A matching symbol spelling alone proves no contract.
@@ -6468,6 +6476,13 @@ public struct Disassembler: Sendable {
             facts.previousImplementation = resolved.address == nil && previousImplementation(value) == resolved.name
             facts.currentReplacement = resolved.address == nil && !facts.previousImplementation
                 && currentReplacement(value) == resolved.name
+            // A slot of a receiver that is not self names the method the
+            // receiver's declared class put there, and the object's own
+            // class says which code it holds: `slotCall(_ b: B8) { b.v() &+
+            // 1 }` read `return (P8.B8.v(self: arg0) + 1)`, the spelling of
+            // a `bl` to B8.v's body, and returned D8.v's 2 plus 1 for a D8.
+            // It reads `virtual P8.B8.v(self: arg0)`.
+            facts.isVirtualDispatch = fieldVTableMethod(value) != nil
             facts.isWitnessDispatch = resolved.address == nil
                 && (protocolWitness?.name == resolved.name || valueWitnessCall(value, site: insn.address) == resolved.name)
             return Instruction(

@@ -17,9 +17,9 @@ func aVTableCallThroughAFieldlessClassParameterIsNamedIfPresent(level: String) a
         try #require(functions.first { $0.displayName.hasPrefix("EmptyClass.\(name)(") }, Comment(rawValue: name))
             .renderStructured()
     }
-    #expect(try render("callEmpty").contains("return EmptyClass.Empty.work(self: arg0, arg1)\n"))
-    #expect(try render("callOther").contains("return EmptyClass.Empty.other(self: arg0, arg1)\n"))
-    #expect(try render("callStored").contains("return EmptyClass.Stored.work(self: arg0, arg1)\n"))
+    #expect(try render("callEmpty").contains("return virtual EmptyClass.Empty.work(self: arg0, arg1)\n"))
+    #expect(try render("callOther").contains("return virtual EmptyClass.Empty.other(self: arg0, arg1)\n"))
+    #expect(try render("callStored").contains("return virtual EmptyClass.Stored.work(self: arg0, arg1)\n"))
 }
 
 @Test func aRuntimeLaidOutFieldlessClassStillDeclinesIfPresent() async throws {

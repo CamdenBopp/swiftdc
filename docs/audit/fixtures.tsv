@@ -1301,6 +1301,9 @@ libVectorLaneSwift.Onone.dylib	-	0
 libVectorLanes.dylib	-	0
 libVectorPreservation.dylib	-	0
 libVectorPreserve.dylib	-	0
+libVirtualReceiver.O.dylib	-	0
+libVirtualReceiver.Onone.dylib	store frame above-passed-address	6
+libVirtualReceiver.Osize.dylib	-	0
 libVoidArguments.dylib	-	0
 libVoidRuntimeTwin.dylib	-	0
 libVoidWitness.dylib	-	0

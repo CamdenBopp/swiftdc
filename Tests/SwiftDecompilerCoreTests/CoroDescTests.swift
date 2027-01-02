@@ -46,7 +46,7 @@ func aRecordDispatchNamesItsYieldingAccessorIfPresent(image: String, caller: (na
 @Test(arguments: ["libCoroDesc.dylib", "libCoroDesc.O.dylib"])
 func anOrdinarySlotDispatchIsUnchangedIfPresent(image: String) async throws {
     guard let bodies = try await coroDescBodies(image) else { return }
-    #expect(bodies["CoroDesc.pokeNode(CoroDesc.Node) -> ()"]?.contains("CoroDesc.Node.poke(self: arg0)") == true)
+    #expect(bodies["CoroDesc.pokeNode(CoroDesc.Node) -> ()"]?.contains("virtual CoroDesc.Node.poke(self: arg0)") == true)
     #expect(bodies["CoroDesc.Node.pokeSelf() -> ()"]?.contains("self.poke()") == true)
 }
 

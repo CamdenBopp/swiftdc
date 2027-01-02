@@ -45,6 +45,7 @@ proven prints `?` or stays raw. Nothing here is a guess.
 |---|---|
 | `callee(a, b)` | A call with these arguments, in source order as far as the callee's signature or body proves them |
 | `callee(self: x, a)` | The receiver is `x`. `self.method(a)` is a dispatch through the function's own `self` |
+| `virtual callee(self: x, a)` | The call goes through the vtable slot that the declared class of `x` gives `callee`. The code that runs is `callee` or an override of it, whichever the object's own class holds in that slot; it is not proven to be `callee`'s body. A dispatch through the function's own `self` keeps the `self.method(a)` spelling (2027-01-01) |
 | `callee(a, default argument 1)` | The source left parameter 1 out and the binary passes its default: the result of the callee's own default-argument generator, a function listed under that name. The generator's call is not printed as a statement (2026-12-30) |
 | `let r0 = callee(…)` | The result is bound once and read by name below, so the call is not spelled at every use |
 | `return callee(…)` | A tail call whose result is proven to be the function's |

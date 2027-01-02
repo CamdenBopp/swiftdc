@@ -46,7 +46,7 @@ private let fieldVTableFixtures = [
         }
         if path == fieldVTableFixtures[0] {
             for text in try views("Car.go") {
-                #expect(text.contains("return FieldVTable.Engine.start(self: self.engine)"), Comment(rawValue: text))
+                #expect(text.contains("return virtual FieldVTable.Engine.start(self: self.engine)"), Comment(rawValue: text))
             }
         }
         for text in try views("Garage.run") {
@@ -68,7 +68,7 @@ private let fieldVTableFixtures = [
             return [function.renderPseudo(), function.renderStructured()]
         }
         for text in try views("runEngine") {
-            #expect(text.contains("return FieldVTable.Engine.start(self: arg0)"), "\(path): \(text)")
+            #expect(text.contains("return virtual FieldVTable.Engine.start(self: arg0)"), "\(path): \(text)")
         }
         for text in try views("runOther") {
             #expect(!text.contains("FieldVTable.Engine"), "\(path): \(text)")
@@ -91,7 +91,7 @@ private let fieldVTableFixtures = [
         }
         if path == fieldVTableFixtures[0] {
             let held = try #require(functions.first { $0.displayName.hasPrefix("FieldVTable.driveHeld(") })
-            #expect(held.renderPseudo().contains("return FieldVTable.Engine.start(self: arg0.engine)"))
+            #expect(held.renderPseudo().contains("return virtual FieldVTable.Engine.start(self: arg0.engine)"))
         }
     }
 }
@@ -104,7 +104,7 @@ private let fieldVTableFixtures = [
         let functions = try await withStableDependencies { try await Disassembler().disassemble(path: path) }
         let made = try #require(functions.first { $0.displayName.hasPrefix("FieldVTable.startMade(") })
         for text in [made.renderPseudo(), made.renderStructured()] {
-            #expect(text.contains("FieldVTable.Engine.start(self: r0)"), "\(path): \(text)")
+            #expect(text.contains("virtual FieldVTable.Engine.start(self: r0)"), "\(path): \(text)")
             #expect(!text.contains("unresolved call"), "\(path): \(text)")
         }
     }

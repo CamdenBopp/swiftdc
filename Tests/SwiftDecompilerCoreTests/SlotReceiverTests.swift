@@ -15,9 +15,9 @@ import Testing
         try #require(functions.first { $0.displayName.hasPrefix("SlotReceiver.\(name)(") }, "\(name)").renderStructured()
     }
     let use = try text("useSpeak")
-    #expect(use.contains("return (SlotReceiver.Base.speak(self: arg1, arg0) + 100)"), Comment(rawValue: use))
+    #expect(use.contains("return (virtual SlotReceiver.Base.speak(self: arg1, arg0) + 100)"), Comment(rawValue: use))
     let tail = try text("tailSpeak")
-    #expect(tail.contains("return SlotReceiver.Base.speak(self: arg1, arg0)"), Comment(rawValue: tail))
+    #expect(tail.contains("return virtual SlotReceiver.Base.speak(self: arg1, arg0)"), Comment(rawValue: tail))
     // A direct call to a clone that dropped `self` takes none.
     let mute = try text("useMute")
     #expect(mute.contains("SlotReceiver.Mute.ping(arg0) + 1)") && !mute.contains("self:"), Comment(rawValue: mute))

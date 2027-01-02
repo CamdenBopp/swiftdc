@@ -2755,3 +2755,8 @@ echo "==> a struct held by address that shares its simple name with a class: its
 $SWIFTC -Onone -parse-as-library -emit-library -module-name StructNamesake structnamesake.swift -o libStructNamesake.Onone.dylib
 $SWIFTC -O -parse-as-library -emit-library -module-name StructNamesake structnamesake.swift -o libStructNamesake.O.dylib
 $SWIFTC -Osize -parse-as-library -emit-library -module-name StructNamesake structnamesake.swift -o libStructNamesake.Osize.dylib
+
+echo "==> a class method called through the vtable slot of a receiver that is not self: a parameter, a field, a call's result (virtualreceiver.swift, -Onone, -O and -Osize)"
+$SWIFTC -Onone -parse-as-library -emit-library -module-name VirtualReceiver virtualreceiver.swift -o libVirtualReceiver.Onone.dylib
+$SWIFTC -O -parse-as-library -emit-library -module-name VirtualReceiver virtualreceiver.swift -o libVirtualReceiver.O.dylib
+$SWIFTC -Osize -parse-as-library -emit-library -module-name VirtualReceiver virtualreceiver.swift -o libVirtualReceiver.Osize.dylib
