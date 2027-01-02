@@ -11868,16 +11868,36 @@ public struct Disassembler: Sendable {
 
     /// Entry metadata also identifies async accessors and stripped entries.
     /// A resume takes context/results, not the original function's formals.
+    ///
+    /// An accessor's name never says `async`, and one in another image has
+    /// no entry here to ask. `isAsyncTailCall` says the call is a direct
+    /// branch out of an async body, which only an async callee takes: a
+    /// funclet ends by tail-calling one, and calls anything else with
+    /// `bl`. `await t[5]` on another image's nonsending subscript was
+    /// `mov x0, #0; mov x1, #0; mov w2, #5; b <stub>` and read
+    /// `Table.subscript.getter(self: ?, 0)`: the nil isolation as the index.
     static func hasUnprovenAsyncIsolationPrefix(
-        callee: String?, target: UInt64?, index: AsyncFuncletIndex
+        callee: String?, target: UInt64?, index: AsyncFuncletIndex, isAsyncTailCall: Bool = false
     ) -> Bool {
         if callee?.contains("resume partial function for ") == true { return false }
         if let target, let info = index.funclets[target] {
             if info.kind != nil || info.ordinal != 0 { return false }
             if info.parent == target { return true }
         }
-        guard let callee, callee.contains(" async ") else { return false }
+        guard let callee else { return false }
+        if isAsyncTailCall, callee.contains(".getter : ") { return true }
+        guard callee.contains(" async ") else { return false }
         return DisassembledFunction.splitSignature(callee)?.isAsync == true
+    }
+
+    /// The direct branches of an async body, by address: each that leaves
+    /// it is a tail call to an async function. A function that is not
+    /// async has none.
+    static func asyncTailCallSites(of function: DisassembledFunction) -> Set<UInt64> {
+        guard function.asyncFunclet != nil
+                || function.layoutName.flatMap({ DisassembledFunction.splitSignature($0) })?.isAsync == true
+        else { return [] }
+        return Set(function.instructions.compactMap { $0.controlFlow == .branch ? $0.address : nil })
     }
 
     /// The byte size of each word a parameter of `type` puts on the stack,
@@ -16525,9 +16545,12 @@ public struct Disassembler: Sendable {
         // scanned forward as the sites go in address order.
         var writtenBeforeSite: Set<String> = []
         var writeScan = 0
+        // An await of an accessor is known only by how it is called.
+        let asyncTailCalls = Self.asyncTailCallSites(of: function)
         for (address, site) in sites.sorted(by: { $0.key < $1.key }) {
             let hasAsyncIsolationPrefix = Self.hasUnprovenAsyncIsolationPrefix(
-                callee: calleeByAddress[address], target: callTargets[address], index: asyncIndex)
+                callee: calleeByAddress[address], target: callTargets[address], index: asyncIndex,
+                isAsyncTailCall: asyncTailCalls.contains(address))
             let asyncSignature = hasAsyncIsolationPrefix ? calleeByAddress[address].flatMap {
                 DisassembledFunction.splitSignature(layoutName(at: address, callee: $0))
             } : nil

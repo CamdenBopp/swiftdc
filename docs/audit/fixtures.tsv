@@ -108,6 +108,10 @@ libAwaitResults.onone.dylib	store frame above-passed-address	1
 libAwaitResults.opt.dylib	-	0
 libAwaitSelfResume.O.dylib	-	0
 libAwaitSelfResume.Onone.dylib	-	0
+libAwaitedGetter.O.dylib	-	0
+libAwaitedGetter.Onone.dylib	-	0
+libAwaitedGetter.Osize.dylib	-	0
+libAwaitedGetterProvider.dylib	store frame above-passed-address	11
 libAwaitedIndirectBuffer.dylib	store frame above-passed-address	3
 libAwaitedIndirectBuffer.opt.dylib	-	0
 libAwaitedIndirectBuffer.size.dylib	-	0

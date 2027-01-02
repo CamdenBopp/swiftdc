@@ -2780,3 +2780,9 @@ echo "==> a nonisolated(nonsending) function whose first hop is to the generic e
 $SWIFTC -parse-as-library -Onone -emit-library -module-name NonsendingHop nonsendinghop.swift -o libNonsendingHop.Onone.dylib
 $SWIFTC -parse-as-library -O -emit-library -module-name NonsendingHop nonsendinghop.swift -o libNonsendingHop.O.dylib
 $SWIFTC -parse-as-library -Osize -emit-library -module-name NonsendingHop nonsendinghop.swift -o libNonsendingHop.Osize.dylib
+
+echo "==> an await of another image's nonsending async getter, the isolation ahead of its index (awaitedgetterprovider.swift, awaitedgetter.swift, -Onone, -O and -Osize)"
+$SWIFTC -parse-as-library -Onone -emit-library -emit-module -enable-upcoming-feature NonisolatedNonsendingByDefault -module-name AwaitedGetterProvider awaitedgetterprovider.swift -o libAwaitedGetterProvider.dylib
+$SWIFTC -parse-as-library -Onone -emit-library -module-name AwaitedGetter awaitedgetter.swift -I . -L . -lAwaitedGetterProvider -o libAwaitedGetter.Onone.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name AwaitedGetter awaitedgetter.swift -I . -L . -lAwaitedGetterProvider -o libAwaitedGetter.O.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name AwaitedGetter awaitedgetter.swift -I . -L . -lAwaitedGetterProvider -o libAwaitedGetter.Osize.dylib
