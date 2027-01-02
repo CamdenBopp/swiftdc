@@ -1802,6 +1802,248 @@ the second with the fuzz campaign on four cores beside it. It has no
 refusal, and would pass 4,096 MB near 99 million instructions
 (issues.md, `xrefs-no-memory-budget`).
 
+FIXED (tests; definitions-sample-by-position; 7b66e679).
+`definitionsAgreeWithReachingDefinitionsOnTheFixturesIfPresent` checks
+one fixture image in twenty against a brute-force reaching-definitions
+pass, and asserts floors on what it saw (over 10,000 joins, over 1,000
+copies) so that an empty sample cannot pass. It took every twentieth
+image of the sorted directory listing, from the fourth. A commit that
+only adds a fixture moved every later image into or out of that
+sample: the CI suites of c94fb0a0 and 1960f7e9, which added
+libExecutorWords and libThrowSites, failed `joined > 10_000 && copies
+> 1_000`, and the suite of 72e962de, one fixture later, passed again.
+At 419ccb73 the positional sample gave 1,240 copies against the floor
+of 1,000. The sample is now the images whose name hashes (FNV-1a) to 0
+modulo 20. Adding a fixture leaves every other image's membership as
+it was, so the counts can only grow. On 1,345 images: 3,176 functions,
+22,055 joins, 1,264 copies, no single-input join. With
+SWIFTDC_DEFINITIONS_ALL every image is checked, as before. The floors
+are unchanged, so a sample that saw too little still fails. No
+analysis code changed. c94fb0a0 and 1960f7e9 fail this test in CI for
+the sampling alone; nothing in them is at fault. The test passes with
+the counts above; the full suite runs in the gate before the push.
+
+FIXED (soundness; thrown-call-spelled-twice; 419ccb73). Row 33 of
+research/swift-source-sweep-2027-01-01. Fixture throwsites.swift,
+`throwMade(_ n: Int) throws -> Int { if n < 0 { throw makeFault(n) };
+return n &+ 19 }`. With 65434b22 at -O, and with the same two lines at
+-Onone, in both pseudocode views, the throwing branch read
+`swift_willThrow(ThrowSites.makeFault(arg0))` and then `throw
+ThrowSites.makeFault(arg0)`. The listing has one call: `e0c: bl 0xdb0`
+(makeFault), `e10: mov x19, x0; e14: mov x21, x0; e18: bl 0x14c0`
+(swift_willThrow), `e1c: mov x21, x19; e28: ret`. `swiftdc lab` gave
+`e18 … call x0=r@0xe0c` and `e28 ret ; exit x21=r@0xe0c`: one result,
+read twice. The render spelled the call twice, which reads as two
+calls to a function that is called once. `ThrowSites.check` has the
+same two lines for the same shape (`10e8: bl 0xdb0; 10f0: mov x21, x0;
+10f4: bl 0x14c0`). At -Osize the hook is in an outlined tail and the
+exit is declined, so there was one spelling. A call result is bound
+(`let rN = …`) when it is read more than once, and the reads are
+counted by `countDirectUses`. The arguments of every printed call are
+counted, so the hook counts once. The throw exit prints the same value
+with `renderValue(error, depth: 0)`, and nothing counted that read:
+the return loops skip throw exits. One counted use in the same block,
+so the call was inlined at the hook and spelled again at the throw.
+`throw e` evaluates `e` once and hands the same value to the
+`willThrow` builtin and to the throw (swift/lib/SILGen/SILGenStmt.cpp,
+`SILGenFunction::emitThrow`). The exit's read is now counted, under
+the same test the exit is rendered under: an untyped throw whose x21
+at the exit is a value the hook was given and is not a fresh error
+box. Two reads bind the call. The test is written out beside the count
+and the comment says it must follow the render site. After, at -O and
+-Onone in both views: `let r0 = ThrowSites.makeFault(arg0)`,
+`swift_willThrow(r0)`, `throw r0`. `throwBlank`, whose error is a
+fresh `swift_allocError` box, still reads
+`swift_willThrow(swift_allocError(…))` and `throw ?`, with no binding.
+Blast radius against the release build of 65434b22, 5,984 renders:
+libThrowSites.Onone and .O and nothing else, 20 lines in each
+pseudocode view, 24 in the listing and 52 in JSON, all in `throwMade`
+and `check`: the two lines become the three, and the listing notes at
+the call, the hook and the `ret` follow. libThrowSites.Osize, every
+other fixture and every swift-syntax dylib are unchanged in every
+view. Cost -0.02% instructions (9,316.4G to 9,314.6G), -0.27%
+footprint, within budget. Two mutations killed by ThrownCallBoundTests
+(`aThrownCallResultIsSpelledOnceIfPresent`); suite in CI
+(verify/g07c). Audit: no image changed; 1,345 images, 5,397 findings.
+Not covered: the `willThrowErrors.contains` and `thrownType == nil`
+conditions are not mutated, because no fixture has an exit they alone
+exclude (issues.md, `will-throw-bound-mirror-conditions-untested`).
+`Tools/blast-radius.sh <65434b22> <419ccb73> out --real`.
+
+FIXED (soundness; local-type-member-call-leftover-register; 65434b22).
+Row 29 of research/swift-source-sweep-2027-01-01. New fixture
+localmember.swift (module LocalMember, -Onone, -O, -Osize) has a
+function `loc(_ a: Int, _ b: Int)` that declares a struct `L` inside
+itself and returns `L(q: a).lm(b, a)`. With 7c62d700 at -Onone, in
+both pseudocode views, `LocalMember.loc(Swift.Int, Swift.Int) ->
+Swift.Int` read `init(q:)(arg0, arg1)` and then `return lm(arg1, arg0,
+arg0)`. The listing has `5f4: str x0, [sp]; 5f8: str x1, [sp, #8]; …;
+60c: bl 0x62c` with no write to x1 for the call, and the initializer's
+body is `638: str x0, [sp]; 63c: str x0, [sp, #8]; 644: ret`: it reads
+x0 only. `arg1` is the caller's own second parameter, left in x1,
+shown as an argument of an initializer that takes one. `swiftdc lab`
+gave `60c … call x0=arg0 x1=arg1 … layout positional(2)`. At -O and
+-Osize the initializer is inlined and `loc` reads `return lm(arg1,
+arg0, arg0)`, which the listing supports. The demangler prints a
+member of a local type with its context after it, never as a prefix
+(swift/lib/Demangling/NodePrinter.cpp, `NodePrinter::printEntity`;
+`DisplayLocalNameContexts` in
+swift/include/swift/Demangling/Demangle.h), so the callee is `init(q:
+Swift.Int) -> L #1 in LocalMember.loc(…) -> Swift.Int in L #1 in
+LocalMember.loc(…) -> Swift.Int` and the head of its signature has no
+dot. `swiftCallArgumentLayout` requires one, so neither the signature
+layout nor the leading layout takes the call; it has a parsed
+signature, so the body-reads bound does not apply either, and it
+reaches the positional list, which shows every general register that
+holds a value. The initializer takes its one formal in x0 and nothing
+else: its metatype is thin and takes no register
+(swift/lib/IRGen/GenType.cpp, "Thin metatypes are empty"). The change
+is a decline, in the shape the extension-member bound beside it has.
+New pure `localTypeMemberProvenWords(callee:provenReads:…)`: for a
+callee whose head is one plain identifier and whose printed name
+continues with ` in ` after its signature head, the positional list
+shows at most the general-register words of its printed formals, or
+the registers its body provably reads when that is more, and a list
+that was cut ends in `…`. A formal whose words are not known bounds
+nothing. The signature layout is not taught these names: where `self`
+and any metadata go depends on the local type's kind, which the name
+does not prove. After, at -Onone in both views: `init(q:)(arg0, …)`
+and `return lm(arg1, arg0, arg0)`, and lab reads `layout
+local-member-bound(1)`. The `…` says the list may be short; this
+initializer takes nothing more, but proving that needs the type's
+kind. `lm` is unchanged: `610: ldr x1, [sp]; 614: mov x2, x0; 618: ldr
+x0, [sp, #8]` sets three registers and its body reads all three, the
+third the value `self`. Blast radius against the release build of
+7c62d700, 5,984 renders: libLocalMember.Onone and nothing else, 2
+lines in each pseudocode view and in the listing, 6 in JSON, all the
+one call: the old second argument was false. libLocalMember.O and
+.Osize, the LocalTypes fixtures, every other fixture and every
+swift-syntax dylib are unchanged in every view. Cost +0.01%
+instructions (9,315.9G to 9,316.4G), +0.08% footprint, within budget.
+Five mutations killed by LocalTypeMemberBoundTests; suite in CI
+(verify/g10e). Audit: three new images, none with a finding; 1,345
+images, 5,397 findings. Not covered: the callee prints as bare
+`init(q:)` with no context, so two local types' initializers read
+alike; a static or generic member of a local type is not bounded,
+because its head is not one plain identifier; and `lm` shows its value
+`self` as a third positional argument, the known unlabelled-self shape
+(issues.md, `local-type-member-no-context`). `Tools/blast-radius.sh
+<7c62d700> <65434b22> out --real`.
+
+FIXED (soundness; raw-identifier-call-positional; 7c62d700). Row 59 of
+research/swift-source-sweep-2027-01-01. New fixture rawcall.swift
+(module RawCall, -Onone, -O, -Osize) has two functions named by raw
+identifiers, `` `f (x) -> y`(_: Int, _: Int) `` and `` `ratio
+of.parts`(_: Double, _: Int) ``, a plain-named twin `plainRatio(_:
+Double, _: Int)`, and a caller of each. The spaces in the names print
+as U+00A0. With 2f0f51b3, in both pseudocode views and at all three
+levels, `RawCall.callRaw(Swift.Int, Swift.Int, Swift.Int) ->
+Swift.Int` read ``return (RawCall.`f (x) -> y`(arg2, arg1, arg2) +
+arg0)``, and `RawCall.useRaw(Swift.Int) -> Swift.Double` read ``let r0
+= RawCall.`ratio of.parts`(arg0)`` and then `return (r0 *
+RawCall.plainRatio(1.5, arg0))`. The listing at -O has `3a0: mov x0,
+x2; 3a4: bl 0x370` for the first call, with no write to x2 for it, and
+`3cc: fmov d0, #1.5; 3d0: bl 0x378` for the second. The first render
+passes a function of two Ints a third argument, the caller's own x2,
+and the second drops the Double in d0. `swiftdc lab` gave `layout
+positional(3)` and `layout positional(1)` for the two, and `layout
+swift-signature(2)` for the twin at 3e0. 72e962de, which taught the
+printed-name scans that a raw identifier is one name, did not change
+this: the two callees' names and signatures were already read right
+(their own bodies render `return (arg0 + Double(arg1))`), and only the
+call layout refused them. `Disassembler.swiftCallArgumentLayout`
+admits a callee whose name is an ordinary qualified identifier,
+letters, digits, `_` and `.`, to keep out closure, specialization and
+thunk prose. A backtick, a parenthesis or U+00A0 fails that test, so
+the call had no signature layout and fell to the positional list,
+which shows every general register that holds a value and no vector
+register. With a dot inside the raw identifier, `name.lastIndex(of:
+".")` also split the member in the wrong place. A raw identifier
+(SE-0451) keeps its backticks in the mangled name, cannot contain one,
+and has each space spelled U+00A0 (swift/lib/Basic/Mangler.cpp,
+`appendRawIdentifierForRuntime`); the function's convention is the
+ordinary one. A name that ends in a backtick now ends in one raw
+identifier, which is the member. New pure `memberDot(in:)` finds the
+dot before the last component, before the opening backtick for a raw
+one, and the spelling test is applied to the context only when the
+member is raw. Prose in the context still fails it. After, at all
+three levels in both views: ``return (RawCall.`f (x) -> y`(arg2, arg1)
++ arg0)`` and ``let r0 = RawCall.`ratio of.parts`(1.5, arg0)``, and
+lab reads `layout swift-signature(2)` for both calls. Blast radius
+against the release build of 2f0f51b3, 5,972 renders:
+libRawCall.Onone, .O and .Osize and nothing else, 12 lines in each
+pseudocode view, 18 in the listing and 42 in JSON, each one of the two
+calls: the old third argument was false and the old one-item list was
+short a proven argument. libLabelRaw, whose raw-named callee takes two
+Ints in the two registers the positional list already showed, did not
+change, and neither did any other fixture or swift-syntax dylib, in
+any view. Cost -0.02% instructions (9,310.8G to 9,308.9G), +0.17%
+footprint, within budget. Four mutations killed by
+RawIdentifierCallTests; suite in CI (verify/g10d). Audit: three new
+images, none with a finding; 1,342 images, 5,397 findings. Not
+covered: a raw identifier as a type or module name in the callee's
+context (``M.`a type`.f``) still fails the spelling test and stays
+positional, which the test pins as declined (issues.md,
+`raw-identifier-context-stays-positional`). `Tools/blast-radius.sh
+<2f0f51b3> <7c62d700> out --real`.
+
+FIXED (soundness; operator-inner-angle-no-signature; 2f0f51b3). Row 14
+of research/swift-source-sweep-2027-01-01. New fixture opangle.swift
+(module OpAngle, -Onone, -O, -Osize) has two operators spelled with an
+angle after their first character beside plain-named twins. With
+72e962de, in both pseudocode views and at all three levels, `static
+OpAngle.V.|> infix(OpAngle.V, OpAngle.V) -> Swift.Bool` read `return
+(arg0 < arg3)`, `OpAngle.~> infix(Swift.Double, Swift.Int) ->
+Swift.Double` read `// no statement recovered from 3 instructions` (9
+instructions at -Onone), and `OpAngle.usePipe(Swift.Int, Swift.Int) ->
+Swift.Int` read `return (OpAngle.|> infix(Swift.Int, Swift.Int) ->
+Swift.Int(arg1, arg0) ^ arg0)`. The listing at -O has `58c: cmp x0,
+x3; 590: cset w0, lt; 594: ret` for `V.|>`, whose two parameters are
+two words each, and `5a4: scvtf d1, x0; 5a8: fadd d0, d0, d1; 5ac:
+ret` for `~>`. `arg3` under a printed two-parameter signature names a
+fourth parameter the function does not have. `swiftdc lab` gave the
+entry `seeds: x0=arg0 x1=arg1 x2=arg2 x3=arg3`, the register numbering
+of a function with no signature, and the call at 5dc `layout
+body-reads(2)` under the callee's whole printed signature as its name.
+The twins `static OpAngle.V.pipe(l:r:)` and `OpAngle.tilde` read
+`return (arg0.b < arg1.a)` and `return (arg0 - Double(arg1))`.
+`DisassembledFunction.topLevelRange(of:in:)` knew, since 55394b88,
+that an angle straight after a qualifier's dot starts an operator's
+name. In `V.|>` the character after the dot is `|`, so the `>` was
+counted as a closing angle, the depth went to -1, and the signature's
+` -> ` was never at depth zero: `textSignature` found no signature. In
+`M.=> infix(Swift.Int, (Swift.Int) -> Swift.Int) -> (…)` the depth is
+back at zero inside the parameter list, and the parameter's own arrow
+was taken as the signature's. The demangler prints an operator's name
+bare and then its fixity (swift/lib/Demangling/NodePrinter.cpp,
+`Node::Kind::InfixOperator`: `Printer << Node->getText() << "
+infix"`), and `<` and `>` are ordinary operator characters anywhere in
+a name (swift/include/swift/AST/Identifier.h,
+`isOperatorStartCodePoint`, `OpChars = "/=-+*%<>!&|^~.?"`). An
+operator's name now starts at any ASCII operator character straight
+after a qualifier's dot, and runs to the next space as before. New
+pure `startsOperatorName(_:)`. The dot is left out of the set, because
+it also ends a variadic parameter (`Swift.Int...`); `..<` still starts
+at its `<`. After, at all three levels in both views: `return (arg0.a
+< arg1.b)`, `return (arg0 + Double(arg1))` and `return (OpAngle.|>
+infix(arg1, arg0) ^ arg0)`. `cmp x0, x3` is the first word of the
+first parameter against the second word of the second, `scvtf d1, x0`
+converts the Int, and `mov x0, x1; mov x1, x19; bl` passes the
+caller's two parameters swapped. Blast radius against the release
+build of 72e962de, 5,960 renders: libOpAngle.Onone, .O and .Osize and
+nothing else, 18 lines in each pseudocode view and in the listing, 30
+in JSON, each one of the three lines or its listing note: the old
+`arg3` and the old callee name were false, and the `~>` body gains a
+statement it did not have. No other fixture and no swift-syntax dylib
+changed in any view. Cost +0.06% instructions (9,302.7G to 9,308.2G),
+-0.31% footprint, within budget. Three mutations killed by
+OperatorInnerAngleTests and `anOperatorNamesAngleIsNoNesting`; suite
+in CI (verify/g10c). Audit: three new images, none with a finding;
+1,339 images, 5,397 findings. Not covered: an operator whose first
+character is outside ASCII and that has an angle after it (`≈>`) still
+nests (issues.md, `operator-name-non-ascii-first-character`).
+`Tools/blast-radius.sh <72e962de> <2f0f51b3> out --real`.
+
 FIXED (soundness; raw-identifier-name-parse; 72e962de). The CI run of
 verify/g10a (2181065a) failed `treeAndTextAuditIfPresent` with a new
 disagreement class, `formals:allocator`, on two symbols of
