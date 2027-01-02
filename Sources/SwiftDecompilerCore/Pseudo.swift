@@ -1640,7 +1640,11 @@ public extension DisassembledFunction {
              // parameter, which travels in x22 and is not in the count. With
              // the resume function set on two paths the call read `await
              // swift_asyncLet_finish()`, and with it known `(?, ?, <resume>)`.
-             "swift_asyncLet_finish":
+             "swift_asyncLet_finish",
+             // Concurrency.h:431-435 and :465-470, the same four for the
+             // get: `await swift_asyncLet_get_throwing(?, ?, <resume>)`
+             // left out the child context in x3.
+             "swift_asyncLet_get", "swift_asyncLet_get_throwing":
             return 4
         // swift/include/swift/Runtime/Metadata.h:690: `(self, flags,
         // numFields, fieldTypes, fieldOffsets)`; Metadata.h:388, `(request,

@@ -19693,6 +19693,8 @@ swift_arrayInitWithTakeNoAlias 222
 swift_assignExistentialWithCopy 222
 swift_asyncLet_begin 233
 swift_asyncLet_finish 233
+swift_asyncLet_get 233
+swift_asyncLet_get_throwing 233
 swift_autoDiffAllocateSubcontext 222
 swift_autoDiffAllocateSubcontextWithType 222
 swift_autoDiffCreateLinearMapContext 222
