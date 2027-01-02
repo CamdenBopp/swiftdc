@@ -304,6 +304,9 @@ libDeadFormal.dylib	-	0
 libDeadSelf.opt.dylib	store frame above-passed-address	1
 libDeadSelf.size.dylib	store frame above-passed-address	1
 libDefaultArgument.dylib	-	0
+libDefaultGenLeftover.O.dylib	-	0
+libDefaultGenLeftover.Onone.dylib	store frame above-passed-address	11
+libDefaultGenLeftover.Osize.dylib	-	0
 libDeferThrow.dylib	-	0
 libDescriptorKinds.dylib	store frame above-passed-address	1
 libDestroyingDeinit.dylib	store frame above-passed-address	23
@@ -461,6 +464,9 @@ libFloatReinterpret.opt.dylib	-	0
 libFloatSelf.O.dylib	-	0
 libFloatSelf.Onone.dylib	store frame above-passed-address	6
 libFloatSelf.Osize.dylib	-	0
+libFloorStatement.O.dylib	store frame above-passed-address	1
+libFloorStatement.Onone.dylib	store frame above-passed-address	10
+libFloorStatement.Osize.dylib	store frame above-passed-address	1
 libFoldedCalls.dylib	-	0
 libForcedTry.dylib	-	0
 libForcedTry.opt.dylib	-	0
@@ -523,6 +529,9 @@ libGenericTwoField.O.dylib	store frame above-passed-address	2
 libGenericTwoField.Onone.dylib	store frame above-passed-address	15
 libGenericTwoField.Osize.dylib	store frame above-passed-address	2
 libGenericWitness.dylib	-	0
+libGetterEntryTail.O.dylib	-	0
+libGetterEntryTail.Onone.dylib	store frame above-passed-address	8
+libGetterEntryTail.Osize.dylib	-	0
 libGlobalData.dylib	-	0
 libGlobalData.stripped.dylib	-	0
 libGlobalDataSwift.dylib	-	0
@@ -656,6 +665,9 @@ libManyAccessors100.dylib	-	0
 libManyAccessors800.dylib	-	0
 libMarkerOscillation.opt.dylib	store frame above-passed-address	2
 libMarkerSymbols.dylib	-	0
+libMemberAddressor.O.dylib	-	0
+libMemberAddressor.Onone.dylib	store frame above-passed-address	6
+libMemberAddressor.Osize.dylib	-	0
 libMemoryWrites.dylib	store frame unclassified	1
 libMergedClosure.dylib	-	0
 libMergedClosure.opt.dylib	-	0
@@ -970,6 +982,9 @@ libPrivateWitness.dylib	store frame above-passed-address	1
 libPrivateWitness.stripped.dylib	store frame above-passed-address	1
 libProjectionReturnAlias.dylib	-	0
 libProjectionReturnAlias.stripped.dylib	-	0
+libProtoExtSelf.O.dylib	-	0
+libProtoExtSelf.Onone.dylib	store frame above-passed-address	11
+libProtoExtSelf.Osize.dylib	-	0
 libProtocolRHS.dylib	store frame above-passed-address	1
 libProtocolWitness.dylib	-	0
 libProtocolWitness.resilient.dylib	-	0
@@ -1375,3 +1390,6 @@ libX8EntryScratch.stripped.dylib	-	0
 libX8EntryScratchPreserved.dylib	-	0
 libX8EntryScratchPreserved.stripped.dylib	-	0
 libYieldMany.dylib	-	0
+libYieldName.O.dylib	-	0
+libYieldName.Onone.dylib	store frame above-passed-address	15
+libYieldName.Osize.dylib	-	0

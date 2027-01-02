@@ -10878,6 +10878,28 @@ public struct Disassembler: Sendable {
                                          with: "$1", options: .regularExpression)
     }
 
+    /// Whether `callee` is an instance property's getter by its name
+    /// (`Swift.Array.count.getter : Swift.Int`): not a static one's, and
+    /// not a subscript's, which takes its indices. It declares no formal.
+    static func isInstancePropertyGetterName(_ callee: String) -> Bool {
+        !callee.hasPrefix("static ") && !callee.contains(".subscript")
+            && DisassembledFunction.swiftAccessorProperty(callee)?.isGetter == true
+    }
+
+    /// `values`, the argument registers from x0, without their trailing
+    /// run of unknowns and of registers that still hold the value the
+    /// caller itself received in them (`entryRegisters`: the register each
+    /// of its formals arrived in). Earlier registers stay: one written for
+    /// the call is an argument, and so is every register below it.
+    static func withoutEntryValueTail(_ values: [AbstractValue], entryRegisters: [String: Int]) -> [AbstractValue] {
+        var kept = values
+        while let last = kept.last,
+              last == .unknown || entryRegisters["x\(kept.count - 1)"].map({ last == .argument($0) }) == true {
+            kept.removeLast()
+        }
+        return kept
+    }
+
     /// Whether `callee` is an instance property getter of `Swift.String`
     /// (`Swift.String.utf8.getter : Swift.String.UTF8View`), which takes
     /// exactly the String's two words and nothing else. Its `get` is
@@ -11477,6 +11499,20 @@ public struct Disassembler: Sendable {
         return head.contains(".") && !head.contains(" ") && !head.contains(".init(")
     }
 
+    /// Whether a call laid out by what its callee's body reads leaves out
+    /// an input in x20: the callee is named by a bare identifier (`sub_…`,
+    /// an outlined fragment, a C name), so no signature or member name
+    /// speaks for it; its body provably consumes the x20 it was entered
+    /// with (`provenEntryRegisterReads`, bit 20); and the site shows no
+    /// receiver. Nothing says what that x20 is, a `self`, a closure
+    /// context or a caller's temporary, so the call names none and its
+    /// list is left open. A Swift name prints its module and a dot, and
+    /// its receiver is `receiverIsUnplaced`'s to mark.
+    static func bodyTakesAnUnshownSelfRegister(callee: String?, provenEntryReads: UInt32, receiverShown: Bool) -> Bool {
+        guard !receiverShown, provenEntryReads & (1 << 20) != 0 else { return false }
+        return callee?.allSatisfy { $0.isLetter || $0.isNumber || $0 == "_" || $0 == "$" } ?? true
+    }
+
     /// Whether a call that shows no receiver has one all the same: the
     /// callee's own mangled tree says it is an instance member, so its
     /// receiver is unknown, not absent. `Swift.Array.subscript.getter(arg1)`
@@ -11525,6 +11561,13 @@ public struct Disassembler: Sendable {
             if arguments.last == "…" { return false }
         } else {
             guard signature.isInstanceMember else { return false }
+            // A protocol extension's member takes `self`, of the generic
+            // type Self, in x20: no printed argument is the receiver,
+            // however many there are. `t.extGen(u, k)` read `Src.extGen<A
+            // where A1: Aux>(local_40, (arg1 + 43), type metadata for A,
+            // type metadata for One, ?, 0x4010)`, its two formals and four
+            // hidden generic words, as a call on nothing.
+            if signature.takesSelfAsProtocolSelf { return true }
         }
         // A `modify` accessor's `self` is `inout`, so it is the address in
         // x20 and never a word among the argument registers; its ramp's
@@ -14009,6 +14052,37 @@ public struct Disassembler: Sendable {
         return base.hasSuffix(".yielding_borrow") || base.hasSuffix(".yielding_mutate")
     }
 
+    /// Whether a mangled symbol names a coroutine accessor itself: a
+    /// `_read` or `_modify`, or a `yielding borrow` or `yielding mutate`,
+    /// reached directly or through a wrapper entered as the accessor is
+    /// (a protocol witness, a dispatch or vtable thunk, a partial apply
+    /// forwarder, `static`). False for any other entity, whatever its
+    /// name prints: a closure, a `defer` body or a local function inside
+    /// an accessor, and code named after a property or a type that is
+    /// called `read` or `modify`. Nil when the symbol is no Swift mangling
+    /// or does not demangle, which leaves only the printed name to read.
+    static func symbolNamesCoroutineAccessor(_ symbol: String) -> Bool? {
+        var mangled = Substring(symbol)
+        if mangled.hasPrefix("_$s") { mangled = mangled.dropFirst() }
+        guard mangled.hasPrefix("$s"), let global = try? demangleAsNode(String(mangled)), global.kind == .global
+        else { return nil }
+        func isAccessor(_ node: Node, depth: Int) -> Bool {
+            switch node.kind {
+            case .readAccessor, .modifyAccessor, .yieldingBorrowAccessor, .yieldingMutateAccessor:
+                return true
+            case .protocolWitness, .dispatchThunk, .vTableThunk, .partialApplyForwarder, .static:
+                // A wrapper holds its entity as a child, a forwarder
+                // after the attributes it was popped with.
+                return depth < 4 && node.children.contains { isAccessor($0, depth: depth + 1) }
+            default:
+                return false
+            }
+        }
+        // The attributes of a specialization or a merged function come
+        // first, then the entity.
+        return global.children.contains { isAccessor($0, depth: 0) }
+    }
+
     /// Whether a function is the ramp of a `yield_once` accessor (`read`,
     /// `modify`, or their `yielding` forms), not one of its `.resume.N`
     /// continuations.
@@ -14017,8 +14091,20 @@ public struct Disassembler: Sendable {
         let base = name.range(of: " : ").map { String(name[..<$0.lowerBound]) } ?? name
         // A `yielding borrow` / `yielding mutate` accessor (yield_once_2)
         // demangles as `….yielding_borrow` / `….yielding_mutate`.
-        return [".read", ".modify", ".read2", ".modify2", ".yielding_borrow", ".yielding_mutate"]
-            .contains { base.hasSuffix($0) }
+        guard [".read", ".modify", ".read2", ".modify2", ".yielding_borrow", ".yielding_mutate"]
+            .contains(where: { base.hasSuffix($0) })
+        else { return false }
+        // The printed name ends that way for more than a ramp, and each of
+        // these returns: `variable initialization expression of
+        // M.Ledger.read : Swift.Int` (a property named `read`) printed
+        // `M.seed(41)` then `yield ?`, `type metadata accessor for
+        // M.modify` printed `yield ?` for `return // x0 = type metadata for
+        // M.modify`, and `closure #1 (Swift.Int) -> Swift.Int in
+        // M.Ledger.scaled.modify : Swift.Int` printed `yield ?` at the
+        // `ret` that returns its Int (yieldname.swift). The function's own
+        // symbol says which entity it is. Where there is none to read (a
+        // stripped image's recovered name), the name stands.
+        return symbolNamesCoroutineAccessor(function.symbol) ?? true
     }
 
     /// A body function merging shares between originals (`merged …`, a
@@ -16118,6 +16204,14 @@ public struct Disassembler: Sendable {
                 }
                 site.selfValue = site.x20Value
             }
+            // The mutable addressor of a type's member variable with no body
+            // here may be a static stored property's, which takes no `self`
+            // (`isMemberVariableAddressor`), so x20 is not proven its
+            // receiver: `B.Cfg.level.unsafeMutableAddressor(self: arg1, …)`
+            // named the second formal of `free3(_:_:_:)`, parked in x20
+            // across the call.
+            if let callee = calleeByAddress[insn.address], callTargets[insn.address] == nil,
+               DisassembledFunction.isMemberVariableAddressor(callee) { continue }
             // A member of a type this function proves is passed by address
             // has a receiver in x20 whether or not its value was followed.
             // Printed with none, `Five.sum(3)` reads as a call that takes
@@ -16690,6 +16784,22 @@ public struct Disassembler: Sendable {
             // A witness call's getter is its requirement's dispatch thunk's.
             if let callee = witnessLayoutNames[address] ?? calleeByAddress[address],
                Self.getterTakesNoArguments(callee, classTypeIndex: classTypeIndex) {
+                argumentsByAddress[address] = []
+                strategy = "no-parameters"
+                continue
+            }
+            // A default-argument generator declares no parameter: the list
+            // in its name is the function's it supplies a default for
+            // (swift/lib/SIL/IR/TypeLowering.cpp,
+            // getDefaultArgGeneratorInterfaceType). It takes only a generic
+            // context's metadata and a local function's captures, so one of
+            // a function at the top level of its module, or of a member of
+            // a type this image describes as not generic, takes nothing.
+            // Laid out by position, `useDefaults(n) { scale(n) &+ label(n,
+            // 4).count }` read `(default argument 2 of label(_:_:loud:)(r0)
+            // & 1)`: x0 as `scale` left it, which the generator never reads.
+            if let callee = calleeByAddress[address], let owner = Self.defaultArgumentGeneratorOwner(callee),
+               owner.isEmpty || typeFieldMaps[owner]?.isGeneric == false {
                 argumentsByAddress[address] = []
                 strategy = "no-parameters"
                 continue
@@ -17630,6 +17740,19 @@ public struct Disassembler: Sendable {
                 if summary.mayTakeStackArguments || unprovenIntegerTail || unprovenFloatingTail {
                     unprovenVariadicSites.insert(address)
                 }
+                // A body that consumes the x20 it was entered with takes an
+                // input no argument register carries: a Swift callee's
+                // `self` or context, or whatever an outlined fragment's
+                // caller left there. Where the callee has only a bare
+                // name and the site shows no receiver, the list is not the
+                // whole call: the `Slot.v` yielding-mutate witness printed
+                // `sub_bbc()` for a folded ramp that begins `mov x1, x20`
+                // (libCoroAccessors.opt).
+                if Self.bodyTakesAnUnshownSelfRegister(
+                    callee: calleeByAddress[address], provenEntryReads: summary.provenEntryRegisterReads,
+                    receiverShown: selfValueBySite[address] != nil) {
+                    unprovenVariadicSites.insert(address)
+                }
                 strategy = "body-reads"
                 continue
             }
@@ -17762,6 +17885,23 @@ public struct Disassembler: Sendable {
                 strategy = "extension-value-bound"
                 continue
             }
+            // The mutable addressor of a type's member variable is a static
+            // stored property's, which takes nothing, or an instance
+            // property's own, which takes `self`: its name does not say
+            // which (`isMemberVariableAddressor`). One of this image is
+            // bounded above by what its body reads; one that reaches here
+            // has no body to read. Laid out by position,
+            // `B.Cfg.level.unsafeMutableAddressor(arg0, arg1, arg2)` named
+            // the three formals of `free3(_:_:_:)`, still in their registers
+            // at its first call. Where a register holds a value, none is
+            // shown and the list is unknown.
+            if let callee = calleeByAddress[address],
+               DisassembledFunction.isMemberVariableAddressor(callee), sanitize(values) != nil {
+                argumentsByAddress[address] = []
+                unprovenVariadicSites.insert(address)
+                strategy = "unproven-arity"
+                continue
+            }
             // A type metadata accessor of another image takes the request
             // in x0 and, only when its type is generic, the arguments'
             // metadata after it. The import's name does not say which, and
@@ -17777,6 +17917,28 @@ public struct Disassembler: Sendable {
                 argumentsByAddress[address] = [shown[0]]
                 unprovenVariadicSites.insert(address)
                 strategy = "metadata-accessor-request"
+                continue
+            }
+            // An instance property's getter declares no formal: from x0 it
+            // takes its `self`'s words, then the metadata and witness tables
+            // of its type's generic parameters, and nothing after them
+            // (swift/lib/IRGen/GenCall.cpp, expandParameters). With no body
+            // here and neither count in its name, a trailing register that
+            // still holds the value the caller received in it proves no
+            // argument: in `countOf(_ xs: [String], _ b: Int, _ c: Int, _ d:
+            // Int)` at -Onone `Swift.Array.count.getter(arg0, type metadata
+            // for Swift.String, arg2, arg3)` named c and d, which the getter
+            // does not take, and `Int(s) ?? b` at -O read
+            // `Swift._StringObject.sharedUTF8.getter(?, ?, arg1, arg2)`. The
+            // list is cut before that run and ends in `…`: a `self` passed
+            // on in the register it arrived in is among what is cut.
+            if let callee = calleeByAddress[address], callTargets[address] == nil,
+               Self.isInstancePropertyGetterName(callee),
+               case let kept = Self.withoutEntryValueTail(values, entryRegisters: entryArgumentRegisters),
+               kept.count < (ValueTracer.trimTrailingUnknown(values)?.count ?? 0) {
+                argumentsByAddress[address] = sanitize(kept) ?? []
+                unprovenVariadicSites.insert(address)
+                strategy = "getter-entry-tail"
                 continue
             }
             // A callee of this image whose body proves it reads a register
@@ -22362,7 +22524,14 @@ public struct Disassembler: Sendable {
                 completion: asyncIndex.completionSends[insn.address], raw: site.arguments,
                 selector: callee.flatMap { selectorName(callee: $0, arguments: site.arguments) })
 
-            let rendered: [String] = (argumentsByAddress[insn.address] ?? oneBlockArguments).map { values in
+            // A site marked as taking arguments nothing proved prints its
+            // `…` though no layout gave it a list: the mark is the end of a
+            // list, and a statement with none dropped it. `t.grown(k &+
+            // 52)`, a member with one Int formal and no register tracked,
+            // read `Sized.grown(self: ?)`, where the same call folded into
+            // an expression read `grown(self: ?, …)`.
+            let unlistedArguments: [AbstractValue]? = unprovenVariadicSites.contains(insn.address) ? [] : nil
+            let rendered: [String] = (argumentsByAddress[insn.address] ?? oneBlockArguments ?? unlistedArguments).map { values in
                 // Clamp a fixed-ABI callee's arguments to its real arity before
                 // rendering the top-level statement, so a stale live register does
                 // not surface as a fabricated trailing argument (`abort([? x])`).
@@ -22809,6 +22978,31 @@ public struct Disassembler: Sendable {
             return String(name.dropFirst(prefix.count))
         }
         return nil
+    }
+
+    /// The type whose member a default-argument generator's function is
+    /// (`M.Counter` for `default argument 1 of M.Counter.bump(_: Swift.Int,
+    /// loud: Swift.Bool) -> Swift.Int`), and the empty string for a
+    /// function at the top level of its module. Nil for any other name,
+    /// and for a generator that may take something whatever its type: one
+    /// of a generic function (its parameters' metadata), of a local
+    /// function (its captures), of an extension's member (the extended
+    /// type may be generic) or of an operator, whose name this does not
+    /// read.
+    static func defaultArgumentGeneratorOwner(_ name: String) -> String? {
+        guard name.hasPrefix("default argument "), let of = name.range(of: " of ") else { return nil }
+        var function = name[of.upperBound...]
+        if function.hasPrefix("static ") { function = function.dropFirst("static ".count) }
+        // The text alone: the tree of the function's own name is known
+        // only when some other reference had it demangled.
+        guard let signature = DisassembledFunction.textSignature(String(function)),
+              let range = DisassembledFunction.outermostArgumentListRange(of: signature.head)
+        else { return nil }
+        let path = signature.head[..<range.lowerBound].dropLast().split(separator: ".", omittingEmptySubsequences: false)
+        guard path.count >= 2, path.allSatisfy({ part in
+            !part.isEmpty && part.allSatisfy { $0.isLetter || $0.isNumber || $0 == "_" }
+        }) else { return nil }
+        return path.dropFirst().dropLast().isEmpty ? "" : path.dropLast().joined(separator: ".")
     }
 
     static func listsNoFormals(_ name: String) -> Bool {

@@ -2791,3 +2791,33 @@ echo "==> a struct whose layout stops early, in registers: a sub-word field shar
 $SWIFTC -Onone -parse-as-library -emit-library -module-name TailUnit tailunit.swift -o libTailUnit.Onone.dylib
 $SWIFTC -O -parse-as-library -emit-library -module-name TailUnit tailunit.swift -o libTailUnit.O.dylib
 $SWIFTC -Osize -parse-as-library -emit-library -module-name TailUnit tailunit.swift -o libTailUnit.Osize.dylib
+
+echo "==> a protocol extension member's call with more values than formals still has a receiver in x20 (protoextself.swift, -Onone, -O, -Osize)"
+$SWIFTC -Onone -parse-as-library -emit-library -module-name ProtoExtSelf protoextself.swift -o libProtoExtSelf.Onone.dylib
+$SWIFTC -O -parse-as-library -emit-library -module-name ProtoExtSelf protoextself.swift -o libProtoExtSelf.O.dylib
+$SWIFTC -Osize -parse-as-library -emit-library -module-name ProtoExtSelf protoextself.swift -o libProtoExtSelf.Osize.dylib
+
+echo "==> a statement call to an extension member with no argument register tracked still says it takes one (floorstatement.swift, -Onone, -O, -Osize)"
+$SWIFTC -Onone -parse-as-library -emit-library -module-name FloorStatement floorstatement.swift -o libFloorStatement.Onone.dylib
+$SWIFTC -O -parse-as-library -emit-library -module-name FloorStatement floorstatement.swift -o libFloorStatement.O.dylib
+$SWIFTC -Osize -parse-as-library -emit-library -module-name FloorStatement floorstatement.swift -o libFloorStatement.Osize.dylib
+
+echo "==> names that end in .read or .modify and are not coroutine ramps, beside ramps that are (yieldname.swift, -Onone, -O, -Osize)"
+$SWIFTC -Onone -parse-as-library -emit-library -module-name YieldName yieldname.swift -o libYieldName.Onone.dylib
+$SWIFTC -O -parse-as-library -emit-library -module-name YieldName yieldname.swift -o libYieldName.O.dylib
+$SWIFTC -Osize -parse-as-library -emit-library -module-name YieldName yieldname.swift -o libYieldName.Osize.dylib
+
+echo "==> a default-argument generator's call with a leftover argument register (defaultgenleftover.swift, -Onone, -O and -Osize)"
+$SWIFTC -Onone -parse-as-library -emit-library -Xlinker -undefined -Xlinker dynamic_lookup -module-name DefaultGenLeftover defaultgenleftover.swift -o libDefaultGenLeftover.Onone.dylib
+$SWIFTC -O -parse-as-library -emit-library -Xlinker -undefined -Xlinker dynamic_lookup -module-name DefaultGenLeftover defaultgenleftover.swift -o libDefaultGenLeftover.O.dylib
+$SWIFTC -Osize -parse-as-library -emit-library -Xlinker -undefined -Xlinker dynamic_lookup -module-name DefaultGenLeftover defaultgenleftover.swift -o libDefaultGenLeftover.Osize.dylib
+
+echo "==> an imported getter called with the caller's formals still in later argument registers (getterentrytail.swift, -Onone, -O and -Osize)"
+$SWIFTC -Onone -parse-as-library -emit-library -module-name GetterEntryTail getterentrytail.swift -o libGetterEntryTail.Onone.dylib
+$SWIFTC -O -parse-as-library -emit-library -module-name GetterEntryTail getterentrytail.swift -o libGetterEntryTail.O.dylib
+$SWIFTC -Osize -parse-as-library -emit-library -module-name GetterEntryTail getterentrytail.swift -o libGetterEntryTail.Osize.dylib
+
+echo "==> the addressor of another image's member variable: no proven argument and no proven self (memberaddressor.swift, -Onone, -O and -Osize)"
+$SWIFTC -Onone -parse-as-library -emit-library -Xlinker -undefined -Xlinker dynamic_lookup -module-name MemberAddressor memberaddressor.swift -o libMemberAddressor.Onone.dylib
+$SWIFTC -O -parse-as-library -emit-library -Xlinker -undefined -Xlinker dynamic_lookup -module-name MemberAddressor memberaddressor.swift -o libMemberAddressor.O.dylib
+$SWIFTC -Osize -parse-as-library -emit-library -Xlinker -undefined -Xlinker dynamic_lookup -module-name MemberAddressor memberaddressor.swift -o libMemberAddressor.Osize.dylib
