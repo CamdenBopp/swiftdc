@@ -2786,3 +2786,8 @@ $SWIFTC -parse-as-library -Onone -emit-library -emit-module -enable-upcoming-fea
 $SWIFTC -parse-as-library -Onone -emit-library -module-name AwaitedGetter awaitedgetter.swift -I . -L . -lAwaitedGetterProvider -o libAwaitedGetter.Onone.dylib
 $SWIFTC -parse-as-library -O -emit-library -module-name AwaitedGetter awaitedgetter.swift -I . -L . -lAwaitedGetterProvider -o libAwaitedGetter.O.dylib
 $SWIFTC -parse-as-library -Osize -emit-library -module-name AwaitedGetter awaitedgetter.swift -I . -L . -lAwaitedGetterProvider -o libAwaitedGetter.Osize.dylib
+
+echo "==> a struct whose layout stops early, in registers: a sub-word field shares its register with the bytes after it (tailunit.swift, -Onone, -O, -Osize)"
+$SWIFTC -Onone -parse-as-library -emit-library -module-name TailUnit tailunit.swift -o libTailUnit.Onone.dylib
+$SWIFTC -O -parse-as-library -emit-library -module-name TailUnit tailunit.swift -o libTailUnit.O.dylib
+$SWIFTC -Osize -parse-as-library -emit-library -module-name TailUnit tailunit.swift -o libTailUnit.Osize.dylib

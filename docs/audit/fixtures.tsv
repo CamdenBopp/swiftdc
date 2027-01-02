@@ -1199,6 +1199,9 @@ libTailPrototype.dylib	-	0
 libTailResult.dylib	-	0
 libTailResultSwift.O.dylib	-	0
 libTailRetain.dylib	-	0
+libTailUnit.O.dylib	-	0
+libTailUnit.Onone.dylib	-	0
+libTailUnit.Osize.dylib	-	0
 libTailValue.O.dylib	-	0
 libTailWhole.dylib	-	0
 libTerminalCall.dylib	-	0

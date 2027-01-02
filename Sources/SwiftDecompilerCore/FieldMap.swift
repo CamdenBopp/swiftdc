@@ -308,6 +308,14 @@ public struct FieldMap: Sendable {
         return members.map(\.offset)
     }
 
+    /// Whether the fields of a layout, in offset order, leave no room for
+    /// bytes this map does not describe in the 8-byte unit of the last one:
+    /// the layout is complete, or its last field ends on a unit boundary.
+    static func lastUnitIsWhole(_ members: [(offset: Int, bytes: Int)], stoppedEarly: Bool) -> Bool {
+        guard stoppedEarly, let last = members.last else { return true }
+        return (last.offset + last.bytes) % 8 == 0
+    }
+
     /// Each field and its register bank when this struct is passed as
     /// separate scalars of mixed banks: 1–4 fields, each an integer, Bool,
     /// `Double` or `Float`, each alone in its own 8-byte unit. The Swift
@@ -323,6 +331,14 @@ public struct FieldMap: Sendable {
         let members = fields.sorted { $0.offset < $1.offset }
         // A class instance goes in x20, never as its fields (`isStruct`).
         guard isStruct == true, (1...4).contains(members.count) else { return nil }
+        // A layout that stopped early has bytes after its last trusted field
+        // that nothing here describes, and the lowering merges integers by
+        // 8-byte unit, not by field. A last field that ends inside a unit
+        // may share its register with them: `SS { lo: Int32; r:
+        // ClosedRange<Int8> }` is one register, r in its bits 32..47, and
+        // `Int(r.upperBound)` rendered `(self.lo << 16) >>ˢ 56`.
+        guard Self.lastUnitIsWhole(members.map { ($0.offset, $0.bytes) }, stoppedEarly: trustLimitReason != nil)
+        else { return nil }
         let integers: Set<String> = [
             "Si", "Su", "Sb", "Swift.Int", "Swift.UInt", "Swift.Bool", "s5Int32V", "s6UInt32V", "s5Int16V",
             "s6UInt16V", "s4Int8V", "s5UInt8V", "Swift.Int32", "Swift.UInt32", "Swift.Int16", "Swift.UInt16", "Swift.Int8", "Swift.UInt8",
