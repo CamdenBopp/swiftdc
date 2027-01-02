@@ -13885,7 +13885,10 @@ public struct Disassembler: Sendable {
         else { return [] }
         return offsets.compactMap { offset in
             guard seeds.values.contains(.selfFieldValue(offset: offset)),
-                  let field = fieldMap.fields.first(where: { $0.offset == offset }) else { return nil }
+                  let field = fieldMap.fields.first(where: { $0.offset == offset }),
+                  // A field with no name (reflection names off) binds
+                  // nothing: `let entry_self_8 = self.` named no field.
+                  !field.name.isEmpty else { return nil }
             return Instruction.EntrySnapshotBinding(
                 offset: offset, name: "entry_self_\(offset)", expression: "self.\(field.name)")
         }

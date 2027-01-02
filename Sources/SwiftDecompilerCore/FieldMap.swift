@@ -184,6 +184,9 @@ public struct FieldMap: Sendable {
         }.sorted { $0.0.lowerBound < $1.0.lowerBound }
     }
 
+    /// Why an access to a field whose record has no name is not named.
+    static let unnamedFieldReason = "the field's record has no name (reflection names are off)"
+
     /// Resolve a memory access.
     ///
     /// A **range** query, not a point query: the access width matters, because a
@@ -210,6 +213,14 @@ public struct FieldMap: Sendable {
         let access = offset ..< end
         let touched = ranges.filter { $0.range.overlaps(access) }
         guard let first = touched.first else { return .failure(.padding) }
+        // A field whose record has no name cannot be named. An image built
+        // with reflection names off (`-disable-reflection-names`) keeps each
+        // field's offset and type and writes 0 for its name, which reads as
+        // the empty string: `Double(a) + b + Double(c)` rendered three
+        // different fields as `self.`, and a store `self. = …`.
+        guard touched.allSatisfy({ !$0.name.isEmpty }) else {
+            return .failure(.noLayout(reason: Self.unnamedFieldReason))
+        }
         if touched.count > 1 {
             // A spanning name is meaningful only when the access covers whole,
             // adjacent fields. Otherwise it includes padding or only fragments
