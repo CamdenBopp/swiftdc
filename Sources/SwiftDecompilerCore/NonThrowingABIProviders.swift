@@ -19692,6 +19692,7 @@ swift_arrayInitWithTakeFrontToBack 222
 swift_arrayInitWithTakeNoAlias 222
 swift_assignExistentialWithCopy 222
 swift_asyncLet_begin 233
+swift_asyncLet_finish 233
 swift_autoDiffAllocateSubcontext 222
 swift_autoDiffAllocateSubcontextWithType 222
 swift_autoDiffCreateLinearMapContext 222
@@ -19714,6 +19715,7 @@ swift_conformsToProtocol 222
 swift_conformsToProtocol2 222
 swift_conformsToProtocolCommon 222
 swift_conformsToProtocolWithExecutionContext 222
+swift_continuation_await 233
 swift_continuation_init 233
 swift_continuation_resume 233
 swift_continuation_throwingResume 233

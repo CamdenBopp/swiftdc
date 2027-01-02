@@ -1542,7 +1542,12 @@ public extension DisassembledFunction {
              // Metadata.h:839: one type, object or instance type each.
              "swift_allocBox", "swift_unownedRetain", "swift_unownedRelease", "swift_getMetatypeMetadata",
              "swift_isUniquelyReferenced_nonNull_native", "swift_isUniquelyReferencedNonObjC_nonNull_bridgeObject",
-             "swift_endAccess", "_Unwind_Resume":
+             "swift_endAccess", "_Unwind_Resume",
+             // swift/include/swift/Runtime/Concurrency.h:1100-1101, `void
+             // (ContinuationAsyncContext *)`: the continuation's context,
+             // and nothing in x22. `add x0, x22, #0x10; b
+             // swift_continuation_await` read `swift_continuation_await()`.
+             "swift_continuation_await":
             return 1
         case "objc_opt_isKindOfClass", "objc_opt_respondsToSelector",
              "objc_storeStrong", "objc_storeWeak", "objc_initWeak",
@@ -1628,7 +1633,14 @@ public extension DisassembledFunction {
              // compiler-rt/lib/builtins/divti3.c, udivti3.c, modti3.c and
              // umodti3.c: `(ti_int a, ti_int b)`, two 128-bit integers in
              // x0:x1 and x2:x3. Swift's `dividingFullWidth` calls them.
-             "__divti3", "__udivti3", "__modti3", "__umodti3":
+             "__divti3", "__udivti3", "__modti3", "__umodti3",
+             // swift/include/swift/Runtime/Concurrency.h:506-510: the async
+             // let, its result buffer, the resume function and a temporary
+             // context. The caller's context is the `SWIFT_ASYNC_CONTEXT`
+             // parameter, which travels in x22 and is not in the count. With
+             // the resume function set on two paths the call read `await
+             // swift_asyncLet_finish()`, and with it known `(?, ?, <resume>)`.
+             "swift_asyncLet_finish":
             return 4
         // swift/include/swift/Runtime/Metadata.h:690: `(self, flags,
         // numFields, fieldTypes, fieldOffsets)`; Metadata.h:388, `(request,

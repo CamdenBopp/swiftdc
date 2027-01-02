@@ -1157,6 +1157,9 @@ libSuperClient.Onone.dylib	-	0
 libSuperClient.Osize.dylib	-	0
 libSuperKit.dylib	-	0
 libSuperNeg.dylib	-	0
+libSuspendWords.O.dylib	-	0
+libSuspendWords.Onone.dylib	store frame above-passed-address	7
+libSuspendWords.Osize.dylib	-	0
 libSwiftArgumentBoundary.O.dylib	-	0
 libSwiftArgumentBoundary.Onone.dylib	-	0
 libSwiftArgumentBoundary.Osize.dylib	-	0

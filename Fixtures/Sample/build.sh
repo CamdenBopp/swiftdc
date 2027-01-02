@@ -2770,3 +2770,8 @@ echo "==> a generic specialization of an existential-to-generic clone takes the 
 $SWIFTC -Onone -parse-as-library -emit-library -module-name ExistClone existclone.swift -o libExistClone.Onone.dylib
 $SWIFTC -O -parse-as-library -emit-library -module-name ExistClone existclone.swift -o libExistClone.O.dylib
 $SWIFTC -Osize -parse-as-library -emit-library -module-name ExistClone existclone.swift -o libExistClone.Osize.dylib
+
+echo "==> suspensions that tail-call the runtime with their arguments in registers: a continuation await and a throwing async let's get and finish (suspendwords.swift, -Onone, -O, -Osize)"
+$SWIFTC -Onone -parse-as-library -emit-library -module-name SuspendWords suspendwords.swift -o libSuspendWords.Onone.dylib
+$SWIFTC -O -parse-as-library -emit-library -module-name SuspendWords suspendwords.swift -o libSuspendWords.O.dylib
+$SWIFTC -Osize -parse-as-library -emit-library -module-name SuspendWords suspendwords.swift -o libSuspendWords.Osize.dylib

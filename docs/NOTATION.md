@@ -102,7 +102,7 @@ fixture renders on 2026-12-28.
 | `await hop_to_executor(generic)` | A switch to the generic (non-actor) executor. `MainActor` is the main actor's | |
 | `await hop_to_executor(call(…))` | A switch to the executor that call returned | |
 | `await hop_to_executor(?)` | A switch to an executor that is not proven | That there is no switch |
-| `await [x method:block(invoke: thunk)]` then `swift_continuation_await()` | An Objective-C method imported as async: the send passes a completion block whose code is `thunk`, and the function suspends until the block resumes it | The result's name: it is read from the continuation's buffer |
+| `await [x method:block(invoke: thunk)]` then `swift_continuation_await(?)` | An Objective-C method imported as async: the send passes a completion block whose code is `thunk`, and the function suspends until the block resumes it | The result's name: it is read from the continuation's buffer |
 
 ## Coroutines (`_read`, `_modify`, `yield`)
 
