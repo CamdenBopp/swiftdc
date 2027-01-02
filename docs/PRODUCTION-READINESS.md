@@ -1802,6 +1802,264 @@ the second with the fuzz campaign on four cores beside it. It has no
 refusal, and would pass 4,096 MB near 99 million instructions
 (issues.md, `xrefs-no-memory-budget`).
 
+FIXED (soundness; struct-self-first-word-vtable-slot; 4045d317). Row
+41 of research/swift-source-sweep-2027-01-01. New fixture
+structnamesake.swift (-Onone, -O, -Osize) has `struct Node { var kind:
+Other.Type; … mutating func go() -> Int { p0 &+= 1; return kind.make()
+}; func look() -> Int { kind.make() &+ p1 } }` beside the class
+`NS.Node`, and `struct Item { var box: Wide; … mutating func peek() ->
+Int { p0 &+= 1; return box.w8 &+ 1 } }` beside the class `NS2.Item`.
+With d02e384c, `disasm --structured -f` (the same in `--pseudo`) read,
+for `Node.go`, `return self.alpha(self: self.kind)` at -Onone and
+`return self.alpha(self: ?)` at -O and -Osize; for `Node.look`,
+`return (self.alpha(self: self.kind) + self.p1)` at -Onone and `return
+(self.p1 + self.alpha(self: self.kind))` at -O and -Osize; and for
+`Item.peek`, at all three, `return
+(StructNamesake.NS2.Item.__allocating_init() ->
+StructNamesake.NS2.Item + 1)`. The whole-image render drops the
+receiver: `return self.alpha()`. `alpha` is a method of the class
+NS.Node, which this code never reaches. The listing of go at -Onone is
+`171c: ldr x20, [x20] ; self.kind`, `1720: ldr x8, [x20, #0x58]`,
+`1724: blr x8`: slot 0x58 of the metadata held in the field `kind`,
+which is Other's, so the call is `Other.make`. peek at -O is `11bc:
+ldp x19, x8, [x20] ; self.{box, p0}`, `11dc: ldr x8, [x19, #0x50]`,
+`11e0: add x0, x8, #1`: a stored Int of the Wide object. `swiftdc lab`
+gave `1724 blr x8 … call x20=self[0] x8=self-vtable-method(offset:
+88)`, and for peek `11f0 ret ; exit x0=(self-vtable-method(offset:
+80) + 1)`. A struct held by address gets the instance convention with
+x20 = self, which is right. The tracer then reads any load through the
+word at self + 0 as a vtable slot, and the slot is looked up in the
+vtable index by self's simple name. The index is keyed by simple name
+and its collision guard counts classes only, so the struct `Node`
+reached the class `NS.Node`'s table. Only a heap object starts with a
+metadata pointer
+(swift/stdlib/public/SwiftShims/swift/shims/HeapObject.h, `struct
+HeapObject`); a struct's storage starts with its first stored
+property, and its metadata (swift/include/swift/ABI/Metadata.h,
+`TargetStructMetadata`) is not stored in the value and has no vtable.
+A class's tables are now read for self only when self is proven a
+class instance. A pure helper, `selfTypeWithIsa`, keeps the self type
+when the function is a vtable slot of this image, when its name is no
+instance member's (its self type then came from a source that admits
+only a class), or when the qualified type its own name gives is a
+class by metadata; otherwise nil. `enrichCallArguments` takes the
+result as `selfClassName` and uses it in `resolveVTableMethod` and for
+`annotateIndirectControlFlowTargets`. `selfTypeName` is unchanged, so
+field names still use it. After, at all three levels in both views
+(addresses at -O): `Node.go` reads `self.p0 += 1`, `/* unresolved call
+@ 0x10d4 */ indirect_call(?, recovered_args: […])` and `return /*
+unresolved call @ 0x10d4 */ ?`; `Node.look` reads `/* unresolved call
+@ 0x10fc */ indirect_call(?, recovered_args: […])` and `return
+(self.p1 + /* unresolved call @ 0x10fc */ ?)`; `Item.peek` reads
+`self.p0 += 1` and `return (? + 1)`. The controls keep their names:
+`NS.Node.callBeta`, a vtable slot, reads `return self.beta()`, and
+`NS.Node.viaFinal`, a final extension member that is no slot, reads
+`return self.beta()` at -Onone (at -O and -Osize its body is a branch
+to callBeta). Blast radius against the release build of d02e384c,
+6,008 renders: three images, the new libStructNamesake.Onone, .O and
+.Osize, and nothing else. 24 lines in each pseudocode view, 30 in the
+listing and 72 in JSON: the three functions above at each level. No
+existing fixture and no swift-syntax dylib moved, so no class instance
+member lost a dispatch name. Cost +0.01% instructions (9,348.9G to
+9,350.0G), +0.01% footprint, within budget. Five mutations killed by
+StructSelfIsaTests (5 tests); suite in CI (verify/g12c). Audit: three
+new images. libStructNamesake.Onone has 18 unexplained stores, all
+`frame above-passed-address`; the build of d02e384c reports the same
+18 at the same addresses, so they are the fixture's and not this
+change's. .O and .Osize have none. 1,351 images, 5,415 findings. Not
+recovered: the true answers, `Other.make` through the field's metatype
+and `self.box.w8 + 1`, need the field's declared class (issues.md,
+`struct-field-class-dispatch-unrecovered`). `Tools/blast-radius.sh
+<d02e384c> <4045d317> out --real`.
+
+FIXED (soundness; shape-getter-witness-call-closed-list; d02e384c).
+Row 5 of research/swift-source-sweep-2027-01-01. Fixture
+witnessopen.swift has `protocol Gauge { subscript(at: Double) -> Int {
+get }; var level: Int { get } … }` and `protocol Dial: AnyObject {
+subscript(at: Double) -> Int { get } }`. With 2add8623, in both
+pseudocode views, `gSub` read `return WitnessOpen.Gauge requirement 0
+(getter) witness for A(self: arg0)` and `gLevel` read `return
+WitnessOpen.Gauge requirement 1 (getter) witness for A(self: arg0)` at
+-Onone, -O and -Osize, `eSub` read `return WitnessOpen.Gauge
+requirement 0 (getter) witness for arg0(self: ?)` at -Onone and -O,
+and `cSub` read `return WitnessOpen.Dial requirement 0 (getter)
+witness for arg0(self: ?)` at all three. `t[d]`, `e[d]` and `c[d]`
+pass the index in d0. The listing of cSub at -O sets it for the call:
+`838: mov v8.16b, v0.16b … 84c: mov v0.16b, v8.16b; 854: blr x8`. In
+gSub at -O nothing writes d0 between entry and `5fc: blr x8`, and
+`swiftdc lab` holds it (`v0=float-result(arg1)`, `x20=arg0`, `layout
+witness-shape(0)`). The closed list says the getter takes no formal.
+Two places took the kind `getter` as proof of an empty list: the
+generic shape branch of the argument layout (`if pair == nil ||
+shape.kind != "getter"`), and `existentialWitnessSubject`, whose
+`takesNoMore` was true for a name ending `(getter)` and is read by the
+class-bound branch and the opaque one. A requirement's kind is Getter
+for any `AccessorKind::Get`, a property's or a subscript's
+(swift/lib/IRGen/GenMeta.cpp, `getMethodDescriptorFlags`), and a
+subscript's getter takes its indices. Nothing else in the descriptor
+tells the two apart, and an image without library evolution has no
+method descriptor symbol to name the requirement. Neither place treats
+`getter` as proof now. The generic branch always marks the list open,
+and `takesNoMore` holds only for a requirement's own name with an
+empty parameter list (`Named.name()`). After, in both views: `gSub`
+reads `return WitnessOpen.Gauge requirement 0 (getter) witness for
+A(self: arg0, …)` and `gLevel` reads `return WitnessOpen.Gauge
+requirement 1 (getter) witness for A(self: arg0, …)` at all three
+levels, `eSub` reads `return WitnessOpen.Gauge requirement 0 (getter)
+witness for arg0(…)` at -Onone and -O, and `cSub` reads `return
+WitnessOpen.Dial requirement 0 (getter) witness for arg0(…)` at all
+three. gLevel is a property's getter and takes nothing: its `…` is the
+price of the kind not saying which getter it is. Blast radius against
+the release build of 2add8623, 5,996 renders: 14 images, 72 lines in
+each pseudocode view (36 calls), 118 in the listing and 312 in JSON.
+Two kinds, checked against the `lab` line of each call the commit
+names. Generic, `A(self: argN)` to `A(self: argN, …)`, 24 calls:
+libGenExLib.Onone and .O (4 each), .Osize (2), libWitnessOpen at three
+levels (2 each), libWitnessShape, .opt and .size (1 each),
+libFreeGenericKit, libGenericResult, libShortModule.A, .M and .P3 (1
+each). The receiver is kept and no general register precedes the pair.
+These are property getters (`r3`, `item`, `size`): a true loss of
+detail. Existential, `arg0(self: ?)` to `arg0(…)`, 12 calls:
+libGenExLib.Onone and .O (3 each), .Osize (1), libWitnessOpen.Onone
+and .O (2 each), .Osize (1). In GenExLib a true loss of detail (`tag`,
+`r3`); in the new fixture the old line was false. No call lost an
+argument or its receiver and none gained a value. The listing notes
+follow (`args(…)` added, `self=?` gone from the existential form). The
+swift-syntax dylibs are unchanged. Cost -0.05% instructions (9,331.9G
+to 9,327.2G), +0.45% footprint, within budget. Two mutations killed by
+ShapeGetterOpenListTests (2 tests); two existing tests pinned the old
+rule and now pin the new one, WitnessShapeTests and
+ExistentialWitnessTests; suite in CI (verify/g02c). Audit: no image
+changed; 1,348 images, 5,397 findings. Not recovered: a property
+getter named by shape could be closed again (issues.md,
+`shape-getter-could-close-from-conformance`). `Tools/blast-radius.sh
+<2add8623> <d02e384c> out --real`.
+
+FIXED (soundness; opaque-existential-witness-call-closed-list;
+2add8623). Row 5 of research/swift-source-sweep-2027-01-01. Fixture
+witnessopen.swift has `eScaled(_ e: any Gauge, _ d: Double) {
+e.scaled(d) }`, `eLabel(_ e: any Gauge, _ s: String) { e.label(s) }`
+and `eSum(e, a, b) { e.sum(a, b) }`. With 922ad912 at -Onone and -O,
+in both pseudocode views, `eScaled` read `return WitnessOpen.Gauge
+requirement 5 (method) witness for arg0(self: ?)`, `eLabel` read
+`return WitnessOpen.Gauge requirement 6 (method) witness for
+arg0(self: ?)` and `eSum` read `return WitnessOpen.Gauge requirement 7
+(method) witness for arg0(self: ?, arg1, arg2)`. The listing of
+eScaled at -O sets d0 for the call: `6d0: mov v8.16b, v0.16b … 6e4:
+mov v0.16b, v8.16b … 6f4: blr x8`. eLabel at -O places both words of
+the String, `75c: mov x0, x20; 760: mov x1, x19`, then the container's
+metadata and table, `768: mov x2, x21; 76c: mov x3, x22; 770: blr x8`.
+`swiftdc lab` gave `770 blr x8 … call x2=[arg0 + 24] x3=[arg0 + 32]
+x20=r@0x750 … ; layout positional(0)`. A closed list that holds only
+the receiver says the callee takes no formal. At -Osize the table's
+word is loaded in an outlined fragment, the call is not named and
+nothing false is printed. `existentialWitnessCall` names the call
+where its last two arguments are `[argN + 0x18]` and a table word of
+the same container. The argument layout had a branch for the
+class-bound form, keyed on `.existentialWitnessTable`, and none for
+the opaque one, so the call was laid out by position: the two loads
+became unknowns, the unknown tail was trimmed and the list closed, and
+`receiverIsUnplaced` added `self: ?` to it. A witness takes its
+formals, then Self's metadata and Self's witness table
+(swift/lib/IRGen/GenProto.cpp, `expandTrailingWitnessSignature`), and
+an opaque container is a three-word buffer, the type, then the tables
+(swift/include/swift/Runtime/ExistentialContainer.h,
+`TargetOpaqueExistentialContainer`; `NumWords_ValueBuffer = 3` in
+swift/include/swift/ABI/MetadataValues.h). A pure helper,
+`opaqueExistentialWitnessPair`, now finds the last place where the
+general registers hold `[argN + 0x18]` directly followed by `[argN +
+k]`, k from 0x20 and a multiple of 8. A branch after the class-bound
+one takes the registers before that pair as the formals and ends the
+list in `…`, unless the requirement's own name shows an empty
+parameter list. An open list prints no `self: ?` (NOTATION.md), as the
+class-bound form already reads. After, at -Onone and -O in both views:
+`eScaled` reads `return WitnessOpen.Gauge requirement 5 (method)
+witness for arg0(…)`, `eLabel` reads `return WitnessOpen.Gauge
+requirement 6 (method) witness for arg0(?, ?, …)` and `eSum` reads
+`return WitnessOpen.Gauge requirement 7 (method) witness for
+arg0(arg1, arg2, …)`. eLabel's two `?` are x0 and x1, which the tracer
+does not hold; the pair in x2 and x3 says the formals take two general
+registers. Blast radius against the release build of 922ad912, 5,996
+renders: 15 images, 80 lines in each pseudocode view (40 calls), 124
+in the listing and 368 in JSON. Three kinds, each call checked against
+its `lab` line. `arg0(self: ?)` to `arg0(…)`, 21 calls:
+libExistComp.Onone and .O (7 each), .Osize (2), libExistentialWitness
+and .Onone (1 each), libMergedWitness (1), libWitnessOpen.Onone and .O
+(1 each). No general register precedes the pair. A true loss of
+detail: these callees take nothing, and the kind cannot prove it.
+`arg0(self: ?, arg1[, arg2])` to `arg0(arg1[, arg2], …)`, 17 calls:
+libGenExLib.Onone, .O and .Osize (3 each), libThrowSites.Onone, .O and
+.Osize (1 each), libExistentialWitness, .Onone and .resilient (1
+each), libWitnessOpen.Onone and .O (1 each). Every argument kept, in
+place. A true loss of detail. `arg0(self: ?)` to `arg0(?, ?, …)`, 2
+calls: eLabel in the new fixture. The old line was false. No call lost
+an argument and none gained a value. The listing notes follow
+(`self=?` goes, `args(arg1)` becomes `args(arg1, …)`). The resilient
+`Shape.area()` and `Named.name()` calls keep `(self: ?)`: their names
+show an empty list. The swift-syntax dylibs are unchanged. Cost +0.09%
+instructions (9,323.6G to 9,331.9G), -0.76% footprint, within budget.
+Six mutations killed by OpaqueExistentialWitnessListTests (3 tests);
+three existing tests pinned the closed form and now pin the open one,
+ExistentialCompositionTests (6 strings), ExistentialWitnessTests (3)
+and MergedWitnessTests (1); suite in CI (verify/g02b). Audit: no image
+changed; 1,348 images, 5,397 findings. Not kept: the `self: ?` that
+said a receiver is passed (issues.md,
+`existential-witness-open-list-drops-self-marker`). eSub, the getter,
+still read `(getter) witness for arg0(self: ?)` here and is fixed by
+d02e384c. `Tools/blast-radius.sh <922ad912> <2add8623> out --real`.
+
+FIXED (soundness; static-witness-call-closed-list; 922ad912). Row 5 of
+research/swift-source-sweep-2027-01-01. New fixture witnessopen.swift
+has `protocol Gauge { static func make(_ d: Double) -> Int; static
+func pair(_ a: Int, _ b: Int) -> Int; init(scale: Double) … }`, called
+through a generic parameter. With 419ccb73 at -Onone, -O and -Osize,
+in both pseudocode views, `gMake` read `return WitnessOpen.Gauge
+requirement 2 (method, static) witness for A()`, `gPair` read `return
+WitnessOpen.Gauge requirement 3 (method, static) witness for A(arg1,
+arg2)` and `gInit` read `WitnessOpen.Gauge requirement 4 (init,
+static) witness for A()`. `T.make(d)` and `T(scale: d)` pass d in d0.
+The listing of gMake at -Onone spills it (`6b0: str d0, [sp, #8]`) and
+does not write d0 again before `6bc: blr x8`; at -O nothing writes d0
+between entry and `654: blr x8`, where `swiftdc lab` holds
+`v0=float-result(arg1)` and gives `layout positional(1)`. A closed
+list says the callee takes nothing, or only the two integers, and a
+formal in a floating-point register is in no general register.
+`protocolRequirementShape` spells a static requirement's kind `method,
+static`. `genericShapeWitness` accepted a kind only when every
+character was a lowercase ASCII letter, so a static name was refused
+and the call never reached the shape branch of the argument layout,
+which cuts the list at Self's metadata and marks it open. It fell to
+the positional layout, where the trailing metadata and table are
+dropped by their spelling and nothing adds `…`. A witness method takes
+its formals, then Self's metadata, then Self's witness table, static
+or not (swift/lib/IRGen/GenProto.cpp,
+`expandTrailingWitnessSignature`, called for every WitnessMethod in
+swift/lib/IRGen/GenCall.cpp), and `init` is a static requirement
+(swift/lib/IRGen/GenMeta.cpp, `getMethodDescriptorFlags`).
+`genericShapeWitness` now accepts `, static` after the kind and
+returns the kind with it. The shape branch then lays the call out: the
+general registers before the (metadata, witness table) pair, then `…`.
+The receiver loop, the other caller, is held to instance kinds, so the
+metatype in x20 is still not shown as `self:`. After, at all three
+levels in both views: `gMake` reads `return WitnessOpen.Gauge
+requirement 2 (method, static) witness for A(…)`, `gPair` reads
+`return WitnessOpen.Gauge requirement 3 (method, static) witness for
+A(arg1, arg2, …)` and `gInit` reads `WitnessOpen.Gauge requirement 4
+(init, static) witness for A(…)`. The listing notes follow: `args(type
+metadata for A)` becomes `args(…)` and `args(arg1, arg2, type metadata
+for A)` becomes `args(arg1, arg2, …)`. Blast radius against the
+release build of 419ccb73, 5,996 renders: three images, the new
+libWitnessOpen.Onone, .O and .Osize, and nothing else. 18 lines
+changed in each pseudocode view, 30 in the listing and 66 in JSON, all
+the three calls above. No existing fixture and no swift-syntax dylib
+has a static witness call named by shape, so none moved. Cost -0.01%
+instructions (9,324.6G to 9,323.6G), +0.47% footprint, within budget.
+Three mutations killed by StaticWitnessShapeTests (3 tests); suite in
+CI (verify/g02a). Audit: three new images, no findings; 1,348 images,
+5,397 findings. The fixture is shared with 2add8623 and d02e384c,
+whose functions it already holds. `Tools/blast-radius.sh <419ccb73>
+<922ad912> out --real`.
+
 FIXED (tests; definitions-sample-by-position; 7b66e679).
 `definitionsAgreeWithReachingDefinitionsOnTheFixturesIfPresent` checks
 one fixture image in twenty against a brute-force reaching-definitions
@@ -12440,6 +12698,8 @@ which already named a table `swift_conformsToProtocol` returned.
   witness for A(self: arg0, arg1, …)` for `u.scaled(k)`);
 - only a getter is known to take nothing more; any other kind may take
   floating-point formals no register here counts, so its list ends `…`.
+  [No longer so since d02e384c: a shape-named getter's witness call is
+  left open.]
 
 Blast radius: 7 files, 137 lines in the structured view: the new
 fixture, libFreeGenericKit and the three GenExLib builds, whose witness

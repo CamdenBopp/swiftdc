@@ -14,7 +14,7 @@ proven prints `?` or stays raw. Nothing here is a guess.
 | Mark | Says | Does not say |
 |---|---|---|
 | `?` | A value exists here and is not proven | That the value is absent, zero or unused |
-| `…` in an argument list (`ext(…)`) | The callee takes arguments; how many and which is not proven | That it takes none |
+| `…` in an argument list (`ext(…)`) | The list is not closed: the callee may take more arguments than are shown, and a receiver may be among them | That it takes none |
 | `self: ?` | The callee is an instance member, so the call has a receiver, and it is not proven (2026-12-27, `receiverIsUnplaced`) | Where the receiver is passed |
 | `// N stores not shown and not explained (see swiftdc audit)` | The function has N stores to memory that the view prints nothing for and no rule explains hiding. `swiftdc audit` lists each by address (2026-12-27) | That the stores are dead, or that the count covers stores hidden by a named rule |
 | `// value analysis stopped at its fixpoint cap: …` (or `state budget`) | The value tracer gave up on this function at one of its bounds and claims nothing: no value, argument or condition below is recovered (2026-12-27) | That the function is malformed. It is large |
