@@ -1309,6 +1309,9 @@ libWidthFlagProbes.dylib	-	0
 libWillThrowTwin.dylib	-	0
 libWitnessNaming.dylib	store frame above-passed-address	1
 libWitnessNaming.stripped.dylib	store frame above-passed-address	1
+libWitnessOpen.O.dylib	-	0
+libWitnessOpen.Onone.dylib	-	0
+libWitnessOpen.Osize.dylib	-	0
 libWitnessReturn.dylib	-	0
 libWitnessShape.dylib	-	0
 libWitnessShape.opt.dylib	-	0

@@ -14252,6 +14252,14 @@ public struct Disassembler: Sendable {
     /// by shape alone: `M.P requirement 0 (method) witness for B` gives
     /// (B, method). Nil for a witness named by its requirement, a value
     /// witness, and a witness for an argument (an existential's).
+    ///
+    /// A static requirement's kind is followed by `, static`
+    /// (`protocolRequirementShape`), and it is kept in the kind: `M.P
+    /// requirement 2 (method, static) witness for A` gives (A, `method,
+    /// static`). Refused, such a call was laid out by position, where its
+    /// trailing metadata and table are dropped by spelling and the list
+    /// closes: `T.make(d)`, with d in d0, read `(method, static) witness
+    /// for A()`.
     static func genericShapeWitness(_ callee: String) -> (subject: String, kind: String)? {
         // Every call's name comes through here, so the common miss is
         // decided on the last few bytes, with no regular expression: the
@@ -14270,7 +14278,9 @@ public struct Disassembler: Sendable {
         guard let open = head.lastIndex(of: "("), open > head.startIndex else { return nil }
         let kind = head[head.index(after: open)...]
         let before = head[..<open]
-        guard !kind.isEmpty, kind.allSatisfy({ $0.isLowercase && $0.isASCII }), before.hasSuffix(" "),
+        let word = kind.hasSuffix(Self.staticRequirementKindSuffix)
+            ? kind.dropLast(Self.staticRequirementKindSuffix.count) : kind
+        guard !word.isEmpty, word.allSatisfy({ $0.isLowercase && $0.isASCII }), before.hasSuffix(" "),
               let requirement = before.range(of: " requirement ", options: .backwards),
               requirement.lowerBound > before.startIndex
         else { return nil }
@@ -14278,6 +14288,10 @@ public struct Disassembler: Sendable {
         guard !index.isEmpty, index.allSatisfy({ $0.isASCII && $0.isNumber }) else { return nil }
         return (String(callee[subjectStart...]), String(kind))
     }
+
+    /// What ends the kind of a static requirement in a witness call named
+    /// by shape: `(method, static)`, `(init, static)`.
+    static let staticRequirementKindSuffix = ", static"
 
     /// The spelling of the error a throwing call left: `error` where the
     /// function has one such call, and numbered in address order where it
@@ -15859,9 +15873,12 @@ public struct Disassembler: Sendable {
             // A protocol witness is always entered with `self` in x20
             // (WitnessMethod is a swiftself convention): the value's address,
             // or the metatype of a static requirement. A witness named by
-            // its shape is no named Swift call, so it is taken here.
+            // its shape is no named Swift call, so it is taken here. A
+            // static requirement's metatype is no receiver, and is not
+            // shown as one: `T.make(d)` is `(method, static) witness for
+            // A(…)`, never `A(self: …)`.
             if let site = sites[insn.address], let callee = calleeByAddress[insn.address],
-               Self.genericShapeWitness(callee) != nil {
+               let shape = Self.genericShapeWitness(callee), !shape.kind.hasSuffix(Self.staticRequirementKindSuffix) {
                 if site.x20Value != .unknown { selfValueBySite[insn.address] = site.x20Value }
                 continue
             }

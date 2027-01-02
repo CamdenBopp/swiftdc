@@ -2745,3 +2745,8 @@ echo "==> a call to the initializer and a method of a type declared inside a fun
 $SWIFTC -Onone -parse-as-library -emit-library -module-name LocalMember localmember.swift -o libLocalMember.Onone.dylib
 $SWIFTC -O -parse-as-library -emit-library -module-name LocalMember localmember.swift -o libLocalMember.O.dylib
 $SWIFTC -Osize -parse-as-library -emit-library -module-name LocalMember localmember.swift -o libLocalMember.Osize.dylib
+
+echo "==> witness calls named by index and kind whose formals no general register shows (witnessopen.swift, -Onone, -O, -Osize)"
+$SWIFTC -Onone -parse-as-library -emit-library -module-name WitnessOpen witnessopen.swift -o libWitnessOpen.Onone.dylib
+$SWIFTC -O -parse-as-library -emit-library -module-name WitnessOpen witnessopen.swift -o libWitnessOpen.O.dylib
+$SWIFTC -Osize -parse-as-library -emit-library -module-name WitnessOpen witnessopen.swift -o libWitnessOpen.Osize.dylib
