@@ -2700,3 +2700,8 @@ echo "==> reflection names off: fields and cases with no name keep their offsets
 $SWIFTC -Onone -parse-as-library -emit-library -Xfrontend -disable-reflection-names -module-name NoNames nonames.swift -o libNoNames.Onone.dylib
 $SWIFTC -O -parse-as-library -emit-library -Xfrontend -disable-reflection-names -module-name NoNames nonames.swift -o libNoNames.O.dylib
 $SWIFTC -Osize -parse-as-library -emit-library -Xfrontend -disable-reflection-names -module-name NoNames nonames.swift -o libNoNames.Osize.dylib
+
+echo "==> one store over two adjacent enum fields holds both tags and is no case of the first (spancase.swift, -Onone, -O, -Osize)"
+$SWIFTC -Onone -parse-as-library -emit-library -module-name SpanCase spancase.swift -o libSpanCase.Onone.dylib
+$SWIFTC -O -parse-as-library -emit-library -module-name SpanCase spancase.swift -o libSpanCase.O.dylib
+$SWIFTC -Osize -parse-as-library -emit-library -module-name SpanCase spancase.swift -o libSpanCase.Osize.dylib

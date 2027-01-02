@@ -1063,6 +1063,9 @@ libSingletonSlot.dylib	store frame above-passed-address	3
 libSingletonSlot.resilient.dylib	store frame above-passed-address	13
 libSingletonSlot.size.dylib	-	0
 libSlotReceiver.opt.dylib	-	0
+libSpanCase.O.dylib	-	0
+libSpanCase.Onone.dylib	store frame above-passed-address	10
+libSpanCase.Osize.dylib	-	0
 libSpecHeader.dylib	-	0
 libSpecializations.dylib	-	0
 libSpillCarry.dylib	-	0

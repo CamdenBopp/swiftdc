@@ -18984,8 +18984,11 @@ public struct Disassembler: Sendable {
             // west }` stores 2, and `self.dir = 2` read as `.east`. Only a
             // field whose record names an enum this image indexes: an
             // Optional of it and a tag out of range keep the number. A store
-            // that spans several fields was rendered above and is not here.
-            if let whole = field.names.first,
+            // that spans several fields holds the tags of all of them in one
+            // number, which is no case of the first: `a = .e; b = .n` merged
+            // into `mov w8, #1; strh w8, [x20]` rendered `self.{a, b} =
+            // SpanCase.Dir.e`, and b is `.n`. It keeps the number.
+            if field.names.count == 1, let whole = field.names.first,
                let enumType = fieldMap?.fieldTypeNames[whole] {
                 if let enumCase = enumCaseOperand(value, enumType: enumType) { return "\(path) = \(enumCase)" }
                 if let select = enumCaseSelect(value, enumType: enumType, depth: 0) { return "\(path) = \(select)" }
