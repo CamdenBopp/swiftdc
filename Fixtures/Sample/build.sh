@@ -2811,3 +2811,8 @@ echo "==> a default-argument generator's call with a leftover argument register 
 $SWIFTC -Onone -parse-as-library -emit-library -Xlinker -undefined -Xlinker dynamic_lookup -module-name DefaultGenLeftover defaultgenleftover.swift -o libDefaultGenLeftover.Onone.dylib
 $SWIFTC -O -parse-as-library -emit-library -Xlinker -undefined -Xlinker dynamic_lookup -module-name DefaultGenLeftover defaultgenleftover.swift -o libDefaultGenLeftover.O.dylib
 $SWIFTC -Osize -parse-as-library -emit-library -Xlinker -undefined -Xlinker dynamic_lookup -module-name DefaultGenLeftover defaultgenleftover.swift -o libDefaultGenLeftover.Osize.dylib
+
+echo "==> an imported getter called with the caller's formals still in later argument registers (getterentrytail.swift, -Onone, -O and -Osize)"
+$SWIFTC -Onone -parse-as-library -emit-library -module-name GetterEntryTail getterentrytail.swift -o libGetterEntryTail.Onone.dylib
+$SWIFTC -O -parse-as-library -emit-library -module-name GetterEntryTail getterentrytail.swift -o libGetterEntryTail.O.dylib
+$SWIFTC -Osize -parse-as-library -emit-library -module-name GetterEntryTail getterentrytail.swift -o libGetterEntryTail.Osize.dylib

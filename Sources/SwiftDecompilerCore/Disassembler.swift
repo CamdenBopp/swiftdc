@@ -10878,6 +10878,28 @@ public struct Disassembler: Sendable {
                                          with: "$1", options: .regularExpression)
     }
 
+    /// Whether `callee` is an instance property's getter by its name
+    /// (`Swift.Array.count.getter : Swift.Int`): not a static one's, and
+    /// not a subscript's, which takes its indices. It declares no formal.
+    static func isInstancePropertyGetterName(_ callee: String) -> Bool {
+        !callee.hasPrefix("static ") && !callee.contains(".subscript")
+            && DisassembledFunction.swiftAccessorProperty(callee)?.isGetter == true
+    }
+
+    /// `values`, the argument registers from x0, without their trailing
+    /// run of unknowns and of registers that still hold the value the
+    /// caller itself received in them (`entryRegisters`: the register each
+    /// of its formals arrived in). Earlier registers stay: one written for
+    /// the call is an argument, and so is every register below it.
+    static func withoutEntryValueTail(_ values: [AbstractValue], entryRegisters: [String: Int]) -> [AbstractValue] {
+        var kept = values
+        while let last = kept.last,
+              last == .unknown || entryRegisters["x\(kept.count - 1)"].map({ last == .argument($0) }) == true {
+            kept.removeLast()
+        }
+        return kept
+    }
+
     /// Whether `callee` is an instance property getter of `Swift.String`
     /// (`Swift.String.utf8.getter : Swift.String.UTF8View`), which takes
     /// exactly the String's two words and nothing else. Its `get` is
@@ -17870,6 +17892,28 @@ public struct Disassembler: Sendable {
                 argumentsByAddress[address] = [shown[0]]
                 unprovenVariadicSites.insert(address)
                 strategy = "metadata-accessor-request"
+                continue
+            }
+            // An instance property's getter declares no formal: from x0 it
+            // takes its `self`'s words, then the metadata and witness tables
+            // of its type's generic parameters, and nothing after them
+            // (swift/lib/IRGen/GenCall.cpp, expandParameters). With no body
+            // here and neither count in its name, a trailing register that
+            // still holds the value the caller received in it proves no
+            // argument: in `countOf(_ xs: [String], _ b: Int, _ c: Int, _ d:
+            // Int)` at -Onone `Swift.Array.count.getter(arg0, type metadata
+            // for Swift.String, arg2, arg3)` named c and d, which the getter
+            // does not take, and `Int(s) ?? b` at -O read
+            // `Swift._StringObject.sharedUTF8.getter(?, ?, arg1, arg2)`. The
+            // list is cut before that run and ends in `…`: a `self` passed
+            // on in the register it arrived in is among what is cut.
+            if let callee = calleeByAddress[address], callTargets[address] == nil,
+               Self.isInstancePropertyGetterName(callee),
+               case let kept = Self.withoutEntryValueTail(values, entryRegisters: entryArgumentRegisters),
+               kept.count < (ValueTracer.trimTrailingUnknown(values)?.count ?? 0) {
+                argumentsByAddress[address] = sanitize(kept) ?? []
+                unprovenVariadicSites.insert(address)
+                strategy = "getter-entry-tail"
                 continue
             }
             // A callee of this image whose body proves it reads a register

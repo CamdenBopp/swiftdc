@@ -529,6 +529,9 @@ libGenericTwoField.O.dylib	store frame above-passed-address	2
 libGenericTwoField.Onone.dylib	store frame above-passed-address	15
 libGenericTwoField.Osize.dylib	store frame above-passed-address	2
 libGenericWitness.dylib	-	0
+libGetterEntryTail.O.dylib	-	0
+libGetterEntryTail.Onone.dylib	store frame above-passed-address	8
+libGetterEntryTail.Osize.dylib	-	0
 libGlobalData.dylib	-	0
 libGlobalData.stripped.dylib	-	0
 libGlobalDataSwift.dylib	-	0
