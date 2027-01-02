@@ -2760,3 +2760,8 @@ echo "==> a class method called through the vtable slot of a receiver that is no
 $SWIFTC -Onone -parse-as-library -emit-library -module-name VirtualReceiver virtualreceiver.swift -o libVirtualReceiver.Onone.dylib
 $SWIFTC -O -parse-as-library -emit-library -module-name VirtualReceiver virtualreceiver.swift -o libVirtualReceiver.O.dylib
 $SWIFTC -Osize -parse-as-library -emit-library -module-name VirtualReceiver virtualreceiver.swift -o libVirtualReceiver.Osize.dylib
+
+echo "==> a module spelled as a type parameter: its types are no parameter's members, and the formals' words place the metadata and witness tables (modulelikeparam.swift, -Onone, -O and -Osize)"
+$SWIFTC -Onone -parse-as-library -emit-library -module-name M7 modulelikeparam.swift -o libM7.Onone.dylib
+$SWIFTC -O -parse-as-library -emit-library -module-name M7 modulelikeparam.swift -o libM7.O.dylib
+$SWIFTC -Osize -parse-as-library -emit-library -module-name M7 modulelikeparam.swift -o libM7.Osize.dylib

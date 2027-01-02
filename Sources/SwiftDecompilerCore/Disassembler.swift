@@ -11486,6 +11486,31 @@ public struct Disassembler: Sendable {
         return Set(names)
     }
 
+    /// The type parameters a printed requirement list (the text after
+    /// ` where `) names: the root of each requirement's subject, which the
+    /// demangler prints first (`A1` of `A1: Swift.CodingKey`, `A` of
+    /// `A.Element == B`), and any other word spelled as a parameter that
+    /// is not qualified. A qualified word past the subject is a type in a
+    /// module, and its root is the module whatever its spelling: in a
+    /// module named `M7`, `wDD<A, B where A: M7.Q, B: M7.R>(M7.DD, A, B)`
+    /// made `M7` a parameter and `M7.DD`, two Doubles in d0 and d1, a value
+    /// of one, passed as an address in x0. The metadata was then seeded a
+    /// register late and `u.r2()` read `M7.Q requirement 2 (method) witness
+    /// for A(self: arg2, …)`.
+    static func typeParametersNamed(inRequirements requirements: Substring) -> Set<String> {
+        var parameters: Set<String> = []
+        for requirement in DisassembledFunction.splitTopLevelArguments(requirements) {
+            let words = requirement.split { !($0.isLetter || $0.isNumber || $0 == "_" || $0 == ".") }
+            for word in words {
+                let isSubject = word.startIndex == requirement.startIndex
+                guard isSubject || !word.contains(".") else { continue }
+                let root = word.split(separator: ".", maxSplits: 1).first.map(String.init) ?? ""
+                if root.wholeMatch(of: #/[A-Z][0-9]*/#) != nil { parameters.insert(root) }
+            }
+        }
+        return parameters
+    }
+
     /// Whether `type` names one of `generics` as a whole word.
     static func mentionsGenericParameter(_ type: String, _ generics: Set<String>) -> Bool {
         var word = ""
@@ -11597,11 +11622,7 @@ public struct Disassembler: Sendable {
             // protocol's Self, A1 the method's Key). A demangled type is
             // module-qualified, so a bare `A1` there is a parameter.
             if let whereRange = clause.range(of: " where ") {
-                let words = clause[whereRange.upperBound...].split { !($0.isLetter || $0.isNumber || $0 == "_" || $0 == ".") }
-                for word in words {
-                    let root = word.split(separator: ".", maxSplits: 1).first.map(String.init) ?? ""
-                    if root.wholeMatch(of: #/[A-Z][0-9]*/#) != nil { genericParameters.insert(root) }
-                }
+                genericParameters.formUnion(Self.typeParametersNamed(inRequirements: clause[whereRange.upperBound...]))
             }
             name = name[..<open]
             // A tuple result with a generic element is not returned through

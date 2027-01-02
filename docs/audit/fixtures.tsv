@@ -638,6 +638,9 @@ libLoopFrame.O0.dylib	-	0
 libLoopIsa.dylib	store frame above-passed-address	1
 libLoopRegs.dylib	-	0
 libLoopSwitch.dylib	-	0
+libM7.O.dylib	-	0
+libM7.Onone.dylib	-	0
+libM7.Osize.dylib	-	0
 libMangledHelper.dylib	-	0
 libMangledHelper.stripped.dylib	-	0
 libMangledTypes.dylib	store frame above-passed-address	1
