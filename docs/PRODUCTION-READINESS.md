@@ -1802,6 +1802,169 @@ the second with the fuzz campaign on four cores beside it. It has no
 refusal, and would pass 4,096 MB near 99 million instructions
 (issues.md, `xrefs-no-memory-budget`).
 
+FIXED (soundness; span-store-case-name; 1addab9f). Row 40 of
+research/swift-source-sweep-2027-01-01. A no-payload enum's value is
+its case index in the smallest integer that holds it
+(swift/lib/IRGen/GenEnum.cpp, `getDiscriminatorIdxConst`), so two
+adjacent enum fields are two bytes with no padding. Swift emits one
+byte store a field, and LLVM merges them into one 16-bit store at -O
+and -Osize. At the end of `fieldWrite` the renderer took the first
+name of the field hit, looked up that field's enum and named the
+constant as its case when it was in range. libSpanCase
+`Two.setBoth()`, which is `a = .e; b = .n`, read `self.{a, b} =
+SpanCase.Dir.e` at -O and -Osize. The listing is `94c: mov w8, #1`,
+`950: strh w8, [x20]`: byte 0 (a) is 1, `.e`, and byte 1 (b) is 0,
+`.n`, and the line said both fields are `.e`. -Onone has one `strb` a
+field and was right. `setPair()` (constant 258) took the same path and
+kept its number only because 258 is past the last tag. A case is now
+named only when the store covers one field (`field.names.count == 1`),
+and a span prints its number: `self.{a, b} = 1`. setOne still reads
+`self.a = SpanCase.Dir.e` and setPair `self.{a, b} = 258`. Splitting
+the constant by field is a recovery and is not attempted. Blast radius
+against 75b7acdc, 5,888 renders: libSpanCase.O and .Osize only, 4
+lines in each pseudocode view, 4 in the listing and 8 in JSON, the one
+line in each image, an old line that was false. Cost +0.00%
+instructions, +0.66% footprint. Two mutations killed by
+SpanStoreCaseTests; suite in CI (verify/g18d). Audit 5,365 to 5,375:
+the three new images, and the binary before the change gives the same
+output on them. The span form has no NOTATION.md entry (issues.md,
+`span-store-form-undocumented`). `Tools/blast-radius.sh <75b7acdc>
+<1addab9f> out --real`.
+
+FIXED (soundness; unnamed-field-type-from-another-record; 75b7acdc).
+The last cause of row 39 of research/swift-source-sweep-2027-01-01,
+after f8edb9df and 74e1e5fa. With reflection names off every field
+record keeps its type and has the empty name.
+`FieldMapBuilder.fieldTypeNames(of:in:)` builds a table from field
+name to printed type, so each record overwrote the one entry and
+`fieldTypeNames[""]` was the last record's type. libNoNames `Box { a:
+Int8; p: Int; tint: Color }` printed `+0x10 1B : NoNames.Color`,
+`+0x18 8B : Si`, `+0x20 1B : NoNames.Color` in `swiftdc layout` at all
+three levels: the field at +0x10 is the `Int8`. The same table decides
+register banks, so a struct whose first and last fields differ in bank
+could have been read in the wrong registers; that shape was not built.
+A record with an empty name is no longer entered in the table, and
+every reader already treats a missing entry as unknown. `layout` now
+prints `+0x10 1B : ?`, `+0x18 8B : Si`, `+0x20 1B : ?` for Box and
+`+0x0 4B : ?`, `+0x8 8B : Sd`, `+0x10 4B : ?` for P. Nothing in the
+image now proves that P's `Int32` fields are in integer registers, so
+`P.sum()` loses its entry registers and reads `return ?` at -O and
+-Osize where it read `return ((self[0x8] + Double((((self[0x0] &
+0xffffffff) << 32) >>ˢ 32))) + Double((((self[0x10] & 0xffffffff) <<
+32) >>ˢ 32)))`. That line was true; it is lost because its proof was
+the shared entry. Keying the table by record index or offset would
+keep it, and touches every reader (issues.md,
+`names-off-field-types-unkeyed`). Blast radius against 74e1e5fa, 5,876
+renders: the three libNoNames images only, 8 lines in each pseudocode
+view, 8 in the listing and 16 in JSON, every one a true loss of detail
+in a method of `P`. Cost -0.07% instructions, -0.77% footprint. One
+mutation killed by UnnamedFieldTypeTests; suite in CI (verify/g18c).
+Audit 5,365, unchanged. `Tools/blast-radius.sh <74e1e5fa> <75b7acdc>
+out --real`.
+
+FIXED (soundness; unnamed-field-name; 74e1e5fa). Part of row 39 of
+research/swift-source-sweep-2027-01-01, after f8edb9df. With
+reflection names off the compiler keeps every field record and writes
+0 where the name's relative address goes, and a zero name reads as the
+empty string. `FieldMap.lookup(offset:bytes:)` returned that name in
+`.whole`, `.part` and `.spans`, and its callers print it after `self.`
+or `arg<n>.`; `Disassembler.entrySnapshotBindings` built
+`self.\(field.name)` itself. libNoNames `P.sum()`, which is `Double(a)
++ b + Double(c)` over three different fields, read `return ((self. +
+Double((((self. & 0xffffffff) << 32) >>ˢ 32))) + Double((((self. &
+0xffffffff) << 32) >>ˢ 32)))` at -O and -Osize: one empty name for the
+fields at +0, +8 and +16. `Pair.total()` read `return (self. + self.)`
+and `Box.paint()` `self. = 2` at all three levels. `swiftdc lab` had
+the offsets right; only the names were wrong. `lookup` now fails with
+`.noLayout(reason: FieldMap.unnamedFieldReason)` when any field the
+access touches has an empty name, and `entrySnapshotBindings` binds
+nothing for such a field. The ranges stay in the map: the offsets,
+sizes and mangled types are true. P.sum now reads `return ((self[0x8]
++ Double((((self[0x0] & 0xffffffff) << 32) >>ˢ 32))) +
+Double((((self[0x10] & 0xffffffff) << 32) >>ˢ 32)))` at -O and -Osize,
+Pair.total `return (self[0x0] + self[0x8])` and Box.paint `mem8[self +
+0x20] = 2`. At -Onone P.sum reads `return ?`: the entry bindings and
+the sum built on them are lost with the name, a true loss of detail.
+Blast radius against f8edb9df, 5,876 renders: the three libNoNames
+images only, 113 lines in each pseudocode view, 266 in the listing and
+386 in JSON, each an empty field name replaced by the offset form or
+by `?`. Cost +0.03% instructions, -0.12% footprint. Two mutations
+killed by UnnamedFieldTests; suite in CI (verify/g18b). Audit 5,365,
+unchanged. `Tools/blast-radius.sh <f8edb9df> <74e1e5fa> out --real`.
+
+FIXED (soundness; empty-case-name; f8edb9df). Part of row 39 of
+research/swift-source-sweep-2027-01-01, which built -O only. With
+`-Xfrontend -disable-reflection-names` the compiler keeps every field
+record and writes 0 where the name's relative address goes
+(swift/lib/IRGen/GenReflection.cpp, `addField`). A zero name reads as
+the empty string, so every case of the image is named "".
+`EnumCaseIndex.caseName(ofEnum:tag:)` returned `cases[tag]` whatever
+it was, and `PayloadEnumCaseIndex` built each resolved case with the
+empty name. libNoNames `pick(_:)`, which is `k > 3 ? .blue : .green`,
+read `return ((arg0 > 3) ? NoNames.Color. : NoNames.Color.)` at -O and
+-Osize and `return ((arg0 <= 3) ? NoNames.Color. : NoNames.Color.)` at
+-Onone: one operand for two different tags, and a name that is not
+one. `isBlue(_:)` read `return (arg0 == NoNames.Color.)`,
+`shapeOther()` `return NoNames.Shape.` and `Box.paint()` `self. =
+NoNames.Color.`, at all three levels. `swiftdc lab` had the tags
+right; only the names were wrong. `caseName(ofEnum:tag:)` now returns
+nil for an empty name, and the enum and its case count stay in the
+index. `PayloadEnumCaseIndex.resolve` returns nil for an enum with any
+empty case name. pick now reads `return ((arg0 > 3) ? 2 : 1)` at -O
+and -Osize and `return ((arg0 <= 3) ? 1 : 2)` at -Onone, isBlue
+`return (arg0 == 2)`, shapeOther `return ?`, a loss of the false name
+only, and Box.paint `self. = 2`. The `self.` with no field name is the
+next cause of row 39 (74e1e5fa). Blast radius against 5a261cb9, 5,876
+renders: the three images of the new fixture only, 44 lines in each
+pseudocode view, 54 in the listing and 108 in JSON, each an empty case
+name replaced by its tag or by `?`. Three of them are the stores of
+`Box.init`, which the old build named as cases of `Color` although two
+are the `Int8` and `Int` fields. Cost +0.01% instructions, +0.05%
+footprint. Two mutations killed by EmptyCaseNameTests; suite in CI
+(verify/g18a). Audit 5,346 to 5,365: the three new images, and the
+binary before the change gives the same output on them. The payload
+word counts are still keyed by case name (issues.md,
+`payload-word-counts-keyed-by-case-name`). `Tools/blast-radius.sh
+<5a261cb9> <f8edb9df> out --real`.
+
+FIXED (soundness; stripped-accessor-label-self-type; 5a261cb9). Row 42
+of research/swift-source-sweep-2027-01-01. MetadataSymbolizer labels a
+vtable entry it names from metadata as `Owner.kind`, here
+`NestedOverride.Shell.Inner.getter`, because a method descriptor is
+flags and an implementation with no name. An override is not in
+SelfTypeIndex, so `selfType` fell to the name parse, which reads an
+accessor as `Type.property.accessor`, the shape of a symbol's name. On
+a label it took the owner for the property and the type around it for
+self. In libNestedOverride, stripped with `strip -x`, `Shell` has
+`first` at +0x10 and `second` at +0x18, and the class nested in it,
+`Shell.Inner`, has `mine` and `more` at the same offsets. Inner's
+override of `size` read `return // x0 = (self.second + (self.first +
+(self.first << 1)))` at -O and -Osize and `return // x0 = ((3 *
+self.first) + self.second)` at -Onone. Its `level` getter read `return
+// x0 = (self.second - 9)`, the setter `self.second = …` and the
+modify `mem64[r0 + 0x18] = (self.second - 9)`, at all three levels.
+x20 is an Inner, so the fields are `mine` and `more`; the unstripped
+build reads `return (self.more + (self.mine + (self.mine << 1)))`. In
+`selfType`, before the name parse, a function named from metadata
+whose label ends in `.getter`, `.setter`, `.modify` or `.read` now
+gets no self type from its name
+(`Disassembler.isMetadataAccessorLabel`). The check sits after the
+SelfTypeIndex lookup, so a class's own vtable accessors are untouched,
+and a symbol's name is still parsed. The getters now read `return //
+x0 = ?` and the setter `mem64[x20 + 0x18] = (arg0 + 5)`. `.method`
+still prints `self.more`, and Shell's own getters at -Onone still
+print `self.first` and `self.second`. Reading the owner off the label,
+which would give `self.mine`, is a later recovery (issues.md,
+`stripped-override-accessor-owner-unread`). Blast radius against
+1b5c0a6b, 5,864 renders: the three stripped images of the new fixture
+only, 34 lines in each pseudocode view, 102 in the listing and 131 in
+JSON, every one in the two getters, the setter or the modify of
+`Shell.Inner`. Cost -0.01% instructions, -0.33% footprint. Three
+mutations killed by MetadataAccessorLabelSelfTests; suite in CI
+(verify/g12d). Audit 5,326 to 5,346: the six new images, and the
+binary before the change counts the same on them.
+`Tools/blast-radius.sh <1b5c0a6b> <5a261cb9> out --real`.
+
 FIXED (soundness; vtable-slot-load-width; 1b5c0a6b). The second half
 of row 16 of research/swift-source-sweep-2027-01-01. The tracer's
 vtable-method load case took any `ldr` or `ldur` for a pointer load,
