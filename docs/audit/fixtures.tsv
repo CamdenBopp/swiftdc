@@ -733,6 +733,9 @@ libNoCode.dylib	-	0
 libNoFormals.size.dylib	-	0
 libNoFormalsForward.size.dylib	-	0
 libNoFunctionStarts.dylib	-	0
+libNoNames.O.dylib	-	0
+libNoNames.Onone.dylib	store frame above-passed-address	19
+libNoNames.Osize.dylib	-	0
 libNoSuccess.O.dylib	-	0
 libNoSuccess.Onone.dylib	store frame above-passed-address	2
 libNoSuccess.Osize.dylib	-	0

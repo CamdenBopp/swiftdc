@@ -184,8 +184,15 @@ public struct PayloadEnumCaseIndex: Sendable {
         // is absent from this image. A local enum with the same simple name is
         // not evidence for that foreign type's case encoding or names.
         // (Recovered from the pre-merge stash 983aa25.)
-        if typeName.contains(".") { return byQualifiedName[typeName] }
-        return byName[typeName] ?? nil   // may be nil (ambiguous) → decline
+        let entry: Entry?
+        if typeName.contains(".") { entry = byQualifiedName[typeName] }
+        else { entry = byName[typeName] ?? nil }   // may be nil (ambiguous) → decline
+        // A case whose record has no name (reflection names off) cannot be
+        // printed, and cases that share the empty name share one payload
+        // type here: `shapeOther() -> Shape { .other }` rendered
+        // `return NoNames.Shape.`. Such an enum names no case.
+        guard let entry, entry.cases.allSatisfy({ !$0.name.isEmpty }) else { return nil }
+        return entry
     }
 
     public static func build(in machO: MachOFile) -> PayloadEnumCaseIndex {

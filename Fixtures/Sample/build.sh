@@ -2695,3 +2695,8 @@ for level in Onone O Osize; do
     cp libNestedOverride.$level.dylib libNestedOverride.$level.stripped.dylib
     strip -x libNestedOverride.$level.stripped.dylib
 done
+
+echo "==> reflection names off: fields and cases with no name keep their offsets and tags and print no empty name (nonames.swift, -Onone, -O, -Osize)"
+$SWIFTC -Onone -parse-as-library -emit-library -Xfrontend -disable-reflection-names -module-name NoNames nonames.swift -o libNoNames.Onone.dylib
+$SWIFTC -O -parse-as-library -emit-library -Xfrontend -disable-reflection-names -module-name NoNames nonames.swift -o libNoNames.O.dylib
+$SWIFTC -Osize -parse-as-library -emit-library -Xfrontend -disable-reflection-names -module-name NoNames nonames.swift -o libNoNames.Osize.dylib

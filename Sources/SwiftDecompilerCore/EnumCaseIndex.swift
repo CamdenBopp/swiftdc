@@ -101,6 +101,13 @@ public struct EnumCaseIndex: Sendable {
     public func caseName(ofEnum typeName: String, tag: Int) -> String? {
         guard let cases = cases(for: typeName) else { return nil }
         guard tag >= 0, tag < cases.count else { return nil }
+        // A record with no name has no case to print. An image built with
+        // reflection names off (`-disable-reflection-names`) keeps every
+        // record and writes 0 for its name, which reads as the empty string:
+        // `k > 3 ? .blue : .green` rendered `(arg0 > 3) ? NoNames.Color. :
+        // NoNames.Color.`, one operand for tags 2 and 1. The cases are still
+        // counted, so the enum is still one register.
+        guard !cases[tag].isEmpty else { return nil }
         return cases[tag]
     }
 
