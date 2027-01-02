@@ -2094,8 +2094,12 @@ audit had `formals:allocator` for the comma, colon and quote labels
 and `text-nil:allocator` for the three bracket ones before, and has no
 disagreement now. The `known` set of the audit is unchanged. By the CI
 runs, 2181065a, 3249aff9, c94fb0a0 and 1960f7e9 fail
-`treeAndTextAuditIfPresent` and no other test, and this commit is
-where the stack is green again. Blast radius against the release
+`treeAndTextAuditIfPresent`, and this commit is where the stack is
+green again. (This commit's message says "and no other test". That
+was read from two of the four runs. c94fb0a0 and 1960f7e9 also fail
+`definitionsAgreeWithReachingDefinitionsOnTheFixturesIfPresent`, a
+test whose sample shifted when they added a fixture; 7b66e679 fixes
+the test.) Blast radius against the release
 build of 1960f7e9, 5,948 renders: libLabelRaw.Onone, .O and .Osize and
 nothing else, 68 lines in each pseudocode view, 48 in the listing and
 108 in JSON. Each is a callee of the eight raw names gaining its true
@@ -2151,9 +2155,12 @@ footprint. One existing test pinned the empty list,
 anEmptyX8SnapshotKeepsTheRuntimeErrorRegisterLayoutIfPresent, and now
 expects `["?"]`. Three mutations killed by WillThrowOperandTests and
 that test; suite in CI (verify/g07d). The CI suite at this commit
-fails one test, `treeAndTextAuditIfPresent`, because of a
-raw-identifier label in 2181065a's fixture; 72e962de is where the
-stack is green again. Audit 5,378 to 5,397: the three new images,
+fails two tests:
+`treeAndTextAuditIfPresent`, because of a raw-identifier label in
+2181065a's fixture (green again at 72e962de), and
+`definitionsAgreeWithReachingDefinitionsOnTheFixturesIfPresent`,
+whose positional sample this commit's new fixture shifted (the test
+is fixed in 7b66e679). Audit 5,378 to 5,397: the three new images,
 libThrowSites.Onone with 19 `store frame above-passed-address`
 findings, and the binary before the change gives the same output on
 them. Left: issues.md, `will-throw-operand-lost-after-alloc-error`
@@ -2212,9 +2219,12 @@ is not tracked (issues.md, `executor-result-second-word-untracked`).
 The proposal expected no existing fixture to change. Cost +0.01%
 instructions, -0.38% footprint. Seven mutations killed by
 ExecutorWordsTests; suite in CI (verify/g08a). The CI suite at this
-commit fails one test, `treeAndTextAuditIfPresent`, because of a
-raw-identifier label in 2181065a's fixture; 72e962de is where the
-stack is green again. Audit 5,375 to 5,378: the three new images,
+commit fails two tests:
+`treeAndTextAuditIfPresent`, because of a raw-identifier label in
+2181065a's fixture (green again at 72e962de), and
+`definitionsAgreeWithReachingDefinitionsOnTheFixturesIfPresent`,
+whose positional sample this commit's new fixture shifted (the test
+is fixed in 7b66e679). Audit 5,375 to 5,378: the three new images,
 libExecutorWords.Onone with 3 `store frame above-passed-address`
 findings, and the binary before the change gives the same output on
 them. `Tools/blast-radius.sh <3249aff9> <c94fb0a0> out --real`.
