@@ -2801,3 +2801,8 @@ echo "==> a statement call to an extension member with no argument register trac
 $SWIFTC -Onone -parse-as-library -emit-library -module-name FloorStatement floorstatement.swift -o libFloorStatement.Onone.dylib
 $SWIFTC -O -parse-as-library -emit-library -module-name FloorStatement floorstatement.swift -o libFloorStatement.O.dylib
 $SWIFTC -Osize -parse-as-library -emit-library -module-name FloorStatement floorstatement.swift -o libFloorStatement.Osize.dylib
+
+echo "==> names that end in .read or .modify and are not coroutine ramps, beside ramps that are (yieldname.swift, -Onone, -O, -Osize)"
+$SWIFTC -Onone -parse-as-library -emit-library -module-name YieldName yieldname.swift -o libYieldName.Onone.dylib
+$SWIFTC -O -parse-as-library -emit-library -module-name YieldName yieldname.swift -o libYieldName.O.dylib
+$SWIFTC -Osize -parse-as-library -emit-library -module-name YieldName yieldname.swift -o libYieldName.Osize.dylib

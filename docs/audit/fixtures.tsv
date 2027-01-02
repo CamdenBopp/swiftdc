@@ -1381,3 +1381,6 @@ libX8EntryScratch.stripped.dylib	-	0
 libX8EntryScratchPreserved.dylib	-	0
 libX8EntryScratchPreserved.stripped.dylib	-	0
 libYieldMany.dylib	-	0
+libYieldName.O.dylib	-	0
+libYieldName.Onone.dylib	store frame above-passed-address	15
+libYieldName.Osize.dylib	-	0
