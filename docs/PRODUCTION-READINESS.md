@@ -1802,6 +1802,264 @@ the second with the fuzz campaign on four cores beside it. It has no
 refusal, and would pass 4,096 MB near 99 million instructions
 (issues.md, `xrefs-no-memory-budget`).
 
+FIXED (soundness; getter-throw-exit-read-as-return; 6ab5e416). Row 54
+of research/swift-source-sweep-2027-01-01. Fixture throwsites.swift
+has `var typed: Int { get throws(Fault) { if n < 0 { throw .high };
+return n &* 9 } }`. With fb6f0e6a, at -O `ThrowSites.Dial.typed.getter
+: Swift.Int` rendered `return 2` on the throwing path, for `1174: bl
+swift_willThrowTypedImpl`, `1178: mov w21, #1`, `117c: mov w0, #2`,
+`1188: ret`: the error's case tag (`.high` is 2) as the Int the getter
+returns. `swiftdc lab` has `1188 ret ; exit x0=2 x21=1`, and the same
+at -Onone (`18a0 ret ; exit x0=2 x21=1`) and -Osize (`101c ret ; exit
+x0=2 x21=1`). `Dial.made.getter`, `get throws { if n < 0 { throw
+makeFault(n) }; … }`, rendered
+`swift_willThrow(ThrowSites.makeFault(self.n))` then `return ?` at
+-Onone and -O (`11b0: mov x21, x0`, `11b4: bl swift_willThrow`, `11c4:
+ret ; exit x21=r@0x11a8`). The exit machinery builds `throwsSignature`
+from the function's printed name, and a getter's name cannot say that
+it throws. An accessor is mangled as its storage's name and type plus
+an accessor letter, never as a function type
+(swift/lib/AST/ASTMangler.cpp, `appendAccessorEntity`), so `get`, `get
+throws` and `get throws(E)` all print `ThrowSites.Dial.typed.getter :
+Swift.Int`. With no throwing signature `throwExits` was empty, every
+exit was a proven normal return, and the exit printed its x0. The
+tracer's `x21=1` at the exit was never asked. Now, in a getter
+(`Disassembler.getterNameHidesThrows`: a Swift getter's name, not an
+`@objc` thunk's, and no Objective-C method), an exit whose x21 is a
+proven thrown error is a throw exit. Proven is the existing
+`isThrownError`: a non-zero constant, a fresh error box, or the value
+the runtime's hook was given on every path to the exit. A function
+that does not throw hands x21 back as it found it, so such an exit is
+a throw at any level. The thrown value is not named: whether the
+getter's error is typed is not known, and a typed one leaves x21 a
+flag, so the untyped naming branch is closed for getters and the exit
+prints `throw ?`. The thrown-call count that 419ccb73 added does not
+count a getter's exit, which spells no value (`!nameHidesThrows` on
+that commit's counting loop). Without it `made` read `let r0 =
+ThrowSites.makeFault(self.n)`, `swift_willThrow(r0)`, `throw ?`: true,
+but bound for one reader. An exit whose x21 is not proven set is left
+as it was. After: `throw ?` for `Dial.typed.getter` at the three
+levels (was `return 2`) and for `Dial.made.getter` at -Onone and -O
+(was `return ?`). `typed`'s other exit still reads `return (self.n +
+(self.n << 3))` (`return (9 * self.n)` at -Onone), `made` still reads
+`swift_willThrow(ThrowSites.makeFault(self.n))` before the throw, and
+`Dial.relayed.getter`, whose x21 at the exit is its callee's
+(`call-error(site)`), is unchanged. Blast radius against the release
+build of fb6f0e6a, 6,056 renders: three images, libThrowSites.Onone,
+.O and .Osize, and nothing else. 10 lines in each pseudocode view and
+in the listing, 20 in JSON. `return 2` becomes `throw ?`, 3 (typed,
+each level): old lines false. `return ?` becomes `throw ?`, 2 (made,
+-Onone and -O): the old line declined a value on a path that returns
+none. The listing's `ret` notes and the JSON `annotation` and
+`statement` change at the same five exits. No other fixture and no
+swift-syntax dylib changed in any view. Cost +0.17% instructions,
++0.25% footprint, within budget. Five mutations killed by
+GetterThrowExitTests (2 tests); suite in CI (verify/g07b). Audit: no
+image changed. 1,363 images, 5,451 findings. Not fixed: the getter
+exits this does not reach (issues.md, `getter-throw-exits-unreached`).
+`Tools/blast-radius.sh <fb6f0e6a> <6ab5e416> out --real`.
+
+FIXED (soundness; signatureless-callee-result-named-on-error-edge;
+fb6f0e6a). Row 11 of research/swift-source-sweep-2027-01-01. Fixture
+throwsites.swift has `viaClass(g, n) { do { return try g.read(n) }
+catch { note(error); return -11 } }`, where `read` throws(Fault) and
+is called through its vtable slot. With e615b056, at -O it rendered
+`let r0 = virtual ThrowSites.Gauge.read(self: arg0, arg1)`, `if (error
+!= nil) {`, `ThrowSites.note(r0)` for `cbc: mov x21, #0`, `cc0: blr
+x8`, `cc4: cbz x21, 0xcd0`, `cc8: bl ThrowSites.note`: the thrown
+Fault named as the Int `read` returns. `swiftdc lab` has `cc4 cbz x21
+; cond (call-left-error(site: 0xcc0) == 0)` and `cc8 bl ; call
+x0=r@0xcc0`. The same at -Osize, and at -Onone as `ThrowSites.note((r0
+& 0xffffffff))`. `viaWitness`, through a witness, read the same at the
+three levels after `let r0 = ThrowSites.Meter requirement 0 (method)
+witness for arg0(arg1, …)`. `viaClosure`, through a closure, read
+`ThrowSites.note(/* unresolved call @ 0xd8c */ ?)`, the call's result
+again, as a marker. `ValueTracer.errorEdge(of:facts:)` gave a block an
+error edge only when its last call's printed signature throws a typed
+error. A vtable slot, a witness and a closure have no name where the
+tracer runs (the vtable name is attached later, by enrichment), so
+they had no edge and the call's result flowed into the catch. The
+tracer does know the test is that call's: x21 after a call entered
+with x21 zero, whose callee is not proven non-throwing, is
+`callLeftError(site)`, zero where the call returned and non-zero where
+it threw. x21 is callee-saved for every convention but Swift's error
+return, so on the non-zero edge the callee threw, typed or not, and
+made no result: a typed error shares the result's integer registers
+(swift/lib/IRGen/GenCall.cpp, `combineResultAndTypedErrorType`) and an
+untyped one leaves x0 undefined. `errorEdge` now returns an edge for
+any last call not proven non-throwing. For a callee without a typed
+signature the edge carries the call's address (`ErrorEdge.armedCall`)
+and holds only in a state whose x21 is `callLeftError` of that same
+call (`errorEdgeHolds`, asked by `refined`). On it every register and
+frame slot holding the call's result is forgotten, as the typed edge
+already does. An x21 that nothing armed, and a named callee's own
+`callError`, are left as they were:
+`anUntypedThrowingCallKeepsItsResultNameOnBothEdges` still passes.
+After, at the three levels and for all three functions: `virtual
+ThrowSites.Gauge.read(self: arg0, arg1)`, `if (error != nil) {`,
+`ThrowSites.note(?)`. The call stays as a statement; its `let r0 =`
+goes because nothing else reads the result (the function's `return ?`
+is as before). Blast radius against the release build of e615b056,
+6,056 renders: four images, 32 lines in each pseudocode view, 38 in
+the listing and 88 in JSON. libThrowSites.Onone, .O and .Osize, 30
+lines in each pseudocode view: `note(r0)` (4) and `note((r0 &
+0xffffffff))` (2) become `note(?)`, old lines false; `note(/*
+unresolved call @ … */ ?)` (2) and `note((/* unresolved call @ 0x1208
+*/ ? & 0xffffffff))` (1) become `note(?)`, the marker having named the
+call's result where there is none; `let r0 = <call>` becomes `<call>`
+(6, the vtable and witness calls), the binding having had the one
+false reader. Checked at the three levels against `mov x21, #0; blr;
+cbz x21` (-O cbc to cc8, d24 to d2c, d8c to d94). In the listing the
+same sites lose the `let r0 =` note and the closure's `blr x1` loses
+an empty annotation (3). libSwiftOperators.stripped, one line, in
+`SequenceFolder`: `sub_8e88(…)` becomes `sub_8e88()` at `8834: mov
+x21, #0`, `8838: bl sub_8388`, `883c: cbz x21, 0x8868`, `8840: stp
+x22, x23, [sp, #0x20]`, `8844: bl sub_8e88`. Before, x0 at 8844 was
+`r@0x8838`, the result of the call that had just thrown, and a tracked
+register for a body that reads none left the list open. With no
+tracked register the site takes the layout the same callee already has
+at 87ec in this image, `sub_8e88()`. The callee's body (`8e88: adrp
+x8`, `8e8c: ldr x0, [x8, #0x3c0]`, `8e90: cbz x0`, `8e94: ret`) reads
+no argument register, and the unstripped image names it the lazy
+protocol witness table accessor for SequenceExprSyntax. New line true;
+the old one declined on a value that was not there. The third site of
+this callee, 8754, still prints `(…)` with `x0=arg0` (issues.md,
+`body-input-layouts-disagree-one-callee`). No other swift-syntax dylib
+changed in any view. Cost -0.04% instructions, +0.44% footprint. Four
+mutations killed by LeftErrorEdgeTests (5 tests); suite in CI
+(verify/g07a). Audit: no image changed. 1,363 images, 5,451 findings.
+Not fixed: an untyped named callee keeps its result name on its error
+edge (issues.md, `untyped-callee-result-name-on-error-edge`).
+`Tools/blast-radius.sh <e615b056> <fb6f0e6a> out --real`.
+
+FIXED (soundness; async-let-get-list-one-register-short; e615b056).
+Found beside row 12 of research/swift-source-sweep-2027-01-01, the
+same cause: the row named the two empty lists that 253bc5be fixed, and
+this is a closed list one short. Fixture suspendwords.swift: with
+253bc5be, `throwingLet` at -O rendered `await
+swift_asyncLet_get_throwing(?, ?, (2) suspend resume partial function
+for SuspendWords.throwingLet(Swift.Int) async throws -> Swift.Int)`
+for `eec: adrp x2`, `ef0: add x2, x2, #0xf10`, `ef4: add x0, x22,
+#0x10`, `ef8: add x1, x22, #0x2b8`, `efc: add x3, x22, #0x290`, `f0c:
+b swift_asyncLet_get_throwing`: four registers set, three printed. The
+same at -Onone (`15d0: add x3, x8, #0x290`, `15e0: b`) and at -Osize
+(`e48: add x3`, `e58: b`, without the `await`). `swiftdc lab` said
+`layout positional(3)`. libAwaitResults.onone and .opt rendered `await
+swift_asyncLet_get(?, ?, (2) suspend resume partial function for
+AwaitResults.useAsyncLet(Swift.Int) async -> ())` the same way, twice
+each. As in 253bc5be, neither name had a declared arity, so the list
+was the argument registers trimmed of their unknown tail, and the
+child context in x3 is unknown. The declarations are `void
+swift_asyncLet_get(SWIFT_ASYNC_CONTEXT AsyncContext *parentContext,
+AsyncLet *alet, void *resultBuffer, TaskContinuationFunction
+*continuation, AsyncContext *childContext)` and
+`swift_asyncLet_get_throwing` with the same five
+(swift/include/swift/Runtime/Concurrency.h): the parent context
+travels in x22 and the other four take x0 to x3. Both names join the
+`return 4` case of `knownCArity`, and NonThrowingABIProviders.swift
+gains their two rows (provider 233, libswift_Concurrency), so the
+count applies only at a site bound to the runtime's own export.
+`hasKnownNonThrowingABIName` stays false for both: the throwing get
+resumes with its error. After, at the three levels (no `await` at
+-Osize, as before): `await swift_asyncLet_get_throwing(?, ?, (2)
+suspend resume partial function for
+SuspendWords.throwingLet(Swift.Int) async throws -> Swift.Int, ?)`.
+Blast radius against the release build of 253bc5be, 6,056 renders:
+five images, 14 lines in each pseudocode view and in the listing, 49
+in JSON, one kind: a get's list gains `, ?`, seven sites.
+libAwaitResults.onone and .opt, two `await swift_asyncLet_get(?, ?,
+<resume>)` each, all four checked (onone `1904: add x2`, `1908: add
+x3, x8, #0x290`, `1918: b` and 1c50, 1c54, 1c64; opt `13bc: add x0`,
+`13c0: add x1`, `13c4: add x3, x22, #0x290`, `13d4: b` and 15f8 to
+1610): x3 is set and was left out, old lines false.
+libSuspendWords.Onone, .O and .Osize, the line above. The listing's
+`args` notes and the JSON `statement`, `annotation` and `arguments`
+change at the same seven sites. No swift-syntax dylib changed in any
+view. Cost -0.01% instructions, -0.23% footprint. Four mutations
+killed by AsyncLetGetWordsTests (3 tests); suite in CI (verify/g08c).
+Audit: no image changed. 1,363 images, 5,451 findings.
+`Tools/blast-radius.sh <253bc5be> <e615b056> out --real`.
+
+FIXED (soundness; suspension-runtime-calls-without-declared-registers;
+253bc5be). Row 12 of research/swift-source-sweep-2027-01-01. New
+fixture suspendwords.swift has a checked continuation, an unsafe
+throwing continuation and a throwing async let, at -Onone, -O and
+-Osize. With 8191bfab, at -O `(1) suspend resume partial function for
+SuspendWords.checked()` rendered `swift_continuation_await()` for
+`cdc: add x0, x22, #0x10`, `cf0: b swift_continuation_await`: one
+register set, none printed. The same at -O in `unsafeThrowing` (ddc),
+at -Onone in `Swift.withUnsafeThrowingContinuation` (`1394: ldur x0,
+[x29, #-0x10]`, `13a4: b`) and at -Osize in `checked` (c8c). In
+`throwingLet` at -O it rendered `await swift_asyncLet_finish()` for
+`f2c: adrp x2`, `f30: add x2, x2, #0xf44` (the (3) resume; the other
+path, f18, sets the (5) resume), `f34: add x0, x22, #0x10`, `f38: add
+x1, x22, #0x2b8`, `f3c: add x3, x22, #0x290`, `f40: b
+swift_asyncLet_finish`: four registers set, none printed. At -Onone,
+where each path's resume function is one value, it read `await
+swift_asyncLet_finish(?, ?, (3) suspend resume partial function for
+SuspendWords.throwingLet(Swift.Int) async throws -> Swift.Int)`: three
+for `1618: add x0`, `1620: add x2`, `1624: add x3`, `162c: b`.
+`swiftdc lab` said `layout positional(0)` at cf0 and f40. Neither name
+had a declared arity. The generated runtime table leaves out every
+entry of the async convention, and the hand table `knownCArity` did
+not list them, so the list was the argument registers the tracer still
+held, trimmed of their unknown tail. The context addresses in x0, x1
+and x3 are unknown, so the await's list was empty, and the finish's
+was empty when x2 had two values and three long when it had one. The
+declarations are fixed: `void
+swift_continuation_await(ContinuationAsyncContext *)` and `void
+swift_asyncLet_finish(SWIFT_ASYNC_CONTEXT AsyncContext *, AsyncLet *,
+void *, TaskContinuationFunction *, AsyncContext *)`
+(swift/include/swift/Runtime/Concurrency.h). The SWIFT_ASYNC_CONTEXT
+parameter travels in x22; the rest take x0, and x0 to x3.
+`swift_continuation_await` joins the `return 1` case of `knownCArity`
+and `swift_asyncLet_finish` the `return 4` case, and
+NonThrowingABIProviders.swift gains their two rows (both provider 233,
+libswift_Concurrency), so the count applies only at a site bound to
+the runtime's own export and a function that merely shares the name
+stays open. The count says nothing about the error register:
+`hasKnownNonThrowingABIName` is false for both. docs/NOTATION.md's row
+for an Objective-C method imported as async now shows
+`swift_continuation_await(?)`. After: `swift_continuation_await(?)` at
+all six sites; `await swift_asyncLet_finish(?, ?, ?, ?)` at -O;
+`swift_asyncLet_finish(?, ?, ?, ?)` at -Osize; and at -Onone `await
+swift_asyncLet_finish(?, ?, (3) suspend resume partial function for
+SuspendWords.throwingLet(Swift.Int) async throws -> Swift.Int, ?)`,
+and the (5) one. Blast radius against the release build of 8191bfab,
+6,056 renders, both binaries rendering the new fixture: fourteen
+images, 112 lines in each pseudocode view and in the listing, 392 in
+JSON. The listing's `args` notes and the JSON `statement`,
+`annotation` and `arguments` change with the same sites and no others.
+By kind, lines replaced in the structured view.
+`swift_continuation_await()` becomes `(?)`, 43: libAsyncLoopCount.O
+and .Onone, libObjCAsyncFlag.O, .Onone and .Osize,
+libObjCAsyncCompletion.O, .Onone and .Osize, libRuntimeArity and the
+new fixture; checked in libAsyncLoopCount.O (`e98: add x0, x22,
+#0x10`, `eac: b`; fe8, ffc; 11ac, 11c0), libObjCAsyncCompletion.O
+(ed0, ee0 and four more) and libRuntimeArity (14ac, 14bc), x0 set
+before each; old lines false. `swift_continuation_await(…)` becomes
+`(?)`, 5: one each in libObjCAsyncFlag.Osize,
+libObjCAsyncCompletion.Onone and .Osize and the new fixture at -Onone
+and -Osize; the old line declined and the new one states the declared
+count. `await swift_asyncLet_finish(?, ?, <resume>)` gains `, ?`, 6:
+two each in libAwaitResults.onone and .opt and the new fixture at
+-Onone; all four checked in libAwaitResults (onone `197c: add x0`,
+`1984: add x2`, `1988: add x3`, `1998: b`; opt `1414: add x0`, `1418:
+add x1`, `141c: add x3`, `142c: b`), x3 set and left out; old lines
+false. `await swift_asyncLet_finish()` and `swift_asyncLet_finish(…)`
+become `(?, ?, ?, ?)`, one each, the new fixture at -O and -Osize. No
+caller of a function that ends in one of these calls changed, and no
+swift-syntax dylib changed in any view. Cost -0.03% instructions,
+-0.19% footprint. Four mutations killed by SuspensionWordsTests (3
+tests); suite in CI (verify/g08b). Audit: three new images.
+libSuspendWords.Onone has 7 `store frame above-passed-address`
+findings, the same output with the binary before this change; the -O
+and -Osize images have none. 1,363 images, 5,451 findings. Not fixed:
+the -Osize lines print without `await` (issues.md,
+`async-let-osize-no-await`), and six more waits of the runtime have no
+declared arity (issues.md, `task-wait-runtime-arity-missing`).
+`Tools/blast-radius.sh <8191bfab> <253bc5be> out --real`.
+
 FIXED (soundness;
 existential-clone-specialization-seeded-from-printed-list; 8191bfab).
 Row 15 of research/swift-source-sweep-2027-01-01. New fixture
