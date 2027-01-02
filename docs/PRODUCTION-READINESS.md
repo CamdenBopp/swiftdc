@@ -1802,6 +1802,260 @@ the second with the fuzz campaign on four cores beside it. It has no
 refusal, and would pass 4,096 MB near 99 million instructions
 (issues.md, `xrefs-no-memory-budget`).
 
+FIXED (soundness; raw-identifier-name-parse; 72e962de). The CI run of
+verify/g10a (2181065a) failed `treeAndTextAuditIfPresent` with a new
+disagreement class, `formals:allocator`, on two symbols of
+libLabelUnicode: ``LabelUnicode.U.init(`a b`: Swift.Int) ->
+LabelUnicode.U`` and its `function signature specialization <Arg[1] =
+Dead> of` form. The tree gives the formals `["Swift.Int"]` and the
+text side gave ``["`a b`: Swift.Int"]``: the text parse kept the label
+as part of the type. The same parse was wrong in the render for a raw
+label that holds more than a space, which 2181065a named as left
+over. New fixture labelraw.swift has a struct `R` with seven
+two-argument initializers whose first label is `` `a, b` ``,
+`` `a(b` ``, `` `a)b` ``, `` `a: b` ``, `` `a"b` ``, `` `a<b` `` and
+`` `a[b` ``, a function `` `f(g`(_:`h,i.j`:) `` and one caller of
+each, at -Onone, -O and -Osize. At -Onone the callers read `return
+LabelRaw.R.init(_:_:k:)(?, ?, ?).s`, ``return LabelRaw.R.init(`a(b`:
+Swift.Int, k: Swift.Int) -> LabelRaw.R(arg0, arg1)``, ``return
+LabelRaw.R.init(`a"b`:)(arg0, arg1).s`` and ``return
+LabelRaw.`f(g`(_: Swift.Int, `h,i.j`: Swift.Int) -> Swift.Int(arg0,
+arg1)``. The listing has one function of two words (`794: bl
+_$s8LabelRaw1RV0015ab_BcaDDIBtnhae1kACSi_SitcfC` after `mov x0, arg0;
+mov x1, arg1`): the first line names a three-parameter `init(_:_:k:)`
+the image does not have and passes it three unknowns, and the third
+names a one-label function for a two-label one. The `)`, `<` and `[`
+labels read like the `(` one, and their initializers' own bodies had
+no statement at all. A raw identifier (SE-0451) keeps its backticks in
+the mangled name and so in the printed one, each space spelled U+00A0
+(swift/lib/Basic/Mangler.cpp, `appendRawIdentifierForRuntime`), and
+between them it may hold any bracket, comma, quote, colon or dot.
+Four scans read those as the name's structure. `LiteralScan`, under
+`splitTopLevelArguments` and `outermostArgumentListRange`, knew string
+literals only: the comma split one parameter in two and the quote
+opened a literal that hid every parameter after it. `topLevelRange`
+counted the identifier's bracket as nesting, so the name had no
+signature (`text-nil:allocator` in the audit). `strippedCallee`
+counted the identifier's parentheses from the end. `droppingLabel`,
+the audit's own helper, took a label to be letters, digits, `_` and
+backticks, and U+00A0 is none of them: this is the CI failure. One
+rule now holds in each of the four: a backtick outside a string
+literal opens a raw identifier, which runs to the next backtick, and
+nothing inside it is structure. An identifier that never closes hides
+the rest of the text, as an unclosed literal does, and the name stays
+whole. After, at -Onone: ``return LabelRaw.R.init(`a, b`:k:)(arg0,
+arg1).s``, ``return LabelRaw.R.init(`a(b`:k:)(arg0, arg1).s``,
+``return LabelRaw.R.init(`a"b`:k:)(arg0, arg1).s`` and ``return
+LabelRaw.`f(g`(_:`h,i.j`:)(arg0, arg1)``, and the audit's text side
+lists `["Swift.Int"]` for ``init(`a b`:)``. On the new fixture the
+audit had `formals:allocator` for the comma, colon and quote labels
+and `text-nil:allocator` for the three bracket ones before, and has no
+disagreement now. The `known` set of the audit is unchanged. By the CI
+runs, 2181065a, 3249aff9, c94fb0a0 and 1960f7e9 fail
+`treeAndTextAuditIfPresent` and no other test, and this commit is
+where the stack is green again. Blast radius against the release
+build of 1960f7e9, 5,948 renders: libLabelRaw.Onone, .O and .Osize and
+nothing else, 68 lines in each pseudocode view, 48 in the listing and
+108 in JSON. Each is a callee of the eight raw names gaining its true
+name, the comma initializer's call going from `args(?, ?, ?)` to
+`args(arg0, arg1)`, at -Osize two tail calls going from `args(?,
+arg1)` to `args(arg0, arg1)` and the comma initializer's own branch
+from `args(?)` to `args(arg0)`, or a bracket-label initializer's `ret`
+gaining `return ?` where it had no statement. No LabelUnicode render
+changed. Cost +0.15% instructions (9,286.8G to 9,301.0G), +0.02%
+footprint, within budget. Six mutations killed by
+RawIdentifierNameTests and `treeAndTextAuditIfPresent`; suite in CI
+(verify/g10fix). Audit: three new images, none with a finding; 1,336
+images, 5,397 findings. Not covered: a type whose own name is raw
+renders its stored-property setter as `mem64[x20] = x0` (issues.md,
+`raw-type-name-setter-raw-store`). `Tools/blast-radius.sh <1960f7e9>
+<72e962de> out --real`.
+
+FIXED (soundness; will-throw-operand-absent; 1960f7e9). Row 35 of
+research/swift-source-sweep-2027-01-01. The hook takes exactly one
+operand, the error, in x21 (swift/include/swift/Runtime/Error.h,
+`swift_willThrow(SWIFT_CONTEXT void *unused, SWIFT_ERROR_RESULT
+SwiftError **object)`). The layout gave it `[site.errorValue]`, or an
+empty list when that was unknown, and the positional store at the end
+of the loop trims an unknown tail and stores nothing for a list that
+is all unknown (`ValueTracer.trimTrailingUnknown`). So a hook whose
+x21 the tracer lost, or followed to a word that is no source value,
+printed `()`. New fixture throwsites.swift has four shapes around a
+throw at -Onone, -O and -Osize; this commit reads
+`Vault.rethrowKept(_:)`, `if n < 0 { throw kept }`. At -Onone it read
+`swift_errorRetain(self.kept)`, `swift_willThrow()`,
+`machine_return() /* unresolved Swift success/error exit */`. The
+listing is `16cc: bl swift_errorRetain`, `16d4: bl swift_endAccess`,
+`16d8: ldr x21, [sp, #0x18]`, `16dc: bl swift_willThrow`: the error is
+reloaded from its spill into x21 right before the hook, and `swiftdc
+lab` had `layout will-throw(0)`, a hook given nothing. When the
+operand's sanitized value is unknown the site is now given one unknown
+argument: `swift_willThrow(?)`, with `layout will-throw(1)`. A known
+operand takes the path it took: -O and -Osize keep the value (`106c:
+mov x21, x19`) and still read `swift_willThrow(self.kept)`. Blast
+radius against c94fb0a0, 5,936 renders: seventeen images, 69 lines in
+each pseudocode view and in the listing (138 changed lines a view),
+483 in JSON, every one `swift_willThrow()` becoming
+`swift_willThrow(?)`, an old line that left the operand out:
+libThrowSites.Onone 1, libThrowValue.Onone 1, libRuntimeArity 1,
+libF3Errors.O 2 and .Osize 1, libObjCAsyncCompletion 1 at each level,
+libObjCAsyncFlag 4, 2 and 3, libSwiftIfConfig 1 and its stripped copy
+1, libSwiftOperators 3 and stripped 4,
+libSwiftCompilerPluginMessageHandling 21 and stripped 21. Checked
+against the listing in libThrowValue.Onone, libRuntimeArity,
+libObjCAsyncFlag.Onone and libF3Errors.O: x21 is set before each hook
+and the tracer holds no value for it. Cost -0.03% instructions, +0.03%
+footprint. One existing test pinned the empty list,
+anEmptyX8SnapshotKeepsTheRuntimeErrorRegisterLayoutIfPresent, and now
+expects `["?"]`. Three mutations killed by WillThrowOperandTests and
+that test; suite in CI (verify/g07d). The CI suite at this commit
+fails one test, `treeAndTextAuditIfPresent`, because of a
+raw-identifier label in 2181065a's fixture; 72e962de is where the
+stack is green again. Audit 5,378 to 5,397: the three new images,
+libThrowSites.Onone with 19 `store frame above-passed-address`
+findings, and the binary before the change gives the same output on
+them. Left: issues.md, `will-throw-operand-lost-after-alloc-error`
+and `rethrow-osize-return-unresolved`. `Tools/blast-radius.sh
+<c94fb0a0> <1960f7e9> out --real`.
+
+FIXED (soundness; executor-argument-one-register; c94fb0a0). Row 17 of
+research/swift-source-sweep-2027-01-01. A SerialExecutorRef is
+`HeapObject *Identity; uintptr_t Implementation;` and a
+TaskExecutorRef the same (swift/include/swift/ABI/Executor.h), and the
+runtime takes one by value under the Swift convention, as in `void
+swift_job_run(Job *job, SerialExecutorRef executor)`
+(swift/include/swift/Runtime/Concurrency.h), so it takes two general
+registers. The table Tools/runtime-signatures.py reads has that: the
+parameter carries `"registers": ["x1", "x2"]`. The generator wrote one
+letter for each parameter and never read `registers`, so the row was
+`swift_job_run v ii`. `cPrototype(of:)` feeds both the `c-arity`
+layout and, for a row with a typed letter, the `c-declaration` layout,
+and each came out one register short for every executor. New fixture
+executorwords.swift has a serial executor and a task executor that run
+a job synchronously and an actor with an isolated deinit. At -O
+`SerialRunner.run(_:)` read `merged lazy protocol witness table
+accessor for …(?, ?, ?, …)` and then `swift_job_run(?, self)`. The
+listing is `a64: bl <witness table accessor>`, `a68: mov x2, x0`,
+`a6c: mov x0, x19`, `a70: mov x1, x20`, `a7c: b swift_job_run`: three
+registers, and the line has two. The same at every level:
+`swift_job_run_on_task_executor(?, ?)` with three set,
+`swift_job_run_on_serial_and_task_executor(?, ?, ?)` with five set,
+and
+`swift_task_reportUnexpectedExecutor("ExecutorWords/executorwords.swift", 33, true, 58, self)`
+with x5 left out (`ea4: mov x5, #0`). The generator now writes a parameter's
+letter once for each register it takes, and
+SwiftRuntimeSignatures.swift is regenerated: sixteen rows gain a
+letter for each executor. The generator before the change reproduces
+the old file byte for byte and the one after it the committed file,
+and the two differ by those sixteen rows and the header comment.
+After, at -O: `swift_job_run(?, self, merged lazy protocol witness
+table accessor for …(?, ?, ?, …))`,
+`swift_job_run_on_task_executor(?, ?, ?)`,
+`swift_job_run_on_serial_and_task_executor(?, ?, ?, ?, ?)` and the
+report with `self, 0` at its end. -Osize is the same, and -Onone reads
+`swift_job_run(?, ?, ?)`. The layouts are `c-arity(3)`, `c-arity(5)`
+and `c-declaration(6)`. Blast radius against 3249aff9, 5,924 renders:
+fifteen images, 52 lines in each pseudocode view, 50 in the listing
+and 166 in JSON. libExecutorWords at three levels has the lines above,
+old lines that were false; at -O and -Osize the witness table
+accessor's call is no longer a statement of its own but
+swift_job_run's third argument, which is `a68: mov x2, x0`. Twelve
+oracle executables (async-fp-control, async-fp-raw, the six
+async-isolation, the three async-outlined-context and
+closed-await-hop) change one line each: `swift_job_run(r0,
+swift_task_getMainExecutor())` becomes `swift_job_run(r0,
+swift_task_getMainExecutor(), ?)`. The old line left a register out
+and the new one shows it as `?`, since a two-word result's second word
+is not tracked (issues.md, `executor-result-second-word-untracked`).
+The proposal expected no existing fixture to change. Cost +0.01%
+instructions, -0.38% footprint. Seven mutations killed by
+ExecutorWordsTests; suite in CI (verify/g08a). The CI suite at this
+commit fails one test, `treeAndTextAuditIfPresent`, because of a
+raw-identifier label in 2181065a's fixture; 72e962de is where the
+stack is green again. Audit 5,375 to 5,378: the three new images,
+libExecutorWords.Onone with 3 `store frame above-passed-address`
+findings, and the binary before the change gives the same output on
+them. `Tools/blast-radius.sh <3249aff9> <c94fb0a0> out --real`.
+
+FIXED (soundness; storage-owner-closure-name-type; 3249aff9). Row 60
+of research/swift-source-sweep-2027-01-01. The demangler prints an
+initializer as `variable initialization expression of ` and its
+variable (swift/lib/Demangling/NodePrinter.cpp,
+`Node::Kind::Initializer`), and a variable with ` : ` and its type
+(`Node::Kind::Variable`, `TypePrinting::WithColon`). `head(of:)`,
+which names a foreign closure's owner, cut the owner at its first
+top-level ` -> `. For a function that is the signature's arrow; for a
+storage entity it is the arrow of the storage's type. The accessor
+rule after it drops ` : Type` only when the name ends in an accessor
+keyword, which this owner does not. New fixture initclosure.swift has
+`public let fnGlobal: (Int) -> Int = { $0 &+ 1 }` and `callFn(x)`,
+which is `fnGlobal(x)`. At -Onone `callFn` read `return closure #1 in
+variable initialization expression of InitClosure.fnGlobal :
+(Swift.Int)(arg0)`. The listing is `450: bl 0x418 ; → closure #1
+(Swift.Int) -> Swift.Int in variable initialization expression of
+InitClosure.fnGlobal : (Swift.Int) -> Swift.Int  args(arg0)`: the
+variable's type is `(Swift.Int) -> Swift.Int`, and the line gave it
+the type `(Swift.Int)` and read as a call through that type. When a
+top-level ` : ` comes before the first top-level arrow, the owner's
+name now ends at the ` : `; a colon after the arrow, a conformance's,
+is left to the arrow as before. After: `return closure #1 in variable
+initialization expression of InitClosure.fnGlobal(arg0)`, the owner
+named without its type, as an accessor's owner already is. An owner
+whose type has no arrow keeps its ` : Type`. -O and -Osize inline the
+closure (`3cc: add x0, x0, #1`) and still read `return (arg0 + 1)`.
+Blast radius against 2181065a, 5,912 renders: libInitClosure.Onone
+only, 2 lines in each pseudocode view, 2 in the listing and 4 in JSON,
+the one line above, an old line that was false. Cost +0.05%
+instructions, +0.05% footprint. Two mutations killed by
+StorageOwnerClosureNameTests; suite in CI (verify/g10b). The CI suite
+at this commit fails one test, `treeAndTextAuditIfPresent`, because of
+a raw-identifier label in 2181065a's fixture; 72e962de is where the
+stack is green again. Audit: three new images, none with a finding;
+1,327 images, 5,375 findings. `Tools/blast-radius.sh <2181065a>
+<3249aff9> out --real`.
+
+FIXED (soundness; non-ascii-argument-label-dropped; 2181065a). Row 58
+of research/swift-source-sweep-2027-01-01. The demangler prints a
+parameter's label as the identifier's own text and a colon, and `_`
+only for a parameter with no label
+(swift/lib/Demangling/NodePrinter.cpp, `getLabelFor` in
+`printFunctionParameters`). A raw identifier keeps its backticks and
+spells each space U+00A0 (swift/lib/Basic/Mangler.cpp,
+`appendRawIdentifierForRuntime`). `argumentLabelSuffix` took a label
+to be ASCII letters, digits and `_`: `größe` stopped at the first byte
+of `ö`, which is no colon, and a backtick was refused as a first byte,
+so each parameter read as unlabelled. New fixture labelunicode.swift
+has a struct `U` with four initializers, `init(größe:)`, `init(_:)`,
+``init(`a b`:)`` and `init(größe:k:)`. At -Onone `mk(a, b)`, which is
+`U(größe: a).s &+ U(b).s`, read `let r0 = LabelUnicode.U.init(arg0)`
+and `return (r0.s + LabelUnicode.U.init(arg1).s)`, and `mkRaw(a, b)`
+read `let r0 = LabelUnicode.U.init(arg0)` and `return (r0.s ^
+LabelUnicode.U.init(_:k:)(arg1, arg0).s)`. The listing calls four
+different functions (`6b8: bl 0x608`, `6c8: bl 0x628`, `708: bl
+0x648`, `71c: bl 0x668`), and `swiftdc lab` has each callee and its
+arguments right: the name was cut when it was printed. Three
+initializers printed as the unlabelled one, and the image has no
+`init(_:k:)`. A byte of 0x80 or above is now part of a label, first or
+later, and a label that opens with a backtick runs to its closing
+backtick; the label is still followed by `:` and then a space or the
+end. After: `let r0 = LabelUnicode.U.init(größe:)(arg0)`, ``let r0 =
+LabelUnicode.U.init(`a b`:)(arg0)`` and `return (r0.s ^
+LabelUnicode.U.init(größe:k:)(arg1, arg0).s)`, and the same four
+names at -Osize and, under the specialization prefix, at -O. A raw
+label that contains a comma or an unbalanced bracket was still split
+before this scan saw it and printed bare; 72e962de fixes that. Blast
+radius against 1addab9f, 5,900 renders: libLabelUnicode.Onone, .O and
+.Osize only, 24 lines in each pseudocode view, 24 in the listing and
+48 in JSON, every one a callee of the three labelled initializers
+gaining its label, an old line that was false. Cost +0.01%
+instructions, +0.16% footprint. Four mutations killed by
+NonASCIIArgumentLabelTests; suite in CI (verify/g10a). The CI suite at
+this commit fails one test, `treeAndTextAuditIfPresent`, because of
+the raw-identifier label `` `a b` `` in this commit's own fixture;
+72e962de is where the stack is green again. Audit: three new images,
+none with a finding; 1,324 images, 5,375 findings.
+`Tools/blast-radius.sh <1addab9f> <2181065a> out --real`.
+
 FIXED (soundness; span-store-case-name; 1addab9f). Row 40 of
 research/swift-source-sweep-2027-01-01. A no-payload enum's value is
 its case index in the smallest integer that holds it
