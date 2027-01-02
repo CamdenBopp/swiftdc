@@ -1195,6 +1195,12 @@ public extension DisassembledFunction {
     /// a function whose every parameter is unlabelled (`_`) keeps the bare
     /// name. A parameter is labelled when its demangled text opens with
     /// `label:` (`bitPattern: Swift.UInt64`, or `bitPattern:` alone).
+    /// A label is any identifier, not an ASCII one only: a byte outside
+    /// ASCII is part of one, and a raw identifier is everything between its
+    /// backticks (swift/lib/Basic/Mangler.cpp, `appendRawIdentifierForRuntime`).
+    /// Read as unlabelled, `U(größe: a)` and `U(b)` both rendered
+    /// `U.init(…)`, the name of the second alone, and `init(größe:k:)`
+    /// rendered `init(_:k:)`, which the image does not have.
     static func argumentLabelSuffix(_ parameters: Substring) -> String {
         // A plain scan, not a Regex: this runs for every call rendered, and
         // a Regex match per parameter cost 11% of `--structured` on
@@ -1202,14 +1208,22 @@ public extension DisassembledFunction {
         guard parameters.contains(":") else { return "" }
         let labels = DisassembledFunction.splitTopLevelArguments(parameters).map { parameter -> String in
             let utf8 = parameter.utf8
-            guard let first = utf8.first, first == UInt8(ascii: "_") || (first | 0x20) >= UInt8(ascii: "a")
-                    && (first | 0x20) <= UInt8(ascii: "z")
+            let backtick = UInt8(ascii: "`")
+            guard let first = utf8.first, first == UInt8(ascii: "_") || first >= 0x80 || first == backtick
+                    || (first | 0x20) >= UInt8(ascii: "a") && (first | 0x20) <= UInt8(ascii: "z")
             else { return "_" }
             var end = utf8.startIndex
-            while end < utf8.endIndex {
+            if first == backtick {
+                // A raw label ends at its closing backtick, which it
+                // cannot contain.
+                guard let close = utf8.dropFirst().firstIndex(of: backtick) else { return "_" }
+                end = utf8.index(after: close)
+            }
+            while end < utf8.endIndex, first != backtick {
                 let byte = utf8[end]
                 let letter = (byte | 0x20) >= UInt8(ascii: "a") && (byte | 0x20) <= UInt8(ascii: "z")
                 guard letter || byte == UInt8(ascii: "_") || (byte >= UInt8(ascii: "0") && byte <= UInt8(ascii: "9"))
+                        || byte >= 0x80
                 else { break }
                 end = utf8.index(after: end)
             }

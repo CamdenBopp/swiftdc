@@ -2705,3 +2705,8 @@ echo "==> one store over two adjacent enum fields holds both tags and is no case
 $SWIFTC -Onone -parse-as-library -emit-library -module-name SpanCase spancase.swift -o libSpanCase.Onone.dylib
 $SWIFTC -O -parse-as-library -emit-library -module-name SpanCase spancase.swift -o libSpanCase.O.dylib
 $SWIFTC -Osize -parse-as-library -emit-library -module-name SpanCase spancase.swift -o libSpanCase.Osize.dylib
+
+echo "==> initializers that differ only in a label that is not an ASCII identifier (labelunicode.swift, -Onone, -O, -Osize)"
+$SWIFTC -Onone -parse-as-library -emit-library -module-name LabelUnicode labelunicode.swift -o libLabelUnicode.Onone.dylib
+$SWIFTC -O -parse-as-library -emit-library -module-name LabelUnicode labelunicode.swift -o libLabelUnicode.O.dylib
+$SWIFTC -Osize -parse-as-library -emit-library -module-name LabelUnicode labelunicode.swift -o libLabelUnicode.Osize.dylib
