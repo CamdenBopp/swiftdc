@@ -11525,6 +11525,13 @@ public struct Disassembler: Sendable {
             if arguments.last == "…" { return false }
         } else {
             guard signature.isInstanceMember else { return false }
+            // A protocol extension's member takes `self`, of the generic
+            // type Self, in x20: no printed argument is the receiver,
+            // however many there are. `t.extGen(u, k)` read `Src.extGen<A
+            // where A1: Aux>(local_40, (arg1 + 43), type metadata for A,
+            // type metadata for One, ?, 0x4010)`, its two formals and four
+            // hidden generic words, as a call on nothing.
+            if signature.takesSelfAsProtocolSelf { return true }
         }
         // A `modify` accessor's `self` is `inout`, so it is the address in
         // x20 and never a word among the argument registers; its ramp's

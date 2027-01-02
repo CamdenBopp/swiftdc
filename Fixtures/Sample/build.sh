@@ -2791,3 +2791,8 @@ echo "==> a struct whose layout stops early, in registers: a sub-word field shar
 $SWIFTC -Onone -parse-as-library -emit-library -module-name TailUnit tailunit.swift -o libTailUnit.Onone.dylib
 $SWIFTC -O -parse-as-library -emit-library -module-name TailUnit tailunit.swift -o libTailUnit.O.dylib
 $SWIFTC -Osize -parse-as-library -emit-library -module-name TailUnit tailunit.swift -o libTailUnit.Osize.dylib
+
+echo "==> a protocol extension member's call with more values than formals still has a receiver in x20 (protoextself.swift, -Onone, -O, -Osize)"
+$SWIFTC -Onone -parse-as-library -emit-library -module-name ProtoExtSelf protoextself.swift -o libProtoExtSelf.Onone.dylib
+$SWIFTC -O -parse-as-library -emit-library -module-name ProtoExtSelf protoextself.swift -o libProtoExtSelf.O.dylib
+$SWIFTC -Osize -parse-as-library -emit-library -module-name ProtoExtSelf protoextself.swift -o libProtoExtSelf.Osize.dylib
