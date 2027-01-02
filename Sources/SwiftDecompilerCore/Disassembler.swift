@@ -9849,9 +9849,22 @@ public struct Disassembler: Sendable {
     /// a decline, `keep(_ f: () -> Int) -> () -> Int { f }`'s clone, a
     /// lone `ret`, was laid out from its body as taking nothing, and
     /// `getNext(_ a: Node) -> Node? { a.next }`'s was seeded with no `a`.
+    /// A generic specialization is a clone of what it specializes, so it
+    /// keeps the printed layout only where that does. The existential
+    /// specializer turns `useShape(_ s: any Shape, _ k: Int, _ j: Int)`
+    /// into a generic clone, and its `generic specialization <PG.Rect> of
+    /// function signature specialization <Arg[0] = Existential To Protocol
+    /// Constrained Generic> of PG.useShape(PG.Shape, Swift.Int, Swift.Int)`
+    /// takes the Rect's two words in x0 and x1, `k` in x2 and `j` in x3
+    /// (ExistentialTransform.cpp, `createExistentialSpecializedFunctionType`).
+    /// Seeded from the printed list, one register for the existential, its
+    /// `k > 100` read `if (arg2 < 101)`.
     /// Every other name is its own signature.
     static func signatureSpecializationKeepsLayout(_ name: String) -> Bool {
         if name.hasPrefix("merged function signature specialization") { return false }
+        if let specialized = genericSpecializationTarget(name) {
+            return signatureSpecializationKeepsLayout(specialized)
+        }
         let prefix = "function signature specialization <"
         guard name.hasPrefix(prefix) else { return true }
         guard let end = name.range(of: "> of ") else { return false }
@@ -9871,6 +9884,16 @@ public struct Disassembler: Sendable {
         // both do: `<Arg[1] = Owned To Guaranteed> of <Arg[0] = [Closure
         // Propagated …]> of …` takes the inner one's registers.
         return signatureSpecializationKeepsLayout(rest)
+    }
+
+    /// What a generic specialization specializes, as its name prints it:
+    /// the text after `generic specialization <…> of `. The partial, pre-
+    /// and not re-abstracted forms open with `generic ` too and read the
+    /// same way (`printSpecializationPrefix`, swift/lib/Demangling/
+    /// NodePrinter.cpp). Nil for every other name, a `merged` one included.
+    static func genericSpecializationTarget(_ name: String) -> String? {
+        guard name.hasPrefix("generic "), let of = name.range(of: "> of ") else { return nil }
+        return String(name[of.upperBound...])
     }
 
     /// Whether a function signature specialization's clause, the text

@@ -378,6 +378,9 @@ libEscapedStore.dylib	store frame above-passed-address	2
 libExecutorWords.O.dylib	-	0
 libExecutorWords.Onone.dylib	store frame above-passed-address	3
 libExecutorWords.Osize.dylib	-	0
+libExistClone.O.dylib	-	0
+libExistClone.Onone.dylib	store frame above-passed-address	23
+libExistClone.Osize.dylib	-	0
 libExistComp.O.dylib	-	0
 libExistComp.Onone.dylib	store frame above-passed-address	10
 libExistComp.Osize.dylib	-	0

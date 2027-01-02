@@ -2765,3 +2765,8 @@ echo "==> a module spelled as a type parameter: its types are no parameter's mem
 $SWIFTC -Onone -parse-as-library -emit-library -module-name M7 modulelikeparam.swift -o libM7.Onone.dylib
 $SWIFTC -O -parse-as-library -emit-library -module-name M7 modulelikeparam.swift -o libM7.O.dylib
 $SWIFTC -Osize -parse-as-library -emit-library -module-name M7 modulelikeparam.swift -o libM7.Osize.dylib
+
+echo "==> a generic specialization of an existential-to-generic clone takes the concrete type's registers, not the printed existential's (existclone.swift, -Onone, -O, -Osize)"
+$SWIFTC -Onone -parse-as-library -emit-library -module-name ExistClone existclone.swift -o libExistClone.Onone.dylib
+$SWIFTC -O -parse-as-library -emit-library -module-name ExistClone existclone.swift -o libExistClone.O.dylib
+$SWIFTC -Osize -parse-as-library -emit-library -module-name ExistClone existclone.swift -o libExistClone.Osize.dylib
