@@ -1802,6 +1802,320 @@ the second with the fuzz campaign on four cores beside it. It has no
 refusal, and would pass 4,096 MB near 99 million instructions
 (issues.md, `xrefs-no-memory-budget`).
 
+FIXED (soundness;
+existential-clone-specialization-seeded-from-printed-list; 8191bfab).
+Row 15 of research/swift-source-sweep-2027-01-01. New fixture
+existclone.swift has `func area(_ s: any Shape, _ k: Int, _ j: Int) ->
+Int { if k > 100 { return sink(j) }; return s.area() &+ k }` called
+with a two-word struct Rect, and `func late(_ k: Int, _ o: any Obj, _
+j: Int, _ m: Int) -> Int { mark(m); mark2(j); return o.poke(k) }`
+called with the class Ob. With b642df37, `disasm --structured -f` read
+the same at -O and -Osize: `generic specialization <ExistClone.Rect>
+of function signature specialization <Arg[0] = Existential To Protocol
+Constrained Generic> of ExistClone.area(ExistClone.Shape, Swift.Int,
+Swift.Int) -> Swift.Int` had `if (arg2 < 101)`, `return (arg2 +
+(arg1 * arg0))` and `return ExistClone.sink(?)`, and `generic
+specialization <ExistClone.Ob> of function signature specialization
+<Arg[1] = Existential To Protocol Constrained Generic> of
+ExistClone.late(Swift.Int, ExistClone.Obj, Swift.Int, Swift.Int) ->
+Swift.Int` had `ExistClone.mark(arg2)`, `ExistClone.mark2(?)` and
+`return ?`. `--pseudo` has the same operands. The listing of the first
+at -O is `d5c: cmp x2, #0x65`, `d60: b.lt 0xd6c`, `d64: mov x0, x3`,
+`d68: b sink`, `d6c: madd x0, x1, x0, x2`, `d70: ret`, and its caller
+driveArea passes `c70: mov w2, #5` (k), `c74: mov x3, x1` (j) with the
+Rect's two words in x0 and x1. So the compare is on k (arg1), not
+`arg2`, and the value is k + s.w * s.h, not `arg2 + arg1 * arg0`. In
+the second, `dfc: mov x0, x3`, `e00: bl mark` passes m (arg3), not
+`arg2`. `swiftdc lab` gave `entry swift-function seeds: x0=arg0
+x1=arg1 x2=arg2` and `x0=arg0 x1=arg1
+x2=existential-witness-table(argument: 1) x3=arg2 x4=arg3`. -Onone
+makes neither clone and reads truly (`if (arg1 <= 100)`,
+`ExistClone.sink(arg2)`). The existential specializer clones `area`
+into a generic function, replacing the existential parameter with a
+generic one (`createExistentialSpecializedFunctionType`,
+swift/lib/SILOptimizer/FunctionSignatureTransforms/ExistentialTransform.cpp),
+and the generic specializer then clones that for the concrete type,
+which takes the concrete value's registers. The demangler prints the
+original declaration under both clauses. `swiftArgumentRegisters` laid
+the entry out from that printed list, because
+`signatureSpecializationKeepsLayout` answered true for any name that
+does not start with `function signature specialization <`, and this
+one starts with `generic specialization <`. The same two clauses in
+the other order, and the bare existential clone, already declined.
+`signatureSpecializationKeepsLayout` now looks through a leading
+generic clause and asks the same question of what it specializes. A
+new pure helper, `genericSpecializationTarget`, gives the text after
+the first `> of ` of a name that starts with `generic `. For these
+clones the answer is false and no formal is seeded. This is a decline:
+the clone's real layout is not rebuilt. After, at -O and -Osize: the
+`<ExistClone.Rect>` clone reads `if (x2 < 0x65)`, `return ?` and
+`return ExistClone.sink(?)`, and the `<ExistClone.Ob>` clone reads
+`ExistClone.mark(?)`, `ExistClone.mark2(?)` and `return ?`. Lab:
+`entry none seeds: none` for both. `generic specialization
+<ExistClone.Rect> of ExistClone.twice<A where A: ExistClone.Shape>(A,
+Swift.Int)`, an ordinary generic specialization, keeps its seeds and
+reads `return ((arg0.h * arg0.w) + (arg1 << 1))` before and after. The
+sweep's probes decline the same way: libPG.O `useShape` and libP5.O
+`takeLate4`, whose `<…>` clones were seeded `x0=arg0 x1=arg1 x2=arg2`
+and with a witness table in x2, now show `entry none`. Blast radius
+against the release build of b642df37, 6,044 renders: two images, the
+new libExistClone.O and .Osize, and nothing else. 12 lines in
+structured, 8 in pseudo, 14 in the listing and 28 in JSON, all in the
+two clones. Each old line was false, except one true loss of detail:
+at -O the `<Ob>` clone's `swift_beginAccess` argument `(arg1 + 16)`
+becomes `?` (x1 is `o` in both layouts, so it was right by accident).
+No existing fixture and no swift-syntax dylib moved. Cost -0.01%
+instructions (9,373.1G to 9,372.1G), +0.02% footprint, within budget.
+Three mutations killed by ExistentialCloneLayoutTests (4 tests); suite
+in CI (verify/g11a). Audit: three new images. libExistClone.Onone has
+23 unexplained stores, all `frame above-passed-address`, in driveArea,
+driveTwice, Ob.poke, mark and mark2; the build of b642df37 reports the
+same 23, so they are the fixture's and not this change's. .O and
+.Osize have none. 1,360 images, 5,444 findings. Not recovered: the
+clone's real layout, so `if (arg1 < 101)` reads `if (x2 < 0x65)`
+(issues.md, `existential-clone-layout-unrecovered`).
+`Tools/blast-radius.sh <b642df37> <8191bfab> out --real`.
+
+FIXED (soundness; qualified-constraint-read-as-type-parameter;
+b642df37). Row 8 of research/swift-source-sweep-2027-01-01. New
+fixture modulelikeparam.swift, module `M7`, has seven functions `w…<T:
+Q, U: R>(_ x: X, _ t: T, _ u: U) -> Int { t.q1() &+ u.r2() &+ 300N }`,
+X being Int, `{Double, Int}`, `{Double, Double}`, `{}`, `{Bool, Int}`,
+three Ints and `any CBP`. No body calls q2 or r1. With 03a673a7,
+`disasm --structured -f` (the same lines in `--pseudo`) read, at
+-Onone and -O (addresses at -O): for `wDD` and `wEmpty`, `/*
+unresolved call @ 0x7ac */ indirect_call(?, recovered_args: [?, type
+metadata for B, ?, type metadata for A, type metadata for B, …])` and
+`return ((/* unresolved call @ 0x7ac */ ? + M7.Q requirement 2
+(method) witness for A(self: arg2, …)) + 3002)`; for `wBI` and `wCBX`,
+`let r0 = M7.R requirement 1 (method) witness for B(self: arg1, …)`
+and `/* unresolved call @ 0x894 */ indirect_call(?, recovered_args:
+[…])`; and for `wThree`, at all three levels, `/* unresolved call @
+0x8e4 */ indirect_call(?, recovered_args: [?, ?, arg0.c, type metadata
+for A, type metadata for B, …])`. The listing of wDD at -O: `79c: ldr
+x8, [x4, #0x10]`, `7a0: mov x20, x0`, `7a4: mov x0, x2`, `7a8: mov x1,
+x4`, `7ac: blr x8` is Q's requirement 1 through x4 on `t`, and `7b4:
+ldr x8, [x19, #0x18]` (x19 = x5), `7b8: mov x20, x22` (x22 = x1),
+`7c4: blr x8` is R's requirement 2 on `u`. `swiftdc lab` gave `entry
+swift-function seeds: x0=arg1 x1=arg2 x3=generic-metadata(parameter:
+A) x4=generic-metadata(parameter: B)
+x5=generic-witness-table(requirement: 0)
+x6=generic-witness-table(requirement: 1)`. The true registers are x2
+to x5. The sweep's own probe shows the same: r11's libP6.O `geDD` read
+`P6.Q requirement 2 (method) witness for A(self: arg2, …)`.
+`swiftCallArgumentLayout` collects type parameters from the printed
+requirement list by spelling, a capital letter and digits
+(`genericParameterName`, swift/lib/Demangling/NodePrinter.cpp), and
+took the root of every qualified word in it. `A: M7.Q` made `M7` a
+parameter, so `M7.DD` was a value of one: an address, one integer
+register, whatever the formal's real words. The polymorphic arguments
+follow the formals ("Next, the generic signature",
+`expandPolymorphicSignature`, swift/lib/IRGen/GenCall.cpp), so every
+metadata and table register moved with the miscount. It was right by
+accident where the formal takes one integer register (wInt, wDI).
+Verdict row 8 blamed `genericMetadataRegisters`' count of aggregates;
+the same source in a module with an ordinary name renders correctly. A
+pure helper, `Disassembler.typeParametersNamed(inRequirements:)`, now
+reads the list one requirement at a time and takes a parameter from
+the root of the requirement's subject (its first word) and from any
+other word that is not qualified. A qualified word past the subject is
+a type in a module. `swiftCallArgumentLayout` calls it in place of the
+loop. After, at -Onone and -O in both views, `wDD`, `wEmpty`, `wBI`
+and `wThree` read `let r0 = M7.Q requirement 1 (method) witness for
+A(self: arg1, …)` and `return ((r0 + M7.R requirement 2 (method)
+witness for B(self: arg2, …)) + 3002)` (wInt and wDI read so before
+and after). wCBX names no witness: both calls are `/* unresolved call
+*/ indirect_call(?, recovered_args: […])` (`[?, ?, arg1, …]` for the
+first at -Onone), its class-bound existential formal seeding no
+metadata. At -Osize wThree names both calls and the rest are outlined
+as before. Lab for wDD: `x2=generic-metadata(parameter: A) x3=…
+x4=generic-witness-table(requirement: 0) x5=…`, `7ac blr x8 ; → M7.Q
+requirement 1 (method) witness for A`, `7c4 blr x8 ; → M7.R
+requirement 2 (method) witness for B`. The seven functions equal, in
+both views at all three levels, the renders of the same source built
+as module `GenFormalWords`, apart from call addresses. The probe
+libP6.O `geDD` now reads the same two witness lines. Blast radius
+against the release build of 03a673a7, 6,032 renders: three images,
+the new libM7.Onone, .O and .Osize, and nothing else. 48 lines in each
+pseudocode view, 60 in the listing and 211 in JSON, all in wDD,
+wEmpty, wBI, wThree and wCBX (wThree alone at -Osize). No existing
+fixture moved, libF4 and libF6Classes (the two existing modules
+spelled this way) included, and no swift-syntax dylib. Cost -0.02%
+instructions (9,370.7G to 9,368.5G), -0.06% footprint, within budget.
+Four mutations killed by ModuleSpelledAsParameterTests (5 tests);
+suite in CI (verify/g05a). Audit: three new images, no findings. 1,357
+images, 5,421 findings. Not fixed: a module named exactly as one of
+the function's declared parameters (module `B`, `B.wDD<A, B where
+…>(B.DD, A, B)`), where `B.DD` cannot be told from a member type in
+the printed name (issues.md,
+`module-named-as-type-parameter-mis-seeds`). `Tools/blast-radius.sh
+<03a673a7> <b642df37> out --real`.
+
+FIXED (soundness; virtual-call-edge-to-declared-implementation;
+03a673a7). Row 6 of research/swift-source-sweep-2027-01-01. Fixture
+virtualreceiver.swift has `func onParameter(_ a: Animal) -> Int {
+a.sound() &+ 1 }`, whose call is `af8: blr x8` after `ldr x8, [x0]`,
+`ldr x8, [x8, #0x60]` (-O): a load from the receiver's own class,
+which 420201e5 renders `virtual VirtualReceiver.Animal.sound(self:
+arg0)`. With 420201e5 the site still carried Animal.sound's address as
+its target. `xrefs -f "VirtualReceiver.Animal.sound()"` read `callers
+(5)` at -Onone (0xb94 Dog.parent, 0xdcc Kennel.heard, 0xe90
+onParameter, 0xf28 inKennel, 0xfc4 onResult), `callers (4)` at -O
+(0xa8c Kennel.heard, 0xaf8 onParameter, 0xb54 inKennel, 0xba8
+onResult) and `callers (2)` at -Osize (0xa7c onParameter, 0xb30
+onResult). The `xrefs --unreferenced` footer read "1 / 2 / 1 call
+sites dispatch indirectly without a provable target", and `disasm
+--json` gave 0xaf8 `"branchTarget" : "0x940", "text" : "blr\tx8"`.
+Only 0xb94 at -Onone (`bl 0x9e4`, `super.sound()`) is a call to
+Animal.sound's body. A Dog passed to onParameter runs Dog.sound, and
+the footer's count left out 8, 6 and 4 slot calls.
+`CallGraph.callSites(of:)` handed every call's `branchTarget` to
+`CallGraph.init`, which makes an edge of it, and `JSONOutput` printed
+it. For a virtual site that address is the implementation the
+receiver's declared class holds in the slot, which proves the method
+and not the code reached (`emitVirtualMethodValue`,
+swift/lib/IRGen/GenClass.cpp: the function pointer is a load from the
+object's metadata). `callSites(of:)` now gives a site with
+`Facts.isVirtualDispatch` no target and marks it as it marks a witness
+call, so it makes no edge and is counted in `unresolvedCallSites`, not
+`externalCallSites`. `CallGraph.sites(of:)` carries the fact, so the
+slimmed function a streamed graph holds gives the same graph.
+`JSONOutput` omits `branchTarget` for a virtual call. The instruction
+keeps its internal target, which the argument layout reads.
+docs/JSON-SCHEMA.md says what `branchTarget` is and that a virtual
+call has none. After: `callers (1): 0xb94 VirtualReceiver.Dog.parent()
+-> Swift.Int` at -Onone, `callers (0): <none — an entry point, an
+export, or called only through unresolved dispatch>` at -O and the
+same at -Osize; the footer reads "9 / 8 / 5 call sites dispatch
+indirectly without a provable target"; and the JSON for 0xaf8 has no
+`"branchTarget"`, with `"callee"` and the `virtual` annotation as
+before. Blast radius against the release build of 420201e5, 6,020
+renders: no line of the structured, pseudo or listing views moved.
+JSON: 20 images, 105 lines, every one a removed `"branchTarget"` and
+nothing added: the 105 virtual `blr`s of 420201e5's blast radius (18
+in the fixture, 87 in 17 existing images). xrefs, which the blast
+radius does not render: `xrefs --unreferenced`, `xrefs -f .` (every
+function) and both with `--json`, with both builds, on
+libSample.dylib, the three fixture levels and the 17 other images with
+a virtual site. libSample has no virtual site and all four outputs are
+byte-identical. In the other 20, checked by script against the new
+listing's `→ virtual` sites: 105 caller entries and the 105 matching
+callee entries are gone, one pair per virtual `blr`; no entry was
+added, and no removed entry is a tail call, a self dispatch or at any
+other site. The old line was false: it gave the declared
+implementation as the code called. The "dispatch indirectly" count
+rises by exactly the image's virtual sites in both outputs
+(libEmptyClassDispatch.O 0 to 3, libF6Classes.O 36 to 61,
+libFieldVTable 4 to 11). 46 functions are newly listed by
+`--unreferenced` (and read `callers (0): <none …>`), each one a
+declared implementation whose every former caller was a virtual site:
+`EmptyClass.Empty.work`, `.other` and `Stored.work`; 7 in
+libF6Classes.O. None left the list. True and weaker: the list's own
+footer says any of them may be reached through one of the counted
+sites. `xrefs <image>` with no mode is a usage error (exit 64) in both
+builds. Cost +0.01% instructions (9,361.6G to 9,362.7G), -0.01%
+footprint, within budget. Four mutations killed by
+VirtualReceiverGraphTests (3 tests); suite in CI (verify/g03b). Audit:
+no change; 1,354 images, 5,421 findings. Not changed: a dispatch
+through self keeps its flagged edge and its JSON `branchTarget`; JSON
+`callee` stays the declared method's name; no virtual site in these
+images is a `br`. Not given: an `Animal` that is exactly an Animal
+does reach `Animal.sound`, and a flagged "possible" edge, like the
+self dispatch's, would say so and needs a new field in the xrefs
+schema (issues.md, `xrefs-virtual-call-no-possible-edge`).
+`Tools/blast-radius.sh <420201e5> <03a673a7> out --real`.
+
+FIXED (soundness; vtable-call-on-non-self-receiver-read-direct;
+420201e5). Row 6 of research/swift-source-sweep-2027-01-01. New
+fixture virtualreceiver.swift (-Onone, -O, -Osize) has `open class
+Animal { open func sound() -> Int { 1 } … }`, `open class Dog: Animal`
+overriding each method, and `func onParameter(_ a: Animal) -> Int {
+a.sound() &+ 1 }`. With 4045d317, `disasm --structured -f` (the same
+call text in `--pseudo`) read, at all three levels: `onParameter`,
+`return (VirtualReceiver.Animal.sound(self: arg0) + 1)`;
+`withArgument`, `return (VirtualReceiver.Animal.scaled(self: arg0,
+arg1) + 1)`; `onResult`, `let r1 = VirtualReceiver.Animal.sound(self:
+r0)`; `marked`, `VirtualReceiver.Animal.mark(self: arg0)`; and at
+-Onone and -O, `Kennel.heard` had `VirtualReceiver.Animal.sound(self:
+self.resident)` and `inKennel` had `VirtualReceiver.Animal.sound(self:
+arg0.resident)`. That is the spelling of a `bl` to Animal.sound's
+body: `Dog.parent`, whose `super.sound()` is one (`b94: bl 0x9e4`),
+reads `let r0 = VirtualReceiver.Animal.sound(self: ?)`. The listing of
+onParameter at -O is `aec: ldr x8, [x0]`, `af0: ldr x8, [x8, #0x60]`,
+`af4: mov x20, x0`, `af8: blr x8`; at -Onone `e88: ldr x8, [x20]`,
+`e8c: ldr x8, [x8, #0x60]`, `e90: blr x8`; at -Osize `a70`, `a74`,
+`a7c: blr x8`. The target is word 0x60 of the receiver's own metadata,
+and no instruction names Animal.sound's address. `swiftdc lab` gave
+`af8 blr x8 ; → VirtualReceiver.Animal.sound() -> Swift.Int ; call
+x0=arg0 x20=arg0 x8=[[arg0 + 0] + 96]`. Run with a Dog, onParameter
+returns 3; read as the render says (Animal.sound returns 1) it would
+be 2. `fieldVTableMethod` in `annotateIndirectControlFlowTargets`
+names a target of the shape `[[receiver + 0] + slot]` by asking the
+receiver's declared class which implementation its own vtable holds in
+the slot. That proves the method declaration. The code reached is what
+the object's class put in the slot: `class_method` "Looks up a method
+based on the dynamic type" (swift/docs/SIL/Instructions.md), and
+`visitClassMethodInst` (swift/lib/IRGen/IRGenSIL.cpp) lowers it
+through `emitVirtualMethodValue` (swift/lib/IRGen/GenClass.cpp) to a
+load from the object's metadata at the method's offset. The site was
+then rebuilt with the bare name, so every renderer printed it as a
+direct call. A new fact, `Instruction.Facts.isVirtualDispatch`, is set
+where the site is named (`fieldVTableMethod(value) != nil`; the self
+slot and the coroutine record are tried first and are shapes it does
+not match), and a third `calleeRole`, `virtual `, stands beside
+`previous implementation of` and `replacement of`. The name and the
+arguments stay. A dispatch through the function's own self keeps
+`self.method(a)`. docs/NOTATION.md gains the row. After, at all three
+levels in both views: `onParameter` reads `return (virtual
+VirtualReceiver.Animal.sound(self: arg0) + 1)`, `withArgument` reads
+`return (virtual VirtualReceiver.Animal.scaled(self: arg0, arg1) +
+1)`, `onResult` reads `let r1 = virtual
+VirtualReceiver.Animal.sound(self: r0)`, `marked` reads `virtual
+VirtualReceiver.Animal.mark(self: arg0)`, and at -Onone and -O
+`Kennel.heard` has `virtual VirtualReceiver.Animal.sound(self:
+self.resident)` and `inKennel` has `virtual
+VirtualReceiver.Animal.sound(self: arg0.resident)`. `Dog.parent` at
+-Onone still reads `let r0 = VirtualReceiver.Animal.sound(self: ?)`.
+The listing reads `af8: blr x8 ; → virtual
+VirtualReceiver.Animal.sound() -> Swift.Int  self=arg0`. At -Osize
+heard and inKennel were and are `return (OUTLINED_FUNCTION_3(…) + 1)`.
+Blast radius against the release build of 4045d317, 6,020 renders: 20
+images, 105 changed lines in each pseudocode view, 131 in the listing
+and 240 in JSON. Every changed line is the old line with `virtual `
+put before one callee and nothing else (each new line with the word
+removed equals an old line, checked by script), so no call lost a
+name, a receiver or an argument, and no `self.method(…)` line moved.
+The listing marks 105 sites, every one a `blr`: the 18 of the new
+fixture (8, 6 and 4) and 87 in 17 existing images. Four kinds by
+receiver, each old line false (it read as a direct call). A call's
+result, 63: libF6Classes.Onone 25, .O 25, .Osize 3, libFieldVTable and
+.Onone, libForeignSuper.Onone, libNestedOverride.Onone 2, the
+fixture 5. A parameter, 28: libEmptyClassDispatch.Onone and .O 3 each,
+libSlotReceiver.opt 4, libFieldVTable and .Onone, libCoroDesc and .O
+(`pokeNode`), libStrippedFold and .stripped (`Base.w.modify`),
+libThrowSites at three levels (`Gauge.read`), the fixture 9. A field
+of self, 8: libFieldVTable 3 and .Onone 3, the fixture 2. A field of a
+parameter, 6: libFieldVTable 2 and .Onone 2, the fixture 2. Each kind
+was read against the listing lines the commit names. The other changed
+listing lines (26) are `ret` and call lines that quote one of those
+calls as an operand. No swift-syntax dylib moved. Cost +0.01%
+instructions (9,360.3G to 9,361.6G), +0.10% footprint, within budget.
+Two mutations killed by VirtualReceiverDispatchTests (4 tests); four
+existing tests pinned the bare name and now pin the `virtual ` one,
+CoroDescTests, EmptyClassDispatchTests, FieldVTableDispatchTests and
+SlotReceiverTests; suite in CI (verify/g03a). Audit: three new images.
+libVirtualReceiver.Onone has 6 unexplained stores, all `frame
+above-passed-address`, in Animal.mark, Dog.mark and marked; the build
+of 4045d317 reports the same 6 at the same addresses, so they are the
+fixture's and not this change's. .O and .Osize have none. 1,354
+images, 5,421 findings. Not changed here: the site keeps the declared
+implementation as its `branchTarget`, so `xrefs` and the JSON still
+give it as a target; 03a673a7 takes that away. `Dog.own()`, a dispatch
+through self, prints `indirect_call(?, recovered_args: […])` at -Onone
+and -O before and after (issues.md,
+`self-dispatch-declined-virtualreceiver`). `Tools/blast-radius.sh
+<4045d317> <420201e5> out --real`.
+
 FIXED (soundness; struct-self-first-word-vtable-slot; 4045d317). Row
 41 of research/swift-source-sweep-2027-01-01. New fixture
 structnamesake.swift (-Onone, -O, -Osize) has `struct Node { var kind:
