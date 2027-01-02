@@ -590,6 +590,9 @@ libKeyPathStringIndex.O.dylib	-	0
 libKeyPathStringIndex.Osize.dylib	-	0
 libKnownArity.dylib	-	0
 libKnownArity.opt.dylib	-	0
+libLabelRaw.O.dylib	-	0
+libLabelRaw.Onone.dylib	-	0
+libLabelRaw.Osize.dylib	-	0
 libLabelSplit.dylib	-	0
 libLabelUnicode.O.dylib	-	0
 libLabelUnicode.Onone.dylib	-	0

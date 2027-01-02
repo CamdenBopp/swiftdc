@@ -607,14 +607,16 @@ extension SwiftEntitySignature {
         return classes
     }
 
-    /// `label: T` without its label; `T` as it is.
+    /// `label: T` without its label; `T` as it is. A raw label is
+    /// everything between its backticks, its spaces spelled U+00A0
+    /// (`` `a\u{a0}b`: Swift.Int ``), which is no letter.
     static func droppingLabel(_ parameter: String) -> String {
         let trimmed = parameter.trimmingCharacters(in: .whitespaces)
         guard let colon = DisassembledFunction.topLevelRange(of: ": ", in: trimmed) else { return trimmed }
         let label = trimmed[..<colon.lowerBound]
-        guard !label.isEmpty, label.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" || $0 == "`" }) else {
-            return trimmed
-        }
+        let isRaw = label.first == "`" && label.last == "`"
+        guard !label.isEmpty, isRaw || label.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" || $0 == "`" })
+        else { return trimmed }
         return String(trimmed[colon.upperBound...])
     }
 }

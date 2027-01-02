@@ -447,13 +447,23 @@ extension DisassembledFunction {
     /// one straight after its qualifier's dot, up to the space before its
     /// fixity (`Swift.Comparable.< infix(A, A) -> Swift.Bool`), where the
     /// `<` opened a nesting that never closed and hid the arrow.
+    /// A raw identifier is one name, whatever is between its backticks:
+    /// the `(` of ``init(`a(b`: Swift.Int) -> M.R`` opened a nesting that
+    /// never closed, and the name had no arrow.
     static func topLevelRange(of needle: String, in text: String) -> Range<String.Index>? {
         var depth = 0
         var previous: Character = " "
         var inOperatorName = false
+        var inRawIdentifier = false
         var index = text.startIndex
         while index < text.endIndex {
             let character = text[index]
+            if character == "`" || inRawIdentifier {
+                if character == "`" { inRawIdentifier.toggle() }
+                previous = "`"
+                index = text.index(after: index)
+                continue
+            }
             if depth == 0, text[index...].hasPrefix(needle) {
                 return index..<text.index(index, offsetBy: needle.count)
             }

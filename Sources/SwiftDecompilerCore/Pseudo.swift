@@ -1180,7 +1180,12 @@ public extension DisassembledFunction {
         }
         guard s.hasSuffix(")") else { return s }
         var depth = 0
+        // A raw identifier's brackets are part of its name: read backwards
+        // it also runs from one backtick to the next.
+        var inRawIdentifier = false
         for index in s.indices.reversed() {
+            if s[index] == "`" { inRawIdentifier.toggle() }
+            if inRawIdentifier { continue }
             if s[index] == ")" { depth += 1 }
             else if s[index] == "(" {
                 depth -= 1

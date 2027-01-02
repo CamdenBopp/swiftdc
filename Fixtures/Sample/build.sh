@@ -2711,6 +2711,11 @@ $SWIFTC -Onone -parse-as-library -emit-library -module-name LabelUnicode labelun
 $SWIFTC -O -parse-as-library -emit-library -module-name LabelUnicode labelunicode.swift -o libLabelUnicode.O.dylib
 $SWIFTC -Osize -parse-as-library -emit-library -module-name LabelUnicode labelunicode.swift -o libLabelUnicode.Osize.dylib
 
+echo "==> raw identifiers that hold a comma, a bracket, a quote, a colon or a dot (labelraw.swift, -Onone, -O, -Osize)"
+$SWIFTC -Onone -parse-as-library -emit-library -module-name LabelRaw labelraw.swift -o libLabelRaw.Onone.dylib
+$SWIFTC -O -parse-as-library -emit-library -module-name LabelRaw labelraw.swift -o libLabelRaw.O.dylib
+$SWIFTC -Osize -parse-as-library -emit-library -module-name LabelRaw labelraw.swift -o libLabelRaw.Osize.dylib
+
 echo "==> a closure in the initializer of a global of function type, called by name (initclosure.swift, -Onone, -O, -Osize)"
 $SWIFTC -Onone -parse-as-library -emit-library -module-name InitClosure initclosure.swift -o libInitClosure.Onone.dylib
 $SWIFTC -O -parse-as-library -emit-library -module-name InitClosure initclosure.swift -o libInitClosure.O.dylib
