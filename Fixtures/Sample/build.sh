@@ -2750,3 +2750,8 @@ echo "==> witness calls named by index and kind whose formals no general registe
 $SWIFTC -Onone -parse-as-library -emit-library -module-name WitnessOpen witnessopen.swift -o libWitnessOpen.Onone.dylib
 $SWIFTC -O -parse-as-library -emit-library -module-name WitnessOpen witnessopen.swift -o libWitnessOpen.O.dylib
 $SWIFTC -Osize -parse-as-library -emit-library -module-name WitnessOpen witnessopen.swift -o libWitnessOpen.Osize.dylib
+
+echo "==> a struct held by address that shares its simple name with a class: its first word is a field, not an isa (structnamesake.swift, -Onone, -O and -Osize)"
+$SWIFTC -Onone -parse-as-library -emit-library -module-name StructNamesake structnamesake.swift -o libStructNamesake.Onone.dylib
+$SWIFTC -O -parse-as-library -emit-library -module-name StructNamesake structnamesake.swift -o libStructNamesake.O.dylib
+$SWIFTC -Osize -parse-as-library -emit-library -module-name StructNamesake structnamesake.swift -o libStructNamesake.Osize.dylib

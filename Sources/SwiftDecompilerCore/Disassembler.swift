@@ -2865,6 +2865,12 @@ public struct Disassembler: Sendable {
                                   : Self.asyncEntryParameterConvention(metatypeEntry.entry))
             : syncEntry
         let selfTypeName = instanceSelfTypeName ?? thinSelf?.typeName ?? (metatypeEntry.seeded ? metatypeSelf : nil)
+        // The word at self + 0 is an isa only in a class instance: a
+        // struct or enum held by address has a stored field there, and
+        // no class's tables say what is loaded through it.
+        let selfClassName = Self.selfTypeWithIsa(
+            selfTypeName, isVTableEntry: context.selfIndex.binding(for: function.startAddress) != nil,
+            memberName: function.analysisName, classTypeIndex: context.classTypeIndex)
         let fieldMap: FieldMap? = if let objcMethod, !objcMethod.isClassMethod {
             context.objcIndex.fieldMaps[objcMethod.className]
         } else if let className = objcMethod == nil ? Self.objcClassName(fromSymbol: function.symbol) : nil {
@@ -2947,7 +2953,7 @@ public struct Disassembler: Sendable {
             entryHasResultBuffer: entryHasResultBuffer,
             fieldMap: fieldMap,
             objcFieldSyntax: objcMethod != nil || symbolEntry != nil,
-            selfTypeName: selfTypeName, vtableIndex: context.vtableIndex,
+            selfTypeName: selfTypeName, selfClassName: selfClassName, vtableIndex: context.vtableIndex,
             argumentFieldMaps: valueSelf?.argumentFieldMaps ?? functionArgumentFieldMaps,
             classArgumentFieldMaps: classArgumentFieldMaps,
             classArgumentTypes: classArguments.mapValues(\.type),
@@ -8495,6 +8501,30 @@ public struct Disassembler: Sendable {
             return fromSymbol
         }
         return nil
+    }
+
+    /// `selfTypeName` when the word at self + 0 is that class's isa, so a
+    /// load through it may be read against the class's tables (its vtable
+    /// slots, its generic arguments); nil when self is not proven a class
+    /// instance. The vtable index is keyed by simple name, and a struct
+    /// can share one with a class: `struct Node { var kind: Other.Type }`
+    /// beside `NS.Node` called `kind.make()` through Other's vtable and
+    /// read `return self.alpha(self: self.kind)`, NS.Node's slot, and
+    /// `struct Item { var box: Wide }` returned the Int at +0x50 of its
+    /// box as `(NS2.Item.__allocating_init() -> NS2.Item + 1)`.
+    ///
+    /// A vtable slot's function is a class's. A name that is no instance
+    /// member's (a static method, an initializer, a thin clone) got its
+    /// self type from a source that admits only a class. An instance
+    /// member's type must be a class by metadata, under the qualified name
+    /// its own name gives it.
+    static func selfTypeWithIsa(
+        _ selfTypeName: String?, isVTableEntry: Bool, memberName: String?, classTypeIndex: ClassTypeIndex
+    ) -> String? {
+        guard let selfTypeName else { return nil }
+        if isVTableEntry || selfTypeFromDemangledName(memberName) == nil { return selfTypeName }
+        let type = qualifiedSelfTypeFromDemangledName(memberName) ?? selfTypeName
+        return classTypeIndex.isClass(type) ? selfTypeName : nil
     }
 
     /// The class whose new object an initializing entry point receives in
@@ -14369,6 +14399,7 @@ public struct Disassembler: Sendable {
         fieldMap: FieldMap?,
         objcFieldSyntax: Bool,
         selfTypeName: String? = nil,
+        selfClassName: String? = nil,
         vtableIndex: VTableIndex = VTableIndex(),
         argumentFieldMaps: [Int: FieldMap] = [:],
         classArgumentFieldMaps: [Int: FieldMap] = [:],
@@ -14478,12 +14509,12 @@ public struct Disassembler: Sendable {
         /// `self`'s type is unknown or the slot is an inherited (superclass) one
         /// this class's descriptor doesn't list.
         func resolveVTableMethod(_ offset: Int) -> String? {
-            guard let selfTypeName,
-                  let address = vtableIndex.methodAddress(type: selfTypeName, offset: offset)
+            guard let selfClassName,
+                  let address = vtableIndex.methodAddress(type: selfClassName, offset: offset)
             else { return nil }
             // The slot is self's own, so the name must be: at a folded address
             // `name(at:)` may be another class's symbol for the same bytes.
-            return selfMembers.name(at: address, ownedBy: selfTypeName, resolver: resolver)
+            return selfMembers.name(at: address, ownedBy: selfClassName, resolver: resolver)
         }
 
         /// `self`'s own getters/setters, keyed by resolved method name, so a
@@ -14987,7 +15018,7 @@ public struct Disassembler: Sendable {
         let originalProjectionBodyProofs = Set(function.instructions.filter { $0.facts.bodyProjectsBoxedExistential }.map(\.address))
         let resolvedControlFlow = annotateIndirectControlFlowTargets(
             in: function, targets: analysis.indirectControlFlowTargets,
-            resolver: resolver, selfTypeName: selfTypeName, vtableIndex: vtableIndex,
+            resolver: resolver, selfTypeName: selfClassName, vtableIndex: vtableIndex,
             callArguments: analysis.callSites.mapValues(\.arguments),
             selfRegisterValues: analysis.callSites.mapValues(\.x20Value),
             selfFieldClass: { offset in Self.declaredClassOfField(at: offset, in: fieldMap) },
