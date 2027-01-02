@@ -2816,3 +2816,8 @@ echo "==> an imported getter called with the caller's formals still in later arg
 $SWIFTC -Onone -parse-as-library -emit-library -module-name GetterEntryTail getterentrytail.swift -o libGetterEntryTail.Onone.dylib
 $SWIFTC -O -parse-as-library -emit-library -module-name GetterEntryTail getterentrytail.swift -o libGetterEntryTail.O.dylib
 $SWIFTC -Osize -parse-as-library -emit-library -module-name GetterEntryTail getterentrytail.swift -o libGetterEntryTail.Osize.dylib
+
+echo "==> the addressor of another image's member variable: no proven argument and no proven self (memberaddressor.swift, -Onone, -O and -Osize)"
+$SWIFTC -Onone -parse-as-library -emit-library -Xlinker -undefined -Xlinker dynamic_lookup -module-name MemberAddressor memberaddressor.swift -o libMemberAddressor.Onone.dylib
+$SWIFTC -O -parse-as-library -emit-library -Xlinker -undefined -Xlinker dynamic_lookup -module-name MemberAddressor memberaddressor.swift -o libMemberAddressor.O.dylib
+$SWIFTC -Osize -parse-as-library -emit-library -Xlinker -undefined -Xlinker dynamic_lookup -module-name MemberAddressor memberaddressor.swift -o libMemberAddressor.Osize.dylib

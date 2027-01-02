@@ -665,6 +665,9 @@ libManyAccessors100.dylib	-	0
 libManyAccessors800.dylib	-	0
 libMarkerOscillation.opt.dylib	store frame above-passed-address	2
 libMarkerSymbols.dylib	-	0
+libMemberAddressor.O.dylib	-	0
+libMemberAddressor.Onone.dylib	store frame above-passed-address	6
+libMemberAddressor.Osize.dylib	-	0
 libMemoryWrites.dylib	store frame unclassified	1
 libMergedClosure.dylib	-	0
 libMergedClosure.opt.dylib	-	0

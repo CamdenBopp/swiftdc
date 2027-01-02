@@ -16204,6 +16204,14 @@ public struct Disassembler: Sendable {
                 }
                 site.selfValue = site.x20Value
             }
+            // The mutable addressor of a type's member variable with no body
+            // here may be a static stored property's, which takes no `self`
+            // (`isMemberVariableAddressor`), so x20 is not proven its
+            // receiver: `B.Cfg.level.unsafeMutableAddressor(self: arg1, …)`
+            // named the second formal of `free3(_:_:_:)`, parked in x20
+            // across the call.
+            if let callee = calleeByAddress[insn.address], callTargets[insn.address] == nil,
+               DisassembledFunction.isMemberVariableAddressor(callee) { continue }
             // A member of a type this function proves is passed by address
             // has a receiver in x20 whether or not its value was followed.
             // Printed with none, `Five.sum(3)` reads as a call that takes
@@ -17875,6 +17883,23 @@ public struct Disassembler: Sendable {
                values.count > parameters.count + words {
                 argumentsByAddress[address] = values.prefix(parameters.count + words).map(sanitizeValue)
                 strategy = "extension-value-bound"
+                continue
+            }
+            // The mutable addressor of a type's member variable is a static
+            // stored property's, which takes nothing, or an instance
+            // property's own, which takes `self`: its name does not say
+            // which (`isMemberVariableAddressor`). One of this image is
+            // bounded above by what its body reads; one that reaches here
+            // has no body to read. Laid out by position,
+            // `B.Cfg.level.unsafeMutableAddressor(arg0, arg1, arg2)` named
+            // the three formals of `free3(_:_:_:)`, still in their registers
+            // at its first call. Where a register holds a value, none is
+            // shown and the list is unknown.
+            if let callee = calleeByAddress[address],
+               DisassembledFunction.isMemberVariableAddressor(callee), sanitize(values) != nil {
+                argumentsByAddress[address] = []
+                unprovenVariadicSites.insert(address)
+                strategy = "unproven-arity"
                 continue
             }
             // A type metadata accessor of another image takes the request

@@ -1403,6 +1403,32 @@ public extension DisassembledFunction {
             }
     }
 
+    /// `Module.Type.name.unsafeMutableAddressor : Type`: the mutable
+    /// addressor of a variable that is a member of a type. A static stored
+    /// property's is lowered as a global's and takes no parameter and no
+    /// self, and it is mangled as an instance property's own
+    /// `unsafeMutableAddress` accessor is, which takes `self`
+    /// (swift/lib/SIL/IR/SILDeclRef.cpp, `Kind::GlobalAccessor`:
+    /// `mangleAccessorEntity(AccessorKind::MutableAddress, …, /*isStatic*/
+    /// false, …)`): the name does not say which. Not a subscript's, which
+    /// takes its indices, and not a global's (`isGlobalVariableAddressor`).
+    static func isMemberVariableAddressor(_ callee: String) -> Bool {
+        // By bytes, as `isGlobalVariableAddressor`: this runs on every call.
+        let bytes = Array(callee.utf8)
+        guard let colon = bytes.indices.dropLast(2).first(where: {
+            bytes[$0] == 0x20 && bytes[$0 + 1] == 0x3a && bytes[$0 + 2] == 0x20
+        }) else { return false }
+        var path = String(decoding: bytes[..<colon], as: UTF8.self)[...]
+        // An extension's module is not part of the member's path.
+        if path.hasPrefix("(extension in "), let close = path.range(of: "):") { path = path[close.upperBound...] }
+        let parts = path.split(separator: ".", omittingEmptySubsequences: false)
+        return parts.count >= 4 && parts[parts.count - 1] == "unsafeMutableAddressor"
+            && parts[parts.count - 2] != "subscript"
+            && parts.dropLast().allSatisfy { part in
+                !part.isEmpty && part.allSatisfy { $0.isLetter || $0.isNumber || $0 == "_" }
+            }
+    }
+
     /// `_Z`, an optional `L` (internal linkage), an optional `St`
     /// (`std::`), one source name (its length, then that many bytes), and
     /// the parameter list `v`: a free function that takes nothing. A
