@@ -761,6 +761,9 @@ libNoSuccess.O.dylib	-	0
 libNoSuccess.Onone.dylib	store frame above-passed-address	2
 libNoSuccess.Osize.dylib	-	0
 libNoSuccessAsm.dylib	-	0
+libNonsendingHop.O.dylib	-	0
+libNonsendingHop.Onone.dylib	store frame above-passed-address	4
+libNonsendingHop.Osize.dylib	-	0
 libNonsendingPrefix.concurrent.dylib	-	0
 libNonsendingPrefix.concurrent.opt.dylib	-	0
 libNonsendingPrefix.concurrent.size.dylib	-	0

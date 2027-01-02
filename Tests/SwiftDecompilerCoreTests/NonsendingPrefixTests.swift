@@ -75,8 +75,10 @@ func aBodyThatReadsPastItsFormalsSeedsThemAfterThePrefixIfPresent(image: String)
 /// The same source and the same symbols without the prefix: nothing reads
 /// past the formals, so no body proves the prefix and none is seeded from
 /// x2. Optimized, four entries hop to the generic executor before anything
-/// else, which proves the prefix absent: their formals are seeded from x0
-/// (AsyncEntryHopTests).
+/// else. Two of them read x0 only, which proves the prefix absent: their
+/// formal is seeded from x0 (AsyncEntryHopTests). `held` and `relay` save
+/// x0 and x1, as a nonsending function that hops back would, and seed
+/// nothing (NonsendingHopTests).
 @Test(arguments: concurrent)
 func theConcurrentTwinProvesNoPrefixIfPresent(image: String) async throws {
     guard let functions = try await seededFormals("", in: image) else { return }
@@ -84,7 +86,6 @@ func theConcurrentTwinProvesNoPrefixIfPresent(image: String) async throws {
     #expect(asyncEntries.count >= 15, "\(image): \(asyncEntries.count)")
     let hopFirst: [String: [String]] = image == "libNonsendingPrefix.concurrent.opt.dylib" ? [
         "throwing(": ["x0=arg0"], "Holder.add(": ["x0=arg0"],
-        "held(": ["x0=arg0", "x1=arg1"], "relay(": ["x0=arg0", "x1=arg1"],
     ] : [:]
     for function in asyncEntries {
         let isResume = function.function.contains("resume partial function")
@@ -95,6 +96,27 @@ func theConcurrentTwinProvesNoPrefixIfPresent(image: String) async throws {
     let order = try #require(try await body("order(", in: image))
     #expect(!order.contains("arg"), "\(image): \(order)")
     #expect(try await body("unusedBoth(", in: image) == "return 23")
+    // Declined, and pinned so a recovery has a test to flip. `held` and
+    // `relay` seeded `x0=arg0 x1=arg1` and `relay` returned
+    // `(NonsendingPrefix.plain(arg1, arg0) + 1)`, all true here. Their
+    // entry, `stp x0, x1, [x22, #0x10]` before the hop, is also what a
+    // nonsending function saving its isolation is, so nothing is named
+    // until a chain-wide proof of no isolation prefix exists.
+    guard image == "libNonsendingPrefix.concurrent.opt.dylib" else { return }
+    for name in ["held(", "relay("] {
+        let entry = try #require(asyncEntries.first {
+            $0.function.contains("NonsendingPrefix.\(name)") && !$0.function.contains("resume partial function")
+        }, "\(name)")
+        #expect(entry.seeds == [], "\(entry.function) \(entry.seeds)")
+    }
+    let all = try await withStableDependencies {
+        try await Disassembler(preset: .default).disassemble(path: "Fixtures/Sample/\(image)")
+    }
+    let relay = all.filter { $0.displayName.contains("NonsendingPrefix.relay(") }
+    try #require(relay.count == 2, "\(relay.map(\.displayName))")
+    for text in [relay.map { $0.renderStructured() }, relay.map { $0.renderPseudo() }].map({ $0.joined(separator: "\n") }) {
+        #expect(text.contains("return (NonsendingPrefix.plain(?, ?) + 1)"), Comment(rawValue: text))
+    }
 }
 
 /// What the seeds are for: the result is the source's.

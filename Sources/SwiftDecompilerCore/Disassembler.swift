@@ -2844,7 +2844,8 @@ public struct Disassembler: Sendable {
             metatypeEntry.entry, symbol: function.symbol,
             provenArgumentReads: context.registerSummaries[function.startAddress]?.provenArgumentReads ?? []) : nil
         // Or it can prove their absence: a function that hops to the
-        // generic executor on entry takes no caller's isolation.
+        // generic executor on entry without reading both x0 and x1 takes
+        // no caller's isolation.
         let takesNoIsolationPrefix = hasAsyncEntryABI && Self.hopsToGenericExecutorOnEntry(function) {
             context.asyncIndex.suspensions[$0]?.isExecutorHop == true
         }
@@ -3138,13 +3139,14 @@ public struct Disassembler: Sendable {
     }
 
     /// Whether an async function's entry hops to the generic executor
-    /// before anything else: its first branch is the executor hop the
+    /// before anything else, with one of x0 and x1 never read as it
+    /// arrived: its first branch is the executor hop the
     /// funclet index recorded (`b swift_task_switch`),
     /// with `mov x1, #0` and `mov x2, #0` as the last writes of those
     /// registers, reached in a straight line with no call, no other branch
     /// and no instruction another branch enters at.
     ///
-    /// That hop proves the function is not `nonisolated(nonsending)`, so
+    /// That proves the function is not `nonisolated(nonsending)`, so
     /// its formals start at x0. SILGen picks the executor a function
     /// expects once, in its prolog (SILGenConcurrency.cpp,
     /// `emitExpectedExecutorProlog`): a nonsending function's is loaded
@@ -3154,6 +3156,23 @@ public struct Disassembler: Sendable {
     /// (`setExpectedExecutorForGeneric`). A constant zero executor is the
     /// generic one. A clone could have a nil isolation folded in, so a
     /// specialization proves nothing here.
+    ///
+    /// The hop alone is no proof. A nonsending function hops to the
+    /// generic executor first when a `@concurrent` callee is inlined at
+    /// its top: the callee's prolog hop is then the first, and the
+    /// function has none of its own, since it starts on its caller's
+    /// executor. Such a function hops back to
+    /// its caller's isolation before any exit (OptimizeHopToExecutor.cpp,
+    /// `needsExecutor`: an exit of a nonsending function keeps the hop
+    /// before it), through `_swift_implicitisolationactor_to_executor_cast`,
+    /// which takes both isolation words (LowerHopToActor.cpp,
+    /// `getExecutorForImplicitActor`). No register outlives a hop, so it
+    /// reads x0 and x1 before the first one, to save them. An entry that
+    /// reads both may be either kind, and proves nothing:
+    /// `nonisolated(nonsending) func plain(a, b, c, d)` with `swapped(b, a)`
+    /// inlined was `stp x0, x1, [x22, #0x10]; mov x1, #0; mov x2, #0;
+    /// b swift_task_switch`, and its resume read `sink(arg3, arg2)` for
+    /// `sink(b, a)`.
     static func hopsToGenericExecutorOnEntry(_ function: DisassembledFunction, isExecutorHop: (UInt64) -> Bool) -> Bool {
         guard !isSpecializedClone(function) else { return false }
         return hopsToGenericExecutor(function.instructions, isExecutorHop: isExecutorHop)
@@ -3170,16 +3189,26 @@ public struct Disassembler: Sendable {
     static func hopsToGenericExecutor(_ instructions: [Instruction], isExecutorHop: (UInt64) -> Bool) -> Bool {
         let entered = Set(instructions.compactMap(\.branchTarget))
         var zeroed: Set<String> = []
+        // The isolation registers read with the value they arrived with,
+        // and every register written so far.
+        var isolationRead: Set<String> = [], written: Set<String> = []
         for insn in instructions {
             guard let detail = insn.detail, !entered.contains(insn.address) else { return false }
             switch insn.controlFlow {
             case .branch?:
                 return isExecutorHop(insn.address) && zeroed == ["x1", "x2"]
+                    && isolationRead != isolationPrefixRegisters
             case .call?, .conditionalBranch?, .return?:
                 return false
             default:
                 break
             }
+            // Missing access flags cannot prove a register unread.
+            let unflagged = detail.operands.compactMap { $0.access == 0 ? $0.operand.register : nil }
+                .filter { $0.kind == .gpr }.map(\.key)
+            isolationRead.formUnion(detail.readRegisterKeys.union(unflagged)
+                .intersection(isolationPrefixRegisters).subtracting(written))
+            written.formUnion(detail.writtenRegisterKeys)
             for key in detail.writtenRegisterKeys where key == "x1" || key == "x2" {
                 let words = insn.text.split(whereSeparator: { $0 == " " || $0 == "\t" || $0 == "," }).map(String.init)
                 if words.count == 3, words[0] == "mov", ["#0", "#0x0", "xzr", "wzr"].contains(words[2]) {
@@ -3254,6 +3283,8 @@ public struct Disassembler: Sendable {
     /// The implicit leading actor of a nonsending function is an optional
     /// `any Actor`: its instance and its witness table.
     static let isolationPrefixWords = 2
+    /// The registers those words arrive in.
+    static let isolationPrefixRegisters = Set((0 ..< isolationPrefixWords).map { "x\($0)" })
 
     /// How many formals a symbol's signature has, when it is an async free
     /// function of a module that is not generic, does not throw, and
@@ -3604,8 +3635,9 @@ public struct Disassembler: Sendable {
             let base: MethodEntryConvention? = Self.swiftScalarArgumentRegisters(
                 of: funclet, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex
             ).map { .swiftFunction(scalarArguments: $0) }
-            // An entry that hops to the generic executor first takes no
-            // isolation prefix: its formals are where its name puts them.
+            // An entry that hops to the generic executor first, with an
+            // isolation register unread, takes no isolation prefix: its
+            // formals are where its name puts them.
             return Self.asyncConvention(
                 for: funclet, base: base, index: index,
                 provenEntry: Self.hopsToGenericExecutorOnEntry(funclet, isExecutorHop: { index.suspensions[$0]?.isExecutorHop == true }) ? base : nil)

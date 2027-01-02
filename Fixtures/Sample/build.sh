@@ -2775,3 +2775,8 @@ echo "==> suspensions that tail-call the runtime with their arguments in registe
 $SWIFTC -Onone -parse-as-library -emit-library -module-name SuspendWords suspendwords.swift -o libSuspendWords.Onone.dylib
 $SWIFTC -O -parse-as-library -emit-library -module-name SuspendWords suspendwords.swift -o libSuspendWords.O.dylib
 $SWIFTC -Osize -parse-as-library -emit-library -module-name SuspendWords suspendwords.swift -o libSuspendWords.Osize.dylib
+
+echo "==> a nonisolated(nonsending) function whose first hop is to the generic executor, a @concurrent callee inlined at its top (nonsendinghop.swift, -Onone, -O and -Osize)"
+$SWIFTC -parse-as-library -Onone -emit-library -module-name NonsendingHop nonsendinghop.swift -o libNonsendingHop.Onone.dylib
+$SWIFTC -parse-as-library -O -emit-library -module-name NonsendingHop nonsendinghop.swift -o libNonsendingHop.O.dylib
+$SWIFTC -parse-as-library -Osize -emit-library -module-name NonsendingHop nonsendinghop.swift -o libNonsendingHop.Osize.dylib
