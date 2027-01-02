@@ -10908,6 +10908,19 @@ public struct Disassembler: Sendable {
         callee.hasPrefix("(extension in ") || callee.hasPrefix("protocol witness for ")
     }
 
+    /// Whether a function's printed name cannot say that it throws: a
+    /// getter's. An accessor is mangled as its storage's name and type
+    /// with an accessor letter (swift/lib/AST/ASTMangler.cpp,
+    /// `appendAccessorEntity`), never as a function type, so `get`, `get
+    /// throws` and `get throws(E)` all print `M.Dial.typed.getter :
+    /// Swift.Int`. A subscript's getter prints its indices and element,
+    /// still with no effects. An `@objc` thunk returns by the Objective-C
+    /// convention, where x21 is an ordinary callee-saved register.
+    static func getterNameHidesThrows(_ name: String?) -> Bool {
+        guard let name, !name.hasPrefix("@objc ") else { return false }
+        return DisassembledFunction.swiftAccessorProperty(name)?.isGetter == true
+    }
+
     /// Whether a property getter takes nothing in x0–x7: a static property's
     /// (the metatype rides in x20), a class instance property's (self in
     /// x20) or a global's. A value type's instance getter does not qualify,
@@ -20392,7 +20405,21 @@ public struct Disassembler: Sendable {
                 }
             }
         }
+        // A getter's name cannot say that it throws, so no signature asks
+        // for the proofs below. Its `ret` with x21 proven set is a throw all
+        // the same: a function that does not throw hands x21 back as it
+        // found it. `get throws(Fault) { if n < 0 { throw .high }; … }`
+        // ends `mov w0, #2; mov w21, #1; ret` and read `return 2`, the
+        // error's case tag as the Int result. An exit whose x21 is not
+        // proven set is left as it was.
+        let nameHidesThrows = Self.getterNameHidesThrows(function.analysisName) && function.objcMethod == nil
+            && throwsSignature?.isThrowing != true
         let throwExits: Set<UInt64> = {
+            if nameHidesThrows, !opaqueErrorProofTransfer {
+                return Set(analysis.exitErrorValues.compactMap { address, value in
+                    isThrownError(value, at: address) ? address : nil
+                })
+            }
             guard throwsSignature?.isThrowing == true, !opaqueErrorProofTransfer else { return [] }
             // An exit only the error edge reaches has no x21 value to look
             // up: the tracer knows nothing of what the callee left there.
@@ -20901,8 +20928,9 @@ public struct Disassembler: Sendable {
         // the exit is rendered. Not counted, `throw makeFault(n)` (one `bl
         // makeFault; mov x21, x0; bl swift_willThrow; …; ret`) spelled its
         // call at both, `swift_willThrow(makeFault(arg0))` then `throw
-        // makeFault(arg0)`, and read as two calls.
-        for address in throwExits.sorted() where throwsSignature?.thrownType == nil {
+        // makeFault(arg0)`, and read as two calls. A getter's exit prints
+        // `throw ?` and reads nothing.
+        for address in throwExits.sorted() where throwsSignature?.thrownType == nil && !nameHidesThrows {
             guard let error = analysis.exitErrorValues[address].map(sanitizeValue),
                   willThrowErrors.contains(where: { $0.value == error }), !isErrorBox(error)
             else { continue }
@@ -21707,7 +21735,9 @@ public struct Disassembler: Sendable {
                           let caseName = enumCaseIndex.caseName(ofEnum: errorType, tag: tag) {
                     // The other schema: the error went through its buffer.
                     thrown = "\(errorType).\(caseName)"
-                } else if throwsSignature?.thrownType == nil,
+                } else if throwsSignature?.thrownType == nil, !nameHidesThrows,
+                          // Not a getter's: whether its error is typed is
+                          // not known, and a typed one leaves x21 a flag.
                           let error = analysis.exitErrorValues[insn.address].map(sanitizeValue),
                           willThrowErrors.contains(where: { $0.value == error }), !isErrorBox(error) {
                     // An untyped error is one pointer in x21: the value
