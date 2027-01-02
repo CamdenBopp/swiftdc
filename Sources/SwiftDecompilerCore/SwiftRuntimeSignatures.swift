@@ -9,7 +9,8 @@
 /// Left out: entry points that take a context in x22, `objc_msgSend` and its
 /// kin (the selector decides), generic Swift functions under C names, and
 /// anything the SDK declares. A two-word result is `x`, which claims nothing
-/// about x0.
+/// about x0. A parameter passed in two registers (an executor reference) is
+/// written once for each.
 enum SwiftRuntimeSignatures {
     static let table: [String: String] = {
         var table: [String: String] = [:]
@@ -306,7 +307,7 @@ swift_enumerateAllMetadataSections v ii
 swift_errorInMain v i
 swift_errorRelease v i
 swift_errorRetain i i
-swift_executor_isComplexEquality i i
+swift_executor_isComplexEquality i ii
 swift_findAccessibleFunction i ii
 swift_func_getParameterCount i ii
 swift_func_getParameterTypeInfo i iiiiiu
@@ -426,9 +427,9 @@ swift_isUniquelyReferenced_nonNull_bridgeObject i i
 swift_isUniquelyReferenced_nonNull_native i i
 swift_job_allocate i ii
 swift_job_deallocate v ii
-swift_job_run v ii
-swift_job_run_on_serial_and_task_executor v iii
-swift_job_run_on_task_executor v ii
+swift_job_run v iii
+swift_job_run_on_serial_and_task_executor v iiiii
+swift_job_run_on_task_executor v iii
 swift_keyPathSourceString i i
 swift_keyPath_copySymbolName i i
 swift_keyPath_freeSymbolName v i
@@ -528,7 +529,7 @@ swift_task_cancel_group_child_tasks v i
 swift_task_cancellationScopeIsCancelled i i
 swift_task_cancellationShieldPop v
 swift_task_cancellationShieldPush i
-swift_task_checkIsolated v i
+swift_task_checkIsolated v ii
 swift_task_create x iiiii
 swift_task_createNullaryContinuationJob i ii
 swift_task_create_common x iiiiii
@@ -538,13 +539,13 @@ swift_task_dealloc_through v i
 swift_task_deinitOnExecutor v iiiii
 swift_task_donateThreadToGlobalExecutorUntil v ii
 swift_task_drainGlobalExecutor v
-swift_task_enqueue v ii
+swift_task_enqueue v iii
 swift_task_enqueueGlobal v i
 swift_task_enqueueGlobalWithDeadline v iiiiwi
 swift_task_enqueueGlobalWithDelay v ii
 swift_task_enqueueMainExecutor v i
 swift_task_enqueueOnDispatchQueue v ii
-swift_task_enqueueTaskOnExecutor v ii
+swift_task_enqueueTaskOnExecutor v iii
 swift_task_enterThreadLocalContext v i
 swift_task_escalate i ii
 swift_task_exitThreadLocalContext v i
@@ -561,15 +562,15 @@ swift_task_getPreferredTaskExecutor x
 swift_task_getTaskName i i
 swift_task_hasActiveCancellationShield i i
 swift_task_hasTaskGroupStatusRecord i
-swift_task_immediate v ii
-swift_task_invokeSwiftCheckIsolated i i
-swift_task_invokeSwiftIsIsolatingCurrentContext i i
+swift_task_immediate v iii
+swift_task_invokeSwiftCheckIsolated i ii
+swift_task_invokeSwiftIsIsolatingCurrentContext i ii
 swift_task_isCancelled i i
 swift_task_isCancelledWithFlags i ii
-swift_task_isCurrentExecutor i i
-swift_task_isCurrentExecutorWithFlags i ii
-swift_task_isIsolatingCurrentContext i i
-swift_task_isMainExecutor i i
+swift_task_isCurrentExecutor i ii
+swift_task_isCurrentExecutorWithFlags i iii
+swift_task_isIsolatingCurrentContext i ii
+swift_task_isMainExecutor i ii
 swift_task_isOnExecutor i iii
 swift_task_localValueGet i i
 swift_task_localValuePop v
@@ -580,11 +581,11 @@ swift_task_popDeadline v i
 swift_task_popTaskExecutorPreference v i
 swift_task_pushCancellationScope i
 swift_task_pushDeadline v iiiii
-swift_task_pushTaskExecutorPreference i i
+swift_task_pushTaskExecutorPreference i ii
 swift_task_removeCancellationHandler v i
 swift_task_removePriorityEscalationHandler v i
 swift_task_reportIllegalTaskLocalBindingWithinWithTaskGroup v iizi
-swift_task_reportUnexpectedExecutor v iizii
+swift_task_reportUnexpectedExecutor v iiziii
 swift_task_run_inline v iiii
 swift_task_startOnMainActor v i
 swift_task_suspend i

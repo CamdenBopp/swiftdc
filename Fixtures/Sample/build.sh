@@ -2715,3 +2715,8 @@ echo "==> a closure in the initializer of a global of function type, called by n
 $SWIFTC -Onone -parse-as-library -emit-library -module-name InitClosure initclosure.swift -o libInitClosure.Onone.dylib
 $SWIFTC -O -parse-as-library -emit-library -module-name InitClosure initclosure.swift -o libInitClosure.O.dylib
 $SWIFTC -Osize -parse-as-library -emit-library -module-name InitClosure initclosure.swift -o libInitClosure.Osize.dylib
+
+echo "==> runtime entries that take an executor reference by value, two registers each: the job runners and an isolated deinit's report (executorwords.swift, -Onone, -O, -Osize)"
+$SWIFTC -Onone -parse-as-library -emit-library -module-name ExecutorWords executorwords.swift -o libExecutorWords.Onone.dylib
+$SWIFTC -O -parse-as-library -emit-library -module-name ExecutorWords executorwords.swift -o libExecutorWords.O.dylib
+$SWIFTC -Osize -parse-as-library -emit-library -module-name ExecutorWords executorwords.swift -o libExecutorWords.Osize.dylib
