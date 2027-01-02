@@ -2740,3 +2740,8 @@ echo "==> calls to functions named by raw identifiers, beside a plain-named twin
 $SWIFTC -Onone -parse-as-library -emit-library -module-name RawCall rawcall.swift -o libRawCall.Onone.dylib
 $SWIFTC -O -parse-as-library -emit-library -module-name RawCall rawcall.swift -o libRawCall.O.dylib
 $SWIFTC -Osize -parse-as-library -emit-library -module-name RawCall rawcall.swift -o libRawCall.Osize.dylib
+
+echo "==> a call to the initializer and a method of a type declared inside a function (localmember.swift, -Onone, -O, -Osize)"
+$SWIFTC -Onone -parse-as-library -emit-library -module-name LocalMember localmember.swift -o libLocalMember.Onone.dylib
+$SWIFTC -O -parse-as-library -emit-library -module-name LocalMember localmember.swift -o libLocalMember.O.dylib
+$SWIFTC -Osize -parse-as-library -emit-library -module-name LocalMember localmember.swift -o libLocalMember.Osize.dylib

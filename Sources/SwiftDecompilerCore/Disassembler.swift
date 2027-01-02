@@ -11240,6 +11240,48 @@ public struct Disassembler: Sendable {
         return max(words, mayRead)
     }
 
+    /// The general-register words a call to a member of a type declared
+    /// inside a function is proven to pass: the words of its printed
+    /// formals, or the registers its body provably reads when that is more
+    /// (a value `self` that is not in x20 follows the formals, and so does
+    /// the metadata of a generic context). The demangler prints such a
+    /// member with its context after it (swift/lib/Demangling/
+    /// NodePrinter.cpp, `printEntity`: a local name's context is never a
+    /// prefix), `init(q: Swift.Int) -> L #1 in M.loc(…) in L #1 in
+    /// M.loc(…)`, so its name has no qualifying dot, no signature layout
+    /// takes it, and its call is laid out by position: `L(q: a)` in
+    /// `loc(_ a: Int, _ b: Int)` read `init(q:)(arg0, arg1)`, the caller's
+    /// second parameter still in x1 as an argument of an initializer that
+    /// takes one. A register past the bound is not shown as an argument.
+    /// Nil for any other callee (a closure or local function is bounded
+    /// by its body before this), and for a member with a formal whose
+    /// words are not known, which bounds nothing.
+    static func localTypeMemberProvenWords(
+        callee: String, provenReads: Int, enumCaseIndex: EnumCaseIndex, classTypeIndex: ClassTypeIndex
+    ) -> Int? {
+        guard !DisassembledFunction.isLocalFunctionName(callee),
+              let signature = DisassembledFunction.splitSignature(callee),
+              let range = DisassembledFunction.outermostArgumentListRange(of: signature.head),
+              case let member = signature.head[..<range.lowerBound].dropLast(),
+              !member.isEmpty, member.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" }),
+              callee.hasPrefix(signature.head), callee.dropFirst(signature.head.count).contains(" in ")
+        else { return nil }
+        var words = 0
+        for parameter in DisassembledFunction.splitTopLevelArguments(signature.head[range]) {
+            let type = parameterType(parameter)
+            if twoWordStringTypes.contains(type) {
+                words += 2
+            } else {
+                switch scalarParameterClass(type, enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex) {
+                case .integer?: words += 1
+                case .floating?: break
+                default: return nil
+                }
+            }
+        }
+        return max(words, provenReads)
+    }
+
     /// The general-register words a call to an instance member an
     /// extension adds is proven to pass: the words of its printed formals,
     /// or the registers its body provably reads when that is more (its
@@ -17561,6 +17603,18 @@ public struct Disassembler: Sendable {
                     argumentsByAddress[address] = Array(values.prefix(proven))
                     unprovenVariadicSites.insert(address)
                     strategy = "extension-member-bound"
+                    continue
+                }
+                // So does a member of a type declared inside a function,
+                // whose name no signature layout takes.
+                if let summary, let callee = calleeByAddress[address],
+                   let proven = Self.localTypeMemberProvenWords(
+                       callee: layoutName(at: address, callee: callee), provenReads: summary.provenArgumentCount,
+                       enumCaseIndex: enumCaseIndex, classTypeIndex: classTypeIndex),
+                   values.count > proven {
+                    argumentsByAddress[address] = Array(values.prefix(proven))
+                    unprovenVariadicSites.insert(address)
+                    strategy = "local-member-bound"
                     continue
                 }
                 argumentsByAddress[address] = values.count > ceiling ? Array(values.prefix(ceiling)) : values

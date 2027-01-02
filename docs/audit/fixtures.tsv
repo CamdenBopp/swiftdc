@@ -621,6 +621,9 @@ libLoadBits.Osize.dylib	-	0
 libLoadBits.dylib	-	0
 libLocalFirst.stripped.dylib	-	0
 libLocalFunction.Onone.dylib	-	0
+libLocalMember.O.dylib	-	0
+libLocalMember.Onone.dylib	-	0
+libLocalMember.Osize.dylib	-	0
 libLocalTypes.dylib	-	0
 libLocalTypes.stripped.dylib	-	0
 libLocalTypesNamed.dylib	-	0
