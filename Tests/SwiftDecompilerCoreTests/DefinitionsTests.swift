@@ -282,7 +282,16 @@ private func leaves(_ definition: Definitions.Definition, _ location: Location, 
     }
     let step = ProcessInfo.processInfo.environment["SWIFTDC_DEFINITIONS_ALL"] == nil ? 20 : 1
     var functions = 0, skipped = 0, queries = 0, joined = 0, singleJoins = 0, copies = 0
-    for image in stride(from: 3, to: images.count, by: step).map({ images[$0] }) {
+    // One image in twenty, chosen by its name and not by its place in the
+    // list: a fixture added to the directory moved every later image into
+    // or out of a sample taken by position, and the counts below fell
+    // under their floors on two commits that only added a fixture.
+    func sampled(_ name: String) -> Bool {
+        var hash: UInt64 = 0xcbf2_9ce4_8422_2325
+        for byte in name.utf8 { hash = (hash ^ UInt64(byte)) &* 0x100_0000_01b3 }
+        return hash % UInt64(step) == 0
+    }
+    for image in images where sampled(image) {
         let all = try await withStableDependencies {
             try await Disassembler(preset: .default).disassemble(path: "\(directory)/\(image)")
         }
