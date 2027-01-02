@@ -14258,13 +14258,17 @@ public struct Disassembler: Sendable {
 
     /// The argument a class-bound existential's witness call is named
     /// for (`… witness for arg2` gives 2), and whether its name proves
-    /// that it takes no formal: a getter named by shape, or a requirement
-    /// named with an empty parameter list.
+    /// that it takes no formal: a requirement named with an empty
+    /// parameter list. A getter named by shape proves nothing: a
+    /// subscript's getter has the same kind as a property's
+    /// (swift/lib/IRGen/GenMeta.cpp, `getMethodDescriptorFlags`) and
+    /// takes its indices. `c[d]`, with d in d0, read `Dial requirement 0
+    /// (getter) witness for arg0(self: ?)`.
     static func existentialWitnessSubject(_ callee: String) -> (argument: Int, takesNoMore: Bool)? {
         guard let marker = callee.range(of: " witness for arg", options: .backwards),
               let argument = Int(callee[marker.upperBound...]) else { return nil }
         let head = callee[..<marker.lowerBound]
-        return (argument, head.hasSuffix("(getter)") || head.hasSuffix("()"))
+        return (argument, head.hasSuffix("()"))
     }
 
     /// The generic parameter and requirement kind in a witness call named
@@ -17012,13 +17016,16 @@ public struct Disassembler: Sendable {
             // (lib/IRGen/GenProto.cpp, expandTrailingWitnessSignature), so
             // where the call passes that pair, the general registers before
             // it are the formals and the pair is no source argument:
-            // `u.n()` read `witness for B(type metadata for B, ?)`. A getter
-            // takes nothing more; any other kind may take floating-point
-            // formals no register here counts, so its list ends in `…`.
+            // `u.n()` read `witness for B(type metadata for B, ?)`. Every
+            // kind may take floating-point formals no register here
+            // counts, so its list ends in `…`. A getter too: a subscript's
+            // getter has a property getter's kind and takes its indices,
+            // and `t[d]`, with d in d0, read `Gauge requirement 0 (getter)
+            // witness for A(self: arg0)`.
             if let callee = calleeByAddress[address], let shape = Self.genericShapeWitness(callee) {
                 let pair = Self.trailingWitnessPair(in: values, subject: shape.subject)
                 argumentsByAddress[address] = pair.map { values[..<$0].map(sanitizeValue) } ?? []
-                if pair == nil || shape.kind != "getter" { unprovenVariadicSites.insert(address) }
+                unprovenVariadicSites.insert(address)
                 strategy = pair == nil ? "witness-unplaced" : "witness-shape"
                 continue
             }
@@ -17029,9 +17036,10 @@ public struct Disassembler: Sendable {
             // source argument. `p.name()` read `Named.name() witness for
             // arg0(swift_getObjectType(arg0))`, an argument for a
             // requirement that takes none. The registers before the pair
-            // are the formals. A getter, or a requirement whose name shows
-            // an empty parameter list, takes nothing more; any other may
-            // take floating-point formals no register here counts.
+            // are the formals. A requirement whose name shows an empty
+            // parameter list takes nothing more; any other, a getter named
+            // by shape among them, may take floating-point formals no
+            // register here counts.
             if let callee = calleeByAddress[address],
                let subject = Self.existentialWitnessSubject(callee),
                let table = values.lastIndex(of: .existentialWitnessTable(argument: subject.argument)), table > 0 {

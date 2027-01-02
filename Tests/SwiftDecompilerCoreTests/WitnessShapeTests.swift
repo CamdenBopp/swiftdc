@@ -23,13 +23,14 @@ private func text(_ name: String, in image: String) async throws -> String? {
 /// The call is named by the protocol, the requirement's index and kind and
 /// the parameter it is a witness for, with the receiver it passes in x20.
 /// Self's metadata and table, which every witness takes last, are not
-/// source arguments; the registers before them are the formals. Only a
-/// getter is known to take nothing more.
+/// source arguments; the registers before them are the formals. No kind
+/// is known to take nothing more: a getter may be a subscript's, with an
+/// index in a floating-point register.
 @Test(arguments: images)
 func aGenericWitnessCallIsNamedByItsRequirementsShapeIfPresent(image: String) async throws {
     guard let second = try await text("second", in: image) else { return }
     #expect(second == "return WitnessShape.P requirement 1 (method) witness for A(self: arg0, arg1, …)")
-    #expect(try await text("third", in: image) == "return WitnessShape.P requirement 2 (getter) witness for A(self: arg0)")
+    #expect(try await text("third", in: image) == "return WitnessShape.P requirement 2 (getter) witness for A(self: arg0, …)")
     let both = try #require(try await text("both", in: image))
     #expect(both.contains("WitnessShape.P requirement 0 (method) witness for A(self: arg0, …)"), "\(both)")
     #expect(both.contains("WitnessShape.P requirement 0 (method) witness for B(self: arg1, …)"), "\(both)")

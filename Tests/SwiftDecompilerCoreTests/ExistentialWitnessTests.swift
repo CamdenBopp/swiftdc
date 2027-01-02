@@ -120,7 +120,8 @@ private let existentialFixtures = [
     let named = try #require(Disassembler.existentialWitnessSubject("M.Named.name() witness for arg2"))
     #expect(named.argument == 2 && named.takesNoMore)
     let getter = try #require(Disassembler.existentialWitnessSubject("M.Named requirement 1 (getter) witness for arg0"))
-    #expect(getter.argument == 0 && getter.takesNoMore)
+    // A getter named by shape may be a subscript's, and takes its indices.
+    #expect(getter.argument == 0 && !getter.takesNoMore)
     let method = try #require(Disassembler.existentialWitnessSubject("M.Named requirement 0 (method) witness for arg0"))
     #expect(!method.takesNoMore)
     let scale = try #require(Disassembler.existentialWitnessSubject("M.Shape.scale(_:) witness for arg1"))
