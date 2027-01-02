@@ -493,7 +493,12 @@ public enum FieldMapBuilder {
         }
         var names: [String: String] = [:]
         for record in records {
-            guard let field = try? record.fieldName(in: machO.context),
+            // The types are kept by field name, so a record with no name
+            // (reflection names off) has no entry: every such record shares
+            // the empty name, and the last one's type stood for all of them.
+            // `Box { a: Int8; p: Int; tint: Color }` listed `+0x10 1B :
+            // NoNames.Color` for the Int8.
+            guard let field = try? record.fieldName(in: machO.context), !field.isEmpty,
                   let mangled = try? record.mangledTypeName(in: machO.context),
                   let demangled = try? SymbolicDemangler.demangleType(for: mangled, in: machO.context),
                   let node = try? ExtendedExistentials.resolve(demangled)
