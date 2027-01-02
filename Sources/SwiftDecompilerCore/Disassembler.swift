@@ -20742,6 +20742,18 @@ public struct Disassembler: Sendable {
         for address in throwingForwardCalls.keys {
             throwingForwardValue(at: address).map { countDirectUses($0, at: address) }
         }
+        // An untyped throw names the error `swift_willThrow` was given, so
+        // the exit reads that value a second time: the same test as where
+        // the exit is rendered. Not counted, `throw makeFault(n)` (one `bl
+        // makeFault; mov x21, x0; bl swift_willThrow; …; ret`) spelled its
+        // call at both, `swift_willThrow(makeFault(arg0))` then `throw
+        // makeFault(arg0)`, and read as two calls.
+        for address in throwExits.sorted() where throwsSignature?.thrownType == nil {
+            guard let error = analysis.exitErrorValues[address].map(sanitizeValue),
+                  willThrowErrors.contains(where: { $0.value == error }), !isErrorBox(error)
+            else { continue }
+            countDirectUses(error, at: address)
+        }
         for address in asyncReturns where normalReturnIsProven(at: address) && !throwExits.contains(address) {
             let value = asyncReturnRegister == .floating ? analysis.exitFloatValues[address] : analysis.exitValues[address]
             if asyncReturnRegister != nil, let value {
