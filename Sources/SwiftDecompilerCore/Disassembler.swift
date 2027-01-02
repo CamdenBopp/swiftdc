@@ -8514,6 +8514,17 @@ public struct Disassembler: Sendable {
             guard binding.isInstance else { return nil }
             return binding.selfTypeName
         }
+        // An override of a method whose descriptor is in another image is
+        // labelled `Owner.override`: its kind, and whether it takes an
+        // instance, are in that image. An allocating initializer and a
+        // class method are entered with the metatype in x20: stripped,
+        // `class Enc: JSONEncoder`'s `override init()` was seeded `self:
+        // Enc` and read `swift_allocObject(self, (self[0x30] &
+        // 0xffffffff), (self[0x34] & 0xffff))`, two words of an object
+        // that does not exist yet.
+        if function.source == .metadata, let label = function.analysisName, isMetadataOverrideLabel(label) {
+            return nil
+        }
         if let initialized = classInitializerSelfType(of: function, classTypeIndex: classTypeIndex) {
             return initialized
         }
@@ -8633,6 +8644,14 @@ public struct Disassembler: Sendable {
             if detail.writtenRegisterKeys.contains("x20") { return nil }
         }
         return nil
+    }
+
+    /// Whether a name metadata gave a class's vtable entry says only that
+    /// it overrides: `Owner.override`, the label of an override whose base
+    /// method's descriptor is in another image
+    /// (`MetadataSymbolizer.classMethodClaims`).
+    static func isMetadataOverrideLabel(_ label: String) -> Bool {
+        label.hasSuffix(".override")
     }
 
     /// Strip a trailing `(…)` argument list.
