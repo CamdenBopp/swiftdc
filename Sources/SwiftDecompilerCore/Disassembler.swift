@@ -11525,6 +11525,13 @@ public struct Disassembler: Sendable {
             if arguments.last == "…" { return false }
         } else {
             guard signature.isInstanceMember else { return false }
+            // A protocol extension's member takes `self`, of the generic
+            // type Self, in x20: no printed argument is the receiver,
+            // however many there are. `t.extGen(u, k)` read `Src.extGen<A
+            // where A1: Aux>(local_40, (arg1 + 43), type metadata for A,
+            // type metadata for One, ?, 0x4010)`, its two formals and four
+            // hidden generic words, as a call on nothing.
+            if signature.takesSelfAsProtocolSelf { return true }
         }
         // A `modify` accessor's `self` is `inout`, so it is the address in
         // x20 and never a word among the argument registers; its ramp's
@@ -14009,6 +14016,37 @@ public struct Disassembler: Sendable {
         return base.hasSuffix(".yielding_borrow") || base.hasSuffix(".yielding_mutate")
     }
 
+    /// Whether a mangled symbol names a coroutine accessor itself: a
+    /// `_read` or `_modify`, or a `yielding borrow` or `yielding mutate`,
+    /// reached directly or through a wrapper entered as the accessor is
+    /// (a protocol witness, a dispatch or vtable thunk, a partial apply
+    /// forwarder, `static`). False for any other entity, whatever its
+    /// name prints: a closure, a `defer` body or a local function inside
+    /// an accessor, and code named after a property or a type that is
+    /// called `read` or `modify`. Nil when the symbol is no Swift mangling
+    /// or does not demangle, which leaves only the printed name to read.
+    static func symbolNamesCoroutineAccessor(_ symbol: String) -> Bool? {
+        var mangled = Substring(symbol)
+        if mangled.hasPrefix("_$s") { mangled = mangled.dropFirst() }
+        guard mangled.hasPrefix("$s"), let global = try? demangleAsNode(String(mangled)), global.kind == .global
+        else { return nil }
+        func isAccessor(_ node: Node, depth: Int) -> Bool {
+            switch node.kind {
+            case .readAccessor, .modifyAccessor, .yieldingBorrowAccessor, .yieldingMutateAccessor:
+                return true
+            case .protocolWitness, .dispatchThunk, .vTableThunk, .partialApplyForwarder, .static:
+                // A wrapper holds its entity as a child, a forwarder
+                // after the attributes it was popped with.
+                return depth < 4 && node.children.contains { isAccessor($0, depth: depth + 1) }
+            default:
+                return false
+            }
+        }
+        // The attributes of a specialization or a merged function come
+        // first, then the entity.
+        return global.children.contains { isAccessor($0, depth: 0) }
+    }
+
     /// Whether a function is the ramp of a `yield_once` accessor (`read`,
     /// `modify`, or their `yielding` forms), not one of its `.resume.N`
     /// continuations.
@@ -14017,8 +14055,20 @@ public struct Disassembler: Sendable {
         let base = name.range(of: " : ").map { String(name[..<$0.lowerBound]) } ?? name
         // A `yielding borrow` / `yielding mutate` accessor (yield_once_2)
         // demangles as `….yielding_borrow` / `….yielding_mutate`.
-        return [".read", ".modify", ".read2", ".modify2", ".yielding_borrow", ".yielding_mutate"]
-            .contains { base.hasSuffix($0) }
+        guard [".read", ".modify", ".read2", ".modify2", ".yielding_borrow", ".yielding_mutate"]
+            .contains(where: { base.hasSuffix($0) })
+        else { return false }
+        // The printed name ends that way for more than a ramp, and each of
+        // these returns: `variable initialization expression of
+        // M.Ledger.read : Swift.Int` (a property named `read`) printed
+        // `M.seed(41)` then `yield ?`, `type metadata accessor for
+        // M.modify` printed `yield ?` for `return // x0 = type metadata for
+        // M.modify`, and `closure #1 (Swift.Int) -> Swift.Int in
+        // M.Ledger.scaled.modify : Swift.Int` printed `yield ?` at the
+        // `ret` that returns its Int (yieldname.swift). The function's own
+        // symbol says which entity it is. Where there is none to read (a
+        // stripped image's recovered name), the name stands.
+        return symbolNamesCoroutineAccessor(function.symbol) ?? true
     }
 
     /// A body function merging shares between originals (`merged …`, a
@@ -22362,7 +22412,14 @@ public struct Disassembler: Sendable {
                 completion: asyncIndex.completionSends[insn.address], raw: site.arguments,
                 selector: callee.flatMap { selectorName(callee: $0, arguments: site.arguments) })
 
-            let rendered: [String] = (argumentsByAddress[insn.address] ?? oneBlockArguments).map { values in
+            // A site marked as taking arguments nothing proved prints its
+            // `…` though no layout gave it a list: the mark is the end of a
+            // list, and a statement with none dropped it. `t.grown(k &+
+            // 52)`, a member with one Int formal and no register tracked,
+            // read `Sized.grown(self: ?)`, where the same call folded into
+            // an expression read `grown(self: ?, …)`.
+            let unlistedArguments: [AbstractValue]? = unprovenVariadicSites.contains(insn.address) ? [] : nil
+            let rendered: [String] = (argumentsByAddress[insn.address] ?? oneBlockArguments ?? unlistedArguments).map { values in
                 // Clamp a fixed-ABI callee's arguments to its real arity before
                 // rendering the top-level statement, so a stale live register does
                 // not surface as a fabricated trailing argument (`abort([? x])`).
