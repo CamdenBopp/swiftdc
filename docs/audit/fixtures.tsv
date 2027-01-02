@@ -461,6 +461,9 @@ libFloatReinterpret.opt.dylib	-	0
 libFloatSelf.O.dylib	-	0
 libFloatSelf.Onone.dylib	store frame above-passed-address	6
 libFloatSelf.Osize.dylib	-	0
+libFloorStatement.O.dylib	store frame above-passed-address	1
+libFloorStatement.Onone.dylib	store frame above-passed-address	10
+libFloorStatement.Osize.dylib	store frame above-passed-address	1
 libFoldedCalls.dylib	-	0
 libForcedTry.dylib	-	0
 libForcedTry.opt.dylib	-	0

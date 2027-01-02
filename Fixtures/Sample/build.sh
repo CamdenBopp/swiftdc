@@ -2796,3 +2796,8 @@ echo "==> a protocol extension member's call with more values than formals still
 $SWIFTC -Onone -parse-as-library -emit-library -module-name ProtoExtSelf protoextself.swift -o libProtoExtSelf.Onone.dylib
 $SWIFTC -O -parse-as-library -emit-library -module-name ProtoExtSelf protoextself.swift -o libProtoExtSelf.O.dylib
 $SWIFTC -Osize -parse-as-library -emit-library -module-name ProtoExtSelf protoextself.swift -o libProtoExtSelf.Osize.dylib
+
+echo "==> a statement call to an extension member with no argument register tracked still says it takes one (floorstatement.swift, -Onone, -O, -Osize)"
+$SWIFTC -Onone -parse-as-library -emit-library -module-name FloorStatement floorstatement.swift -o libFloorStatement.Onone.dylib
+$SWIFTC -O -parse-as-library -emit-library -module-name FloorStatement floorstatement.swift -o libFloorStatement.O.dylib
+$SWIFTC -Osize -parse-as-library -emit-library -module-name FloorStatement floorstatement.swift -o libFloorStatement.Osize.dylib
