@@ -2806,3 +2806,8 @@ echo "==> names that end in .read or .modify and are not coroutine ramps, beside
 $SWIFTC -Onone -parse-as-library -emit-library -module-name YieldName yieldname.swift -o libYieldName.Onone.dylib
 $SWIFTC -O -parse-as-library -emit-library -module-name YieldName yieldname.swift -o libYieldName.O.dylib
 $SWIFTC -Osize -parse-as-library -emit-library -module-name YieldName yieldname.swift -o libYieldName.Osize.dylib
+
+echo "==> a default-argument generator's call with a leftover argument register (defaultgenleftover.swift, -Onone, -O and -Osize)"
+$SWIFTC -Onone -parse-as-library -emit-library -Xlinker -undefined -Xlinker dynamic_lookup -module-name DefaultGenLeftover defaultgenleftover.swift -o libDefaultGenLeftover.Onone.dylib
+$SWIFTC -O -parse-as-library -emit-library -Xlinker -undefined -Xlinker dynamic_lookup -module-name DefaultGenLeftover defaultgenleftover.swift -o libDefaultGenLeftover.O.dylib
+$SWIFTC -Osize -parse-as-library -emit-library -Xlinker -undefined -Xlinker dynamic_lookup -module-name DefaultGenLeftover defaultgenleftover.swift -o libDefaultGenLeftover.Osize.dylib

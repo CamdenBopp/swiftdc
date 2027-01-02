@@ -304,6 +304,9 @@ libDeadFormal.dylib	-	0
 libDeadSelf.opt.dylib	store frame above-passed-address	1
 libDeadSelf.size.dylib	store frame above-passed-address	1
 libDefaultArgument.dylib	-	0
+libDefaultGenLeftover.O.dylib	-	0
+libDefaultGenLeftover.Onone.dylib	store frame above-passed-address	11
+libDefaultGenLeftover.Osize.dylib	-	0
 libDeferThrow.dylib	-	0
 libDescriptorKinds.dylib	store frame above-passed-address	1
 libDestroyingDeinit.dylib	store frame above-passed-address	23

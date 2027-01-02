@@ -16758,6 +16758,22 @@ public struct Disassembler: Sendable {
                 strategy = "no-parameters"
                 continue
             }
+            // A default-argument generator declares no parameter: the list
+            // in its name is the function's it supplies a default for
+            // (swift/lib/SIL/IR/TypeLowering.cpp,
+            // getDefaultArgGeneratorInterfaceType). It takes only a generic
+            // context's metadata and a local function's captures, so one of
+            // a function at the top level of its module, or of a member of
+            // a type this image describes as not generic, takes nothing.
+            // Laid out by position, `useDefaults(n) { scale(n) &+ label(n,
+            // 4).count }` read `(default argument 2 of label(_:_:loud:)(r0)
+            // & 1)`: x0 as `scale` left it, which the generator never reads.
+            if let callee = calleeByAddress[address], let owner = Self.defaultArgumentGeneratorOwner(callee),
+               owner.isEmpty || typeFieldMaps[owner]?.isGeneric == false {
+                argumentsByAddress[address] = []
+                strategy = "no-parameters"
+                continue
+            }
             // A Swift callee of this image whose signature lists no formal
             // and whose body reads no argument register takes none. Laid
             // out by position it took whatever the caller's registers held:
@@ -22893,6 +22909,31 @@ public struct Disassembler: Sendable {
             return String(name.dropFirst(prefix.count))
         }
         return nil
+    }
+
+    /// The type whose member a default-argument generator's function is
+    /// (`M.Counter` for `default argument 1 of M.Counter.bump(_: Swift.Int,
+    /// loud: Swift.Bool) -> Swift.Int`), and the empty string for a
+    /// function at the top level of its module. Nil for any other name,
+    /// and for a generator that may take something whatever its type: one
+    /// of a generic function (its parameters' metadata), of a local
+    /// function (its captures), of an extension's member (the extended
+    /// type may be generic) or of an operator, whose name this does not
+    /// read.
+    static func defaultArgumentGeneratorOwner(_ name: String) -> String? {
+        guard name.hasPrefix("default argument "), let of = name.range(of: " of ") else { return nil }
+        var function = name[of.upperBound...]
+        if function.hasPrefix("static ") { function = function.dropFirst("static ".count) }
+        // The text alone: the tree of the function's own name is known
+        // only when some other reference had it demangled.
+        guard let signature = DisassembledFunction.textSignature(String(function)),
+              let range = DisassembledFunction.outermostArgumentListRange(of: signature.head)
+        else { return nil }
+        let path = signature.head[..<range.lowerBound].dropLast().split(separator: ".", omittingEmptySubsequences: false)
+        guard path.count >= 2, path.allSatisfy({ part in
+            !part.isEmpty && part.allSatisfy { $0.isLetter || $0.isNumber || $0 == "_" }
+        }) else { return nil }
+        return path.dropFirst().dropLast().isEmpty ? "" : path.dropLast().joined(separator: ".")
     }
 
     static func listsNoFormals(_ name: String) -> Bool {
