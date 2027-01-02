@@ -11415,6 +11415,22 @@ public struct Disassembler: Sendable {
         return false
     }
 
+    /// The dot before the last component of a qualified name. A raw
+    /// identifier (SE-0451) is one component. Its mangled name keeps its
+    /// backticks, which it cannot contain, and spells each of its spaces
+    /// U+00A0 (swift/lib/Basic/Mangler.cpp, `appendRawIdentifierForRuntime`),
+    /// so a name that ends in a backtick ends in a raw identifier, and the
+    /// dots, arrows and parentheses inside it are its own: a function named
+    /// "h(Swift.Int) -> Swift.Int is odd" is that member of its module, not
+    /// the member "Int is odd" of a type. Nil for a name with no dot, and
+    /// for a raw identifier that no dot precedes.
+    static func memberDot(in name: Substring) -> Substring.Index? {
+        guard name.last == "`" else { return name.lastIndex(of: ".") }
+        guard let open = name.dropLast().lastIndex(of: "`"), open > name.startIndex else { return nil }
+        let dot = name.index(before: open)
+        return name[dot] == "." ? dot : nil
+    }
+
     /// The slots of the parameters that fit in registers, and how many
     /// parameters follow them on the stack. Past x7 or v7 a parameter's
     /// words go to the stack, packed to their own alignment, and so does
@@ -11524,7 +11540,7 @@ public struct Disassembler: Sendable {
         } else {
             operatorArity = nil
         }
-        guard !name.isEmpty, let dot = name.lastIndex(of: ".") else { return nil }
+        guard !name.isEmpty, let dot = Self.memberDot(in: name) else { return nil }
         let context = String(name[..<dot]), member = name[name.index(after: dot)...]
         if operatorArity != nil {
             // This bounded ASCII spelling excludes closure, specialization,
@@ -11538,7 +11554,14 @@ public struct Disassembler: Sendable {
         } else {
             // An ordinary qualified identifier only: no `closure #1 in`,
             // `specialization <…> of`, `(X in _HASH)` or thunk prose.
-            guard name.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" || $0 == "." })
+            // A member named by a raw identifier is as ordinary, whatever
+            // is between its backticks: only its context is held to the
+            // spelling. Refused, a call to a function of two Ints named
+            // "f (x) -> y" was laid out by position and read `(arg2, arg1,
+            // arg2)`, the caller's x2 as a third argument, and a call to
+            // one of a Double and an Int read `(arg0)`, the Double dropped.
+            let spelled = member.first == "`" ? Substring(context) : name
+            guard !spelled.isEmpty, spelled.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" || $0 == "." })
             else { return nil }
         }
         let isFreeFunction = !context.contains(".")

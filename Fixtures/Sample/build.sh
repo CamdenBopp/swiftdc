@@ -2735,3 +2735,8 @@ echo "==> an operator whose name has an angle after its first character, beside 
 $SWIFTC -Onone -parse-as-library -emit-library -module-name OpAngle opangle.swift -o libOpAngle.Onone.dylib
 $SWIFTC -O -parse-as-library -emit-library -module-name OpAngle opangle.swift -o libOpAngle.O.dylib
 $SWIFTC -Osize -parse-as-library -emit-library -module-name OpAngle opangle.swift -o libOpAngle.Osize.dylib
+
+echo "==> calls to functions named by raw identifiers, beside a plain-named twin (rawcall.swift, -Onone, -O, -Osize)"
+$SWIFTC -Onone -parse-as-library -emit-library -module-name RawCall rawcall.swift -o libRawCall.Onone.dylib
+$SWIFTC -O -parse-as-library -emit-library -module-name RawCall rawcall.swift -o libRawCall.O.dylib
+$SWIFTC -Osize -parse-as-library -emit-library -module-name RawCall rawcall.swift -o libRawCall.Osize.dylib

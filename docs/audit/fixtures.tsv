@@ -960,6 +960,9 @@ libProtocolWitness.resilient.dylib	-	0
 libProtocolWitness.stripped.dylib	-	0
 libProtocolWitnessArgs.dylib	-	0
 libQuotedConditions.dylib	-	0
+libRawCall.O.dylib	-	0
+libRawCall.Onone.dylib	-	0
+libRawCall.Osize.dylib	-	0
 libReabstractionName.O.dylib	-	0
 libReabstractionName.Onone.dylib	store frame above-passed-address	17
 libReabstractionName.Osize.dylib	-	0
