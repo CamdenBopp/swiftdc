@@ -2730,3 +2730,8 @@ echo "==> four shapes around a throw: the error edge of a call through a slot, a
 $SWIFTC -Onone -parse-as-library -emit-library -module-name ThrowSites throwsites.swift -o libThrowSites.Onone.dylib
 $SWIFTC -O -parse-as-library -emit-library -module-name ThrowSites throwsites.swift -o libThrowSites.O.dylib
 $SWIFTC -Osize -parse-as-library -emit-library -module-name ThrowSites throwsites.swift -o libThrowSites.Osize.dylib
+
+echo "==> an operator whose name has an angle after its first character, beside plain-named twins (opangle.swift, -Onone, -O, -Osize)"
+$SWIFTC -Onone -parse-as-library -emit-library -module-name OpAngle opangle.swift -o libOpAngle.Onone.dylib
+$SWIFTC -O -parse-as-library -emit-library -module-name OpAngle opangle.swift -o libOpAngle.O.dylib
+$SWIFTC -Osize -parse-as-library -emit-library -module-name OpAngle opangle.swift -o libOpAngle.Osize.dylib

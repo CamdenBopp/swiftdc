@@ -882,6 +882,9 @@ libOneFieldResult.dylib	store frame above-passed-address	5
 libOneFieldResult.noreflection.dylib	store frame above-passed-address	1
 libOneFieldResult.opt.dylib	store frame above-passed-address	1
 libOneFieldResult.size.dylib	store frame above-passed-address	1
+libOpAngle.O.dylib	-	0
+libOpAngle.Onone.dylib	-	0
+libOpAngle.Osize.dylib	-	0
 libOpcodeFixups.chained.dylib	-	0
 libOpcodeFixups.dylib	-	0
 libOperatorArity.O.dylib	-	0

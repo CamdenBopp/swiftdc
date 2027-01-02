@@ -447,6 +447,12 @@ extension DisassembledFunction {
     /// one straight after its qualifier's dot, up to the space before its
     /// fixity (`Swift.Comparable.< infix(A, A) -> Swift.Bool`), where the
     /// `<` opened a nesting that never closed and hid the arrow.
+    /// The name starts at any operator character, not only at an angle:
+    /// the `>` of `M.V.|> infix(M.V, M.V) -> Swift.Bool` closed a nesting
+    /// that never opened, the function had no signature, and its body read
+    /// `return (arg0 < arg3)`, a fourth parameter of two. In `M.=>
+    /// infix(Swift.Int, (Swift.Int) -> Swift.Int) -> (Swift.Int, Swift.Int)`
+    /// the parameter's own arrow was then the first at depth zero.
     /// A raw identifier is one name, whatever is between its backticks:
     /// the `(` of ``init(`a(b`: Swift.Int) -> M.R`` opened a nesting that
     /// never closed, and the name had no arrow.
@@ -469,7 +475,7 @@ extension DisassembledFunction {
             }
             if character == " " {
                 inOperatorName = false
-            } else if previous == ".", character == "<" || character == ">" {
+            } else if previous == ".", startsOperatorName(character) {
                 inOperatorName = true
             }
             if inOperatorName {
@@ -485,6 +491,16 @@ extension DisassembledFunction {
             index = text.index(after: index)
         }
         return nil
+    }
+
+    /// Whether `character`, straight after a qualifier's dot, starts an
+    /// operator's name: one of the ASCII operator characters
+    /// (swift/include/swift/AST/Identifier.h, `isOperatorStartCodePoint`)
+    /// other than the dot itself, which also ends a variadic parameter
+    /// (`Swift.Int...`). An operator that starts with a character outside
+    /// ASCII is not recognised: an angle after one still nests.
+    static func startsOperatorName(_ character: Character) -> Bool {
+        "/=-+!*%<>&|^~?".contains(character)
     }
 
     /// Recursively drop trailing generic-plumbing arguments from every call group
