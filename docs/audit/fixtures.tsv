@@ -562,6 +562,9 @@ libInheritedWitness.O.dylib	-	0
 libInheritedWitness.Onone.dylib	store frame above-passed-address	4
 libInheritedWitness.Osize.dylib	-	0
 libInheritedWitnessPatched.dylib	-	0
+libInitClosure.O.dylib	-	0
+libInitClosure.Onone.dylib	-	0
+libInitClosure.Osize.dylib	-	0
 libInputShape.arm64.dylib	-	0
 libInputShapeNoStarts.dylib	-	0
 libInputShapeNoStarts.stripped.dylib	store frame unclassified	3

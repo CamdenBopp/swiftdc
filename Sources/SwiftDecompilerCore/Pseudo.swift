@@ -1066,9 +1066,20 @@ public extension DisassembledFunction {
     /// A function's name up to its signature's arrow, without its effects,
     /// and an accessor's without its property's ` : Type`, which read as a
     /// call through the type (`….getter : Swift.String(?)`).
+    /// A storage entity's arrow is its type's, not a signature's
+    /// (`isStorageEntityName`), so its name ends before its ` : `. Cut at
+    /// the arrow, the closure in the initializer of `let fnGlobal: (Int) ->
+    /// Int` was named `closure #1 in variable initialization expression of
+    /// M.fnGlobal : (Swift.Int)`, a type the variable does not have.
     private static func head(of name: String) -> String {
         var head = name
-        if let arrow = topLevelRange(of: " -> ", in: head) { head = String(head[..<arrow.lowerBound]) }
+        if let arrow = topLevelRange(of: " -> ", in: head) {
+            if let colon = topLevelRange(of: " : ", in: head), colon.lowerBound < arrow.lowerBound {
+                head = String(head[..<colon.lowerBound])
+            } else {
+                head = String(head[..<arrow.lowerBound])
+            }
+        }
         if !head.contains(" in conformance "), let colon = topLevelRange(of: " : ", in: head),
            let keyword = head[..<colon.lowerBound].split(separator: ".").last,
            accessorKeywords.contains(String(keyword)) {

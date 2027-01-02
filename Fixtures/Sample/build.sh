@@ -2710,3 +2710,8 @@ echo "==> initializers that differ only in a label that is not an ASCII identifi
 $SWIFTC -Onone -parse-as-library -emit-library -module-name LabelUnicode labelunicode.swift -o libLabelUnicode.Onone.dylib
 $SWIFTC -O -parse-as-library -emit-library -module-name LabelUnicode labelunicode.swift -o libLabelUnicode.O.dylib
 $SWIFTC -Osize -parse-as-library -emit-library -module-name LabelUnicode labelunicode.swift -o libLabelUnicode.Osize.dylib
+
+echo "==> a closure in the initializer of a global of function type, called by name (initclosure.swift, -Onone, -O, -Osize)"
+$SWIFTC -Onone -parse-as-library -emit-library -module-name InitClosure initclosure.swift -o libInitClosure.Onone.dylib
+$SWIFTC -O -parse-as-library -emit-library -module-name InitClosure initclosure.swift -o libInitClosure.O.dylib
+$SWIFTC -Osize -parse-as-library -emit-library -module-name InitClosure initclosure.swift -o libInitClosure.Osize.dylib
