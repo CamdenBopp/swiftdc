@@ -29,8 +29,10 @@ func aClassInitializerStoresThroughItsObjectIfPresent(image: String) async throw
         #expect(pair == "self.sum = (arg0 + arg1)\nreturn self")
         #expect(outer == "self.first = 1\nself.second = 2\nreturn self")
     } else {
-        // At -Osize the epilogue, with its `mov x0, x20`, is outlined.
-        let exit = image.contains("size") ? "OUTLINED_FUNCTION_4()\nreturn ?" : "return self"
+        // At -Osize the epilogue, with its `mov x0, x20`, is outlined. The
+        // fragment reads the x20 it is entered with, which no argument
+        // register carries, so its list is left open.
+        let exit = image.contains("size") ? "OUTLINED_FUNCTION_4(…)\nreturn ?" : "return self"
         #expect(plain == "(self.n, self.m) = (arg0, (arg0 + (arg0 << 1)))\n\(exit)")
         #expect(pair == "self.sum = (arg1 + arg0)\n\(exit)")
         #expect(outer == "(self.first, self.second) = (1, 2)\nreturn self")

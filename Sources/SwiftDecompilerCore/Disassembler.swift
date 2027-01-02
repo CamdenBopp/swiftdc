@@ -11477,6 +11477,20 @@ public struct Disassembler: Sendable {
         return head.contains(".") && !head.contains(" ") && !head.contains(".init(")
     }
 
+    /// Whether a call laid out by what its callee's body reads leaves out
+    /// an input in x20: the callee is named by a bare identifier (`sub_…`,
+    /// an outlined fragment, a C name), so no signature or member name
+    /// speaks for it; its body provably consumes the x20 it was entered
+    /// with (`provenEntryRegisterReads`, bit 20); and the site shows no
+    /// receiver. Nothing says what that x20 is, a `self`, a closure
+    /// context or a caller's temporary, so the call names none and its
+    /// list is left open. A Swift name prints its module and a dot, and
+    /// its receiver is `receiverIsUnplaced`'s to mark.
+    static func bodyTakesAnUnshownSelfRegister(callee: String?, provenEntryReads: UInt32, receiverShown: Bool) -> Bool {
+        guard !receiverShown, provenEntryReads & (1 << 20) != 0 else { return false }
+        return callee?.allSatisfy { $0.isLetter || $0.isNumber || $0 == "_" || $0 == "$" } ?? true
+    }
+
     /// Whether a call that shows no receiver has one all the same: the
     /// callee's own mangled tree says it is an instance member, so its
     /// receiver is unknown, not absent. `Swift.Array.subscript.getter(arg1)`
@@ -17678,6 +17692,19 @@ public struct Disassembler: Sendable {
                 // proven, so the list ends in `…`. Possible GP inputs past
                 // the proved prefix have the same unresolved source arity.
                 if summary.mayTakeStackArguments || unprovenIntegerTail || unprovenFloatingTail {
+                    unprovenVariadicSites.insert(address)
+                }
+                // A body that consumes the x20 it was entered with takes an
+                // input no argument register carries: a Swift callee's
+                // `self` or context, or whatever an outlined fragment's
+                // caller left there. Where the callee has only a bare
+                // name and the site shows no receiver, the list is not the
+                // whole call: the `Slot.v` yielding-mutate witness printed
+                // `sub_bbc()` for a folded ramp that begins `mov x1, x20`
+                // (libCoroAccessors.opt).
+                if Self.bodyTakesAnUnshownSelfRegister(
+                    callee: calleeByAddress[address], provenEntryReads: summary.provenEntryRegisterReads,
+                    receiverShown: selfValueBySite[address] != nil) {
                     unprovenVariadicSites.insert(address)
                 }
                 strategy = "body-reads"
