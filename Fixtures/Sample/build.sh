@@ -2720,3 +2720,8 @@ echo "==> runtime entries that take an executor reference by value, two register
 $SWIFTC -Onone -parse-as-library -emit-library -module-name ExecutorWords executorwords.swift -o libExecutorWords.Onone.dylib
 $SWIFTC -O -parse-as-library -emit-library -module-name ExecutorWords executorwords.swift -o libExecutorWords.O.dylib
 $SWIFTC -Osize -parse-as-library -emit-library -module-name ExecutorWords executorwords.swift -o libExecutorWords.Osize.dylib
+
+echo "==> four shapes around a throw: the error edge of a call through a slot, a thrown call result, the hook's operand reloaded from a spill, a getter that throws (throwsites.swift, -Onone, -O, -Osize)"
+$SWIFTC -Onone -parse-as-library -emit-library -module-name ThrowSites throwsites.swift -o libThrowSites.Onone.dylib
+$SWIFTC -O -parse-as-library -emit-library -module-name ThrowSites throwsites.swift -o libThrowSites.O.dylib
+$SWIFTC -Osize -parse-as-library -emit-library -module-name ThrowSites throwsites.swift -o libThrowSites.Osize.dylib

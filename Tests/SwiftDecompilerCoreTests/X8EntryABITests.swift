@@ -499,8 +499,9 @@ private func x8EmptyArityCaller(_ kind: String, tail: Bool, indirect: Bool = fal
                 calleeName: "swift_willThrow")
             let call = try #require(body.instructions.first { $0.controlFlow == .call || $0.controlFlow == .branch })
             // The existing runtime contract uses x21, not an unbounded GP
-            // argument list. An unknown error value does not erase that ABI.
-            #expect(call.callArguments == nil, Comment(rawValue: body.renderStructured()))
+            // argument list. An unknown error value does not erase that ABI:
+            // the hook's one operand is there, as `?`.
+            #expect(call.callArguments == ["?"], Comment(rawValue: body.renderStructured()))
         }
     }
 }

@@ -1185,6 +1185,9 @@ libThinSelf.O.dylib	-	0
 libThrowForward.dylib	-	0
 libThrowForwardAsm.dylib	-	0
 libThrowSelect.dylib	-	0
+libThrowSites.O.dylib	-	0
+libThrowSites.Onone.dylib	store frame above-passed-address	19
+libThrowSites.Osize.dylib	-	0
 libThrowValue.O.dylib	-	0
 libThrowValue.Onone.dylib	store frame above-passed-address	2
 libThrowingGetter.dylib	-	0

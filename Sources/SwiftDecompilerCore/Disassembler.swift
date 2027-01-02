@@ -16381,6 +16381,18 @@ public struct Disassembler: Sendable {
             if calleeByAddress[address] == "swift_willThrow", callTargets[address] == nil {
                 values = site.errorValue == .unknown ? [] : [site.errorValue]
                 strategy = "will-throw"
+                // It takes that one operand whether or not its value is
+                // known. `throw kept` at -Onone reloads the error from its
+                // spill (`ldr x21, [sp, #0x18]; bl swift_willThrow`) after
+                // two runtime calls and read `swift_willThrow()`, a hook
+                // given nothing, where the positional trim below drops an
+                // unknown tail.
+                // The site goes on as one with a known operand does: the
+                // positional store below skips a list trimmed to nothing,
+                // so this one stays.
+                if sanitizeValue(site.errorValue) == .unknown {
+                    argumentsByAddress[address] = [.unknown]
+                }
             }
             // `objc_retain_xN` takes the object in xN, nothing in x0: a
             // Swift method's `objc_retain_x20` read `args(arg0)`, x0's
