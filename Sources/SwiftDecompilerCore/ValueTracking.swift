@@ -1822,9 +1822,11 @@ public struct ValueTracer: Sendable {
         // exact frame slot with nothing writing either since: the edge where
         // that register is zero, on which the slot is zero too.
         var zeroEdges: [UInt64: ZeroEdge] = [:]
-        // Per block that calls a typed-throwing function and closes on a
-        // test of x21: the edge the error takes. It depends on the
-        // instructions alone, so it is fixed before the first lap.
+        // Per block that calls a function not proven non-throwing and
+        // closes on a test of x21: the edge the error takes. It depends on
+        // the instructions alone, so it is fixed before the first lap;
+        // whether it holds for a callee with no typed `throws` is read
+        // from the state on the edge (`errorEdgeHolds`).
         var errorEdges = Dictionary(blocks.compactMap { block in
             Self.errorEdge(of: block, facts: facts).map { (block.startAddress, $0) }
         }, uniquingKeysWith: { first, _ in first })
@@ -8795,12 +8797,33 @@ public struct ValueTracer: Sendable {
     }
 
     /// The error edge of a block's closing `cbz`/`cbnz` on x21, for the
-    /// typed-throwing call at `site` whose flag that x21 is.
+    /// call whose flag or error that x21 is.
     struct ErrorEdge: Equatable {
         /// What the callee did not produce on this edge: the call's
         /// result, or the awaited one.
         let result: AbstractValue
         let successor: UInt64
+        /// The call whose left-over x21 the test reads, for a callee whose
+        /// signature does not say it throws a typed error: a vtable slot, a
+        /// witness or a closure has no name at all where the tracer runs.
+        /// The edge then holds only in a state whose x21 is what that call
+        /// left over an armed zero (`callLeftError`). Nil for a callee
+        /// whose signature throws a typed error: its edge always holds.
+        var armedCall: UInt64? = nil
+    }
+
+    /// Whether `edge` is an error edge in `state`, the state its block ends
+    /// in. x21 was zero going into the call and is not zero on this edge,
+    /// so the callee wrote it: it threw, typed or not, and made no result.
+    /// `viaClass(g, n) { do { return try g.read(n) } catch { note(error) }
+    /// }` calls `read` through its vtable slot and read `let r0 =
+    /// Gauge.read(self: arg0, arg1)` then `note(r0)`, the thrown error
+    /// named as the result. An x21 that is anything else (never armed, or
+    /// a named callee's own error) proves nothing here, and the edge is
+    /// left as it was.
+    static func errorEdgeHolds(_ edge: ErrorEdge, in state: State) -> Bool {
+        guard let site = edge.armedCall else { return true }
+        return state[.x(21)] == .callLeftError(site)
     }
 
     /// The conditional branch on which an await-return funclet separates
@@ -8840,9 +8863,11 @@ public struct ValueTracer: Sendable {
     /// x0 is the error where both the result and the error are direct
     /// (swift/lib/IRGen/GenCall.cpp, `combineResultAndTypedErrorType`: the
     /// error shares the result's integer registers) and undefined where
-    /// either is indirect (`hasIndirectTypedErrorResultSlot`). None when
-    /// anything but that call may have written x21 since, when the callee
-    /// is proven not to throw, or when both edges reach the same block.
+    /// either is indirect (`hasIndirectTypedErrorResultSlot`). A callee
+    /// with any other signature, or none, has the edge on condition
+    /// (`ErrorEdge.armedCall`). None when anything but that call may have
+    /// written x21 since, when the callee is proven not to throw, or when
+    /// both edges reach the same block.
     private static func errorEdge(of block: BasicBlock, facts: FunctionFacts) -> ErrorEdge? {
         guard let last = block.instructions.last, let detail = last.detail,
               detail.id == AARCH64_INS_CBZ || detail.id == AARCH64_INS_CBNZ,
@@ -8854,8 +8879,13 @@ public struct ValueTracer: Sendable {
         for insn in block.instructions.dropLast().reversed() {
             if insn.controlFlow == .call {
                 let call = facts.call(insn)
-                guard call.throwsTypedError, !call.provablyDoesNotThrow else { return nil }
-                return ErrorEdge(result: .callResult(insn.address), successor: detail.id == AARCH64_INS_CBNZ ? target : next)
+                guard !call.provablyDoesNotThrow else { return nil }
+                let successor = detail.id == AARCH64_INS_CBNZ ? target : next
+                if call.throwsTypedError { return ErrorEdge(result: .callResult(insn.address), successor: successor) }
+                // Any other callee: the edge is its error edge only where
+                // x21 is what this call left over an armed zero, which the
+                // state says (`errorEdgeHolds`).
+                return ErrorEdge(result: .callResult(insn.address), successor: successor, armedCall: insn.address)
             }
             guard let written = insn.detail?.writtenRegisterKeys, !written.contains("x21") else { return nil }
         }
@@ -8868,7 +8898,7 @@ public struct ValueTracer: Sendable {
     private static func refined(
         _ state: State, along edge: ZeroEdge?, error: ErrorEdge?, to successor: UInt64
     ) -> State {
-        let onErrorEdge = error?.successor == successor
+        let onErrorEdge = error.map { $0.successor == successor && errorEdgeHolds($0, in: state) } ?? false
         let zeroRegister = edge.flatMap { $0.successor == successor ? Location(key: $0.register) : nil }
         guard onErrorEdge || zeroRegister != nil else { return state }
         var refined = state
