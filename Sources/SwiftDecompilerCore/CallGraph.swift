@@ -133,9 +133,17 @@ public struct CallGraph: Sendable {
                 sites.append(GraphSite(address: insn.address, callee: nil, target: origin.address,
                                       isCall: origin.reachedByCall, isSelfDispatch: false, isWitnessDispatch: false))
             } else if insn.controlFlow == .call || insn.controlFlow == .branch {
-                sites.append(GraphSite(address: insn.address, callee: insn.callee, target: insn.branchTarget,
+                // A call through a vtable slot of a receiver that is not
+                // self (`Facts.isVirtualDispatch`) is named for the declared
+                // method, and an override may be the code reached: it has
+                // no target, and is counted unresolved as a witness call
+                // is. With the declared implementation's address it made
+                // `slotCall` a caller of `B8.v`, which a D8 never reaches.
+                let isVirtual = insn.facts.isVirtualDispatch
+                sites.append(GraphSite(address: insn.address, callee: insn.callee,
+                                      target: isVirtual ? nil : insn.branchTarget,
                                       isCall: insn.controlFlow == .call, isSelfDispatch: insn.isSelfDispatch,
-                                      isWitnessDispatch: insn.facts.isWitnessDispatch))
+                                      isWitnessDispatch: insn.facts.isWitnessDispatch || isVirtual))
             }
         }
         return FunctionCallSites(
@@ -164,6 +172,7 @@ public struct CallGraph: Sendable {
             facts.isSelfDispatch = insn.isSelfDispatch
             facts.inlinedFragment = insn.inlinedFragment
             facts.isWitnessDispatch = insn.facts.isWitnessDispatch
+            facts.isVirtualDispatch = insn.facts.isVirtualDispatch
             kept.append(Instruction(
                 address: insn.address, text: insn.text, annotation: nil,
                 controlFlow: insn.controlFlow, branchTarget: insn.branchTarget, callee: .kept(insn.callee),
@@ -219,7 +228,9 @@ public struct GraphSite: Sendable, Equatable {
     public let isCall: Bool
     /// `Instruction.isSelfDispatch`.
     public let isSelfDispatch: Bool
-    /// `Instruction.Facts.isWitnessDispatch`.
+    /// `Instruction.Facts.isWitnessDispatch`, or
+    /// `Instruction.Facts.isVirtualDispatch`: named for an operation, with
+    /// no target.
     public let isWitnessDispatch: Bool
 }
 

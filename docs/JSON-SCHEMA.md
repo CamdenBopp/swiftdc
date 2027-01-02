@@ -46,6 +46,12 @@ null, when it does not apply, unless the table says null.
 `statement` is the pseudocode statement the flat view prints for that
 instruction, in the notation of [NOTATION.md](NOTATION.md).
 
+`branchTarget` is the address a call or branch is proven to reach. A
+`virtual` call (NOTATION.md: a vtable slot of a receiver that is not the
+function's own `self`) has none: its `callee` names the declared method,
+and the code reached is that method or an override (2027-01-02). Before,
+it carried the declared implementation's address.
+
 The facts the text views read are fields of an instruction too, each
 absent where it does not apply:
 

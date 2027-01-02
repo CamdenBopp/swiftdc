@@ -175,7 +175,10 @@ private extension DisassembledFunction {
                         ? DisassembledFunction.namingCalleeRole(in: $0.annotation, of: $0) : $0.annotation,
                     controlFlow: ($0.controlFlow == nil || $0.controlFlow == .sequential)
                         ? nil : $0.controlFlow?.rawValue,
-                    branchTarget: $0.branchTarget.map(hex),
+                    // A virtual call's slot proves the method, not the
+                    // code reached: the declared implementation's address
+                    // is no target of the `blr`.
+                    branchTarget: $0.facts.isVirtualDispatch ? nil : $0.branchTarget.map(hex),
                     arguments: $0.callArguments,
                     statement: DisassembledFunction.pseudoStatement(of: $0, hideRuntime: true),
                     callee: $0.callee,
