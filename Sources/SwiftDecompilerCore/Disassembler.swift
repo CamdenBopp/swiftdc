@@ -11525,6 +11525,13 @@ public struct Disassembler: Sendable {
             if arguments.last == "…" { return false }
         } else {
             guard signature.isInstanceMember else { return false }
+            // A protocol extension's member takes `self`, of the generic
+            // type Self, in x20: no printed argument is the receiver,
+            // however many there are. `t.extGen(u, k)` read `Src.extGen<A
+            // where A1: Aux>(local_40, (arg1 + 43), type metadata for A,
+            // type metadata for One, ?, 0x4010)`, its two formals and four
+            // hidden generic words, as a call on nothing.
+            if signature.takesSelfAsProtocolSelf { return true }
         }
         // A `modify` accessor's `self` is `inout`, so it is the address in
         // x20 and never a word among the argument registers; its ramp's
@@ -22362,7 +22369,14 @@ public struct Disassembler: Sendable {
                 completion: asyncIndex.completionSends[insn.address], raw: site.arguments,
                 selector: callee.flatMap { selectorName(callee: $0, arguments: site.arguments) })
 
-            let rendered: [String] = (argumentsByAddress[insn.address] ?? oneBlockArguments).map { values in
+            // A site marked as taking arguments nothing proved prints its
+            // `…` though no layout gave it a list: the mark is the end of a
+            // list, and a statement with none dropped it. `t.grown(k &+
+            // 52)`, a member with one Int formal and no register tracked,
+            // read `Sized.grown(self: ?)`, where the same call folded into
+            // an expression read `grown(self: ?, …)`.
+            let unlistedArguments: [AbstractValue]? = unprovenVariadicSites.contains(insn.address) ? [] : nil
+            let rendered: [String] = (argumentsByAddress[insn.address] ?? oneBlockArguments ?? unlistedArguments).map { values in
                 // Clamp a fixed-ABI callee's arguments to its real arity before
                 // rendering the top-level statement, so a stale live register does
                 // not surface as a fabricated trailing argument (`abort([? x])`).

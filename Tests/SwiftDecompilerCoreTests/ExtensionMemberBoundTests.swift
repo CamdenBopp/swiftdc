@@ -59,8 +59,9 @@ private func proven(_ callee: String, reads: Int) -> Int? {
             // x4 only carries the receiver to x20: it is not an argument.
             let any = try body("useTagAny(", flat: flat)
             #expect(!any.contains("__swift_project_boxed_opaque_existential_1(arg0, ?))"), Comment(rawValue: any))
+            // The receiver, in x20, is none of the four: it is unknown.
             #expect(
-                any.contains(level == "Onone" ? "Tagger.tag(self: ?, …)" : "Tagger.tag(?, ?, ?, ?, …)"),
+                any.contains(level == "Onone" ? "Tagger.tag(self: ?, …)" : "Tagger.tag(self: ?, ?, ?, ?, ?, …)"),
                 Comment(rawValue: any))
             // y, never passed, is still in x3. `keep` ignores its `self`,
             // which nothing then proves: the list says it may be short.
