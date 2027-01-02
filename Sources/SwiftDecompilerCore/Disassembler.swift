@@ -14225,6 +14225,25 @@ public struct Disassembler: Sendable {
         }
     }
 
+    /// Where a witness call's general registers hold an opaque
+    /// existential argument's metadata, `[argN + 0x18]`, directly followed
+    /// by one of its witness tables, a word from `[argN + 0x20]` on
+    /// (swift/include/swift/Runtime/ExistentialContainer.h,
+    /// `TargetOpaqueExistentialContainer`: a three-word buffer, the
+    /// type, then the tables): the index of the metadata. The last such
+    /// pair, as a witness takes Self's metadata and table after its
+    /// formals. Nil where the two are apart, in another order, or another
+    /// argument's.
+    static func opaqueExistentialWitnessPair(in values: [AbstractValue], argument: Int) -> Int? {
+        values.indices.dropLast().last { index in
+            guard values[index] == .loadedFrom(.argument(argument), offset: 0x18),
+                  case .loadedFrom(let container, let table) = values[index + 1],
+                  container == .argument(argument), table >= 0x20, table % 8 == 0
+            else { return false }
+            return true
+        }
+    }
+
     /// Where a witness call's general registers hold Self's metadata
     /// directly followed by a witness table: the index of the metadata.
     /// The subject's own metadata, not another parameter's, and with its
@@ -17019,6 +17038,26 @@ public struct Disassembler: Sendable {
                 // The name is given only when the metadata is directly
                 // before the table.
                 argumentsByAddress[address] = values[..<(table - 1)].map(sanitizeValue)
+                if !subject.takesNoMore { unprovenVariadicSites.insert(address) }
+                strategy = "witness-existential"
+                continue
+            }
+            // A witness of an opaque existential argument is named only
+            // where the call passes the container's metadata and table
+            // last (`existentialWitnessCall`): Self's metadata and Self's
+            // witness table again, and no source argument. The registers
+            // before the pair are the formals, and a formal in a
+            // floating-point register is in none of them. Laid out by
+            // position, the pair was dropped as two unknown loads and the
+            // list closed: `e.scaled(d)`, with d in d0, read `Gauge
+            // requirement 5 (method) witness for arg0(self: ?)`, and
+            // `e.label(s)`, with the String in x0 and x1, read the same.
+            // Only a requirement whose name shows an empty parameter list
+            // takes nothing more.
+            if let callee = calleeByAddress[address],
+               let subject = Self.existentialWitnessSubject(callee),
+               let metadata = Self.opaqueExistentialWitnessPair(in: values, argument: subject.argument) {
+                argumentsByAddress[address] = values[..<metadata].map(sanitizeValue)
                 if !subject.takesNoMore { unprovenVariadicSites.insert(address) }
                 strategy = "witness-existential"
                 continue

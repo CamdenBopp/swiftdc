@@ -16,15 +16,15 @@ private func existCompStructured(_ level: String, _ name: String) async throws -
 @Test(arguments: ["Onone", "O"])
 func aCompositionsTablesNameTheirOwnProtocolsIfPresent(level: String) async throws {
     guard let za = try await existCompStructured(level, "za") else { return }
-    #expect(za.contains("let r0 = ExistComp.Zed requirement 0 (method) witness for arg0(self: ?)"), Comment(rawValue: za))
-    #expect(za.contains("ExistComp.Alpha requirement 0 (method) witness for arg0(self: ?)"), Comment(rawValue: za))
+    #expect(za.contains("let r0 = ExistComp.Zed requirement 0 (method) witness for arg0(…)"), Comment(rawValue: za))
+    #expect(za.contains("ExistComp.Alpha requirement 0 (method) witness for arg0(…)"), Comment(rawValue: za))
     let qp = try #require(try await existCompStructured(level, "qp"))
-    #expect(qp.contains("let r0 = ExistComp.Q requirement 0 (method) witness for arg0(self: ?)"), Comment(rawValue: qp))
-    #expect(qp.contains("ExistComp.P requirement 0 (method) witness for arg0(self: ?)"), Comment(rawValue: qp))
+    #expect(qp.contains("let r0 = ExistComp.Q requirement 0 (method) witness for arg0(…)"), Comment(rawValue: qp))
+    #expect(qp.contains("ExistComp.P requirement 0 (method) witness for arg0(…)"), Comment(rawValue: qp))
     let pq = try #require(try await existCompStructured(level, "pq"))
-    #expect(pq.contains("let r0 = ExistComp.P requirement 0 (method) witness for arg0(self: ?)"), Comment(rawValue: pq))
+    #expect(pq.contains("let r0 = ExistComp.P requirement 0 (method) witness for arg0(…)"), Comment(rawValue: pq))
     let onlyZed = try #require(try await existCompStructured(level, "onlyZed"))
-    #expect(onlyZed.contains("return (ExistComp.Zed requirement 0 (method) witness for arg0(self: ?) + 11)"),
+    #expect(onlyZed.contains("return (ExistComp.Zed requirement 0 (method) witness for arg0(…) + 11)"),
             Comment(rawValue: onlyZed))
 }
 

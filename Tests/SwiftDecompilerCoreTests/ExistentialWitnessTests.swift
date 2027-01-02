@@ -43,9 +43,9 @@ private let existentialFixtures = [
         }
         let resilient = path.hasSuffix(".resilient.dylib")
         let area = resilient ? "ExistentialWitness.Shape.area() witness for arg0(self: ?)"
-            : "ExistentialWitness.Shape requirement 0 (method) witness for arg0(self: ?)"
-        let scale = resilient ? "ExistentialWitness.Shape.scale(_:) witness for arg0(self: ?, arg1)"
-            : "ExistentialWitness.Shape requirement 1 (method) witness for arg0(self: ?, arg1)"
+            : "ExistentialWitness.Shape requirement 0 (method) witness for arg0(…)"
+        let scale = resilient ? "ExistentialWitness.Shape.scale(_:) witness for arg0(arg1, …)"
+            : "ExistentialWitness.Shape requirement 1 (method) witness for arg0(arg1, …)"
         for text in try views("measure") { #expect(text.contains("return \(area)"), "\(path): \(text)") }
         for text in try views("grow") { #expect(text.contains("return \(scale)"), "\(path): \(text)") }
         // A table word called without the metadata and table a witness
