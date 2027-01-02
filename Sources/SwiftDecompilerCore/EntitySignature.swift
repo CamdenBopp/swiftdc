@@ -110,6 +110,8 @@ struct SwiftEntitySignature: Sendable, Equatable {
     let hasGenericSignature: Bool
     /// Declared in an extension with a `where` clause.
     let isConstrainedExtension: Bool
+    /// Declared in an extension of a protocol.
+    let extendsProtocol: Bool
 
     /// Whether the entity declares a function type of its own, whose
     /// formals and result a call has: a function, an initializer, a
@@ -138,6 +140,16 @@ struct SwiftEntitySignature: Sendable, Equatable {
         ]) else { return false }
         return declaresInstanceMember
     }
+
+    /// Whether the entity's `self` is of the generic type Self: a member
+    /// of a protocol extension with no `where` clause. Such a `self` is
+    /// passed as one pointer in the context register, x20, and never
+    /// among the argument registers (lib/IRGen/GenCall.cpp,
+    /// `hasSelfContextParameter`: every indirect convention, and a
+    /// class-bounded generic type). A `where` clause can make Self a
+    /// concrete value type (`where Self == Int`), whose words follow the
+    /// formals, so a constrained extension proves nothing here.
+    var takesSelfAsProtocolSelf: Bool { extendsProtocol && !isConstrainedExtension }
 
     /// Whether the entity is a non-static method, accessor or destructor
     /// of a nominal type, whatever wraps it. This says what the source
@@ -326,6 +338,7 @@ extension SwiftEntitySignature {
         var thrownType: String?
         var hasGenericSignature = false
         var isConstrainedExtension = false
+        var extendsProtocol = false
 
         init(wrappers: Wrappers, isStatic: Bool) {
             self.wrappers = wrappers
@@ -338,7 +351,7 @@ extension SwiftEntitySignature {
                 contextIsModule: contextIsModule, contextModule: contextModule, formals: formals,
                 result: result, resultIsFunctionType: resultIsFunctionType, isAsync: isAsync,
                 isThrowing: isThrowing, thrownType: thrownType, hasGenericSignature: hasGenericSignature,
-                isConstrainedExtension: isConstrainedExtension)
+                isConstrainedExtension: isConstrainedExtension, extendsProtocol: extendsProtocol)
         }
 
         /// The context node of a member: a nominal type, an extension of
@@ -359,6 +372,7 @@ extension SwiftEntitySignature {
                 // [module, extended type, generic signature?]
                 guard node.children.count >= 2 else { return false }
                 contextComponents = SwiftEntitySignature.components(of: node.children[1])
+                extendsProtocol = node.children[1].kind == .protocol
                 if node.children.count >= 3, node.children[2].kind == .dependentGenericSignature {
                     isConstrainedExtension = true
                     hasGenericSignature = true
